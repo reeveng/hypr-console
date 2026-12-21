@@ -354,8 +354,6 @@ fn translated_rect(node: roxmltree::Node<'_, '_>) -> Option<Rect> {
 }
 
 fn rendered_scope_index(node: roxmltree::Node<'_, '_>) -> Option<usize> {
-    // Read the source scope from the visible label so this benchmark remains independent of the
-    // renderer's diagram-scoped DOM id format.
     let label_node = node
         .children()
         .find(|child| child.has_tag_name("g") && has_class(*child, "cluster-label"))?;
@@ -484,9 +482,6 @@ fn render_hierarchy(
     renderer: &Renderer,
     source: &str,
 ) -> Result<StagedRenderObservation, ProbeError> {
-    // The format-neutral artifact owns the operation control and runtime context. Consuming it
-    // into the SVG target therefore keeps parse, ELK layout, emission, and postprocessing within
-    // one operation rather than creating a hidden replacement session.
     let output = renderer
         .render(RenderRequest::presentation(source, OperationControl::new()))
         .map_err(|error| {

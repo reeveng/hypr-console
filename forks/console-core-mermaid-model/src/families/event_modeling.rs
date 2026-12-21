@@ -26,7 +26,6 @@ pub struct EventModelingDataEntity {
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-/// Domain frames and data entities constructed by the Event Modeling grammar.
 pub struct EventModelingDiagramModel {
     #[serde(default, rename = "accTitle")]
     pub acc_title: Option<String>,

@@ -2,10 +2,10 @@
 
 use std::cmp::Ordering;
 
-use console_monitor::Monitor;
 use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_i64};
+use console_monitor::Monitor;
 
 pub(crate) mod rows;
 
@@ -59,7 +59,7 @@ impl Side {
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 pub fn outputs_for_layout<'a>(
   display: &Output,
   outputs: &'a [Output],
@@ -72,7 +72,7 @@ pub fn outputs_for_layout<'a>(
   )
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 pub fn mirror_sources<'a>(
   display: &Output,
   outputs: &'a [Output],

@@ -1,9 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Bézier paths (up to cubic).
-
-#![allow(clippy::many_single_char_names)]
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::iter::{Extend, FromIterator};
 use core::mem;
@@ -23,187 +21,57 @@ use crate::{
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A Bézier path.
-///
-/// These docs assume basic familiarity with Bézier curves; for an introduction,
-/// see Pomax's wonderful [A Primer on Bézier Curves].
-///
-/// This path can contain lines, quadratics ([`QuadBez`]) and cubics
-/// ([`CubicBez`]), and may contain multiple subpaths.
-///
-/// # Elements and Segments
-///
-/// A Bézier path can be represented in terms of either 'elements' ([`PathEl`])
-/// or 'segments' ([`PathSeg`]). Elements map closely to how Béziers are
-/// generally used in PostScript-style drawing APIs; they can be thought of as
-/// instructions for drawing the path. Segments more directly describe the
-/// path itself, with each segment being an independent line or curve.
-///
-/// These different representations are useful in different contexts.
-/// For tasks like drawing, elements are a natural fit, but when doing
-/// hit-testing or subdividing, we need to have access to the segments.
-///
-/// Conceptually, a `BezPath` contains zero or more subpaths. Each subpath
-/// *always* begins with a `MoveTo`, then has zero or more `LineTo`, `QuadTo`,
-/// and `CurveTo` elements, and optionally ends with a `ClosePath`.
-///
-/// Internally, a `BezPath` is a list of [`PathEl`]s; as such it implements
-/// [`FromIterator<PathEl>`] and [`Extend<PathEl>`]:
-///
-/// ```
-/// use kurbo::{BezPath, Rect, Shape, Vec2};
-/// let accuracy = 0.1;
-/// let rect = Rect::from_origin_size((0., 0.,), (10., 10.));
-/// // these are equivalent
-/// let path1 = rect.to_path(accuracy);
-/// let path2: BezPath = rect.path_elements(accuracy).collect();
-///
-/// // extend a path with another path:
-/// let mut path = rect.to_path(accuracy);
-/// let shifted_rect = rect + Vec2::new(5.0, 10.0);
-/// path.extend(shifted_rect.to_path(accuracy));
-/// ```
-///
-/// You can iterate the elements of a `BezPath` with the [`iter`] method,
-/// and the segments with the [`segments`] method:
-///
-/// ```
-/// use kurbo::{BezPath, Line, PathEl, PathSeg, Point, Rect, Shape};
-/// let accuracy = 0.1;
-/// let rect = Rect::from_origin_size((0., 0.,), (10., 10.));
-/// // these are equivalent
-/// let path = rect.to_path(accuracy);
-/// let first_el = PathEl::MoveTo(Point::ZERO);
-/// let first_seg = PathSeg::Line(Line::new((0., 0.), (10., 0.)));
-/// assert_eq!(path.iter().next(), Some(first_el));
-/// assert_eq!(path.segments().next(), Some(first_seg));
-/// ```
-/// In addition, if you have some other type that implements
-/// `Iterator<Item=PathEl>`, you can adapt that to an iterator of segments with
-/// the [`segments` free function].
-///
-/// # Advanced functionality
-///
-/// In addition to the basic API, there are several useful pieces of advanced
-/// functionality available on `BezPath`:
-///
-/// - [`flatten`] does Bézier flattening, converting a curve to a series of
-///   line segments
-/// - [`intersect_line`] computes intersections of a path with a line, useful
-///   for things like subdividing
-///
-/// [A Primer on Bézier Curves]: https://pomax.github.io/bezierinfo/
-/// [`iter`]: BezPath::iter
-/// [`segments`]: BezPath::segments
-/// [`flatten`]: flatten
-/// [`intersect_line`]: PathSeg::intersect_line
-/// [`segments` free function]: segments
-/// [`FromIterator<PathEl>`]: std::iter::FromIterator
-/// [`Extend<PathEl>`]: std::iter::Extend
 #[derive(Clone, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BezPath(Vec<PathEl>);
 
-/// The element of a Bézier path.
-///
-/// A valid path has `MoveTo` at the beginning of each subpath.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PathEl {
-    /// Move directly to the point without drawing anything, starting a new
-    /// subpath.
     MoveTo(Point),
-    /// Draw a line from the current location to the point.
     LineTo(Point),
-    /// Draw a quadratic Bézier using the current location and the two points.
-    ///
-    /// The first point is the Bézier's control point, the second is its end point.
     QuadTo(Point, Point),
-    /// Draw a cubic Bézier using the current location and the three points.
-    ///
-    /// The first two points are the Bézier's control points, the last point is its end point.
     CurveTo(Point, Point, Point),
-    /// Close off the path.
     ClosePath,
 }
 
-/// A segment of a Bézier path.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum PathSeg {
-    /// A line segment.
     Line(Line),
-    /// A quadratic Bézier segment.
     Quad(QuadBez),
-    /// A cubic Bézier segment.
     Cubic(CubicBez),
 }
 
-/// An intersection of a [`Line`] and a [`PathSeg`].
-///
-/// This can be generated with the [`PathSeg::intersect_line`] method.
 #[derive(Debug, Clone, Copy)]
 pub struct LineIntersection {
-    /// The 'time' that the intersection occurs, on the line.
-    ///
-    /// This value is in the range 0..1.
     pub line_t: f64,
 
-    /// The 'time' that the intersection occurs, on the path segment.
-    ///
-    /// This value is nominally in the range 0..1, although it may slightly exceed
-    /// that range at the boundaries of segments.
     pub segment_t: f64,
 }
 
-/// The minimum distance between two Bézier curves.
 pub struct MinDistance {
-    /// The shortest distance between any two points on the two curves.
     pub distance: f64,
-    /// The position of the nearest point on the first curve, as a parameter.
-    ///
-    /// To resolve this to a [`Point`], use [`ParamCurve::eval`].
-    ///
-    /// [`ParamCurve::eval`]: crate::ParamCurve::eval
     pub t1: f64,
-    /// The position of the nearest point on the second curve, as a parameter.
-    ///
-    /// To resolve this to a [`Point`], use [`ParamCurve::eval`].
-    ///
-    /// [`ParamCurve::eval`]: crate::ParamCurve::eval
     pub t2: f64,
 }
 
 impl BezPath {
-    /// Create a new path.
     #[inline(always)]
+    #[must_use]
     pub fn new() -> BezPath {
         BezPath::default()
     }
 
-    /// Create a new path with the specified capacity.
-    ///
-    /// This can be useful if you already know how many path elements the path
-    /// will consist of, to prevent reallocations.
+    #[must_use]
     pub fn with_capacity(capacity: usize) -> BezPath {
         BezPath(Vec::with_capacity(capacity))
     }
 
-    /// Create a path from a vector of path elements.
-    ///
-    /// `BezPath` also implements `FromIterator<PathEl>`, so it works with `collect`:
-    ///
-    /// ```
-    /// // a very contrived example:
-    /// use kurbo::{BezPath, PathEl};
-    ///
-    /// let path = BezPath::new();
-    /// let as_vec: Vec<PathEl> = path.into_iter().collect();
-    /// let back_to_path: BezPath = as_vec.into_iter().collect();
-    /// ```
+    #[must_use]
     pub fn from_vec(v: Vec<PathEl>) -> BezPath {
         debug_assert!(
             v.is_empty() || matches!(v.first(), Some(PathEl::MoveTo(_))),
@@ -212,12 +80,10 @@ impl BezPath {
         BezPath(v)
     }
 
-    /// Removes the last [`PathEl`] from the path and returns it, or `None` if the path is empty.
     pub fn pop(&mut self) -> Option<PathEl> {
         self.0.pop()
     }
 
-    /// Push a generic path element onto the path.
     pub fn push(&mut self, el: PathEl) {
         self.0.push(el);
         debug_assert!(
@@ -226,114 +92,75 @@ impl BezPath {
         );
     }
 
-    /// Push a "move to" element onto the path.
     pub fn move_to<P: Into<Point>>(&mut self, p: P) {
-        self.push(PathEl::MoveTo(p.into()));
+        self.push(PathEl::MoveTo(<_ as ::core::convert::Into<crate::point::Point>>::into(p)));
     }
 
-    /// Push a "line to" element onto the path.
-    ///
-    /// Will panic with a debug assert when the path is empty and there is no
-    /// "move to" element on the path.
-    ///
-    /// If `line_to` is called immediately after `close_path` then the current
-    /// subpath starts at the initial point of the previous subpath.
     pub fn line_to<P: Into<Point>>(&mut self, p: P) {
         debug_assert!(!self.0.is_empty(), "uninitialized subpath (missing MoveTo)");
-        self.push(PathEl::LineTo(p.into()));
+        self.push(PathEl::LineTo(<_ as ::core::convert::Into<crate::point::Point>>::into(p)));
     }
 
-    /// Push a "quad to" element onto the path.
-    ///
-    /// Will panic with a debug assert when the path is empty and there is no
-    /// "move to" element on the path.
-    ///
-    /// If `quad_to` is called immediately after `close_path` then the current
-    /// subpath starts at the initial point of the previous subpath.
     pub fn quad_to<P: Into<Point>>(&mut self, p1: P, p2: P) {
         debug_assert!(!self.0.is_empty(), "uninitialized subpath (missing MoveTo)");
-        self.push(PathEl::QuadTo(p1.into(), p2.into()));
+        self.push(PathEl::QuadTo(<_ as ::core::convert::Into<crate::point::Point>>::into(p1), <_ as ::core::convert::Into<crate::point::Point>>::into(p2)));
     }
 
-    /// Push a "curve to" element onto the path.
-    ///
-    /// Will panic with a debug assert when the path is empty and there is no
-    /// "move to" element on the path.
-    ///
-    /// If `curve_to` is called immediately after `close_path` then the current
-    /// subpath starts at the initial point of the previous subpath.
     pub fn curve_to<P: Into<Point>>(&mut self, p1: P, p2: P, p3: P) {
         debug_assert!(!self.0.is_empty(), "uninitialized subpath (missing MoveTo)");
-        self.push(PathEl::CurveTo(p1.into(), p2.into(), p3.into()));
+        self.push(PathEl::CurveTo(<_ as ::core::convert::Into<crate::point::Point>>::into(p1), <_ as ::core::convert::Into<crate::point::Point>>::into(p2), <_ as ::core::convert::Into<crate::point::Point>>::into(p3)));
     }
 
-    /// Push a "close path" element onto the path.
-    ///
-    /// Will panic with a debug assert when the path is empty and there is no
-    /// "move to" element on the path.
     pub fn close_path(&mut self) {
         debug_assert!(!self.0.is_empty(), "uninitialized subpath (missing MoveTo)");
         self.push(PathEl::ClosePath);
     }
 
-    /// Consumes the `BezPath` and returns a vector of [`PathEl`]s.
     #[inline(always)]
+    #[must_use]
     pub fn into_elements(self) -> Vec<PathEl> {
         self.0
     }
 
-    /// Get the path elements.
-    ///
-    /// For owned elements, see [`into_elements`].
-    ///
-    /// [`into_elements`]: Self::into_elements
     #[inline(always)]
+    #[must_use]
     pub fn elements(&self) -> &[PathEl] {
         &self.0
     }
 
-    /// Get the path elements (mut version).
     #[inline(always)]
     pub fn elements_mut(&mut self) -> &mut [PathEl] {
         &mut self.0
     }
 
-    /// Returns an iterator over the path's elements.
+    #[must_use]
     pub fn iter(&self) -> impl Iterator<Item = PathEl> + Clone + '_ {
         self.0.iter().copied()
     }
 
-    /// Iterate over the path segments.
+    #[must_use]
     pub fn segments(&self) -> impl Iterator<Item = PathSeg> + Clone + '_ {
         segments(self.iter())
     }
 
-    /// Shorten the path, keeping the first `len` elements.
     pub fn truncate(&mut self, len: usize) {
         self.0.truncate(len);
     }
 
-    /// Get the segment at the given element index.
-    ///
-    /// If you need to access all segments, [`segments`] provides a better
-    /// API. This is intended for random access of specific elements, for clients
-    /// that require this specifically.
-    ///
-    /// **note**: This returns the segment that ends at the provided element
-    /// index. In effect this means it is *1-indexed*: since no segment ends at
-    /// the first element (which is presumed to be a `MoveTo`) `get_seg(0)` will
-    /// always return `None`.
+    #[must_use]
     pub fn get_seg(&self, ix: usize) -> Option<PathSeg> {
         if ix == 0 || ix >= self.0.len() {
             return None;
         }
-        let last = match self.0[ix - 1] {
+
+        let last = match self.0[(::core::num::Wrapping(ix) - ::core::num::Wrapping(1)).0] {
             PathEl::MoveTo(p) => p,
             PathEl::LineTo(p) => p,
             PathEl::QuadTo(_, p2) => p2,
             PathEl::CurveTo(_, _, p3) => p3,
             PathEl::ClosePath => return None,
         };
+
         match self.0[ix] {
             PathEl::LineTo(p) => Some(PathSeg::Line(Line::new(last, p))),
             PathEl::QuadTo(p1, p2) => Some(PathSeg::Quad(QuadBez::new(last, p1, p2))),
@@ -342,52 +169,49 @@ impl BezPath {
                 PathEl::MoveTo(start) if start != last => {
                     Some(PathSeg::Line(Line::new(last, start)))
                 }
-                _ => None,
+                PathEl::MoveTo(_) | PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..) | PathEl::ClosePath => None,
             }),
             PathEl::MoveTo(_) => None,
         }
     }
 
-    /// Returns `true` if the path contains no segments.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0
             .iter()
             .all(|el| matches!(el, PathEl::MoveTo(..) | PathEl::ClosePath))
     }
 
-    /// Apply an affine transform to the path.
     pub fn apply_affine(&mut self, affine: Affine) {
         for el in self.0.iter_mut() {
             *el = affine * (*el);
         }
     }
 
-    /// Is this path finite?
     #[inline]
+    #[must_use]
     pub fn is_finite(&self) -> bool {
         self.0.iter().all(|v| v.is_finite())
     }
 
-    /// Is this path NaN?
     #[inline]
+    #[must_use]
     pub fn is_nan(&self) -> bool {
         self.0.iter().any(|v| v.is_nan())
     }
 
-    /// Returns a rectangle that conservatively encloses the path.
-    ///
-    /// Unlike the `bounding_box` method, this uses control points directly
-    /// rather than computing tight bounds for curve elements.
+    #[must_use]
     pub fn control_box(&self) -> Rect {
         let mut cbox: Option<Rect> = None;
         let mut add_pts = |pts: &[Point]| {
             for pt in pts {
                 cbox = match cbox {
-                    Some(cbox) => Some(cbox.union_pt(*pt)),
-                    _ => Some(Rect::from_points(*pt, *pt)),
+                    Some(cbox_2) => Some(cbox_2.union_pt(*pt)),
+                    ::core::option::Option::None => Some(Rect::from_points(*pt, *pt)),
                 };
             }
         };
+
         for &el in self.elements() {
             match el {
                 PathEl::MoveTo(p0) | PathEl::LineTo(p0) => add_pts(&[p0]),
@@ -396,16 +220,15 @@ impl BezPath {
                 PathEl::ClosePath => {}
             }
         }
+
         cbox.unwrap_or_default()
     }
 
-    /// Returns current position in the path, if path is not empty.
-    ///
-    /// This is different from calling [`PathEl::end_point`] on the last entry of [`BezPath::elements`]:
-    /// this method handles [`PathEl::ClosePath`],
-    /// by finding the first point of our last subpath, hence the time complexity is O(n).
+    #[must_use]
     pub fn current_position(&self) -> Option<Point> {
-        match self.0.last()? {
+        let last_self = self.0.last()?;
+
+        match last_self {
             PathEl::MoveTo(p) => Some(*p),
             PathEl::LineTo(p1) => Some(*p1),
             PathEl::QuadTo(_, p2) => Some(*p2),
@@ -421,7 +244,7 @@ impl BezPath {
         }
     }
 
-    /// Returns an iterator over the subpaths of this path. See [Elements and Segments](#elements-and-segments) for more information.
+    #[must_use]
     pub fn subpaths(&self) -> impl Iterator<Item = &[PathEl]> {
         let elements = self.elements();
         let mut i = 0;
@@ -430,76 +253,87 @@ impl BezPath {
             if i >= elements.len() {
                 return None;
             }
+
             let start = i;
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
+
             while i < elements.len() && !matches!(elements[i], PathEl::MoveTo(_)) {
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
             }
+
             Some(&elements[start..i])
         })
     }
 
-    /// Returns a new path with the winding direction of all subpaths reversed.
+    #[must_use]
     pub fn reverse_subpaths(&self) -> BezPath {
         let elements = self.elements();
         let mut start_ix = 1;
         let mut start_pt = Point::default();
         let mut reversed = BezPath(Vec::with_capacity(elements.len()));
-        // Pending move is used to capture degenerate subpaths that should
-        // remain in the reversed output.
+
+
         let mut pending_move = false;
+
         for (ix, el) in elements.iter().enumerate() {
             match el {
                 PathEl::MoveTo(pt) => {
                     if pending_move {
                         reversed.push(PathEl::MoveTo(start_pt));
                     }
+
                     if start_ix < ix {
                         reverse_subpath(start_pt, &elements[start_ix..ix], &mut reversed);
                     }
+
                     pending_move = true;
                     start_pt = *pt;
-                    start_ix = ix + 1;
+                    start_ix = ix.wrapping_add(1);
                 }
                 PathEl::ClosePath => {
                     if start_ix <= ix {
                         reverse_subpath(start_pt, &elements[start_ix..ix], &mut reversed);
                     }
+
                     reversed.push(PathEl::ClosePath);
-                    start_ix = ix + 1;
+                    start_ix = ix.wrapping_add(1);
                     pending_move = false;
                 }
-                _ => {
+                PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..) => {
                     pending_move = false;
                 }
             }
         }
+
         if start_ix < elements.len() {
             reverse_subpath(start_pt, &elements[start_ix..], &mut reversed);
         } else if pending_move {
             reversed.push(PathEl::MoveTo(start_pt));
         }
+
         reversed
     }
 }
 
-/// Helper for reversing a subpath.
-///
-/// The `els` parameter must not contain any `MoveTo` or `ClosePath` elements.
 fn reverse_subpath(start_pt: Point, els: &[PathEl], reversed: &mut BezPath) {
-    let end_pt = els.last().and_then(|el| el.end_point()).unwrap_or(start_pt);
+    let end_pt = match els.last().and_then(|el| el.end_point()) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => start_pt,
+    };
     reversed.push(PathEl::MoveTo(end_pt));
+
     for (ix, el) in els.iter().enumerate().rev() {
-        let end_pt = if ix > 0 {
-            els[ix - 1].end_point().unwrap()
+        let end_pt_2 = if ix > 0 {
+            els[::core::primitive::usize::wrapping_sub(ix, 1)].end_point().unwrap()
         } else {
             start_pt
         };
+
         match el {
-            PathEl::LineTo(_) => reversed.push(PathEl::LineTo(end_pt)),
-            PathEl::QuadTo(c0, _) => reversed.push(PathEl::QuadTo(*c0, end_pt)),
-            PathEl::CurveTo(c0, c1, _) => reversed.push(PathEl::CurveTo(*c1, *c0, end_pt)),
-            _ => panic!("reverse_subpath expects MoveTo and ClosePath to be removed"),
+            PathEl::LineTo(_) => reversed.push(PathEl::LineTo(end_pt_2)),
+            PathEl::QuadTo(c0, _) => reversed.push(PathEl::QuadTo(*c0, end_pt_2)),
+            PathEl::CurveTo(c0, c1, _) => reversed.push(PathEl::CurveTo(*c1, *c0, end_pt_2)),
+            PathEl::MoveTo(_) | PathEl::ClosePath => panic!("reverse_subpath expects MoveTo and ClosePath to be removed"),
         }
     }
 }
@@ -511,10 +345,6 @@ impl FromIterator<PathEl> for BezPath {
     }
 }
 
-/// Allow iteration over references to `BezPath`.
-///
-/// Note: the semantics are slightly different from simply iterating over the
-/// slice, as it returns `PathEl` items, rather than references.
 impl<'a> IntoIterator for &'a BezPath {
     type Item = PathEl;
     type IntoIter = core::iter::Cloned<core::slice::Iter<'a, PathEl>>;
@@ -534,91 +364,13 @@ impl IntoIterator for BezPath {
 }
 
 impl Extend<PathEl> for BezPath {
-    /// Add the items from the iterator to this path.
-    ///
-    /// <div class="warning">
-    ///
-    /// Note that if you're attempting to make a continuous path, you will generally
-    /// want to ensure that the iterator does not contain any [`MoveTo`](PathEl::MoveTo)
-    /// or [`ClosePath`](PathEl::ClosePath) elements.
-    /// Note especially that many (open) [shapes](Shape) will start with a `MoveTo` if
-    /// you use their [`path_elements`](Shape::path_elements) function.
-    /// Some shapes have alternatives for this use case, such as [`Arc::append_iter`](crate::Arc::append_iter).
-    ///
-    /// </div>
     fn extend<I: IntoIterator<Item = PathEl>>(&mut self, iter: I) {
         self.0.extend(iter);
     }
 }
 
-/// Proportion of tolerance budget that goes to cubic to quadratic conversion.
 const TO_QUAD_TOL: f64 = 0.1;
 
-/// Flatten the path, invoking the callback repeatedly.
-///
-/// Flattening is the action of approximating a curve with a succession of line segments.
-///
-/// <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 30" height="30mm" width="120mm">
-///   <path d="M26.7 24.94l.82-11.15M44.46 5.1L33.8 7.34" fill="none" stroke="#55d400" stroke-width=".5"/>
-///   <path d="M26.7 24.94c.97-11.13 7.17-17.6 17.76-19.84M75.27 24.94l1.13-5.5 2.67-5.48 4-4.42L88 6.7l5.02-1.6" fill="none" stroke="#000"/>
-///   <path d="M77.57 19.37a1.1 1.1 0 0 1-1.08 1.08 1.1 1.1 0 0 1-1.1-1.08 1.1 1.1 0 0 1 1.08-1.1 1.1 1.1 0 0 1 1.1 1.1" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M77.57 19.37a1.1 1.1 0 0 1-1.08 1.08 1.1 1.1 0 0 1-1.1-1.08 1.1 1.1 0 0 1 1.08-1.1 1.1 1.1 0 0 1 1.1 1.1" color="#000" fill="#fff"/>
-///   <path d="M80.22 13.93a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.08 1.1 1.1 0 0 1 1.08 1.08" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M80.22 13.93a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.08 1.1 1.1 0 0 1 1.08 1.08" color="#000" fill="#fff"/>
-///   <path d="M84.08 9.55a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.1-1.1 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M84.08 9.55a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.1-1.1 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="#fff"/>
-///   <path d="M89.1 6.66a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.08-1.08 1.1 1.1 0 0 1 1.1 1.08" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M89.1 6.66a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.08-1.08 1.1 1.1 0 0 1 1.1 1.08" color="#000" fill="#fff"/>
-///   <path d="M94.4 5a1.1 1.1 0 0 1-1.1 1.1A1.1 1.1 0 0 1 92.23 5a1.1 1.1 0 0 1 1.08-1.08A1.1 1.1 0 0 1 94.4 5" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M94.4 5a1.1 1.1 0 0 1-1.1 1.1A1.1 1.1 0 0 1 92.23 5a1.1 1.1 0 0 1 1.08-1.08A1.1 1.1 0 0 1 94.4 5" color="#000" fill="#fff"/>
-///   <path d="M76.44 25.13a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M76.44 25.13a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="#fff"/>
-///   <path d="M27.78 24.9a1.1 1.1 0 0 1-1.08 1.08 1.1 1.1 0 0 1-1.1-1.08 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M27.78 24.9a1.1 1.1 0 0 1-1.08 1.08 1.1 1.1 0 0 1-1.1-1.08 1.1 1.1 0 0 1 1.1-1.1 1.1 1.1 0 0 1 1.08 1.1" color="#000" fill="#fff"/>
-///   <path d="M45.4 5.14a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.1-1.1 1.1 1.1 0 0 1 1.1-1.08 1.1 1.1 0 0 1 1.1 1.08" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M45.4 5.14a1.1 1.1 0 0 1-1.08 1.1 1.1 1.1 0 0 1-1.1-1.1 1.1 1.1 0 0 1 1.1-1.08 1.1 1.1 0 0 1 1.1 1.08" color="#000" fill="#fff"/>
-///   <path d="M28.67 13.8a1.1 1.1 0 0 1-1.1 1.08 1.1 1.1 0 0 1-1.08-1.08 1.1 1.1 0 0 1 1.08-1.1 1.1 1.1 0 0 1 1.1 1.1" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M28.67 13.8a1.1 1.1 0 0 1-1.1 1.08 1.1 1.1 0 0 1-1.08-1.08 1.1 1.1 0 0 1 1.08-1.1 1.1 1.1 0 0 1 1.1 1.1" color="#000" fill="#fff"/>
-///   <path d="M35 7.32a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.1A1.1 1.1 0 0 1 35 7.33" color="#000" fill="none" stroke="#030303" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M35 7.32a1.1 1.1 0 0 1-1.1 1.1 1.1 1.1 0 0 1-1.08-1.1 1.1 1.1 0 0 1 1.1-1.1A1.1 1.1 0 0 1 35 7.33" color="#000" fill="#fff"/>
-///   <text style="line-height:6.61458302px" x="35.74" y="284.49" font-size="5.29" font-family="Sans" letter-spacing="0" word-spacing="0" fill="#b3b3b3" stroke-width=".26" transform="translate(19.595 -267)">
-///     <tspan x="35.74" y="284.49" font-size="10.58">→</tspan>
-///   </text>
-/// </svg>
-///
-/// The tolerance value controls the maximum distance between the curved input
-/// segments and their polyline approximations. (In technical terms, this is the
-/// Hausdorff distance). The algorithm attempts to bound this distance between
-/// by `tolerance` but this is not absolutely guaranteed. The appropriate value
-/// depends on the use, but for antialiased rendering, a value of 0.25 has been
-/// determined to give good results. The number of segments tends to scale as the
-/// inverse square root of tolerance.
-///
-/// <svg viewBox="0 0 47.5 13.2" height="100" width="350" xmlns="http://www.w3.org/2000/svg">
-///   <path d="M-2.44 9.53c16.27-8.5 39.68-7.93 52.13 1.9" fill="none" stroke="#dde9af" stroke-width="4.6"/>
-///   <path d="M-1.97 9.3C14.28 1.03 37.36 1.7 49.7 11.4" fill="none" stroke="#00d400" stroke-width=".57" stroke-linecap="round" stroke-dasharray="4.6, 2.291434"/>
-///   <path d="M-1.94 10.46L6.2 6.08l28.32-1.4 15.17 6.74" fill="none" stroke="#000" stroke-width=".6"/>
-///   <path d="M6.83 6.57a.9.9 0 0 1-1.25.15.9.9 0 0 1-.15-1.25.9.9 0 0 1 1.25-.15.9.9 0 0 1 .15 1.25" color="#000" stroke="#000" stroke-width=".57" stroke-linecap="round" stroke-opacity=".5"/>
-///   <path d="M35.35 5.3a.9.9 0 0 1-1.25.15.9.9 0 0 1-.15-1.25.9.9 0 0 1 1.25-.15.9.9 0 0 1 .15 1.24" color="#000" stroke="#000" stroke-width=".6" stroke-opacity=".5"/>
-///   <g fill="none" stroke="#ff7f2a" stroke-width=".26">
-///     <path d="M20.4 3.8l.1 1.83M19.9 4.28l.48-.56.57.52M21.02 5.18l-.5.56-.6-.53" stroke-width=".2978872"/>
-///   </g>
-/// </svg>
-///
-/// The callback will be called in order with each element of the generated
-/// path. Because the result is made of polylines, these will be straight-line
-/// path elements only, no curves.
-///
-/// This algorithm is based on the blog post [Flattening quadratic Béziers]
-/// but with some refinements. For one, there is a more careful approximation
-/// at cusps. For two, the algorithm is extended to work with cubic Béziers
-/// as well, by first subdividing into quadratics and then computing the
-/// subdivision of each quadratic. However, as a clever trick, these quadratics
-/// are subdivided fractionally, and their endpoints are not included.
-///
-/// TODO: write a paper explaining this in more detail.
-///
-/// [Flattening quadratic Béziers]: https://raphlinus.github.io/graphics/curves/2019/12/23/flatten-quadbez.html
 pub fn flatten(
     path: impl IntoIterator<Item = PathEl>,
     tolerance: f64,
@@ -627,6 +379,7 @@ pub fn flatten(
     let sqrt_tol = tolerance.sqrt();
     let mut last_pt = None;
     let mut quad_buf = Vec::new();
+
     for el in path {
         match el {
             PathEl::MoveTo(p) => {
@@ -638,64 +391,82 @@ pub fn flatten(
                 callback(PathEl::LineTo(p));
             }
             PathEl::QuadTo(p1, p2) => {
-                if let Some(p0) = last_pt {
-                    let q = QuadBez::new(p0, p1, p2);
-                    let params = q.estimate_subdiv(sqrt_tol);
-                    let n = ((0.5 * params.val / sqrt_tol).ceil() as usize).max(1);
-                    let step = 1.0 / (n as f64);
-                    for i in 1..n {
-                        let u = (i as f64) * step;
-                        let t = q.determine_subdiv_t(&params, u);
-                        let p = q.eval(t);
-                        callback(PathEl::LineTo(p));
-                    }
-                    callback(PathEl::LineTo(p2));
+                match last_pt {
+                    Some(p0) => {
+                        let q = QuadBez::new(p0, p1, p2);
+                        let params = q.estimate_subdiv(sqrt_tol);
+                        let n = ((0.5 * params.val / sqrt_tol).ceil() as usize).max(1);
+                        let step = 1.0 / (n as f64);
+
+                        for i in 1..n {
+                            let u = (i as f64) * step;
+                            let t = q.determine_subdiv_t(&params, u);
+                            let p = q.eval(t);
+                            callback(PathEl::LineTo(p));
+                        }
+
+                        callback(PathEl::LineTo(p2));
+                    },
+                    ::core::option::Option::None => {},
                 }
+
                 last_pt = Some(p2);
             }
             PathEl::CurveTo(p1, p2, p3) => {
-                if let Some(p0) = last_pt {
-                    let c = CubicBez::new(p0, p1, p2, p3);
+                match last_pt {
+                    Some(p0) => {
+                        let c = CubicBez::new(p0, p1, p2, p3);
 
-                    // Subdivide into quadratics, and estimate the number of
-                    // subdivisions required for each, summing to arrive at an
-                    // estimate for the number of subdivisions for the cubic.
-                    // Also retain these parameters for later.
-                    let iter = c.to_quads(tolerance * TO_QUAD_TOL);
-                    quad_buf.clear();
-                    quad_buf.reserve(iter.size_hint().0);
-                    let sqrt_remain_tol = sqrt_tol * (1.0 - TO_QUAD_TOL).sqrt();
-                    let mut sum = 0.0;
-                    for (_, _, q) in iter {
-                        let params = q.estimate_subdiv(sqrt_remain_tol);
-                        sum += params.val;
-                        quad_buf.push((q, params));
-                    }
-                    let n = ((0.5 * sum / sqrt_remain_tol).ceil() as usize).max(1);
 
-                    // Iterate through the quadratics, outputting the points of
-                    // subdivisions that fall within that quadratic.
-                    let step = sum / (n as f64);
-                    let mut i = 1;
-                    let mut val_sum = 0.0;
-                    for (q, params) in &quad_buf {
-                        let mut target = (i as f64) * step;
-                        let recip_val = params.val.recip();
-                        while target < val_sum + params.val {
-                            let u = (target - val_sum) * recip_val;
-                            let t = q.determine_subdiv_t(params, u);
-                            let p = q.eval(t);
-                            callback(PathEl::LineTo(p));
-                            i += 1;
-                            if i == n + 1 {
-                                break;
-                            }
-                            target = (i as f64) * step;
+
+
+
+                        let iter = c.to_quads(tolerance * TO_QUAD_TOL);
+                        quad_buf.clear();
+                        quad_buf.reserve(iter.size_hint().0);
+                        let sqrt_remain_tol = sqrt_tol * (1.0 - TO_QUAD_TOL).sqrt();
+                        let mut sum = 0.0;
+
+                        for (_, _, q) in iter {
+                            let params = q.estimate_subdiv(sqrt_remain_tol);
+                            sum += params.val;
+                            quad_buf.push((q, params));
                         }
-                        val_sum += params.val;
-                    }
-                    callback(PathEl::LineTo(p3));
+
+                        let n = ((0.5 * sum / sqrt_remain_tol).ceil() as usize).max(1);
+
+
+
+                        let step = sum / (n as f64);
+                        let mut i = 1;
+                        let mut val_sum = 0.0;
+
+                        for (q, params) in &quad_buf {
+                            let mut target = (i as f64) * step;
+                            let recip_val = params.val.recip();
+
+                            'inner_while_3: while target < val_sum + params.val {
+                                let u = (target - val_sum) * recip_val;
+                                let t = q.determine_subdiv_t(params, u);
+                                let p = q.eval(t);
+                                callback(PathEl::LineTo(p));
+                                i = ::core::primitive::usize::wrapping_add(i, 1);
+
+                                if i == ::core::primitive::usize::wrapping_add(n, 1) {
+                                    break 'inner_while_3;
+                                }
+
+                                target = (i as f64) * step;
+                            }
+
+                            val_sum += params.val;
+                        }
+
+                        callback(PathEl::LineTo(p3));
+                    },
+                    ::core::option::Option::None => {},
                 }
+
                 last_pt = Some(p3);
             }
             PathEl::ClosePath => {
@@ -709,8 +480,8 @@ pub fn flatten(
 impl Mul<PathEl> for Affine {
     type Output = PathEl;
 
-    // TODO: Inlining this leads to a huge performance benefit, perhaps the same should be done for
-    // other methods.
+
+
     #[inline(always)]
     fn mul(self, other: PathEl) -> PathEl {
         match other {
@@ -793,7 +564,7 @@ impl Mul<&BezPath> for TranslateScale {
     }
 }
 
-/// Close all open subpaths in a path, expressed as iterator transform.
+#[must_use]
 pub(crate) fn close_subpaths<I>(elements: I) -> CloseSubpaths<I::IntoIter>
 where
     I: IntoIterator<Item = PathEl>,
@@ -804,9 +575,6 @@ where
     }
 }
 
-/// An iterator that closes all open subpaths.
-///
-/// This struct is created by the [`close_subpaths`] function.
 #[derive(Clone)]
 pub(crate) struct CloseSubpaths<I: Iterator<Item = PathEl>> {
     elements: I,
@@ -828,13 +596,16 @@ impl<I: Iterator<Item = PathEl>> Iterator for CloseSubpaths<I> {
         match self.state {
             CloseSubpathState::Start => {
                 let el = self.elements.next();
+
                 if !matches!(el, Some(PathEl::ClosePath) | None) {
                     self.state = CloseSubpathState::InSubpath;
                 }
+
                 el
             }
             CloseSubpathState::InSubpath => {
                 let el = self.elements.next();
+
                 match el {
                     None => {
                         self.state = CloseSubpathState::ClosedLast;
@@ -860,12 +631,7 @@ impl<I: Iterator<Item = PathEl>> Iterator for CloseSubpaths<I> {
     }
 }
 
-/// Transform an iterator over path elements into one over path
-/// segments.
-///
-/// See also [`BezPath::segments`].
-/// This signature is a bit more general, allowing `&[PathEl]` slices
-/// and other iterators yielding `PathEl`.
+#[must_use]
 pub fn segments<I>(elements: I) -> Segments<I::IntoIter>
 where
     I: IntoIterator<Item = PathEl>,
@@ -876,9 +642,6 @@ where
     }
 }
 
-/// An iterator that transforms path elements to path segments.
-///
-/// This struct is created by the [`segments`] function.
 #[derive(Clone)]
 pub struct Segments<I: Iterator<Item = PathEl>> {
     elements: I,
@@ -891,8 +654,8 @@ impl<I: Iterator<Item = PathEl>> Iterator for Segments<I> {
     #[inline]
     fn next(&mut self) -> Option<PathSeg> {
         for el in &mut self.elements {
-            // We first need to check whether this is the first
-            // path element we see to fill in the start position.
+
+
             let (start, last) = self.start_last.get_or_insert_with(|| {
                 let point = match el {
                     PathEl::MoveTo(p) => p,
@@ -932,34 +695,41 @@ impl<I: Iterator<Item = PathEl>> Iterator for Segments<I> {
 }
 
 impl<I: Iterator<Item = PathEl>> Segments<I> {
-    /// Here, `accuracy` specifies the accuracy for each Bézier segment. At worst,
-    /// the total error is `accuracy` times the number of Bézier segments.
-    // TODO: pub? Or is this subsumed by method of &[PathEl]?
+    #[must_use]
     pub(crate) fn perimeter(self, accuracy: f64) -> f64 {
         self.map(|seg| seg.arclen(accuracy)).sum()
     }
 
-    // Same
+
+    #[must_use]
     pub(crate) fn area(self) -> f64 {
         self.map(|seg| seg.signed_area()).sum()
     }
 
-    // Same
+
+    #[must_use]
     pub(crate) fn winding(self, p: Point) -> i32 {
         self.map(|seg| seg.winding(p)).sum()
     }
 
-    // Same
+
+    #[must_use]
     pub(crate) fn bounding_box(self) -> Rect {
         let mut bbox: Option<Rect> = None;
+
         for seg in self {
             let seg_bb = ParamCurveExtrema::bounding_box(&seg);
-            if let Some(bb) = bbox {
-                bbox = Some(bb.union(seg_bb));
-            } else {
-                bbox = Some(seg_bb);
+
+            match bbox {
+                Some(bb) => {
+                    bbox = Some(bb.union(seg_bb));
+                },
+                ::core::option::Option::None => {
+                    bbox = Some(seg_bb);
+                },
             }
         }
+
         bbox.unwrap_or_default()
     }
 }
@@ -1047,7 +817,7 @@ impl ParamCurveExtrema for PathSeg {
 }
 
 impl PathSeg {
-    /// Get the [`PathEl`] that is equivalent to discarding the segment start point.
+    #[must_use]
     pub fn as_path_el(&self) -> PathEl {
         match self {
             PathSeg::Line(line) => PathEl::LineTo(line.p1),
@@ -1056,8 +826,7 @@ impl PathSeg {
         }
     }
 
-    /// Returns a new `PathSeg` describing the same path as `self`, but with
-    /// the points reversed.
+    #[must_use]
     pub fn reverse(&self) -> PathSeg {
         match self {
             PathSeg::Line(Line { p0, p1 }) => PathSeg::Line(Line::new(*p1, *p0)),
@@ -1066,7 +835,7 @@ impl PathSeg {
         }
     }
 
-    /// Convert this segment to a cubic Bézier.
+    #[must_use]
     pub fn to_cubic(&self) -> CubicBez {
         match *self {
             PathSeg::Line(Line { p0, p1 }) => CubicBez::new(p0, p0, p1, p1),
@@ -1075,16 +844,7 @@ impl PathSeg {
         }
     }
 
-    /// A single-segment "winding" number.
-    ///
-    /// Assume that `self` is monotonic in `y`, and take a ray pointing
-    /// left from `p`. If `self` crosses that ray, returns 1 (if we're
-    /// decreasing in y) or -1 (if we're increasing in y). Otherwise, returns 0.
-    ///
-    /// Handling of endpoints is a little subtle, just to make sure that
-    /// we correctly handle consecutive segments: we consider `self` to
-    /// contain the endpoint with smaller y, and not contain the endpoint
-    /// with larger y.
+    #[must_use]
     fn winding_inner(&self, p: Point) -> i32 {
         let start = self.start();
         let end = self.end();
@@ -1092,28 +852,34 @@ impl PathSeg {
             if p.y < start.y || p.y >= end.y {
                 return 0;
             }
+
             -1
         } else if end.y < start.y {
             if p.y < end.y || p.y >= start.y {
                 return 0;
             }
+
             1
         } else {
             return 0;
         };
+
         match *self {
             PathSeg::Line(_line) => {
                 if p.x < start.x.min(end.x) {
                     return 0;
                 }
+
                 if p.x >= start.x.max(end.x) {
                     return sign;
                 }
-                // line equation ax + by = c
+
+
                 let a = end.y - start.y;
                 let b = start.x - end.x;
                 let c = a * start.x + b * start.y;
-                if (a * p.x + b * p.y - c) * (sign as f64) <= 0.0 {
+
+                if (a * p.x + b * p.y - c) * <f64 as ::core::convert::From<::core::primitive::i32>>::from(sign) <= 0.0 {
                     sign
                 } else {
                     0
@@ -1121,35 +887,41 @@ impl PathSeg {
             }
             PathSeg::Quad(quad) => {
                 let p1 = quad.p1;
+
                 if p.x < start.x.min(end.x).min(p1.x) {
                     return 0;
                 }
+
                 if p.x >= start.x.max(end.x).max(p1.x) {
                     return sign;
                 }
+
                 let t = quad.solve_monotonic_for_y(p.y);
                 let x = quad.eval(t).x;
+
                 if p.x >= x { sign } else { 0 }
             }
             PathSeg::Cubic(cubic) => {
                 let p1 = cubic.p1;
                 let p2 = cubic.p2;
+
                 if p.x < start.x.min(end.x).min(p1.x).min(p2.x) {
                     return 0;
                 }
+
                 if p.x >= start.x.max(end.x).max(p1.x).max(p2.x) {
                     return sign;
                 }
+
                 let t = cubic.solve_monotonic_for_y(p.y);
                 let x = cubic.eval(t).x;
+
                 if p.x >= x { sign } else { 0 }
             }
         }
     }
 
-    /// Compute the winding number contribution of a single segment.
-    ///
-    /// Cast a ray to the left and count intersections.
+    #[must_use]
     fn winding(&self, p: Point) -> i32 {
         self.extrema_ranges()
             .into_iter()
@@ -1157,32 +929,7 @@ impl PathSeg {
             .sum()
     }
 
-    /// Compute intersections against a line.
-    ///
-    /// Returns a vector of the intersections. For each intersection,
-    /// the `t` value of the segment and line are given.
-    ///
-    /// Note: This test is designed to be inclusive of points near the endpoints
-    /// of the segment. This is so that testing a line against multiple
-    /// contiguous segments of a path will be guaranteed to catch at least one
-    /// of them. In such cases, use higher level logic to coalesce the hits
-    /// (the `t` value may be slightly outside the range of 0..1).
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use kurbo::*;
-    /// let seg = PathSeg::Line(Line::new((0.0, 0.0), (2.0, 0.0)));
-    /// let line = Line::new((1.0, 2.0), (1.0, -2.0));
-    /// let intersection = seg.intersect_line(line);
-    /// assert_eq!(intersection.len(), 1);
-    /// let intersection = intersection[0];
-    /// assert_eq!(intersection.segment_t, 0.5);
-    /// assert_eq!(intersection.line_t, 0.5);
-    ///
-    /// let point = seg.eval(intersection.segment_t);
-    /// assert_eq!(point, Point::new(1.0, 0.0));
-    /// ```
+    #[must_use]
     pub fn intersect_line(&self, line: Line) -> FixedVec<LineIntersection, 3> {
         const EPSILON: f64 = 1e-9;
         let p0 = line.p0;
@@ -1190,42 +937,49 @@ impl PathSeg {
         let dx = p1.x - p0.x;
         let dy = p1.y - p0.y;
         let mut result = FixedVec::new();
+
         match self {
             PathSeg::Line(l) => {
                 let det = dx * (l.p1.y - l.p0.y) - dy * (l.p1.x - l.p0.x);
+
                 if det.abs() < EPSILON {
-                    // Lines are coincident (or nearly so).
+
                     return result;
                 }
+
                 let t = dx * (p0.y - l.p0.y) - dy * (p0.x - l.p0.x);
-                // t = position on self
-                let t = t / det;
-                if (-EPSILON..=(1.0 + EPSILON)).contains(&t) {
-                    // u = position on probe line
+
+                let t_2 = t / det;
+
+                if (-EPSILON..=(1.0 + EPSILON)).contains(&t_2) {
+
                     let u =
                         (l.p0.x - p0.x) * (l.p1.y - l.p0.y) - (l.p0.y - p0.y) * (l.p1.x - l.p0.x);
-                    let u = u / det;
-                    if (0.0..=1.0).contains(&u) {
-                        result.push(LineIntersection::new(u, t));
+                    let u_2 = u / det;
+
+                    if (0.0..=1.0).contains(&u_2) {
+                        result.push(LineIntersection::new(u_2, t_2));
                     }
                 }
             }
             PathSeg::Quad(q) => {
-                // The basic technique here is to determine x and y as a quadratic polynomial
-                // as a function of t. Then plug those values into the line equation for the
-                // probe line (giving a sort of signed distance from the probe line) and solve
-                // that for t.
+
+
+
+
                 let (px0, px1, px2) = quadratic_bez_coefs(q.p0.x, q.p1.x, q.p2.x);
                 let (py0, py1, py2) = quadratic_bez_coefs(q.p0.y, q.p1.y, q.p2.y);
                 let c0 = dy * (px0 - p0.x) - dx * (py0 - p0.y);
                 let c1 = dy * px1 - dx * py1;
                 let c2 = dy * px2 - dx * py2;
                 let invlen2 = (dx * dx + dy * dy).recip();
+
                 for t in solve_quadratic(c0, c1, c2) {
                     if (-EPSILON..=(1.0 + EPSILON)).contains(&t) {
                         let x = px0 + t * px1 + t * t * px2;
                         let y = py0 + t * py1 + t * t * py2;
                         let u = ((x - p0.x) * dx + (y - p0.y) * dy) * invlen2;
+
                         if (0.0..=1.0).contains(&u) {
                             result.push(LineIntersection::new(u, t));
                         }
@@ -1233,7 +987,7 @@ impl PathSeg {
                 }
             }
             PathSeg::Cubic(c) => {
-                // Same technique as above, but cubic polynomial.
+
                 let (px0, px1, px2, px3) = cubic_bez_coefs(c.p0.x, c.p1.x, c.p2.x, c.p3.x);
                 let (py0, py1, py2, py3) = cubic_bez_coefs(c.p0.y, c.p1.y, c.p2.y, c.p3.y);
                 let c0 = dy * (px0 - p0.x) - dx * (py0 - p0.y);
@@ -1241,11 +995,13 @@ impl PathSeg {
                 let c2 = dy * px2 - dx * py2;
                 let c3 = dy * px3 - dx * py3;
                 let invlen2 = (dx * dx + dy * dy).recip();
+
                 for t in solve_cubic(c0, c1, c2, c3) {
                     if (-EPSILON..=(1.0 + EPSILON)).contains(&t) {
                         let x = px0 + t * px1 + t * t * px2 + t * t * t * px3;
                         let y = py0 + t * py1 + t * t * py2 + t * t * t * py3;
                         let u = ((x - p0.x) * dx + (y - p0.y) * dy) * invlen2;
+
                         if (0.0..=1.0).contains(&u) {
                             result.push(LineIntersection::new(u, t));
                         }
@@ -1253,11 +1009,12 @@ impl PathSeg {
                 }
             }
         }
+
         result
     }
 
-    /// Is this Bézier path finite?
     #[inline]
+    #[must_use]
     pub fn is_finite(&self) -> bool {
         match self {
             PathSeg::Line(line) => line.is_finite(),
@@ -1266,8 +1023,8 @@ impl PathSeg {
         }
     }
 
-    /// Is this Bézier path NaN?
     #[inline]
+    #[must_use]
     pub fn is_nan(&self) -> bool {
         match self {
             PathSeg::Line(line) => line.is_nan(),
@@ -1277,8 +1034,10 @@ impl PathSeg {
     }
 
     #[inline]
+    #[must_use]
     fn as_vec2_vec(&self) -> FixedVec<Vec2, 4> {
         let mut a = FixedVec::new();
+
         match self {
             PathSeg::Line(l) => {
                 a.push(l.p0.to_vec2());
@@ -1296,14 +1055,11 @@ impl PathSeg {
                 a.push(c.p3.to_vec2());
             }
         }
+
         a
     }
 
-    /// Minimum distance between two [`PathSeg`]s.
-    ///
-    /// Returns a tuple of the distance, the path time `t1` of the closest point
-    /// on the first `PathSeg`, and the path time `t2` of the closest point on the
-    /// second `PathSeg`.
+    #[must_use]
     pub fn min_dist(&self, other: PathSeg, accuracy: f64) -> MinDistance {
         let (distance, t1, t2) = crate::mindist::min_dist_param(
             &self.as_vec2_vec(),
@@ -1320,11 +1076,10 @@ impl PathSeg {
         }
     }
 
-    /// Compute endpoint tangents of a path segment.
-    ///
-    /// This version is robust to the path segment not being a regular curve.
+    #[must_use]
     pub(crate) fn tangents(&self) -> (Vec2, Vec2) {
         const EPS: f64 = 1e-12;
+
         match self {
             PathSeg::Line(l) => {
                 let d = l.p1 - l.p0;
@@ -1343,6 +1098,7 @@ impl PathSeg {
                     d01
                 } else {
                     let d02 = c.p2 - c.p0;
+
                     if d02.hypot2() > EPS { d02 } else { c.p3 - c.p0 }
                 };
                 let d23 = c.p3 - c.p2;
@@ -1350,6 +1106,7 @@ impl PathSeg {
                     d23
                 } else {
                     let d13 = c.p3 - c.p1;
+
                     if d13.hypot2() > EPS { d13 } else { c.p3 - c.p0 }
                 };
                 (d0, d1)
@@ -1360,24 +1117,26 @@ impl PathSeg {
 
 impl LineIntersection {
     #[inline(always)]
+    #[must_use]
     fn new(line_t: f64, segment_t: f64) -> Self {
         LineIntersection { line_t, segment_t }
     }
 
-    /// Is this line intersection finite?
     #[inline]
+    #[must_use]
     pub fn is_finite(self) -> bool {
         self.line_t.is_finite() && self.segment_t.is_finite()
     }
 
-    /// Is this line intersection NaN?
     #[inline]
+    #[must_use]
     pub fn is_nan(self) -> bool {
         self.line_t.is_nan() || self.segment_t.is_nan()
     }
 }
 
-// Return polynomial coefficients given cubic Bézier coordinates.
+
+#[must_use]
 fn quadratic_bez_coefs(x0: f64, x1: f64, x2: f64) -> (f64, f64, f64) {
     let p0 = x0;
     let p1 = 2.0 * x1 - 2.0 * x0;
@@ -1385,7 +1144,8 @@ fn quadratic_bez_coefs(x0: f64, x1: f64, x2: f64) -> (f64, f64, f64) {
     (p0, p1, p2)
 }
 
-// Return polynomial coefficients given cubic Bézier coordinates.
+
+#[must_use]
 fn cubic_bez_coefs(x0: f64, x1: f64, x2: f64, x3: f64) -> (f64, f64, f64, f64) {
     let p0 = x0;
     let p1 = 3.0 * x1 - 3.0 * x0;
@@ -1431,7 +1191,6 @@ impl Shape for BezPath {
         self
     }
 
-    /// Signed area.
     fn area(&self) -> f64 {
         self.elements().area()
     }
@@ -1440,7 +1199,6 @@ impl Shape for BezPath {
         self.elements().perimeter(accuracy)
     }
 
-    /// Winding number of point.
     fn winding(&self, pt: Point) -> i32 {
         self.elements().winding(pt)
     }
@@ -1456,8 +1214,8 @@ impl Shape for BezPath {
 }
 
 impl PathEl {
-    /// Is this path element finite?
     #[inline]
+    #[must_use]
     pub fn is_finite(&self) -> bool {
         match self {
             PathEl::MoveTo(p) => p.is_finite(),
@@ -1468,8 +1226,8 @@ impl PathEl {
         }
     }
 
-    /// Is this path element NaN?
     #[inline]
+    #[must_use]
     pub fn is_nan(&self) -> bool {
         match self {
             PathEl::MoveTo(p) => p.is_nan(),
@@ -1480,7 +1238,7 @@ impl PathEl {
         }
     }
 
-    /// Get the end point of the path element, if it exists.
+    #[must_use]
     pub fn end_point(&self) -> Option<Point> {
         match self {
             PathEl::MoveTo(p) => Some(*p),
@@ -1492,10 +1250,6 @@ impl PathEl {
     }
 }
 
-/// Implements [`Shape`] for a slice of [`PathEl`], provided that the first element of the slice is
-/// not a `PathEl::ClosePath`. If it is, several of these functions will panic.
-///
-/// If the slice starts with `LineTo`, `QuadTo`, or `CurveTo`, it will be treated as a `MoveTo`.
 impl<'a> Shape for &'a [PathEl] {
     type PathElementsIter<'iter>
         = core::iter::Copied<core::slice::Iter<'a, PathEl>>
@@ -1511,7 +1265,6 @@ impl<'a> Shape for &'a [PathEl] {
         BezPath::from_vec(self.to_vec())
     }
 
-    /// Signed area.
     fn area(&self) -> f64 {
         segments(self.iter().copied()).area()
     }
@@ -1520,7 +1273,6 @@ impl<'a> Shape for &'a [PathEl] {
         segments(self.iter().copied()).perimeter(accuracy)
     }
 
-    /// Winding number of point.
     fn winding(&self, pt: Point) -> i32 {
         segments(self.iter().copied()).winding(pt)
     }
@@ -1535,10 +1287,6 @@ impl<'a> Shape for &'a [PathEl] {
     }
 }
 
-/// Implements [`Shape`] for an array of [`PathEl`], provided that the first element of the array is
-/// not a `PathEl::ClosePath`. If it is, several of these functions will panic.
-///
-/// If the array starts with `LineTo`, `QuadTo`, or `CurveTo`, it will be treated as a `MoveTo`.
 impl<const N: usize> Shape for [PathEl; N] {
     type PathElementsIter<'iter> = core::iter::Copied<core::slice::Iter<'iter, PathEl>>;
 
@@ -1551,7 +1299,6 @@ impl<const N: usize> Shape for [PathEl; N] {
         BezPath::from_vec(self.to_vec())
     }
 
-    /// Signed area.
     fn area(&self) -> f64 {
         segments(self.iter().copied()).area()
     }
@@ -1560,7 +1307,6 @@ impl<const N: usize> Shape for [PathEl; N] {
         segments(self.iter().copied()).perimeter(accuracy)
     }
 
-    /// Winding number of point.
     fn winding(&self, pt: Point) -> i32 {
         segments(self.iter().copied()).winding(pt)
     }
@@ -1575,7 +1321,6 @@ impl<const N: usize> Shape for [PathEl; N] {
     }
 }
 
-/// An iterator for path segments.
 pub struct PathSegIter {
     seg: PathSeg,
     ix: usize,
@@ -1589,9 +1334,6 @@ impl Shape for PathSeg {
         PathSegIter { seg: *self, ix: 0 }
     }
 
-    /// The area under the curve.
-    ///
-    /// We could just return `0`, but this seems more useful.
     fn area(&self) -> f64 {
         self.signed_area()
     }
@@ -1624,9 +1366,10 @@ impl Iterator for PathSegIter {
     type Item = PathEl;
 
     fn next(&mut self) -> Option<PathEl> {
-        self.ix += 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         match (self.ix, self.seg) {
-            // yes I could do some fancy bindings thing here but... :shrug:
+
             (1, PathSeg::Line(seg)) => Some(PathEl::MoveTo(seg.p0)),
             (1, PathSeg::Quad(seg)) => Some(PathEl::MoveTo(seg.p0)),
             (1, PathSeg::Cubic(seg)) => Some(PathEl::MoveTo(seg.p0)),
@@ -1731,7 +1474,7 @@ mod tests {
         assert!(path.contains(Point::new(1.0, 0.5)));
     }
 
-    // get_seg(i) should produce the same results as path_segments().nth(i - 1).
+
     #[test]
     fn test_get_seg() {
         let circle = Circle::new((10.0, 10.0), 2.0).to_path(DEFAULT_ACCURACY);
@@ -1744,8 +1487,8 @@ mod tests {
 
     #[test]
     fn test_control_box() {
-        // a sort of map ping looking thing drawn with a single cubic
-        // cbox is wildly different than tight box
+
+
         let path = BezPath::from_svg("M200,300 C50,50 350,50 200,300").unwrap();
         assert_eq!(Rect::new(50.0, 50.0, 350.0, 300.0), path.control_box());
         assert!(path.control_box().area() > path.bounding_box().area());
@@ -1806,7 +1549,7 @@ mod tests {
         assert_eq!(expected_svg, reversed.to_svg());
     }
 
-    // https://github.com/fonttools/fonttools/blob/bf265ce49e0cae6f032420a4c80c31d8e16285b8/Tests/pens/reverseContourPen_test.py#L7
+
     #[test]
     fn test_reverse_lines() {
         let mut path = BezPath::new();
@@ -1837,11 +1580,11 @@ mod tests {
         );
     }
 
-    // The following are direct port of fonttools'
-    // reverseContourPen_test.py::test_reverse_pen, adapted to rust, excluding
-    // test cases that don't apply because we don't implement
-    // outputImpliedClosingLine=False.
-    // https://github.com/fonttools/fonttools/blob/85c80be/Tests/pens/reverseContourPen_test.py#L6-L467
+
+
+
+
+
 
     #[test]
     fn test_reverse_closed_last_line_not_on_move() {
@@ -1857,7 +1600,7 @@ mod tests {
                 PathEl::MoveTo((3.0, 3.0).into()),
                 PathEl::LineTo((2.0, 2.0).into()),
                 PathEl::LineTo((1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // closing line NOT implied
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
         );
@@ -1877,7 +1620,7 @@ mod tests {
                 PathEl::MoveTo((0.0, 0.0).into()),
                 PathEl::LineTo((2.0, 2.0).into()),
                 PathEl::LineTo((1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // closing line NOT implied
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
         );
@@ -1896,7 +1639,7 @@ mod tests {
             vec![
                 PathEl::MoveTo((2.0, 2.0).into()),
                 PathEl::LineTo((1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // duplicate line retained
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
@@ -1913,7 +1656,7 @@ mod tests {
             ],
             vec![
                 PathEl::MoveTo((1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // closing line NOT implied
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
         );
@@ -1929,7 +1672,7 @@ mod tests {
                 PathEl::ClosePath,
             ],
             vec![
-                PathEl::MoveTo((0.0, 0.0).into()), // no extra lineTo added here
+                PathEl::MoveTo((0.0, 0.0).into()),
                 PathEl::CurveTo((5.0, 5.0).into(), (4.0, 4.0).into(), (3.0, 3.0).into()),
                 PathEl::CurveTo((2.0, 2.0).into(), (1.0, 1.0).into(), (0.0, 0.0).into()),
                 PathEl::ClosePath,
@@ -1947,7 +1690,7 @@ mod tests {
                 PathEl::ClosePath,
             ],
             vec![
-                PathEl::MoveTo((6.0, 6.0).into()), // the previously implied line
+                PathEl::MoveTo((6.0, 6.0).into()),
                 PathEl::CurveTo((5.0, 5.0).into(), (4.0, 4.0).into(), (3.0, 3.0).into()),
                 PathEl::CurveTo((2.0, 2.0).into(), (1.0, 1.0).into(), (0.0, 0.0).into()),
                 PathEl::ClosePath,
@@ -1960,7 +1703,7 @@ mod tests {
         reverse_test_helper(
             vec![
                 PathEl::MoveTo((0.0, 0.0).into()),
-                PathEl::LineTo((1.0, 1.0).into()), // this line...
+                PathEl::LineTo((1.0, 1.0).into()),
                 PathEl::CurveTo((2.0, 2.0).into(), (3.0, 3.0).into(), (4.0, 4.0).into()),
                 PathEl::CurveTo((5.0, 5.0).into(), (6.0, 6.0).into(), (7.0, 7.0).into()),
                 PathEl::ClosePath,
@@ -1969,7 +1712,7 @@ mod tests {
                 PathEl::MoveTo((7.0, 7.0).into()),
                 PathEl::CurveTo((6.0, 6.0).into(), (5.0, 5.0).into(), (4.0, 4.0).into()),
                 PathEl::CurveTo((3.0, 3.0).into(), (2.0, 2.0).into(), (1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // ... does NOT become implied
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
         );
@@ -1985,7 +1728,7 @@ mod tests {
                 PathEl::ClosePath,
             ],
             vec![
-                PathEl::MoveTo((0.0, 0.0).into()), // no extra lineTo added here
+                PathEl::MoveTo((0.0, 0.0).into()),
                 PathEl::QuadTo((3.0, 3.0).into(), (2.0, 2.0).into()),
                 PathEl::QuadTo((1.0, 1.0).into(), (0.0, 0.0).into()),
                 PathEl::ClosePath,
@@ -2003,7 +1746,7 @@ mod tests {
                 PathEl::ClosePath,
             ],
             vec![
-                PathEl::MoveTo((4.0, 4.0).into()), // the previously implied line
+                PathEl::MoveTo((4.0, 4.0).into()),
                 PathEl::QuadTo((3.0, 3.0).into(), (2.0, 2.0).into()),
                 PathEl::QuadTo((1.0, 1.0).into(), (0.0, 0.0).into()),
                 PathEl::ClosePath,
@@ -2016,14 +1759,14 @@ mod tests {
         reverse_test_helper(
             vec![
                 PathEl::MoveTo((0.0, 0.0).into()),
-                PathEl::LineTo((1.0, 1.0).into()), // this line...
+                PathEl::LineTo((1.0, 1.0).into()),
                 PathEl::QuadTo((2.0, 2.0).into(), (3.0, 3.0).into()),
                 PathEl::ClosePath,
             ],
             vec![
                 PathEl::MoveTo((3.0, 3.0).into()),
                 PathEl::QuadTo((2.0, 2.0).into(), (1.0, 1.0).into()),
-                PathEl::LineTo((0.0, 0.0).into()), // ... does NOT become implied
+                PathEl::LineTo((0.0, 0.0).into()),
                 PathEl::ClosePath,
             ],
         );
@@ -2112,8 +1855,8 @@ mod tests {
 
     #[test]
     fn test_reverse_duplicate_point_after_move() {
-        // Test case from: https://github.com/googlei18n/cu2qu/issues/51#issue-179370514
-        // Simplified to only use atomic PathEl::QuadTo (no QuadSplines).
+
+
         reverse_test_helper(
             vec![
                 PathEl::MoveTo((848.0, 348.0).into()),
@@ -2134,7 +1877,7 @@ mod tests {
 
     #[test]
     fn test_reverse_duplicate_point_at_end() {
-        // Test case from: https://github.com/googlefonts/fontmake/issues/572
+
         reverse_test_helper(
             vec![
                 PathEl::MoveTo((0.0, 651.0).into()),
@@ -2161,8 +1904,8 @@ mod tests {
 
     #[test]
     fn test_rect_segments() {
-        // Ensure that `from_path_segments` does not insert spurious MoveTos in
-        // the middle of a path.
+
+
         let x0 = 25.189500810000002;
         let x1 = 568.18950081;
         let y0 = -105.0;
@@ -2212,13 +1955,13 @@ mod tests {
         assert_eq!(path.current_position(), None);
     }
 
-    // Regression test for #531
-    //
-    // When testing the winding number of a point whose y coordinate is very
-    // close (or equal to) the y coordinate of a segment's start or end, we need
-    // to be consistent about how we treat it. In particular, in #531 we noticed
-    // that the point was within the y range of a monotonic segment, but because
-    // of rounding errors the cubic solver disagreed.
+
+
+
+
+
+
+
     #[test]
     fn winding_endpoints() {
         let bez = BezPath::from_vec(vec![
@@ -2261,7 +2004,7 @@ mod tests {
         bez.close_path();
         assert_eq!(&elements, bez.elements());
 
-        // Test implicit closepath in middle of path
+
         let mut bez2 = BezPath::new();
         bez2.move_to((10.0, 10.0));
         bez2.line_to((100.0, 20.0));

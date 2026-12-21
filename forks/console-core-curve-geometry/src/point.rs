@@ -1,7 +1,7 @@
-// Copyright 2019 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A 2D point.
+//!
+//! Copyright 2019 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #[cfg(feature = "schemars")]
 use alloc::string::String;
@@ -15,16 +15,6 @@ use crate::{Axis, Vec2};
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A 2D point.
-///
-/// This type represents a point in 2D space. It has the same layout as [`Vec2`], but
-/// its meaning is different: `Vec2` represents a change in location (for example velocity).
-///
-/// In general, `kurbo` overloads math operators where it makes sense, for example implementing
-/// `Affine * Point` as the point under the affine transformation. However `Point + Point` and
-/// `f64 * Point` are not implemented, because the operations do not make geometric sense. If you
-/// need to apply these operations, then 1) check what you're doing makes geometric sense, then 2)
-/// use [`Point::to_vec2`] to convert the point to a `Vec2`.
 #[repr(transparent)]
 #[derive(Clone, Copy, Default, PartialEq)]
 #[cfg_attr(
@@ -60,7 +50,6 @@ impl From<Point> for console_core_geometry::Point<f64> {
     }
 }
 
-/// A 2D point.
 #[cfg(feature = "schemars")]
 #[derive(schemars::JsonSchema)]
 #[schemars(rename = "Point")]
@@ -69,9 +58,7 @@ impl From<Point> for console_core_geometry::Point<f64> {
     reason = "The schema derive reads the field names and types"
 )]
 struct PointFields {
-    /// The x coordinate.
     x: f64,
-    /// The y coordinate.
     y: f64,
 }
 
@@ -87,191 +74,105 @@ impl schemars::JsonSchema for Point {
 }
 
 impl Point {
+    #[must_use]
     pub(crate) const fn from_coordinates(point: console_core_geometry::Point<f64>) -> Self {
         Self(point)
     }
 
+    #[must_use]
     pub(crate) const fn coordinates(self) -> console_core_geometry::Point<f64> {
         self.0
     }
 
-    /// The point (0, 0).
     pub const ZERO: Point = Point::new(0., 0.);
 
-    /// The point at the origin; (0, 0).
     pub const ORIGIN: Point = Point::new(0., 0.);
 
-    /// Create a new `Point` with the provided `x` and `y` coordinates.
     #[inline(always)]
+    #[must_use]
     pub const fn new(x: f64, y: f64) -> Self {
         Self(console_core_geometry::Point { x, y })
     }
 
-    /// Convert this point into a `Vec2`.
     #[inline(always)]
+    #[must_use]
     pub const fn to_vec2(self) -> Vec2 {
         let Ok(vector) = Vector2::from_origin(self.0);
         let Ok(displacement) = Vec2::from_displacement(vector);
         displacement
     }
 
-    /// Linearly interpolate between two points.
     #[inline]
+    #[must_use]
     pub fn lerp(self, other: Point, t: f64) -> Point {
         let Ok(point) = self.0.interpolate(other.0, t);
         Self(point)
     }
 
-    /// Determine the midpoint of two points.
     #[inline]
+    #[must_use]
     pub const fn midpoint(self, other: Point) -> Point {
         let Ok(point) = self.0.midpoint(other.0);
         Self(point)
     }
 
-    /// Euclidean distance.
-    ///
-    /// See [`Vec2::hypot`] for the same operation on [`Vec2`].
     #[inline]
+    #[must_use]
     pub fn distance(self, other: Point) -> f64 {
         (self - other).hypot()
     }
 
-    /// Squared Euclidean distance.
-    ///
-    /// See [`Vec2::hypot2`] for the same operation on [`Vec2`].
     #[inline]
+    #[must_use]
     pub fn distance_squared(self, other: Point) -> f64 {
         let Ok(distance_squared) = self.0.distance_squared(other.0);
         distance_squared
     }
 
-    /// Returns a new `Point`, with `x` and `y` [rounded] to the nearest integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Point;
-    /// let a = Point::new(3.3, 3.6).round();
-    /// let b = Point::new(3.0, -3.1).round();
-    /// assert_eq!(a.x, 3.0);
-    /// assert_eq!(a.y, 4.0);
-    /// assert_eq!(b.x, 3.0);
-    /// assert_eq!(b.y, -3.0);
-    /// ```
-    ///
-    /// [rounded]: f64::round
     #[inline]
+    #[must_use]
     pub fn round(self) -> Point {
         Point::new(self.0.x.round(), self.0.y.round())
     }
 
-    /// Returns a new `Point`,
-    /// with `x` and `y` [rounded up] to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Point;
-    /// let a = Point::new(3.3, 3.6).ceil();
-    /// let b = Point::new(3.0, -3.1).ceil();
-    /// assert_eq!(a.x, 4.0);
-    /// assert_eq!(a.y, 4.0);
-    /// assert_eq!(b.x, 3.0);
-    /// assert_eq!(b.y, -3.0);
-    /// ```
-    ///
-    /// [rounded up]: f64::ceil
     #[inline]
+    #[must_use]
     pub fn ceil(self) -> Point {
         Point::new(self.0.x.ceil(), self.0.y.ceil())
     }
 
-    /// Returns a new `Point`,
-    /// with `x` and `y` [rounded down] to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Point;
-    /// let a = Point::new(3.3, 3.6).floor();
-    /// let b = Point::new(3.0, -3.1).floor();
-    /// assert_eq!(a.x, 3.0);
-    /// assert_eq!(a.y, 3.0);
-    /// assert_eq!(b.x, 3.0);
-    /// assert_eq!(b.y, -4.0);
-    /// ```
-    ///
-    /// [rounded down]: f64::floor
     #[inline]
+    #[must_use]
     pub fn floor(self) -> Point {
         Point::new(self.0.x.floor(), self.0.y.floor())
     }
 
-    /// Returns a new `Point`,
-    /// with `x` and `y` [rounded away] from zero to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Point;
-    /// let a = Point::new(3.3, 3.6).expand();
-    /// let b = Point::new(3.0, -3.1).expand();
-    /// assert_eq!(a.x, 4.0);
-    /// assert_eq!(a.y, 4.0);
-    /// assert_eq!(b.x, 3.0);
-    /// assert_eq!(b.y, -4.0);
-    /// ```
-    ///
-    /// [rounded away]: FloatExt::expand
     #[inline]
+    #[must_use]
     pub fn expand(self) -> Point {
         Point::new(self.0.x.expand(), self.0.y.expand())
     }
 
-    /// Returns a new `Point`,
-    /// with `x` and `y` [rounded towards] zero to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Point;
-    /// let a = Point::new(3.3, 3.6).trunc();
-    /// let b = Point::new(3.0, -3.1).trunc();
-    /// assert_eq!(a.x, 3.0);
-    /// assert_eq!(a.y, 3.0);
-    /// assert_eq!(b.x, 3.0);
-    /// assert_eq!(b.y, -3.0);
-    /// ```
-    ///
-    /// [rounded towards]: f64::trunc
     #[inline]
+    #[must_use]
     pub fn trunc(self) -> Point {
         Point::new(self.0.x.trunc(), self.0.y.trunc())
     }
 
-    /// Is this point [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(self) -> bool {
         self.0.x.is_finite() && self.0.y.is_finite()
     }
 
-    /// Is this point [`NaN`]?
-    ///
-    /// [`NaN`]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(self) -> bool {
         self.0.x.is_nan() || self.0.y.is_nan()
     }
 
-    /// Get the member matching the given axis.
     #[inline]
+    #[must_use]
     pub const fn get_coord(self, axis: Axis) -> f64 {
         match axis {
             Axis::Horizontal => self.0.x,
@@ -279,7 +180,6 @@ impl Point {
         }
     }
 
-    /// Get a mutable reference to the member matching the given axis.
     #[inline]
     pub const fn get_coord_mut(&mut self, axis: Axis) -> &mut f64 {
         match axis {
@@ -288,7 +188,6 @@ impl Point {
         }
     }
 
-    /// Set the member matching the given axis to the given value.
     #[inline]
     pub const fn set_coord(&mut self, axis: Axis, value: f64) {
         match axis {

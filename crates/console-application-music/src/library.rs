@@ -23,7 +23,7 @@ pub struct Thing {
   pub folder: bool,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn things<Files: FileSystem>(folder: &Path) -> impl Effect<Vec<Thing>, Never, Files> {
   move |files: &mut Files| read_folder(folder, files)
 }

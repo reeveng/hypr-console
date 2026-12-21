@@ -90,8 +90,9 @@ impl SequencePreparedTerminalTheme {
         for message in &model.messages {
             work_meter.charge(1)?;
             let kind = message.semantic_kind();
-            note_count +=
-                usize::from(kind == merman_model::families::sequence::SequenceMessageKind::Note);
+
+            match (usize::from(kind == merman_model::families::sequence::SequenceMessageKind::Note), &mut note_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             has_lines |= kind == merman_model::families::sequence::SequenceMessageKind::Signal
                 && message.from.is_some()
                 && message.to.is_some();

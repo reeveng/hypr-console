@@ -9,7 +9,7 @@ use console_core_bounded_reads::{Line, LinePart, ReadError};
 use crate::Effect;
 
 #[doc = "Read one line from an exclusively owned child pipe, waking on stop during idle reads and partial lines."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_line_until<Reader: AsFd + Read, Dependency: crate::latch::Wakeups>(
   input: &mut BufReader<Reader>,
   frame: &mut Line,

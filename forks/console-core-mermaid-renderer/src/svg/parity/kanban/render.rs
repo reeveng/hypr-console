@@ -19,8 +19,8 @@ fn write_kanban_css(
     out.checkpoint()?;
 
     for (i, section_theme) in theme.sections.iter().enumerate() {
-        let section = i as i64 - 1;
-        let sw = 17_i64 - 3_i64 * (i as i64);
+        let section = ::core::primitive::i64::wrapping_sub(i as i64, 1);
+        let sw = ::core::primitive::i64::wrapping_sub(17_i64, ::core::primitive::i64::wrapping_mul(3_i64, i as i64 ));
         let _ = write!(
             out,
             r#"#{} .section-{} rect,#{} .section-{} path,#{} .section-{} circle,#{} .section-{} polygon,#{} .section-{} path{{fill:{};stroke:{};}}#{} .section-{} text{{fill:{};}}#{} .node-icon-{}{{font-size:40px;color:{};}}#{} .section-edge-{}{{stroke:{};}}#{} .edge-depth-{}{{stroke-width:{};}}#{} .section-{} line{{stroke:{};stroke-width:3;}}#{} .disabled,#{} .disabled circle,#{} .disabled text{{fill:lightgray;}}#{} .disabled text{{fill:#efefef;}}#{} .node rect,#{} .node circle,#{} .node ellipse,#{} .node polygon,#{} .node path{{fill:{};stroke:{};stroke-width:1px;}}#{} .kanban-ticket-link{{fill:{};stroke:{};text-decoration:underline;}}"#,

@@ -192,7 +192,7 @@ pub enum PlaybackRequest<'a> {
 }
 
 impl PlayerState {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: PlayerServices>(
     sounding: Sounding,
     folder: Option<PathBuf>,
@@ -343,7 +343,7 @@ impl PlayerState {
     Ok(Restored::Yes)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn apply<'turn, Dependency: PlayerServices>(
     &'turn mut self,
     request: PlaybackRequest<'turn>,
@@ -453,7 +453,7 @@ impl PlayerState {
 
     match RequestedTrack::from(playable.contains(&path)) {
       RequestedTrack::InQueue => {}
-      RequestedTrack::Missing => return Ok(()),
+      RequestedTrack::Absent => return Ok(()),
     }
 
     let gain = match context {
@@ -639,7 +639,7 @@ pub struct Described {
   pub art: Option<PathBuf>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn described<Places: Locations, Files: FileSystem + Writer>(
   song: &Path,
   turn: u64,
@@ -1033,7 +1033,7 @@ fn queue_request(
       }
     }
     (queue::JUMP | queue::REMOVE, [Value::Unsigned64(revision), Value::Unsigned32(position)]) => {
-      (*revision == held.queue_revision).then(|| match method {
+      (*revision == held.queue_revision).then_some(match method {
         queue::JUMP => queue::Request::Jump(*position),
         _remove => queue::Request::Remove(*position),
       })
@@ -1074,7 +1074,7 @@ fn queue_edit(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn handle_message<'turn, Dependency: PlayerServices>(
   held: &'turn mut PlayerState,
   message: &'turn Message,
@@ -1260,14 +1260,14 @@ pub fn changing(held: &PlayerState) -> Result<Message, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn changed<'bus>(held: &PlayerState) -> impl Effect<(), Never, &'bus Sender> {
   let Ok(signal) = changing(held);
 
   publish(signal)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn moved<'bus>() -> impl Effect<(), Never, &'bus Sender> {
   let Ok(signal) = Message::signal(&Signal {
     at: answers::OBJECT,
@@ -1278,7 +1278,7 @@ pub fn moved<'bus>() -> impl Effect<(), Never, &'bus Sender> {
   publish(signal)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn publish<'bus>(signal: Message) -> impl Effect<(), Never, &'bus Sender> {
   move |saying: &mut &'bus Sender| {
     match Sender::say(&signal).run(saying) {
@@ -1296,6 +1296,34 @@ fn said_nothing(fault: ConnectionError) -> Result<(), Never> {
   console_core_logging::warn!("saying what changed: {fault}");
 
   Ok(())
+}
+
+enum RestorableSong {
+  RegularFile,
+  Other,
+}
+
+impl From<bool> for RestorableSong {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::RegularFile,
+      false => Self::Other,
+    }
+  }
+}
+
+enum RequestedTrack {
+  InQueue,
+  Absent,
+}
+
+impl From<bool> for RequestedTrack {
+  fn from(listed: bool) -> Self {
+    match listed {
+      true => Self::InQueue,
+      false => Self::Absent,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -1443,34 +1471,6 @@ mod tests {
       _tracks: &[PathBuf],
     ) -> Result<Option<crate::loudness::AlbumGain>, Never> {
       Ok(None)
-    }
-  }
-}
-
-enum RestorableSong {
-  RegularFile,
-  Other,
-}
-
-impl From<bool> for RestorableSong {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::RegularFile,
-      false => Self::Other,
-    }
-  }
-}
-
-enum RequestedTrack {
-  InQueue,
-  Missing,
-}
-
-impl From<bool> for RequestedTrack {
-  fn from(listed: bool) -> Self {
-    match listed {
-      true => Self::InQueue,
-      false => Self::Missing,
     }
   }
 }

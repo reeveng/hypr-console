@@ -257,7 +257,9 @@ impl GanttDb {
             -1
         } else {
             let order = self.last_order;
-            self.last_order += 1;
+
+            match (1, &mut self.last_order) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             order
         };
 
@@ -412,7 +414,7 @@ impl GanttDb {
                 Ok(all_2) => all_2,
                 Err(error) => return Ok(Err(error)),
             };
-            iters += 1;
+            iters = ::core::primitive::i32::wrapping_add(iters, 1);
         }
 
         control.checkpoint()?;
@@ -454,7 +456,7 @@ fn parse_callback_args(raw: Option<&str>) -> Option<Vec<String>> {
             let mut item = s.trim().to_string();
 
             if item.starts_with('"') && item.ends_with('"') && item.len() >= 2 {
-                item = item[1..item.len() - 1].to_string();
+                item = item[1..item.len().wrapping_sub(1)].to_string();
             }
 
             item
@@ -534,7 +536,8 @@ fn parse_task_data(task_cnt: &mut i64, fields: &[&str]) -> TaskInfo {
         match id_str {
             Some(s) => s.to_string(),
             None => {
-                *task_cnt += 1;
+                match (1, &mut *task_cnt) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 format!("task{}", *task_cnt)
             }
         }

@@ -470,7 +470,7 @@ name = "layout_work_calibration"
 required-features = ["svg", "compat-json", "layout-cytoscape", "layout-elk", "math"]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(merman_internal_theme_acceptance)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(merman_internal_theme_acceptance)', 'cfg(feature, values("ascii", "analysis", "editor"))'] }
 
 [lib]
 name = "merman"

@@ -89,7 +89,7 @@ fn dispatch_with(
         }
       }
 
-      let layouts = declared
+      declared
         .iter()
         .zip(batch.passes)
         .map(|(&partition, pass)| {
@@ -97,8 +97,7 @@ fn dispatch_with(
           let Ok(workgroup) = kernel.workgroup();
           partition.layout(batch.arena_words, pass.groups, workgroup)
         })
-        .collect::<io::Result<Vec<_>>>()?;
-      layouts
+        .collect::<io::Result<Vec<_>>>()?
     }
     None => Vec::new(),
   };

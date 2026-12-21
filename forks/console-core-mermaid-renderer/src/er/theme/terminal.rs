@@ -112,7 +112,6 @@ pub(super) struct TextTerminalExpectation {
     pub(super) inherited_color_run_count: usize,
 }
 
-/// Compact application facts collected while the existing ER writers emit their output.
 #[derive(Debug, Default)]
 pub(super) struct ErThemeOutcomes {
     applied_rules: BTreeSet<usize>,
@@ -145,7 +144,6 @@ impl ErThemeOutcomes {
     }
 }
 
-/// The writer borrows its existing visual plan instead of copying a second expectation domain.
 #[derive(Debug)]
 pub(crate) struct ErEntityThemeReceipt<'a> {
     plan: &'a super::ErEntityThemePlan,

@@ -17,7 +17,7 @@ use console_operating_system_battery::charge_limit::Limit;
 
 const END: &str = "charge_control_end_threshold";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn available_at<Files: FileSystem>(
   root: &Path,
 ) -> impl Effect<Vec<Limit>, Never, Files> {
@@ -76,7 +76,7 @@ fn threshold(battery: &Path, files: &mut impl FileSystem) -> Result<Option<Thres
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn set_at<'a, Files: ThresholdFiles>(
   root: &'a Path,
   battery: &'a str,

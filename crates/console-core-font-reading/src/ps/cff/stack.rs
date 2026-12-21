@@ -68,6 +68,10 @@ impl Stack {
       reason = "the published `Stack::len` method returns `u64` directly in the existing parser interface"
     )
   )]
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> u64 {
     self.top
   }
@@ -225,7 +229,7 @@ impl Stack {
     self.get_fixed(i)
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -254,7 +258,7 @@ impl Stack {
     Ok(result)
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -501,13 +505,12 @@ impl Stack {
       &::core::convert::identity(0),
     ) {
       ::core::cmp::Ordering::Greater => {
-        match (1, &mut self.top) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
+        {
+          let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.top);
+          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+            *explicit_arithmetic_place,
+            explicit_arithmetic_amount,
+          )
         };
 
         Ok(self.top)
@@ -602,12 +605,9 @@ mod tests {
     assert_eq!(stack.operand_parity(), OperandParity::Even);
     stack.verify_exact_len(2)?;
     stack.verify_at_least_len(2)?;
+    let sample = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(42.42);
         explicit_value
@@ -636,12 +636,9 @@ mod tests {
   fn push_i32_pop_fixed() -> ::core::result::Result<(), crate::ps::error::Error> {
     let mut stack = Stack::new();
     stack.push(123)?;
+    let sample = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(123.0);
         explicit_value
@@ -663,12 +660,9 @@ mod tests {
       value
     })?;
     stack.reverse();
+    let sample = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(1.5);
         explicit_value
@@ -676,12 +670,9 @@ mod tests {
     );
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 42);
+    let sample_2 = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample_2,
       ({
         let Ok(explicit_value) = Fixed::from_f64(4.2);
         explicit_value
@@ -725,7 +716,7 @@ mod tests {
 
   #[test]
   fn blend() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let ivs_data = &*match <[_]>::get(&*console_core_font_fixtures::cff2::EXAMPLE, 18..) {
+    let ivs_data = match <[_]>::get(console_core_font_fixtures::cff2::EXAMPLE, 18..) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(
@@ -778,32 +769,17 @@ mod tests {
     let mut stack = Stack::new();
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 0);
-    assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
-      Fixed::ZERO
-    );
+    let sample = stack.pop_fixed()?;
+    assert_eq!(sample, Fixed::ZERO);
     let asserted_value_2 = stack.get_i32(10)?;
     assert_eq!(asserted_value_2, 0);
-    assert_eq!(
-      match stack.get_fixed(10) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
-      Fixed::ZERO
-    );
+    let sample_2 = stack.get_fixed(10)?;
+    assert_eq!(sample_2, Fixed::ZERO);
 
     stack.push(5)?;
+    let sample_3 = stack.fixed_array::<3>(0)?;
     assert_eq!(
-      match stack.fixed_array::<3>(0) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample_3,
       [
         {
           let Ok(value) = Fixed::from_i32(5);
@@ -827,12 +803,9 @@ mod tests {
     stack.exch()?;
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 4);
+    let sample = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(2.5);
         explicit_value
@@ -852,12 +825,9 @@ mod tests {
     stack.push(200)?;
     stack.push(50)?;
     stack.div(CharstringKind::Type2)?;
+    let sample = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_i32(4);
         explicit_value
@@ -869,12 +839,9 @@ mod tests {
     })?;
     stack.push(2)?;
     stack.div(CharstringKind::Type2)?;
+    let sample_2 = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample_2,
       ({
         let Ok(explicit_value) = Fixed::from_f64(75.5);
         explicit_value
@@ -884,12 +851,9 @@ mod tests {
     stack.push(40000)?;
     stack.push(20)?;
     stack.div(CharstringKind::Type1)?;
+    let sample_3 = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample_3,
       ({
         let Ok(explicit_value) = Fixed::from_i32(2000);
         explicit_value
@@ -898,12 +862,9 @@ mod tests {
     stack.push(-40000)?;
     stack.push(20)?;
     stack.div(CharstringKind::Type1)?;
+    let sample_4 = stack.pop_fixed()?;
     assert_eq!(
-      match stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample_4,
       ({
         let Ok(explicit_value) = Fixed::from_i32(-2000);
         explicit_value
@@ -923,12 +884,9 @@ mod tests {
       value
     })?;
     stack.set(2, 25)?;
+    let sample = stack.fixed_array(0)?;
     assert_eq!(
-      match stack.fixed_array(0) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       [
         {
           let Ok(value) = Fixed::from_f64(-4.2);

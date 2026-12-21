@@ -114,7 +114,7 @@ pub fn take(widest: u32) -> Result<Vec<Capture>, Unpictured> {
   console_wayland::LocalWayland::run(capture(widest))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture<Dependency: Connections>(
   widest: u32,
 ) -> impl Effect<Vec<Capture>, Unpictured, Dependency> {
@@ -391,41 +391,6 @@ fn smaller(captured: &Captured, widest: u32) -> io::Result<Pixels> {
   Ok(pixels)
 }
 
-#[cfg(test)]
-mod tests {
-  use std::fs::File;
-  use std::io::Write;
-
-  use super::*;
-
-  #[test]
-  fn sampling_keeps_odd_edges_and_converts_bgra_to_opaque_rgba() -> io::Result<()> {
-    let shared = console_wayland::memory::LocalSharedMemory::run(Shared::of(36))?;
-    let Ok(descriptor) = shared.descriptor();
-    let owned = descriptor.try_clone_to_owned()?;
-    let source: Vec<_> = (0_u8..9).flat_map(|blue| [blue, 20, 30, 40]).collect();
-    File::from(owned).write_all(&source)?;
-
-    let pixels = smaller(
-      &Captured {
-        shared,
-        width: 3,
-        height: 3,
-        stride: 12,
-      },
-      2,
-    )?;
-    assert_eq!((pixels.width, pixels.height, pixels.stride), (2, 2, 8));
-    assert_eq!(
-      pixels.bytes,
-      [
-        30, 20, 0, OPAQUE, 30, 20, 2, OPAQUE, 30, 20, 6, OPAQUE, 30, 20, 8, OPAQUE
-      ]
-    );
-    Ok(())
-  }
-}
-
 trait IgnoredEvents: Proxy {}
 
 impl IgnoredEvents for wl_shm::WlShm {}
@@ -613,5 +578,40 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Taking {
       ext_image_copy_capture_frame_v1::Event::Failed { .. } => taking.frame = Outcome::Failed,
       _ => {}
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use std::fs::File;
+  use std::io::Write;
+
+  use super::*;
+
+  #[test]
+  fn sampling_keeps_odd_edges_and_converts_bgra_to_opaque_rgba() -> io::Result<()> {
+    let shared = console_wayland::memory::LocalSharedMemory::run(Shared::of(36))?;
+    let Ok(descriptor) = shared.descriptor();
+    let owned = descriptor.try_clone_to_owned()?;
+    let source: Vec<_> = (0_u8..9).flat_map(|blue| [blue, 20, 30, 40]).collect();
+    File::from(owned).write_all(&source)?;
+
+    let pixels = smaller(
+      &Captured {
+        shared,
+        width: 3,
+        height: 3,
+        stride: 12,
+      },
+      2,
+    )?;
+    assert_eq!((pixels.width, pixels.height, pixels.stride), (2, 2, 8));
+    assert_eq!(
+      pixels.bytes,
+      [
+        30, 20, 0, OPAQUE, 30, 20, 2, OPAQUE, 30, 20, 6, OPAQUE, 30, 20, 8, OPAQUE
+      ]
+    );
+    Ok(())
   }
 }

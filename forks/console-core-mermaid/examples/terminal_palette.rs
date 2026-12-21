@@ -9,7 +9,6 @@ const SOURCE: &str = r#"flowchart LR
 "#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // These colors belong to the application; Merman does not query terminal appearance.
     let palette = AsciiTerminalPalette::new(
         AsciiRgb::from_hex24(0xe5e7eb),
         AsciiRgb::from_hex24(0x0f172a),
@@ -25,7 +24,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         OperationControl::new(),
         AsciiRequest {
             options,
-            // Styled fallback is not admitted. The host chooses how to handle width errors.
             viewport: AsciiViewportPolicy::with_max_width(80).overflow(OverflowPolicy::Error),
             ..Default::default()
         },

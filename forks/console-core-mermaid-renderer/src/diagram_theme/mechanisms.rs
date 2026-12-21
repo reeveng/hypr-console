@@ -18,11 +18,6 @@ pub(crate) fn paint_capability(paint: &CanvasPaint) -> Option<ThemeCapability> {
     }
 }
 
-/// Returns the complete atomic capability set required by one typed paint.
-///
-/// A repeating or explicitly tiled gradient remains a gradient, but it also requires pattern
-/// materialization at the terminal canvas seam. Keeping both facts together prevents compilation
-/// and root evidence from independently classifying the same paint.
 #[must_use]
 pub(crate) fn paint_capabilities(
     paint: &CanvasPaint,
@@ -43,10 +38,10 @@ pub(crate) fn collect_typography_capabilities(
 ) {
     let library_default = TextStyle::default();
     let theme_default = typography.default_style();
-    collect_text_style_capabilities(theme_default, &library_default, required);
+    let ::core::result::Result::Ok(()) = collect_text_style_capabilities(theme_default, &library_default, required);
 
     for (_, style) in typography.family_overrides() {
-        collect_text_style_capabilities(style, theme_default, required);
+        let ::core::result::Result::Ok(()) = collect_text_style_capabilities(style, theme_default, required);
     }
 }
 
@@ -77,7 +72,7 @@ pub(crate) fn collect_style_patch_capabilities(
         required.insert(ThemeCapability::RoundedGeometry);
     }
 
-    collect_text_style_patch_capabilities(&style.typography, required);
+    let ::core::result::Result::Ok(()) = collect_text_style_patch_capabilities(&style.typography, required);
 
     if !matches!(style.spacing.padding, Specified::Unspecified) {
         required.insert(ThemeCapability::ContentPadding);
@@ -117,7 +112,7 @@ fn collect_text_style_capabilities(
     style: &TextStyle,
     baseline: &TextStyle,
     required: &mut BTreeSet<ThemeCapability>,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     if style != baseline {
         required.insert(ThemeCapability::Typography);
     }
@@ -138,15 +133,15 @@ fn collect_text_style_capabilities(
         required.insert(ThemeCapability::TextDecoration);
     }
 
-    if style.white_space() != baseline.white_space() || style.wrap() != baseline.wrap() {
+    ::core::result::Result::Ok(if style.white_space() != baseline.white_space() || style.wrap() != baseline.wrap() {
         required.insert(ThemeCapability::WhiteSpaceWrapping);
-    }
+    })
 }
 
 fn collect_text_style_patch_capabilities(
     patch: &TextStylePatch,
     required: &mut BTreeSet<ThemeCapability>,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     if !matches!(patch.font_stack, Specified::Unspecified)
         || !matches!(patch.font_size_px, Specified::Unspecified)
         || !matches!(patch.font_weight, Specified::Unspecified)
@@ -177,10 +172,10 @@ fn collect_text_style_patch_capabilities(
         required.insert(ThemeCapability::TextDecoration);
     }
 
-    if !matches!(patch.white_space, Specified::Unspecified)
+    ::core::result::Result::Ok(if !matches!(patch.white_space, Specified::Unspecified)
         || !matches!(patch.wrap, Specified::Unspecified)
     {
         required.insert(ThemeCapability::Typography);
         required.insert(ThemeCapability::WhiteSpaceWrapping);
-    }
+    })
 }

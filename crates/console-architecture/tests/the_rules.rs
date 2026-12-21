@@ -1,10 +1,9 @@
 //! What the desktop's shape promises, asked of what the compiler saw.
 //!
-//! Each rule is a question about the whole tree that no crate can answer about
-//! itself, and each is a ratchet: what breaks it today is named below with the
-//! reason it is allowed to, and a name that stops breaking it is red too, so
-//! the list only ever gets shorter. A crate that is fixed takes its line out
-//! of the list in the same commit.
+//! The dependency rules check current manifests even without the map feature.
+//! Every package needs one home and consumers must use that home's public API.
+//! The separate desktop rules below track exceptions in the saved map.
+//! They fail when a new exception appears or a listed exception disappears.
 //!
 //! Run `just map-check` to check the facts collected in
 //! `docs/architecture/facts.jsonl` by `just map`. A
@@ -14,14 +13,19 @@
 
 mod dependencies;
 
+#[cfg(feature = "map")]
 use std::collections::BTreeSet;
 
+#[cfg(feature = "map")]
 use console_architecture::Architecture;
+#[cfg(feature = "map")]
 use console_architecture::facts::{self, Kind};
+#[cfg(feature = "map")]
 use console_core_never::Never;
 
 type Failure = Box<dyn std::error::Error>;
 
+#[cfg(feature = "map")]
 fn architecture() -> Result<Architecture, Failure> {
   let root = console_repository::LocalFiles::run(console_repository::root())?;
   let architecture = Architecture::read(&root)?;
@@ -30,6 +34,7 @@ fn architecture() -> Result<Architecture, Failure> {
 }
 
 #[cfg(test)]
+#[cfg(feature = "map")]
 fn ratchet(rule: &str, found: BTreeSet<String>, excused: &[(&str, &str)]) -> Result<(), Never> {
   let excused_2: BTreeSet<String> = excused
     .iter()
@@ -47,6 +52,7 @@ fn ratchet(rule: &str, found: BTreeSet<String>, excused: &[(&str, &str)]) -> Res
   Ok(())
 }
 
+#[cfg(feature = "map")]
 const COMPOSITOR_EVENTS_EXCUSED: [(&str, &str); 2] = [
   (
     "console-events",
@@ -58,6 +64,7 @@ const COMPOSITOR_EVENTS_EXCUSED: [(&str, &str); 2] = [
   ),
 ];
 
+#[cfg(feature = "map")]
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn nothing_but_the_pool_opens_the_compositors_events() -> Result<(), Failure> {
@@ -74,6 +81,7 @@ fn nothing_but_the_pool_opens_the_compositors_events() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(feature = "map")]
 const SOURCELESS: [(&str, &str); 1] = [(
   "Units",
   "systemd says a unit changed only to a connection holding `Subscribe` open, and a monitor never asks; \
@@ -81,6 +89,7 @@ const SOURCELESS: [(&str, &str); 1] = [(
      (console-events/src/sources.rs says the rest)",
 )];
 
+#[cfg(feature = "map")]
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
@@ -103,6 +112,7 @@ fn every_event_group_the_pool_serves_has_a_source() -> Result<(), Failure> {
   Ok(())
 }
 
+#[cfg(feature = "map")]
 const TICKING: [(&str, &str); 7] = [
   (
     "console-application-music",
@@ -138,6 +148,7 @@ const TICKING: [(&str, &str); 7] = [
   ),
 ];
 
+#[cfg(feature = "map")]
 #[test]
 #[ignore = "uses the generated architecture snapshot; run just map-check"]
 fn nothing_both_subscribes_and_keeps_a_clock() -> Result<(), Failure> {

@@ -205,7 +205,7 @@ impl DependencyProbe for LocalPrograms {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<'request, Dependency: DependencyProbe>(
   invocation: Invocation,
   arguments: &'request [OsString],

@@ -11,9 +11,9 @@ use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
-use console_login_window::Availability;
 use console_login_window::fingerprint::Verifier;
 use console_login_window::password::{self, Check, CheckError, Password};
+use console_login_window::{Availability, LocalAuthenticationFiles};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 struct Preparation;
@@ -102,7 +102,10 @@ pub(super) struct LocalCredentials;
 
 impl Credentials for LocalCredentials {
   fn fingerprint(&mut self) -> Result<Verifier, Never> {
-    Verifier::for_session()
+    portable::Effect::run(
+      Verifier::new(""),
+      &mut console_login_window::system::LocalLoginResources,
+    )
   }
 
   fn password_status(&mut self, pattern: Availability) -> Result<Availability, Never> {
@@ -114,11 +117,17 @@ impl Credentials for LocalCredentials {
   }
 
   fn verify_password(&mut self, password: Password) -> Result<Check, CheckError> {
-    Check::start(password)
+    portable::Effect::run(
+      Check::start(password),
+      &mut (
+        console_login_window::system::LocalLoginResources,
+        LocalAuthenticationFiles,
+      ),
+    )
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn check<Dependency: Credentials>(
   pattern: Availability,
 ) -> impl portable::Effect<(Availability, Option<Verifier>), Never, Dependency> {
@@ -179,7 +188,7 @@ fn perform(
 }
 
 fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Availability, Never> {
-  let Ok(enabled) = password::enable_for_lock();
+  let Ok(enabled) = LocalAuthenticationFiles::run(password::enable_for_lock());
 
   match (pattern, enabled) {
     (Availability::Unavailable, Availability::Available) => {}
@@ -188,7 +197,7 @@ fn check_password(pattern: Availability, workers: &impl Workers) -> Result<Avail
 
   let (send, receive) = sync_channel(1);
   let started = workers.start("lock-password-status".to_owned(), move || {
-    let Ok(availability) = password::configured_for_session();
+    let Ok(availability) = LocalAuthenticationFiles::run(password::configured_for_session());
 
     match send.try_send(availability) {
       Ok(()) => {}
@@ -235,7 +244,7 @@ fn await_enrollment(verifier: &mut Verifier) -> Result<(), Never> {
   match poll(&mut descriptors, Some(&WAIT)) {
     Ok(0) => console_core_logging::debug!("fingerprint enrollment check timed out"),
     Ok(_) => {
-      let Ok(_event) = verifier.response();
+      let Ok(_event) = portable::Effect::run(Verifier::response(), verifier);
     }
     Err(fault) => console_core_logging::debug!("cannot wait for fingerprint enrollment: {fault}"),
   }

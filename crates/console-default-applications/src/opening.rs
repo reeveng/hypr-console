@@ -47,7 +47,7 @@ fn show_item_call(path: &Path) -> ::core::result::Result<Message, ::console_core
   ::core::result::Result::Ok(call_2)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn show_item<Dependency: Connector>(
   path: &Path,
   clock: &impl MonotonicClock<Instant = Instant>,
@@ -79,7 +79,7 @@ fn show_item_with(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn default_for<Dependency: Programs>(
   mime: &MimeType,
 ) -> impl Effect<String, Unprinted, Dependency> {
@@ -97,7 +97,7 @@ pub struct Association<'a> {
   pub desktop: &'a str,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_default<Dependency: Programs>(
   Association { mime, desktop }: Association<'_>,
 ) -> impl Effect<(), Unprinted, Dependency> {

@@ -51,7 +51,7 @@ impl BuildTools for LocalBuildTools {
 const PAGE_BYTES: u32 = 4096;
 const MAX_IMAGE_BYTES: u32 = 16 * 1024 * 1024;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn build<'build, Dependency: BuildTools>(
   output: &'build Path,
   rust_compiler: &'build OsStr,
@@ -166,7 +166,7 @@ pub fn program(image: &[u8]) -> Result<&[u8], InvalidProgram> {
 
     let readable = size <= declared_size && flags & 0x8000_0000 == 0;
 
-    (readable).then_some(()).ok_or_else(|| InvalidProgram)?;
+    (readable).then_some(()).ok_or(InvalidProgram)?;
 
     let (name, _) = split(header, 8)?;
 

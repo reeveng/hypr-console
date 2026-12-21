@@ -81,6 +81,13 @@ root and tool lockfiles. Use `cargo-dylint` and `dylint-link` 6.0.4 in the
 merge environment, matching the lint workspace lockfile. Run with the
 repository's Dylint settings and build prerequisites.
 
+For the edit loop, run `just explicit-gate --package PACKAGE`. Repeat
+`--package` to check related packages together. Each capture builds the
+selected rule libraries in one Cargo invocation and passes their paths to
+every Dylint run. Cargo reuses unchanged libraries and rebuilds edited
+rules. The normal command checks all rules in both feature configurations.
+Reserve `--no-build` for runs where you supply or manage prebuilt libraries.
+
 - Workspace members are audited with all host targets in both their default
   and all-features configurations.
 - The UEFI kernel libraries and binaries are audited in both feature

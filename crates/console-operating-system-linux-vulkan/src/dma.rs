@@ -14,8 +14,8 @@ use console_operating_system_linux_descriptor_polling::{Polling, Readiness, Wake
 use rustix::event::{PollFd, PollFlags};
 use rustix::fs::{SeekFrom, seek};
 use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
-use std::{cmp::Ordering, io};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::{cmp::Ordering, io};
 
 const DMA_READ: u32 = 1;
 
@@ -38,11 +38,21 @@ impl LinearLayout {
   pub(super) fn validate(self) -> io::Result<CopyPlan> {
     let row_bytes = u64::from(self.size.width).saturating_mul(4);
     let stride = u64::from(self.stride);
-    let valid = row_bytes > 0 && self.size.height > 0 && row_bytes <= stride
-      && self.stride.is_multiple_of(4) && self.offset.is_multiple_of(4);
-    valid.then_some(()).ok_or_else(|| io::Error::other("invalid linear graphics buffer stride, dimensions, or offset"))?;
+    let valid = row_bytes > 0
+      && self.size.height > 0
+      && row_bytes <= stride
+      && self.stride.is_multiple_of(4)
+      && self.offset.is_multiple_of(4);
+    valid.then_some(()).ok_or_else(|| {
+      io::Error::other("invalid linear graphics buffer stride, dimensions, or offset")
+    })?;
 
-    Ok(CopyPlan { row_bytes, stride, rows: u64::from(self.size.height), offset: u64::from(self.offset) })
+    Ok(CopyPlan {
+      row_bytes,
+      stride,
+      rows: u64::from(self.size.height),
+      offset: u64::from(self.offset),
+    })
   }
 }
 
@@ -62,15 +72,29 @@ impl CopyPlan {
   fn buffer_length(self) -> Result<u64, Never> {
     let before_last = self.rows.saturating_sub(1).saturating_mul(self.stride);
 
-    Ok(self.offset.saturating_add(before_last).saturating_add(self.row_bytes))
+    Ok(
+      self
+        .offset
+        .saturating_add(before_last)
+        .saturating_add(self.row_bytes),
+    )
   }
 
   #[doc = "Record packed copies once and padded copies in fixed-size batches."]
-  pub(super) fn copy_regions<Context>(self, context: &mut Context, mut record: impl FnMut(&mut Context, &[vk::BufferCopy])) -> Result<(), Never> {
+  pub(super) fn copy_regions<Context>(
+    self,
+    context: &mut Context,
+    mut record: impl FnMut(&mut Context, &[vk::BufferCopy]),
+  ) -> Result<(), Never> {
     match self.row_bytes.cmp(&self.stride) {
       Ordering::Equal => {
         let Ok(bytes) = self.packed_bytes();
-        record(context, &[vk::BufferCopy::default().src_offset(self.offset).size(bytes)]);
+        record(
+          context,
+          &[vk::BufferCopy::default()
+            .src_offset(self.offset)
+            .size(bytes)],
+        );
       }
       Ordering::Less | Ordering::Greater => {
         let Ok(()) = self.copy_padded_regions(context, record);
@@ -80,7 +104,11 @@ impl CopyPlan {
     Ok(())
   }
 
-  fn copy_padded_regions<Context>(self, context: &mut Context, mut record: impl FnMut(&mut Context, &[vk::BufferCopy])) -> Result<(), Never> {
+  fn copy_padded_regions<Context>(
+    self,
+    context: &mut Context,
+    mut record: impl FnMut(&mut Context, &[vk::BufferCopy]),
+  ) -> Result<(), Never> {
     let mut batch = [vk::BufferCopy::default(); 32];
     let Ok(batch_rows) = fixed_index(batch.len());
 
@@ -94,7 +122,10 @@ impl CopyPlan {
           for (slot, row) in regions.iter_mut().zip(first..self.rows) {
             let from = self.offset.saturating_add(self.stride.saturating_mul(row));
             let to = self.row_bytes.saturating_mul(row);
-            *slot = vk::BufferCopy::default().src_offset(from).dst_offset(to).size(self.row_bytes);
+            *slot = vk::BufferCopy::default()
+              .src_offset(from)
+              .dst_offset(to)
+              .size(self.row_bytes);
           }
 
           record(context, regions);
@@ -116,20 +147,31 @@ pub(super) struct LocalFenceSource;
 impl FenceSource for LocalFenceSource {
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the DMA-BUF adapter owns the C ioctl layout and adopts the fresh synchronization descriptor returned by the kernel")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the DMA-BUF adapter owns the C ioctl layout and adopts the fresh synchronization descriptor returned by the kernel"
+    )
   )]
   fn read_fence(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<OwnedFd> {
-    let mut request = ExportFence { flags: DMA_READ, descriptor: -1 };
+    let mut request = ExportFence {
+      flags: DMA_READ,
+      descriptor: -1,
+    };
     // SAFETY: The ioctl reads and writes this Linux DMA-BUF layout, which remains live during the call.
     unsafe {
       let op = Updater::<EXPORT_FENCE, _>::new(&mut request);
       ioctl(descriptor, op)
     }?;
-    (request.descriptor >= 0).then_some(()).ok_or_else(|| io::Error::other("DMA buffer did not return a producer fence"))?;
+    (request.descriptor >= 0)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("DMA buffer did not return a producer fence"))?;
 
     #[cfg_attr(
       dylint_lib = "explicit090_no_raw_descriptor",
-      expect(explicit090_no_raw_descriptor, reason = "DMA_BUF_IOCTL_EXPORT_SYNC_FILE returns a fresh descriptor owned by the caller")
+      expect(
+        explicit090_no_raw_descriptor,
+        reason = "DMA_BUF_IOCTL_EXPORT_SYNC_FILE returns a fresh descriptor owned by the caller"
+      )
     )]
     // SAFETY: The successful kernel request returned a fresh, owned synchronization descriptor.
     let fence = unsafe { OwnedFd::from_raw_fd(request.descriptor) };
@@ -138,12 +180,14 @@ impl FenceSource for LocalFenceSource {
   }
 }
 
-#[must_use]
-pub(super) fn read_fence<Source: FenceSource>(descriptor: BorrowedFd<'_>) -> impl Effect<OwnedFd, io::Error, Source> + '_ {
+#[must_use = "this effect does nothing until it is run"]
+pub(super) fn read_fence<Source: FenceSource>(
+  descriptor: BorrowedFd<'_>,
+) -> impl Effect<OwnedFd, io::Error, Source> + '_ {
   move |source: &mut Source| source.read_fence(descriptor)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), io::Error, Poll> {
   move |polling: &mut Poll| {
     let mut watched = [PollFd::new(&fence, PollFlags::IN)];
@@ -151,11 +195,16 @@ pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), i
     let [descriptor] = &watched;
 
     match result {
-      Wake::TimedOut => Err(io::Error::new(io::ErrorKind::TimedOut, "graphics buffer producer did not finish")),
+      Wake::TimedOut => Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "graphics buffer producer did not finish",
+      )),
       Wake::Interrupted => Err(io::Error::from(io::ErrorKind::Interrupted)),
       Wake::Ready => match Readiness::from(descriptor.revents()) {
         Readiness::Readable => Ok(()),
-        Readiness::Quiet | Readiness::Failed => Err(io::Error::other("graphics buffer producer fence failed")),
+        Readiness::Idle | Readiness::Failed => {
+          Err(io::Error::other("graphics buffer producer fence failed"))
+        }
       },
     }
   }
@@ -163,46 +212,82 @@ pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), i
 
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
-  expect(explicit058_contain_unsafe, reason = "the DMA-BUF importer checks the exported handle and allocation requirements and binds imported memory using the owning Vulkan device")
+  expect(
+    explicit058_contain_unsafe,
+    reason = "the DMA-BUF importer checks the exported handle and allocation requirements and binds imported memory using the owning Vulkan device"
+  )
 )]
-pub(super) fn import(device: &Device, descriptor: BorrowedFd<'_>, plan: CopyPlan) -> io::Result<Buffer> {
-  let external = device.external_memory.as_ref().ok_or_else(|| io::Error::other("Vulkan DMA buffer transfer is unsupported"))?;
+pub(super) fn import(
+  device: &Device,
+  descriptor: BorrowedFd<'_>,
+  plan: CopyPlan,
+) -> io::Result<Buffer> {
+  let external = device
+    .external_memory
+    .as_ref()
+    .ok_or_else(|| io::Error::other("Vulkan DMA buffer transfer is unsupported"))?;
   let Ok(required) = plan.buffer_length();
   let held = rustix::io::fcntl_dupfd_cloexec(descriptor, 0)?;
   let size = seek(&held, SeekFrom::End(0))?;
   let _restored = seek(&held, SeekFrom::Start(0))?;
-  (size >= required).then_some(()).ok_or_else(|| io::Error::other("linear graphics buffer extends beyond its descriptor"))?;
+  (size >= required)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("linear graphics buffer extends beyond its descriptor"))?;
   let handle_type = vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT;
-  let mut external_buffer = vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle_type);
-  let info = vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::TRANSFER_SRC).push_next(&mut external_buffer);
+  let mut external_buffer =
+    vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle_type);
+  let info = vk::BufferCreateInfo::default()
+    .size(size)
+    .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+    .push_next(&mut external_buffer);
   let mut buffer = Buffer::unbound(device, size, &info)?;
   let mut properties = vk::MemoryFdPropertiesKHR::default();
   #[cfg_attr(
     dylint_lib = "explicit090_no_raw_descriptor",
-    expect(explicit090_no_raw_descriptor, reason = "Vulkan only borrows a descriptor number during this synchronous query, and the OwnedFd stays live")
+    expect(
+      explicit090_no_raw_descriptor,
+      reason = "Vulkan only borrows a descriptor number during this synchronous query, and the OwnedFd stays live"
+    )
   )]
   // SAFETY: Every caller first exported a sync file from this DMA buffer. The descriptor remains open during the query.
-  unsafe { external.get_memory_fd_properties(handle_type, held.as_raw_fd(), &mut properties) }.map_err(fault)?;
+  unsafe { external.get_memory_fd_properties(handle_type, held.as_raw_fd(), &mut properties) }
+    .map_err(fault)?;
   // SAFETY: This buffer is live and was created on `device` for DMA buffer memory.
   let requirements = unsafe { device.raw.get_buffer_memory_requirements(buffer.handle) };
-  (requirements.size <= size).then_some(()).ok_or_else(|| io::Error::other("Vulkan requires more storage than the DMA buffer contains"))?;
-  let index = device.memory_type(properties.memory_type_bits & requirements.memory_type_bits, vk::MemoryPropertyFlags::empty())?;
+  (requirements.size <= size).then_some(()).ok_or_else(|| {
+    io::Error::other("Vulkan requires more storage than the DMA buffer contains")
+  })?;
+  let index = device.memory_type(
+    properties.memory_type_bits & requirements.memory_type_bits,
+    vk::MemoryPropertyFlags::empty(),
+  )?;
   #[cfg_attr(
     dylint_lib = "explicit090_no_raw_descriptor",
-    expect(explicit090_no_raw_descriptor, reason = "Vulkan takes ownership on success and the error arm closes the transferred descriptor on failure")
+    expect(
+      explicit090_no_raw_descriptor,
+      reason = "Vulkan takes ownership on success and the error arm closes the transferred descriptor on failure"
+    )
   )]
   let raw = held.into_raw_fd();
-  let mut imported = vk::ImportMemoryFdInfoKHR::default().handle_type(handle_type).fd(raw);
+  let mut imported = vk::ImportMemoryFdInfoKHR::default()
+    .handle_type(handle_type)
+    .fd(raw);
   let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().buffer(buffer.handle);
-  let allocation = vk::MemoryAllocateInfo::default().allocation_size(size).memory_type_index(index)
-    .push_next(&mut imported).push_next(&mut dedicated);
+  let allocation = vk::MemoryAllocateInfo::default()
+    .allocation_size(size)
+    .memory_type_index(index)
+    .push_next(&mut imported)
+    .push_next(&mut dedicated);
   // SAFETY: The compatible allocation is defined by the DMA buffer and Vulkan transfers ownership of `raw` on success.
   buffer.memory = match unsafe { device.raw.allocate_memory(&allocation, None) } {
     Ok(memory) => memory,
     Err(error) => {
       #[cfg_attr(
         dylint_lib = "explicit090_no_raw_descriptor",
-        expect(explicit090_no_raw_descriptor, reason = "the failed Vulkan import leaves ownership with the caller, which closes the descriptor here")
+        expect(
+          explicit090_no_raw_descriptor,
+          reason = "the failed Vulkan import leaves ownership with the caller, which closes the descriptor here"
+        )
       )]
       // SAFETY: Vulkan leaves ownership with the caller if the allocation fails.
       let returned = unsafe { OwnedFd::from_raw_fd(raw) };
@@ -211,7 +296,12 @@ pub(super) fn import(device: &Device, descriptor: BorrowedFd<'_>, plan: CopyPlan
     }
   };
   // SAFETY: The memory and unbound buffer belong to the same device, and the binding satisfies the requirements above.
-  unsafe { device.raw.bind_buffer_memory(buffer.handle, buffer.memory, 0) }.map_err(fault)?;
+  unsafe {
+    device
+      .raw
+      .bind_buffer_memory(buffer.handle, buffer.memory, 0)
+  }
+  .map_err(fault)?;
 
   Ok(buffer)
 }
@@ -224,7 +314,14 @@ mod tests {
 
   #[test]
   fn padded_rows_are_recorded_in_bounded_batches() -> io::Result<()> {
-    let layout = LinearLayout { size: Size { width: 2, height: 33 }, stride: 12, offset: 4 };
+    let layout = LinearLayout {
+      size: Size {
+        width: 2,
+        height: 33,
+      },
+      stride: 12,
+      offset: 4,
+    };
     let plan = layout.validate()?;
     let mut batches = Vec::new();
     let Ok(()) = plan.copy_regions(&mut batches, |out, regions| out.push(regions.to_vec()));
@@ -261,7 +358,9 @@ mod tests {
     }
 
     let fence = eventfd(0, EventfdFlags::CLOEXEC)?;
-    let fault = wait_for_fence(fence).run(&mut Interrupted).expect_err("interrupted wait");
+    let fault = wait_for_fence(fence)
+      .run(&mut Interrupted)
+      .expect_err("interrupted wait");
     assert_eq!(fault.kind(), io::ErrorKind::Interrupted);
 
     Ok(())

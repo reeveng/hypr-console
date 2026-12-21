@@ -5,7 +5,6 @@
 
 use std::borrow::Cow;
 
-/// Decodes Mermaid's preprocessor placeholders before text is emitted or measured.
 #[must_use]
 pub(crate) fn decode_mermaid_entities_for_render_text(text: &str) -> Cow<'_, str> {
     if !text.contains('\u{fb02}') && !text.contains('\u{00b6}') && !text.contains('#') {
@@ -15,11 +14,6 @@ pub(crate) fn decode_mermaid_entities_for_render_text(text: &str) -> Cow<'_, str
     merman_model::text::decode_mermaid_entities_to_unicode(text)
 }
 
-/// Mirrors Mermaid `createText.ts::decodeHTMLEntities` for SVG text nodes.
-///
-/// SVG labels are assigned through `textContent`, so Mermaid decodes only the entities introduced
-/// by its sanitizer. Other spellings such as `&nbsp;`, `&#160;`, and unknown entities remain
-/// literal text and must continue to participate in text measurement with that spelling.
 #[must_use]
 pub(crate) fn decode_svg_text_content_entities(text: &str) -> Cow<'_, str> {
     if !text.contains("&lt;") && !text.contains("&gt;") && !text.contains("&amp;") {
@@ -29,15 +23,6 @@ pub(crate) fn decode_svg_text_content_entities(text: &str) -> Cow<'_, str> {
     Cow::Owned(decode_stage1_lt_gt_amp(text))
 }
 
-/// Decodes a minimal subset of entities used by Mermaid labels.
-///
-/// This matches the historical replacement order used in this repo:
-/// - `&lt;` / `&gt;` first
-/// - `&amp;` next
-/// - `&quot;` / `&#39;` last
-///
-/// The replacement order matters: for example `&amp;quot;` becomes `"` (two-step), while
-/// `&amp;lt;` stays as `&lt;` (one-step).
 #[must_use]
 pub(crate) fn decode_entities_minimal(text: &str) -> String {
     merman_model::text::decode_entities_minimal(text)

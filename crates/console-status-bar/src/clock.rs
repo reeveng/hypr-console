@@ -106,7 +106,7 @@ fn changed(at: &Path) -> Result<Duration, Never> {
   since(when)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: ClockServices>() -> impl Effect<Standing, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(since) = services.elapsed();
@@ -122,7 +122,7 @@ pub fn current<Dependency: ClockServices>() -> impl Effect<Standing, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn until_the_minute_turns<Dependency: ClockServices>()
 -> impl Effect<Duration, Never, Dependency> {
   |services: &mut Dependency| {
@@ -134,7 +134,7 @@ pub fn until_the_minute_turns<Dependency: ClockServices>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn format_time<Dependency: ClockServices>(
   clock: Clock,
 ) -> impl Effect<String, Never, Dependency> {
@@ -144,7 +144,7 @@ pub fn format_time<Dependency: ClockServices>(
 fn formatted(clock: Clock, services: &mut impl ClockServices) -> Result<String, Never> {
   let Ok(shape) = clock.shape();
 
-  Ok(match services.formatted(&shape) {
+  Ok(match services.formatted(shape) {
     Ok(reading) => reading.trim().to_owned(),
     Err(fault) => {
       console_core_logging::warn!("could not read the current time: {fault}");
@@ -153,7 +153,7 @@ fn formatted(clock: Clock, services: &mut impl ClockServices) -> Result<String, 
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn now<Dependency: ClockServices>() -> impl Effect<String, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(clock) = services.clock_format();

@@ -51,7 +51,7 @@ impl Point {
 
 pub(crate) struct Release(Point);
 
-pub(super) enum Fault {
+pub(super) enum SyncError {
   Protocol,
   Wait(io::Error),
 }
@@ -71,7 +71,7 @@ impl Drop for Release {
 }
 
 impl Synchronization {
-  pub(super) fn acquire(&mut self, pending: &Attachment) -> Result<Option<Release>, Fault> {
+  pub(super) fn acquire(&mut self, pending: &Attachment) -> Result<Option<Release>, SyncError> {
     use wp_linux_drm_syncobj_surface_v1::Error;
     let (acquire, release) = match (pending, self.acquire.take(), self.release.take()) {
       (Attachment::Unchanged | Attachment::Detach, None, None) => return Ok(None),
@@ -107,7 +107,7 @@ impl Synchronization {
 
     match ready {
       Ok(()) => Ok(Some(release_token)),
-      Err(fault) => Err(Fault::Wait(fault)),
+      Err(fault) => Err(SyncError::Wait(fault)),
     }
   }
 
@@ -115,9 +115,9 @@ impl Synchronization {
     &self,
     error: wp_linux_drm_syncobj_surface_v1::Error,
     message: &'static str,
-  ) -> Result<Option<Release>, Fault> {
+  ) -> Result<Option<Release>, SyncError> {
     self.wire.post_error(error, message);
-    Err(Fault::Protocol)
+    Err(SyncError::Protocol)
   }
 }
 

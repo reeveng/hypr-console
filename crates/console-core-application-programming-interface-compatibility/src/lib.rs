@@ -119,7 +119,7 @@ assert_eq!([scale.kx, scale.ky, scale.tx, scale.ty].map(f32::to_bits), [0; 4]);
         reason = "existing Transform::from_scale callers pass horizontal and vertical scale factors in that order"
       ))]
       pub fn from_scale(sx: f32, sy: f32) -> ::core::result::Result<Self, ::console_core_never::Never> {
-        Self::from_scale_factors(crate::ScaleFactors { x: sx, y: sy })
+        Self::from_scale_factors(ScaleFactors { x: sx, y: sy })
       }
     }
     #[cfg_attr(dylint_lib = "explicit024_no_swappable_params", allow(
@@ -143,12 +143,12 @@ assert_eq!([scale.kx, scale.ky, scale.tx, scale.ty].map(f32::to_bits), [0; 4]);
 
       #[must_use]
       pub fn pre_scale(&self, sx: f32, sy: f32) -> ::core::result::Result<Self, ::console_core_never::Never> {
-        self.pre_scale_by(crate::ScaleFactors { x: sx, y: sy })
+        self.pre_scale_by(ScaleFactors { x: sx, y: sy })
       }
 
       #[must_use]
       pub fn post_scale(&self, sx: f32, sy: f32) -> ::core::result::Result<Self, ::console_core_never::Never> {
-        self.post_scale_by(crate::ScaleFactors { x: sx, y: sy })
+        self.post_scale_by(ScaleFactors { x: sx, y: sy })
       }
     }
   };

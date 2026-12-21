@@ -1,7 +1,7 @@
-// Copyright 2025 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Utilities for fuzz and/or property testing using `arbitrary`.
+//!
+//! Copyright 2025 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::f64;
 
@@ -21,7 +21,6 @@ pub fn finite_float(u: &mut Unstructured<'_>) -> Result<f64, arbitrary::Error> {
     check_finite(u.arbitrary()?)
 }
 
-/// Generate a float, but give it a chance to be close to another float.
 fn another_finite_float(orig: f64, u: &mut Unstructured<'_>) -> Result<f64, arbitrary::Error> {
     let close: bool = u.arbitrary()?;
     if close {
@@ -33,18 +32,12 @@ fn another_finite_float(orig: f64, u: &mut Unstructured<'_>) -> Result<f64, arbi
     }
 }
 
-/// An arbitrary float in (-1.0, 1.0).
 pub fn float_in_unit_interval(u: &mut Unstructured<'_>) -> Result<f64, arbitrary::Error> {
     let mantissa: u64 = u.arbitrary()?;
     let mantissa = mantissa & ((1u64 << 52) - 1);
     let negative: bool = u.arbitrary()?;
     let sign: u64 = if negative { 1u64 << 63 } else { 0 };
 
-    // 1023 is an exponent of zero, which would lead to numbers of the form 1.something.
-    // `% 1023` means we get a maximum exponent of 1022, so our biggest number is 0.11111...
-    //
-    // `large` here gives us a decent chance of producing a number of magnitude between 0.5 and 1.0.
-    // Without it, we only ever generate tiny numbers.
     let large: bool = u.arbitrary()?;
     let exponent: u64 = if large {
         1022 << 52
@@ -55,17 +48,14 @@ pub fn float_in_unit_interval(u: &mut Unstructured<'_>) -> Result<f64, arbitrary
     Ok(f64::from_bits(sign | exponent | mantissa))
 }
 
-/// Generate an arbitrary quadratic polynomial.
 pub fn quadratic(u: &mut Unstructured<'_>) -> Result<Quadratic, arbitrary::Error> {
     poly(u)
 }
 
-/// Generate an arbitrary cubic polynomial.
 pub fn cubic(u: &mut Unstructured<'_>) -> Result<Cubic, arbitrary::Error> {
     poly(u)
 }
 
-/// Generate an arbitrary polynomial (with finite coefficients).
 pub fn poly<const N: usize>(u: &mut Unstructured<'_>) -> Result<Poly<N>, arbitrary::Error> {
     assert!(N >= 2);
 
@@ -79,7 +69,6 @@ pub fn poly<const N: usize>(u: &mut Unstructured<'_>) -> Result<Poly<N>, arbitra
 
         Ok(Poly::new(coeffs))
     } else {
-        // Generate the roots, with a bias towards roots being almost-repeated.
         let mut r = finite_float(u)?;
         let mut coeffs = [0.0; N];
         coeffs[1] = 1.0;
@@ -100,8 +89,6 @@ pub fn poly<const N: usize>(u: &mut Unstructured<'_>) -> Result<Poly<N>, arbitra
     }
 }
 
-/// Generate a polynomial with a root at `root` and no other roots within
-/// `buffer` of `root`.
 pub fn poly_with_planted_root<const N: usize>(
     u: &mut Unstructured<'_>,
     root: f64,
@@ -109,7 +96,6 @@ pub fn poly_with_planted_root<const N: usize>(
 ) -> Result<Poly<N>, arbitrary::Error> {
     assert!(N >= 2);
 
-    // Generate the roots, with a bias towards roots being almost-repeated.
     let mut coeffs = [0.0; N];
     coeffs[1] = 1.0;
     coeffs[0] = -root;
@@ -136,8 +122,6 @@ pub fn poly_with_planted_root<const N: usize>(
     Ok(Poly::new(coeffs))
 }
 
-// Takes the polynomial in `coeffs` and multiplies it by (x - root).
-// (Only correct if the last coefficient is zero.)
 fn mul<const N: usize>(coeffs: &mut [f64; N], root: f64) {
     for i in (1..coeffs.len()).rev() {
         coeffs[i] = coeffs[i - 1] - root * coeffs[i];

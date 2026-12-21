@@ -90,7 +90,71 @@ pub struct Driver {
   gap: Duration,
 }
 
+#[doc = "What to do when the next gap would cross the time limit."]
+pub enum GapPolicy {
+  #[doc = "Probe once at the deadline."]
+  UntilDeadline,
+  #[doc = "Only test the limit when an attempt ends."]
+  FullInterval,
+}
+
+#[doc = "One running attempt. Only retryable outcomes spend the schedule. Success, rejection and cancellation end the run by dropping the state."]
+pub struct Attempt {
+  backoff: RetryDelay,
+  started: Duration,
+}
+
+pub enum Recovery {
+  Pause { gap: Duration, backoff: RetryDelay },
+  Exhausted,
+}
+
+#[doc = "Waiting is part of total time, never part of a subsequent attempt."]
+pub struct RetryDelay {
+  driver: Driver,
+  began: Duration,
+}
+
+impl RetryDelay {
+  pub fn begin_attempt(self, now: Duration) -> Result<Attempt, Never> {
+    Ok(Attempt {
+      backoff: self,
+      started: now,
+    })
+  }
+}
+
+impl Attempt {
+  pub fn retry(self, now: Duration, policy: GapPolicy) -> Result<Recovery, Never> {
+    let mut backoff = self.backoff;
+    let total = now.saturating_sub(backoff.began);
+    let elapsed = Elapsed {
+      total,
+      this_try: now.saturating_sub(self.started),
+    };
+    let Ok(decision) = backoff.driver.next(elapsed);
+
+    Ok(match decision {
+      Decision::Finished => Recovery::Exhausted,
+      Decision::Continue(interval) => {
+        let gap = match (policy, backoff.driver.schedule.lasting) {
+          (GapPolicy::UntilDeadline, Lasting::UpTo(limit)) => {
+            interval.min(limit.saturating_sub(total))
+          }
+          (GapPolicy::UntilDeadline, Lasting::Forever) | (GapPolicy::FullInterval, _) => interval,
+        };
+        Recovery::Pause { gap, backoff }
+      }
+    })
+  }
+}
+
 impl Schedule {
+  pub fn start(self, now: Duration) -> Result<Attempt, Never> {
+    let Ok(driver) = self.driver();
+    RetryDelay { driver, began: now }.begin_attempt(now)
+  }
+
   pub fn spaced(between: Duration) -> Result<Schedule, Never> {
     Ok(Schedule {
       spacing: Spacing::Spaced(between),
@@ -231,6 +295,30 @@ fn grown(spacing: Spacing, gap: Duration) -> Result<Duration, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn retry_distinguishes_deadline_probes_from_full_backoff() -> Result<(), &'static str> {
+    let second = Duration::from_secs(1);
+    let Ok(schedule) = Schedule::asking_every(second, Duration::from_secs(3));
+
+    for (policy, seconds) in [(GapPolicy::UntilDeadline, 1), (GapPolicy::FullInterval, 3)] {
+      let Ok(first) = schedule.start(second);
+      let Ok(recovery) = first.retry(second, policy);
+      let (gap, backoff) = match recovery {
+        Recovery::Pause { gap, backoff } => (gap, backoff),
+        Recovery::Exhausted => return Err("no recovery offered"),
+      };
+      assert_eq!(gap, Duration::from_secs(seconds));
+      let now = second.saturating_add(gap);
+      let Ok(last) = backoff.begin_attempt(now);
+      assert!(matches!(
+        last.retry(now, GapPolicy::UntilDeadline),
+        Ok(Recovery::Exhausted)
+      ));
+    }
+
+    Ok(())
+  }
 
   const NO_TIME: Elapsed = Elapsed {
     total: Duration::ZERO,

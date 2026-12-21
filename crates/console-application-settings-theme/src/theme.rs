@@ -1,14 +1,9 @@
-use console_compositor::{DispatchResult, theme_borders};
 use console_core_color::Rgba;
 use console_core_color::palette::{ColorRole, Overrides, Theme, ThemeSettings};
-use console_core_external_programs::Program;
+
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Initial, NOW, Row, Showing, Subject};
 use console_panel_user_interface::tasks::Task;
-use console_panel_user_interface::ui::theme::{
-  LocalPalette, current_settings, save_settings, spent_with,
-};
-use console_program_contract::Command;
 
 enum Selection {
   Current,
@@ -24,14 +19,14 @@ impl From<bool> for Selection {
   }
 }
 
-fn update(
+fn update<P: crate::Themes>(
   showing: &dyn Showing,
   restart: &Task,
   note: &str,
   change: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(previous) = LocalPalette::run(current_settings());
+    let Ok(previous) = P::theme();
     let mut settings = previous.clone();
     let Ok(()) = change(&mut settings);
 
@@ -40,9 +35,9 @@ fn update(
       Selection::Different => {}
     }
 
-    match LocalPalette::run(save_settings(&settings)) {
+    match P::save(&settings) {
       Ok(()) => {
-        let Ok(()) = apply_window_borders(note);
+        let Ok(()) = P::apply_borders(note);
         showing.refresh();
         showing.run(restart.clone());
       }
@@ -63,50 +58,14 @@ fn update(
   Ok(())
 }
 
-fn apply_window_borders(note: &str) -> Result<(), Never> {
-  let borders = match theme_borders::Colors::current() {
-    Ok(borders) => borders,
-    Err(fault) => {
-      console_core_logging::warn!("settings-panel: reading theme borders: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        "Theme saved",
-        Some("Could not load the window border colors."),
-      ));
-      return Ok(());
-    }
-  };
-  let Ok(result) = borders.apply();
-
-  match result {
-    DispatchResult::Success => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        note,
-        None,
-      ));
-    }
-    DispatchResult::Failure(fault) => {
-      console_core_logging::warn!("settings-panel: applying theme borders: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        "Theme saved",
-        Some("Window borders will update when Console reloads."),
-      ));
-    }
-  }
-
-  Ok(())
-}
-
-fn choose_base(
+fn choose_base<P: crate::Themes>(
   showing: &dyn Showing,
   theme: Theme,
   restart: &Task,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
     let Ok(name) = theme.name();
-    let Ok(()) = update(
+    let Ok(()) = update::<P>(
       showing,
       restart,
       &format!("{name} base theme applied"),
@@ -132,7 +91,7 @@ enum ColorSource {
   Override,
 }
 
-fn color_row(
+fn color_row<P: crate::Themes>(
   role: ColorRole,
   displayed: Option<&str>,
   source: ColorSource,
@@ -151,7 +110,7 @@ fn color_row(
       console_application_settings_controls::rows::answer(move |showing_2, entered| {
         match color_input(entered) {
           Ok(color) => {
-            let Ok(explicit_value) = update(
+            let Ok(explicit_value) = update::<P>(
               showing_2,
               &restart_2,
               &format!("{label} color updated"),
@@ -184,19 +143,12 @@ fn color_row(
 }
 
 pub fn rows() -> Result<Vec<Row>, Never> {
-  let Ok(current) = LocalPalette::run(current_settings());
-  let Ok(restart) = Command::external(
-    Program::Systemctl,
-    &[
-      "--user",
-      "--no-block",
-      "try-restart",
-      "console-home.service",
-      "console-input-keyboard.service",
-      "console-notify.service",
-    ],
-  );
-  let Ok(restart_2) = Task::of(restart);
+  rows_with::<console_application_settings_controls::Linux>()
+}
+
+pub(crate) fn rows_with<P: crate::Themes>() -> Result<Vec<Row>, Never> {
+  let Ok(current) = P::theme();
+  let Ok(restart_2) = P::reload();
   let Ok(heading) = Row::naming("Base theme", Aside(""));
   let mut rows = vec![heading];
 
@@ -207,7 +159,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
     };
     let restart_3 = restart_2.clone();
     let Ok(choose) = Handler::and_stay(move |showing| {
-      let Ok(explicit_value) = choose_base(showing, theme, &restart_3);
+      let Ok(explicit_value) = choose_base::<P>(showing, theme, &restart_3);
       explicit_value
     });
     let Ok(name) = theme.name();
@@ -217,7 +169,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let base_restart = restart_2.clone();
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let Ok(current_2) = LocalPalette::run(current_settings());
+    let Ok(current_2) = P::theme();
     let Ok(custom) = current_2.base.custom_color();
     let color = match custom {
       ::core::option::Option::Some(present) => present,
@@ -228,7 +180,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
       console_application_settings_controls::rows::answer(move |showing_2, entered| {
         match Theme::custom(entered) {
           Ok(theme) => {
-            let Ok(explicit_value) = choose_base(showing_2, theme, &restart_4);
+            let Ok(explicit_value) = choose_base::<P>(showing_2, theme, &restart_4);
             explicit_value
           }
           Err(_invalid_base) => {
@@ -252,13 +204,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
 
   let Ok(heading_2) = Row::naming("Individual colors", Aside(""));
   rows.push(heading_2);
-  let colors = match LocalPalette::run(spent_with(&current)) {
-    Ok(colors) => colors,
-    Err(fault) => {
-      console_core_logging::warn!("settings-panel: loading theme colors: {fault}");
-      Default::default()
-    }
-  };
+  let Ok(colors) = P::colors(&current);
 
   for role in ColorRole::EVERY {
     let Ok(key) = role.key();
@@ -267,7 +213,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
     let source = overridden
       .as_ref()
       .map_or(ColorSource::Base, |_| ColorSource::Override);
-    let Ok(row) = color_row(role, code, source, restart_2.clone());
+    let Ok(row) = color_row::<P>(role, code, source, restart_2.clone());
     rows.push(row);
   }
 
@@ -282,7 +228,7 @@ pub fn rows() -> Result<Vec<Row>, Never> {
           Subject(""),
           &["Reset colors"],
           Box::new(move |showing_3, _| {
-            let Ok(()) = update(
+            let Ok(()) = update::<P>(
               showing_3,
               &restart_5,
               "Base theme colors restored",

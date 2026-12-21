@@ -15,8 +15,6 @@ fn font_context() -> NativeFontContext {
 }
 
 fn render_note(context: &NativeFontContext, placement: &str, label: &str, wrap: bool) -> String {
-    // Spotless consumes weight 600. Config keeps this regression usable on 0.9,
-    // which does not expose the current typed theme API.
     let source = format!(
         "---\nconfig:\n  fontFamily: Cousine\n  sequence:\n    noteFontWeight: 600\n    wrap: {wrap}\n---\nsequenceDiagram\nparticipant A as Client\nNote {placement}: {label}\n"
     );
@@ -84,8 +82,6 @@ fn assert_note_bounds(
         "splitting and wrapping must preserve the complete note label"
     );
 
-    // Only add IDs to the actual output. Preserve its CSS, text, transforms and
-    // geometry so usvg independently shapes exactly what a consumer receives.
     assert!(
         note.attribute("id").is_none(),
         "note probe ID is unambiguous"
@@ -146,9 +142,6 @@ fn assert_note_bounds(
                 "weight 600 must select the fixed bold face"
             );
         }
-        // usvg 0.47 creates the flattened root with an identity transform;
-        // it does not inherit Text::abs_transform. Map its local outline bounds
-        // into the same canvas coordinates as the text metrics and the frame.
         let outline_bounds = text
             .flattened()
             .bounding_box()

@@ -558,6 +558,20 @@ pub(crate) fn is_digit_or_minus(
   ))
 }
 
+enum Digit {
+  Decimal,
+  Other,
+}
+
+impl ::core::convert::From<bool> for Digit {
+  fn from(is_digit: bool) -> Self {
+    match is_digit {
+      true => Self::Decimal,
+      false => Self::Other,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use crate::object::Number;
@@ -691,19 +705,5 @@ mod tests {
   #[test]
   fn large_number_2() {
     assert_eq!(read::<u32>(b"4294966260"), Ok(Some(4294966260)));
-  }
-}
-
-enum Digit {
-  Decimal,
-  Other,
-}
-
-impl ::core::convert::From<bool> for Digit {
-  fn from(is_digit: bool) -> Self {
-    match is_digit {
-      true => Self::Decimal,
-      false => Self::Other,
-    }
   }
 }

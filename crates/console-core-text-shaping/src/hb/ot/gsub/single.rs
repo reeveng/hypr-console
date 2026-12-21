@@ -1,72 +1,147 @@
+use crate::explicit_answers::GlyphMatch;
+use console_core_font_reading::array::FontSlice;
+
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, WouldApply, WouldApplyContext};
 use console_core_font_reading::tables::gsub::{SingleSubstFormat1, SingleSubstFormat2};
 
 impl WouldApply for SingleSubstFormat1<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    let gid = ctx.glyphs[0];
-    ctx.glyphs.len() == 1
-      && match self.coverage() {
-        Ok(cov) => cov.get(gid).is_some(),
-        Err(_) => false,
-      }
+  fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
+    let gid = *match ctx.glyphs.first() {
+      Some(element) => element,
+      None => return GlyphMatch::Mismatched,
+    };
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    GlyphMatch::from(
+      fixed_index == 1
+        && match self.coverage() {
+          Ok(cov) => cov.get(gid).is_some(),
+          Err(_invalid_coverage) => false,
+        },
+    )
   }
 }
 
 impl Apply for SingleSubstFormat1<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
-    let glyph = ctx.buffer.cur(0).as_glyph();
-    self.coverage().ok()?.get(glyph)?;
-    let subst = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
-        (({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
-            let Ok(value) = glyph.to_u32();
-            value
-          });
-          migrated_value
-        }) + ({
-          let Ok(delta_glyph_id) = self.delta_glyph_id();
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(delta_glyph_id);
-          migrated_value
-        })),
-      );
-      migrated_value
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> Result<Option<()>, console_core_never::Never> {
+    let Ok(glyph) = ({
+      let explicit_value = match ctx.buffer.cur(0) {
+        Ok(glyph) => glyph,
+        Err(limit) => {
+          let Ok(()) = ctx.buffer.record_limit(limit);
+          return Ok(None);
+        }
+      };
+      explicit_value
+    })
+    .as_glyph();
+    (match (match match self.coverage() {
+      Ok(value_) => Some(value_),
+      Err(_unreadable_font_data) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .get(glyph)
+    {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
     });
-    ctx.replace_glyph(subst.into());
-    Some(())
+    let Ok(subst) = console_core_number_conversion::wrapped::<_, u16>(i32::wrapping_add(
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+          let Ok(value) = glyph.to_u32();
+          value
+        });
+        migrated_value
+      },
+      {
+        let Ok(delta_glyph_id) = self.delta_glyph_id();
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, i32>(delta_glyph_id);
+        migrated_value
+      },
+    ));
+    let Ok(()) = ctx.replace_glyph(
+      <::console_core_font_reading::types::GlyphId as ::core::convert::From<u16>>::from(subst),
+    );
+
+    Ok(Some(()))
   }
 }
 
 impl WouldApply for SingleSubstFormat2<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    ctx.glyphs.len() == 1
-      && match self.coverage() {
-        Ok(cov) => cov.get(ctx.glyphs[0]).is_some(),
-        Err(_) => false,
-      }
+  fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    GlyphMatch::from(
+      fixed_index == 1
+        && match self.coverage() {
+          Ok(cov) => cov
+            .get(*match ctx.glyphs.first() {
+              Some(element) => element,
+              None => return GlyphMatch::Mismatched,
+            })
+            .is_some(),
+          Err(_invalid_coverage) => false,
+        },
+    )
   }
 }
 
 impl Apply for SingleSubstFormat2<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
-    let glyph = ctx.buffer.cur(0).as_glyph();
-    let index = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped_index(self.coverage().ok()?.get(glyph)?);
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> Result<Option<()>, console_core_never::Never> {
+    let Ok(glyph) = ({
+      let explicit_value = match ctx.buffer.cur(0) {
+        Ok(glyph) => glyph,
+        Err(limit) => {
+          let Ok(()) = ctx.buffer.record_limit(limit);
+          return Ok(None);
+        }
+      };
+      explicit_value
+    })
+    .as_glyph();
+    let index = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
+        match (match match self.coverage() {
+          Ok(value_) => Some(value_),
+          Err(_unreadable_font_data) => None,
+        } {
+          Some(explicit_value) => explicit_value,
+          None => return Ok(None),
+        })
+        .get(glyph)
+        {
+          Some(explicit_value) => explicit_value,
+          None => return Ok(None),
+        },
+      );
       migrated_value
-    });
-    let subst = ({
-      let Ok(value) = ({
-        let Ok(substitute_glyph_ids) = self.substitute_glyph_ids();
-        let Ok(value) = substitute_glyph_ids.get(index)?.get();
-        value
+    };
+    let Ok(subst) = ({
+      let Ok(substitute_glyph_ids) = self.substitute_glyph_ids();
+      let Ok(value) = (match substitute_glyph_ids.font_record(index) {
+        Ok(explicit_value) => explicit_value,
+        Err(_out_of_bounds) => return Ok(None),
       })
-      .to_u16();
+      .get();
       value
-    });
-    ctx.replace_glyph(subst.into());
-    Some(())
+    })
+    .to_u16();
+    let Ok(()) = ctx.replace_glyph(
+      <::console_core_font_reading::types::GlyphId as ::core::convert::From<u16>>::from(subst),
+    );
+
+    Ok(Some(()))
   }
 }

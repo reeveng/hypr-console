@@ -56,8 +56,8 @@ fn metadata_rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
   match &state.management.metadata {
     MetadataView::Recordings => recording_list(held, &files),
-    MetadataView::Recording(file) => recording(held, &files, file, &state.management),
-    MetadataView::MusicBrainz(file) => musicbrainz(held, &files, file, &state.management),
+    MetadataView::Recording(file) => recording(held, &files, file, &state.management, Details::Recording),
+    MetadataView::MusicBrainz(file) => recording(held, &files, file, &state.management, Details::MusicBrainz),
   }
 }
 
@@ -130,38 +130,70 @@ fn track<'a>(files: &'a [Song], file: &FoundTrack) -> Result<Option<&'a Song>, N
   }))
 }
 
+enum Details {
+  Recording,
+  MusicBrainz,
+}
+
 fn recording(
   held: &Panel,
   files: &[Song],
   file: &FoundTrack,
   state: &Management,
+  details: Details,
 ) -> Result<Vec<Row>, Never> {
-  let Ok(back) = back_row(held, TITLE);
-  let Ok(heading) = section("Original Recording");
+  let title = match details {
+    Details::Recording => TITLE,
+    Details::MusicBrainz => "Original Recording",
+  };
+  let Ok(back) = back_row(held, title);
   let Ok(found) = track(files, file);
   let song = match found {
     Some(song) => song,
     None => return unavailable(back),
   };
   let Ok(play) = original(held, song);
-  let mut rows = vec![back, heading, play];
+  let mut rows = vec![back];
+
+  match details {
+    Details::Recording => {
+      let Ok(heading) = section("Original Recording");
+      rows.push(heading);
+    }
+    Details::MusicBrainz => {}
+  }
+
+  rows.push(play);
   let Ok(missing) = suggestions::missing(song);
 
   match missing {
-    suggestions::Metadata::Incomplete => {
-      let Ok(online) = musicbrainz_door(held, song, state);
-      rows.push(online);
-      let Ok(local) = library_matches(held, file);
-      rows.extend(local);
-    }
+    suggestions::Metadata::Incomplete => match details {
+      Details::Recording => {
+        let Ok(online) = musicbrainz_door(held, song, state);
+        rows.push(online);
+        let Ok(local) = library_matches(held, file);
+        rows.extend(local);
+      }
+      Details::MusicBrainz => {
+        let Ok(heading) = section("MusicBrainz Results");
+        rows.push(heading);
+        let Ok(results) = musicbrainz_rows(held, song, state);
+        rows.extend(results);
+      }
+    },
     suggestions::Metadata::Complete => {
-      let Ok(saved) = section("Current Metadata");
-      let Ok(tags) = Row::stacked(Picture::None, &song.tags.title, Aside(&song.tags.artist));
-      rows.extend([saved, tags]);
+      let Ok(metadata) = current_metadata(song);
+      rows.extend(metadata);
     }
   }
 
   Ok(rows)
+}
+
+fn current_metadata(song: &Song) -> Result<[Row; 2], Never> {
+  let Ok(heading) = section("Current Metadata");
+  let Ok(tags) = Row::stacked(Picture::None, &song.tags.title, Aside(&song.tags.artist));
+  Ok([heading, tags])
 }
 
 fn unavailable(back: Row) -> Result<Vec<Row>, Never> {
@@ -204,39 +236,6 @@ fn library_matches(held: &Panel, file: &FoundTrack) -> Result<Vec<Row>, Never> {
       rows.push(empty);
     }
     [] | [_, _, ..] => {}
-  }
-
-  Ok(rows)
-}
-
-fn musicbrainz(
-  held: &Panel,
-  files: &[Song],
-  file: &FoundTrack,
-  state: &Management,
-) -> Result<Vec<Row>, Never> {
-  let Ok(back) = back_row(held, "Original Recording");
-  let Ok(found) = track(files, file);
-  let song = match found {
-    Some(song) => song,
-    None => return unavailable(back),
-  };
-  let Ok(play) = original(held, song);
-  let Ok(missing) = suggestions::missing(song);
-  let mut rows = vec![back, play];
-
-  match missing {
-    suggestions::Metadata::Incomplete => {
-      let Ok(heading) = section("MusicBrainz Results");
-      rows.push(heading);
-      let Ok(results) = musicbrainz_rows(held, song, state);
-      rows.extend(results);
-    }
-    suggestions::Metadata::Complete => {
-      let Ok(heading) = section("Current Metadata");
-      let Ok(saved) = Row::stacked(Picture::None, &song.tags.title, Aside(&song.tags.artist));
-      rows.extend([heading, saved]);
-    }
   }
 
   Ok(rows)

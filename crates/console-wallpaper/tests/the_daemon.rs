@@ -59,7 +59,7 @@ fn observation(seconds: UnixSeconds, elapsed: u64, wanted: Wanted) -> Result<Scr
       elapsed: Duration::from_secs(elapsed),
       at: AT,
       wanted,
-      pinned_file: PinnedFile::Missing,
+      pinned_file: PinnedFile::Absent,
       rules: Default::default(),
       covered: Covered::No,
       scene: None,
@@ -216,7 +216,7 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
       elapsed: Duration::from_secs(1),
       at: AT,
       wanted: Wanted::default(),
-      pinned_file: PinnedFile::Missing,
+      pinned_file: PinnedFile::Absent,
       rules: [("my-photo".to_string(), custom_rule)]
         .into_iter()
         .collect(),
@@ -453,7 +453,7 @@ fn scene_reading(elapsed: u64, scene: Option<&str>) -> Result<WallpaperEvent, Ne
     elapsed: Duration::from_secs(elapsed),
     at: AT,
     wanted: Wanted::default(),
-    pinned_file: PinnedFile::Missing,
+    pinned_file: PinnedFile::Absent,
     rules: Default::default(),
     covered: Covered::No,
     scene: scene.map(PathBuf::from),

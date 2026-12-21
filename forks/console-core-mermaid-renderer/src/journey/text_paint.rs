@@ -17,7 +17,6 @@ use crate::family::{
 use crate::model::JourneyDiagramLayout;
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Journey's textColor owns inherited paint and generic lines, not task shells or actor colors.
 #[derive(Debug)]
 pub(crate) struct JourneyTextPaintPlan {
     fill: Option<DirectStaticPaint>,
@@ -39,7 +38,6 @@ pub(crate) enum JourneyTextPaintRole {
     Mouth,
 }
 
-/// Bounded writer facts; no per-terminal allocation or SVG interpretation is needed.
 #[derive(Debug)]
 pub(crate) struct JourneyTextPaintReceipt<'a> {
     expected_fill: Option<&'a str>,
@@ -250,17 +248,19 @@ impl JourneyTextPaintPlan {
 
         for item in &layout.actor_legend {
             work.charge(1)?;
-            legend_count += item.label_lines.len();
+
+            match (item.label_lines.len(), &mut legend_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let mut mouth_count = 0;
 
         for task in &layout.tasks {
             work.charge(1)?;
-            mouth_count += usize::from(!matches!(
+
+            match (usize::from(!matches!(
                 task.mouth,
                 crate::model::JourneyMouthKind::Ambivalent
-            ));
+            )), &mut mouth_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Ok(Some(JourneyTextPaintReceipt {
@@ -277,7 +277,7 @@ impl JourneyTextPaintPlan {
             ],
             labels: [0; 6],
 
-            expected_lines: layout.tasks.len() + 1,
+            expected_lines: layout.tasks.len().wrapping_add(1),
             lines: 0,
             css_declarations: 0,
             valid: has_title == self.title.is_some(),
@@ -328,23 +328,26 @@ impl JourneyTextPaintReceipt<'_> {
 
     pub(crate) fn record_css(&mut self, emitted: &str) {
         self.valid &= self.expected_fill.is_none_or(|fill| fill == emitted);
-        self.css_declarations += 1;
+
+        match (1, &mut self.css_declarations) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_label(&mut self, role: JourneyTextPaintRole, inline_fill: Option<&str>) {
         self.valid &= !matches!(role, JourneyTextPaintRole::Title);
         self.valid &=
             inline_fill.is_none_or(|emitted| self.expected_fill.is_none_or(|fill| fill == emitted));
-        self.labels[role as usize] += 1;
+
+        match (1, &mut self.labels[role as usize]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_title(&mut self, title: &str, fill: &str) {
         self.valid &= Some(title) == self.expected_title && fill == self.expected_title_fill;
-        self.labels[JourneyTextPaintRole::Title as usize] += 1;
+
+        match (1, &mut self.labels[JourneyTextPaintRole::Title as usize]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_line(&mut self) {
-        self.lines += 1;
+        match (1, &mut self.lines) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 }
 

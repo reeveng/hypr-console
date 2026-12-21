@@ -1,3 +1,10 @@
+use crate::explicit_answers::{
+  Alternatives, Flag, GlyphChange, HalantClass, Presence, Requirements, Substitution,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use super::algs::*;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
@@ -9,20 +16,48 @@ use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::*;
 use super::ot_shaper_arabic::arabic_shape_plan_t;
 use super::ot_shaper_syllabic::*;
-use super::unicode::{CharExt, Codepoint};
 use super::{GlyphInfo, Script, Tag, hb_mask_t, script};
 use alloc::boxed::Box;
 
 pub const UNIVERSAL_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
-  collect_features: Some(collect_features),
+  collect_features: Some(|explicit_argument_0| {
+    let Ok(explicit_value) = collect_features(explicit_argument_0);
+    explicit_value
+  }),
   override_features: None,
-  create_data: Some(|plan| Box::new(UniversalShapePlan::new(plan))),
-  preprocess_text: Some(preprocess_text),
+  create_data: Some(|plan| {
+    Box::new({
+      let Ok(explicit_value) = UniversalShapePlan::new(plan);
+      explicit_value
+    })
+  }),
+  preprocess_text: Some(
+    |explicit_argument_0, explicit_argument_1, explicit_argument_2| {
+      let Ok(explicit_value) = preprocess_text(
+        explicit_argument_0,
+        explicit_argument_1,
+        explicit_argument_2,
+      );
+      explicit_value
+    },
+  ),
   postprocess_glyphs: None,
   normalization_preference: HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT,
   decompose: None,
-  compose: Some(compose),
-  setup_masks: Some(setup_masks),
+  compose: Some(|context, pair| {
+    let Ok(composed) = compose_after_base(context, pair);
+    composed
+  }),
+  setup_masks: Some(
+    |explicit_argument_0, explicit_argument_1, explicit_argument_2| {
+      let Ok(explicit_value) = setup_masks(
+        explicit_argument_0,
+        explicit_argument_1,
+        explicit_argument_2,
+      );
+      explicit_value
+    },
+  ),
   gpos_tag: None,
   reorder_marks: None,
   zero_width_marks: HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_EARLY,
@@ -30,24 +65,28 @@ pub const UNIVERSAL_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
 };
 
 impl GlyphInfo {
-  declare_buffer_var_alias!(
-    OT_SHAPER_VAR_U8_CATEGORY_VAR,
-    u8,
-    USE_CATEGORY_VAR,
-    use_category,
-    set_use_category
-  );
+  pub(crate) const USE_CATEGORY_VAR: super::buffer::GlyphStorage =
+    Self::OT_SHAPER_VAR_U8_CATEGORY_VAR;
 
-  fn is_halant_use(&self) -> bool {
-    matches!(
-      self.use_category(),
-      category::H | category::HVM | category::IS
-    ) && !self.ligated()
+  #[must_use]
+  fn is_halant_use(&self) -> Result<HalantClass, Never> {
+    Ok(HalantClass::from(
+      matches!(
+        self.shaper_category,
+        category::H | category::HVM | category::IS
+      ) && !matches!(
+        {
+          let Ok(explicit_value) = self.ligated();
+          explicit_value
+        },
+        crate::explicit_answers::Ligation::Ligated
+      ),
+    ))
   }
 }
 
 pub type Category = u8;
-#[allow(dead_code)]
+
 pub mod category {
   pub const O: u8 = 0;
 
@@ -65,9 +104,7 @@ pub mod category {
 
   pub const WJ: u8 = 16;
 
-  pub const RSV: u8 = 17;
   pub const R: u8 = 18;
-  pub const S: u8 = 19;
 
   pub const CS: u8 = 43;
 
@@ -93,7 +130,6 @@ pub mod category {
   pub const VMPst: u8 = 39;
   pub const VMPre: u8 = 23;
   pub const SMAbv: u8 = 41;
-  pub const SMBlw: u8 = 42;
   pub const FMAbv: u8 = 45;
   pub const FMBlw: u8 = 46;
   pub const FMPst: u8 = 47;
@@ -159,10 +195,21 @@ static TOPOGRAPHICAL_FEATURES: &[Tag] = &[
 
 #[derive(Clone, Copy, PartialEq)]
 enum JoiningForm {
-  Isolated = 0,
+  Isolated,
   Initial,
   Medial,
   Terminal,
+}
+
+impl From<JoiningForm> for u8 {
+  fn from(value: JoiningForm) -> Self {
+    match value {
+      JoiningForm::Isolated => 0,
+      JoiningForm::Initial => 1,
+      JoiningForm::Medial => 2,
+      JoiningForm::Terminal => 3,
+    }
+  }
 }
 
 static OTHER_FEATURES: &[Tag] = &[
@@ -194,450 +241,656 @@ struct UniversalShapePlan {
 }
 
 impl UniversalShapePlan {
-  fn new(plan: &ShapePlan) -> UniversalShapePlan {
+  #[must_use]
+  fn new(plan: &ShapePlan) -> Result<UniversalShapePlan, Never> {
     let mut arabic_plan = None;
 
-    match plan.script.is_some_and(has_arabic_joining) {
-      true => {
-        arabic_plan = Some(crate::hb::ot_shaper_arabic::data_create_arabic(plan));
+    match crate::explicit_answers::PatternMatch::from(plan.script.is_some_and(
+      |explicit_argument_0| {
+        matches!(
+          {
+            let Ok(explicit_value) = has_arabic_joining(explicit_argument_0);
+            explicit_value
+          },
+          Presence::Present
+        )
+      },
+    )) {
+      crate::explicit_answers::PatternMatch::Matched => {
+        arabic_plan = Some({
+          let Ok(explicit_value) = crate::hb::ot_shaper_arabic::data_create_arabic(plan);
+          explicit_value
+        });
       }
-      false => {}
+      crate::explicit_answers::PatternMatch::Mismatched => {}
     }
 
-    UniversalShapePlan {
-      rphf_mask: plan.ot_map.get_1_mask({
-        let Ok(value) = Tag::new(b"rphf");
-        value
+    Ok(UniversalShapePlan {
+      rphf_mask: ({
+        let Ok(explicit_value) = plan.ot_map.get_1_mask({
+          let Ok(value) = Tag::new(b"rphf");
+          value
+        });
+        explicit_value
       }),
       arabic_plan,
-    }
+    })
   }
 }
 
-fn collect_features(planner: &mut hb_ot_shape_planner_t) {
-  planner.ot_map.add_gsub_pause(Some(setup_syllables));
+fn collect_features(planner: &mut hb_ot_shape_planner_t) -> Result<(), Never> {
+  let Ok(()) = planner.ot_map.add_gsub_pause(Some(setup_syllables));
 
-  planner.ot_map.enable_feature(
-    {
-      let Ok(value) = Tag::new(b"locl");
-      value
-    },
-    F_PER_SYLLABLE,
-    1,
-  );
-  planner.ot_map.enable_feature(
-    {
-      let Ok(value) = Tag::new(b"ccmp");
-      value
-    },
-    F_PER_SYLLABLE,
-    1,
-  );
-  planner.ot_map.enable_feature(
-    {
-      let Ok(value) = Tag::new(b"nukt");
-      value
-    },
-    F_PER_SYLLABLE,
-    1,
-  );
-  planner.ot_map.enable_feature(
-    {
-      let Ok(value) = Tag::new(b"akhn");
-      value
-    },
-    F_MANUAL_ZWJ | F_PER_SYLLABLE,
-    1,
-  );
+  let Ok(()) = planner.ot_map.enable_tag(b"locl", F_PER_SYLLABLE);
+  let Ok(()) = planner.ot_map.enable_tag(b"ccmp", F_PER_SYLLABLE);
+  let Ok(()) = planner.ot_map.enable_tag(b"nukt", F_PER_SYLLABLE);
+  let Ok(()) = planner
+    .ot_map
+    .enable_tag(b"akhn", F_MANUAL_ZWJ | F_PER_SYLLABLE);
 
-  planner
+  let Ok(()) = planner
     .ot_map
     .add_gsub_pause(Some(_hb_clear_substitution_flags));
-  planner.ot_map.add_feature(
-    {
-      let Ok(value) = Tag::new(b"rphf");
-      value
-    },
-    F_MANUAL_ZWJ | F_PER_SYLLABLE,
-    1,
-  );
-  planner.ot_map.add_gsub_pause(Some(record_rphf));
-  planner
+  let Ok(()) = planner
+    .ot_map
+    .add_tag(b"rphf", F_MANUAL_ZWJ | F_PER_SYLLABLE);
+  let Ok(()) = planner.ot_map.add_gsub_pause(Some(record_rphf));
+  let Ok(()) = planner
     .ot_map
     .add_gsub_pause(Some(_hb_clear_substitution_flags));
-  planner.ot_map.enable_feature(
-    {
-      let Ok(value) = Tag::new(b"pref");
-      value
-    },
-    F_MANUAL_ZWJ | F_PER_SYLLABLE,
-    1,
-  );
-  planner.ot_map.add_gsub_pause(Some(record_pref));
+  let Ok(()) = planner
+    .ot_map
+    .enable_tag(b"pref", F_MANUAL_ZWJ | F_PER_SYLLABLE);
+  let Ok(()) = planner.ot_map.add_gsub_pause(Some(record_pref));
 
   for feature in BASIC_FEATURES {
-    planner
-      .ot_map
-      .enable_feature(*feature, F_MANUAL_ZWJ | F_PER_SYLLABLE, 1);
+    let Ok(()) = planner.ot_map.enable_feature(
+      *feature,
+      crate::arguments::FeatureOptions {
+        flags: F_MANUAL_ZWJ | F_PER_SYLLABLE,
+        value: 1,
+      },
+    );
   }
 
-  planner.ot_map.add_gsub_pause(Some(reorder_use));
-  planner.ot_map.add_gsub_pause(Some(syllabic_clear_var));
+  let Ok(()) = planner.ot_map.add_gsub_pause(Some(reorder_use));
+  let Ok(()) = planner.ot_map.add_gsub_pause(Some(syllabic_clear_var));
 
   for feature in TOPOGRAPHICAL_FEATURES {
-    planner.ot_map.add_feature(*feature, F_NONE, 1);
+    let Ok(()) = planner.ot_map.add_feature(
+      *feature,
+      crate::arguments::FeatureOptions {
+        flags: F_NONE,
+        value: 1,
+      },
+    );
   }
-  planner.ot_map.add_gsub_pause(None);
+
+  let Ok(()) = planner.ot_map.add_gsub_pause(None);
 
   for feature in OTHER_FEATURES {
-    planner.ot_map.enable_feature(*feature, F_MANUAL_ZWJ, 1);
+    let Ok(()) = planner.ot_map.enable_feature(
+      *feature,
+      crate::arguments::FeatureOptions {
+        flags: F_MANUAL_ZWJ,
+        value: 1,
+      },
+    );
   }
+
+  Ok(())
 }
 
 fn setup_syllables(
   plan: &ShapePlan,
   _: &mut FontFuncsDispatch,
   buffer: &mut hb_buffer_t,
-) -> bool {
-  buffer.allocate_var(GlyphInfo::SYLLABLE_VAR);
+) -> Result<GlyphChange, Never> {
+  let Ok(()) = buffer.allocate_var(GlyphInfo::SYLLABLE_VAR);
 
-  super::ot_shaper_use_machine::find_syllables(buffer);
+  let Ok(()) = super::ot_shaper_use_machine::find_syllables(buffer);
 
-  foreach_syllable!(buffer, start, end, {
-    buffer.unsafe_to_break(Some(start), Some(end));
-  });
+  let mut cursor = 0;
 
-  setup_rphf_mask(plan, buffer);
-  setup_topographical_masks(plan, buffer);
-
-  false
-}
-
-fn setup_rphf_mask(plan: &ShapePlan, buffer: &mut hb_buffer_t) -> bool {
-  let universal_plan = plan.data::<UniversalShapePlan>();
-
-  let mask = universal_plan.rphf_mask;
-  match mask == 0 {
-    true => {
-      return false;
-    }
-    false => {}
-  }
-
-  let mut start = 0;
-  let mut end = buffer.next_syllable(0);
-  while start < buffer.len {
-    let limit = match buffer.info[start].use_category() == category::R {
-      true => 1,
-      false => core::cmp::min(3, end - start),
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
     };
 
-    for i in start..start + limit {
-      buffer.info[i].mask |= mask;
-    }
-
-    start = end;
-    end = buffer.next_syllable(start);
+    let Ok(()) = buffer.unsafe_to_break(Some(start), Some(end));
   }
 
-  false
+  matches!(
+    {
+      let Ok(explicit_value) = setup_rphf_mask(plan, buffer);
+      explicit_value
+    },
+    GlyphChange::Modified
+  );
+  let Ok(()) = setup_topographical_masks(plan, buffer);
+
+  Ok(GlyphChange::from(false))
 }
 
-fn setup_topographical_masks(plan: &ShapePlan, buffer: &mut hb_buffer_t) {
+fn setup_rphf_mask(plan: &ShapePlan, buffer: &mut hb_buffer_t) -> Result<GlyphChange, Never> {
+  let universal_plan = match plan.data::<UniversalShapePlan>() {
+    Ok(data) => data,
+    Err(limit) => {
+      let Ok(()) = buffer.record_limit(limit);
+      return Ok(GlyphChange::Unchanged);
+    }
+  };
+
+  let mask = universal_plan.rphf_mask;
+
+  match mask {
+    0 => {
+      return Ok(GlyphChange::from(false));
+    }
+    _ => {}
+  }
+
+  let mut cursor = 0;
+
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
+    };
+
+    let limit = match Equality::from(
+      match buffer.info.font_record(start) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+      }
+      .shaper_category
+        == category::R,
+    ) {
+      Equality::Equal => 1,
+      Equality::Unequal => core::cmp::min(3, end.wrapping_sub(start)),
+    };
+
+    for i in start..u64::wrapping_add(start, limit) {
+      match buffer.info.font_record_mut(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+      }
+      .mask |= mask;
+    }
+  }
+
+  Ok(GlyphChange::from(false))
+}
+
+fn setup_topographical_masks(plan: &ShapePlan, buffer: &mut hb_buffer_t) -> Result<(), Never> {
+  match setup_topographical_masks_checked(plan, buffer) {
+    Ok(()) => Ok(()),
+    Err(limit) => buffer.record_limit(limit),
+  }
+}
+
+fn setup_topographical_masks_checked(
+  plan: &ShapePlan,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), crate::BufferLimit> {
   use super::ot_shaper_use_machine::SyllableType;
 
-  match plan.data::<UniversalShapePlan>().arabic_plan.is_some() {
-    true => {
-      return;
-    }
-    false => {}
+  let shaping_plan = plan.data::<UniversalShapePlan>()?;
+
+  match Presence::from((shaping_plan).arabic_plan.is_some()) {
+    Presence::Present => return Ok(()),
+    Presence::Absent => {}
   }
 
   let mut masks = [0; 4];
   let mut all_masks = 0;
-  for i in 0..4 {
-    masks[i] = plan.ot_map.get_1_mask(TOPOGRAPHICAL_FEATURES[i]);
-    match masks[i] == plan.ot_map.get_global_mask() {
-      true => {
-        masks[i] = 0;
+
+  for (i, masks_element) in <[_]>::iter_mut(&mut masks).enumerate() {
+    *masks_element = {
+      let glyph_i = TOPOGRAPHICAL_FEATURES.glyph_record(i)?;
+      let Ok(explicit_value) = plan.ot_map.get_1_mask(*glyph_i);
+      explicit_value
+    };
+
+    let Ok(ot_map_get_global_mask) = plan.ot_map.get_global_mask();
+
+    match Equality::from(*masks_element == ot_map_get_global_mask) {
+      Equality::Equal => {
+        *masks_element = 0;
       }
-      false => {}
+      Equality::Unequal => {}
     }
 
-    all_masks |= masks[i];
+    all_masks |= *masks_element;
   }
 
-  match all_masks == 0 {
-    true => {
-      return;
-    }
-    false => {}
+  match all_masks {
+    0 => return Ok(()),
+    _ => {}
   }
 
   let other_masks = !all_masks;
 
   let mut last_start = 0;
   let mut last_form = None;
-  let mut start = 0;
-  let mut end = buffer.next_syllable(0);
-  while start < buffer.len {
-    let syllable = buffer.info[start].syllable() & 0x0F;
-    match syllable == SyllableType::HieroglyphCluster as u8
-      || syllable == SyllableType::NonCluster as u8
-    {
-      true => {
+  let mut cursor = 0;
+
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
+    };
+
+    let glyph_start = buffer.info.glyph_record(start)?;
+    let syllable = glyph_start.layout.syllable & 0x0F;
+
+    match Alternatives::from(
+      syllable == u8::from(SyllableType::HieroglyphCluster)
+        || syllable == u8::from(SyllableType::NonCluster),
+    ) {
+      Alternatives::Any => {
         last_form = None;
       }
-      false => {
+      Alternatives::None => {
         let join =
           last_form == Some(JoiningForm::Terminal) || last_form == Some(JoiningForm::Isolated);
 
-        match join {
-          true => {
-            let form = match last_form == Some(JoiningForm::Terminal) {
-              true => JoiningForm::Medial,
-              false => JoiningForm::Initial,
-            };
+        let previous_form = match last_form {
+          Some(JoiningForm::Terminal) => Some(JoiningForm::Medial),
+          Some(JoiningForm::Isolated) => Some(JoiningForm::Initial),
+          Some(JoiningForm::Initial | JoiningForm::Medial) | None => None,
+        };
 
-            for i in last_start..start {
-              buffer.info[i].mask = (buffer.info[i].mask & other_masks) | masks[form as usize];
-            }
+        match previous_form {
+          Some(previous) => {
+            apply_joining_form(buffer, last_start..start, previous, &masks, other_masks)?
           }
-          false => {}
+          None => {}
         }
 
-        let form = match join {
-          true => JoiningForm::Terminal,
-          false => JoiningForm::Isolated,
+        let form = match Flag::from(join) {
+          Flag::Set => JoiningForm::Terminal,
+          Flag::Clear => JoiningForm::Isolated,
         };
         last_form = Some(form);
-        for i in start..end {
-          buffer.info[i].mask = (buffer.info[i].mask & other_masks) | masks[form as usize];
-        }
+
+        apply_joining_form(buffer, start..end, form, &masks, other_masks)?;
       }
     }
 
     last_start = start;
-    start = end;
-    end = buffer.next_syllable(start);
   }
+
+  Ok(())
 }
 
-fn record_rphf(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
-  let universal_plan = plan.data::<UniversalShapePlan>();
+fn record_rphf(
+  plan: &ShapePlan,
+  _: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<GlyphChange, Never> {
+  let universal_plan = match plan.data::<UniversalShapePlan>() {
+    Ok(data) => data,
+    Err(limit) => {
+      let Ok(()) = buffer.record_limit(limit);
+      return Ok(GlyphChange::Unchanged);
+    }
+  };
 
   let mask = universal_plan.rphf_mask;
-  match mask == 0 {
-    true => {
-      return false;
+
+  match mask {
+    0 => {
+      return Ok(GlyphChange::from(false));
     }
-    false => {}
+    _ => {}
   }
 
-  let mut start = 0;
-  let mut end = buffer.next_syllable(0);
-  while start < buffer.len {
-    for i in start..end {
-      match buffer.info[i].mask & mask == 0 {
-        true => {
-          break;
+  let mut cursor = 0;
+
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
+    };
+
+    'over_i_2: for i in start..end {
+      match Equality::from(
+        match buffer.info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
         }
-        false => {}
+        .mask
+          & mask
+          == 0,
+      ) {
+        Equality::Equal => break 'over_i_2,
+        Equality::Unequal => {}
       }
 
-      match buffer.info[i].substituted() {
-        true => {
-          buffer.info[i].set_use_category(category::R);
-          break;
+      let Ok(substituted) = match buffer.info.font_record(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+      }
+      .substituted();
+
+      match substituted {
+        Substitution::Substituted => {
+          match buffer.info.font_record_mut(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+          }
+          .shaper_category = category::R;
+          break 'over_i_2;
         }
-        false => {}
+        Substitution::Original => {}
       }
     }
-
-    start = end;
-    end = buffer.next_syllable(start);
   }
 
-  false
+  Ok(GlyphChange::from(false))
 }
 
-fn reorder_use(_: &ShapePlan, font: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
+fn reorder_use(
+  _: &ShapePlan,
+  font: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<GlyphChange, Never> {
   use super::ot_shaper_use_machine::SyllableType;
 
   let mut ret = false;
 
-  match insert_dotted_circles(
-    font,
-    buffer,
-    SyllableType::BrokenCluster as u8,
-    category::B,
-    Some(category::R),
-    None,
-  ) {
-    true => {
-      ret = true;
+  {
+    let Ok(explicit_value) = insert_dotted_circles(
+      font,
+      buffer,
+      crate::arguments::DottedCircle {
+        broken_syllable_type: u8::from(SyllableType::BrokenCluster),
+        dottedcircle_category: category::B,
+      },
+      Some(category::R),
+      None,
+    );
+
+    match explicit_value {
+      GlyphChange::Modified => {
+        ret = true;
+      }
+      GlyphChange::Unchanged => {}
     }
-    false => {}
   }
 
-  let mut start = 0;
-  let mut end = buffer.next_syllable(0);
-  while start < buffer.len {
-    reorder_syllable_use(start, end, buffer);
-    start = end;
-    end = buffer.next_syllable(start);
+  let mut cursor = 0;
+
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
+    };
+
+    let Ok(()) = reorder_syllable_use(start..end, buffer);
   }
 
-  buffer.deallocate_var(GlyphInfo::USE_CATEGORY_VAR);
+  let Ok(()) = buffer.deallocate_var(GlyphInfo::USE_CATEGORY_VAR);
 
-  ret
+  Ok(GlyphChange::from(ret))
 }
 
-const fn category_flag(c: Category) -> u32 {
-  rb_flag(c as u32)
+#[must_use]
+const fn category_flag(c: Category) -> Result<u32, Never> {
+  let Ok(explicit_value) =
+    rb_flag(::console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u32, c));
+
+  Ok(explicit_value)
 }
 
-const fn category_flag64(c: Category) -> u64 {
-  rb_flag64(c as u32)
+#[must_use]
+const fn category_flag64(c: Category) -> Result<u64, Never> {
+  let Ok(explicit_value) =
+    rb_flag64(::console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u32, c));
+
+  Ok(explicit_value)
 }
 
-const POST_BASE_FLAGS: u64 = category_flag64(category::FAbv)
-  | category_flag64(category::FBlw)
-  | category_flag64(category::FPst)
-  | category_flag64(category::FMAbv)
-  | category_flag64(category::FMBlw)
-  | category_flag64(category::FMPst)
-  | category_flag64(category::MAbv)
-  | category_flag64(category::MBlw)
-  | category_flag64(category::MPst)
-  | category_flag64(category::MPre)
-  | category_flag64(category::VAbv)
-  | category_flag64(category::VBlw)
-  | category_flag64(category::VPst)
-  | category_flag64(category::VPre)
-  | category_flag64(category::VMAbv)
-  | category_flag64(category::VMBlw)
-  | category_flag64(category::VMPst)
-  | category_flag64(category::VMPre);
+const POST_BASE_FLAGS: u64 = ({
+  let Ok(explicit_value) = category_flag64(category::FAbv);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::FBlw);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::FPst);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::FMAbv);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::FMBlw);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::FMPst);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::MAbv);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::MBlw);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::MPst);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::MPre);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VAbv);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VBlw);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VPst);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VPre);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VMAbv);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VMBlw);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VMPst);
+  explicit_value
+}) | ({
+  let Ok(explicit_value) = category_flag64(category::VMPre);
+  explicit_value
+});
 
-fn reorder_syllable_use(start: usize, end: usize, buffer: &mut hb_buffer_t) {
+fn reorder_syllable_use(
+  core::ops::Range { start, end }: core::ops::Range<u64>,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), Never> {
+  match reorder_syllable_use_checked(core::ops::Range { start, end }, buffer) {
+    Ok(()) => Ok(()),
+    Err(limit) => buffer.record_limit(limit),
+  }
+}
+
+fn reorder_syllable_use_checked(
+  core::ops::Range { start, end }: core::ops::Range<u64>,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), crate::BufferLimit> {
   use super::ot_shaper_use_machine::SyllableType;
 
-  let syllable_type = ({
-    let Ok(migrated_value) =
-      console_core_number_conversion::wrapped::<_, u32>((buffer.info[start].syllable() & 0x0F));
-    migrated_value
-  });
+  let glyph_start = buffer.info.glyph_record(start)?;
+  let Ok(syllable_type) =
+    console_core_number_conversion::wrapped::<_, u32>(glyph_start.layout.syllable & 0x0F);
 
-  match (rb_flag_unsafe(syllable_type)
-    & (rb_flag(SyllableType::ViramaTerminatedCluster as u32)
-      | rb_flag(SyllableType::SakotTerminatedCluster as u32)
-      | rb_flag(SyllableType::StandardCluster as u32)
-      | rb_flag(SyllableType::BrokenCluster as u32)
-      | 0))
-    == 0
-  {
-    true => {
-      return;
-    }
-    false => {}
+  match Equality::from(
+    (({
+      let Ok(explicit_value) = rb_flag_unsafe(syllable_type);
+      explicit_value
+    }) & (({
+      let Ok(explicit_value) =
+        rb_flag(u32::from(u8::from(SyllableType::ViramaTerminatedCluster)));
+      explicit_value
+    }) | ({
+      let Ok(explicit_value) = rb_flag(u32::from(u8::from(SyllableType::SakotTerminatedCluster)));
+      explicit_value
+    }) | ({
+      let Ok(explicit_value) = rb_flag(u32::from(u8::from(SyllableType::StandardCluster)));
+      explicit_value
+    }) | ({
+      let Ok(explicit_value) = rb_flag(u32::from(u8::from(SyllableType::BrokenCluster)));
+      explicit_value
+    })))
+      == 0,
+  ) {
+    Equality::Equal => return Ok(()),
+    Equality::Unequal => {}
   }
 
-  match buffer.info[start].use_category() == category::R && end - start > 1 {
-    true => {
-      for i in start + 1..end {
-        let is_post_base_glyph = (rb_flag64_unsafe(
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>(buffer.info[i].use_category());
-            migrated_value
-          }),
-        ) & POST_BASE_FLAGS)
-          != 0
-          || buffer.info[i].is_halant_use();
+  let glyph_start_2 = buffer.info.glyph_record(start)?;
 
-        match is_post_base_glyph || i == end - 1 {
-          true => {
-            let mut i = i;
-            match is_post_base_glyph {
-              true => {
-                i -= 1;
-              }
-              false => {}
-            }
+  match Requirements::from(
+    glyph_start_2.shaper_category == category::R && end.wrapping_sub(start) > 1,
+  ) {
+    Requirements::Met => {
+      for i in start.wrapping_add(1)..end {
+        let glyph_i = buffer.info.glyph_record(i)?;
+        let Ok(category_flag) = rb_flag64_unsafe(u32::from(glyph_i.shaper_category));
+        let Ok(halant) = glyph_i.is_halant_use();
+        let is_post_base_glyph =
+          (category_flag & POST_BASE_FLAGS) != 0 || matches!(halant, HalantClass::Halant);
 
-            buffer.merge_clusters(start, i + 1);
-            let t = buffer.info[start];
-            for k in 0..i - start {
-              buffer.info[k + start] = buffer.info[k + start + 1];
-            }
-            buffer.info[i] = t;
-
-            break;
-          }
-          false => {}
+        match Alternatives::from(is_post_base_glyph || i == end.wrapping_sub(1)) {
+          Alternatives::None => continue,
+          Alternatives::Any => {}
         }
+
+        let mut i_2 = i;
+
+        match Flag::from(is_post_base_glyph) {
+          Flag::Set => {
+            i_2 = i_2.wrapping_sub(1);
+          }
+          Flag::Clear => {}
+        }
+
+        let Ok(()) = buffer.merge_clusters(start..i_2.wrapping_add(1));
+        let glyph_start_3 = buffer.info.glyph_record(start)?;
+        let t = *glyph_start_3;
+
+        for k in 0..i_2.wrapping_sub(start) {
+          let glyph_source = buffer
+            .info
+            .glyph_record(k.wrapping_add(start).wrapping_add(1))?;
+          let copied_glyph_source = *glyph_source;
+          let glyph = buffer.info.glyph_record_mut(k.wrapping_add(start))?;
+          *glyph = copied_glyph_source;
+        }
+
+        let glyph_i_2 = buffer.info.glyph_record_mut(i_2)?;
+        *glyph_i_2 = t;
+
+        break;
       }
     }
-    false => {}
+    Requirements::Unmet => {}
   }
 
   let mut j = start;
+
   for i in start..end {
-    let flag = rb_flag_unsafe(
-      ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(buffer.info[i].use_category());
-        migrated_value
-      }),
-    );
-    match buffer.info[i].is_halant_use() {
-      true => {
-        j = i + 1;
+    let Ok(flag) = rb_flag_unsafe({
+      let glyph_i_3 = buffer.info.glyph_record(i)?;
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u32>(glyph_i_3.shaper_category);
+      migrated_value
+    });
+
+    let glyph_i_4 = buffer.info.glyph_record(i)?;
+    let Ok(is_halant_use) = (*glyph_i_4).is_halant_use();
+
+    match is_halant_use {
+      HalantClass::Halant => {
+        j = i.wrapping_add(1);
       }
-      false => {
-        match (flag & (category_flag(category::VPre) | category_flag(category::VMPre))) != 0
-          && buffer.info[i].lig_comp() == 0
-          && j < i
-        {
-          true => {
-            buffer.merge_clusters(j, i + 1);
-            let t = buffer.info[i];
-            for k in (0..i - j).rev() {
-              buffer.info[k + j + 1] = buffer.info[k + j];
-            }
-            buffer.info[j] = t;
+      HalantClass::Other => {
+        let Ok(category_flag_2) = category_flag(category::VPre);
+
+        match Requirements::from(
+          (flag
+            & (category_flag_2
+              | ({
+                let Ok(explicit_value) = category_flag(category::VMPre);
+                explicit_value
+              })))
+            != 0
+            && ({
+              let glyph_i_5 = buffer.info.glyph_record(i)?;
+              let Ok(explicit_value) = (*glyph_i_5).lig_comp();
+              explicit_value
+            }) == 0
+            && j < i,
+        ) {
+          Requirements::Met => {
+            let span = j..i.wrapping_add(1);
+            let Ok(()) = buffer.merge_clusters(span.clone());
+            crate::hb::buffer::move_last_to_front(&mut buffer.info, span)?;
           }
-          false => {}
+          Requirements::Unmet => {}
         }
       }
     }
   }
+
+  Ok(())
 }
 
-fn record_pref(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) -> bool {
-  let mut start = 0;
-  let mut end = buffer.next_syllable(0);
-  while start < buffer.len {
-    for i in start..end {
-      match buffer.info[i].substituted() {
-        true => {
-          buffer.info[i].set_use_category(category::VPre);
-          break;
+fn record_pref(
+  _: &ShapePlan,
+  _: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<GlyphChange, Never> {
+  let mut cursor = 0;
+
+  for _syllable in 0..buffer.len {
+    let (start, end) = match buffer.take_syllable(&mut cursor) {
+      Ok(Some(range)) => (range.start, range.end),
+      Ok(None) => break,
+    };
+
+    'over_i_2: for i in start..end {
+      let Ok(substituted) = match buffer.info.font_record(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+      }
+      .substituted();
+
+      match substituted {
+        Substitution::Substituted => {
+          match buffer.info.font_record_mut(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(GlyphChange::Unchanged),
+          }
+          .shaper_category = category::VPre;
+          break 'over_i_2;
         }
-        false => {}
+        Substitution::Original => {}
       }
     }
-
-    start = end;
-    end = buffer.next_syllable(start);
   }
 
-  false
+  Ok(GlyphChange::from(false))
 }
 
-fn has_arabic_joining(script: Script) -> bool {
-  matches!(
+#[must_use]
+fn has_arabic_joining(script: Script) -> Result<Presence, Never> {
+  Ok(Presence::from(matches!(
     script,
     script::ADLAM
       | script::ARABIC
@@ -652,39 +905,72 @@ fn has_arabic_joining(script: Script) -> bool {
       | script::PSALTER_PAHLAVI
       | script::SOGDIAN
       | script::SYRIAC
-  )
+  )))
 }
 
-fn preprocess_text(_: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
-  super::ot_shaper_vowel_constraints::preprocess_text_vowel_constraints(buffer);
+fn preprocess_text(
+  _: &ShapePlan,
+  _: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), Never> {
+  super::ot_shaper_vowel_constraints::preprocess_text_vowel_constraints(buffer)
 }
 
-fn compose(_: &hb_ot_shape_normalize_context_t, a: Codepoint, b: Codepoint) -> Option<Codepoint> {
-  match a.general_category().is_mark() {
-    true => {
-      return None;
+#[must_use]
+fn setup_masks(
+  plan: &ShapePlan,
+  _: &mut FontFuncsDispatch,
+  buffer: &mut hb_buffer_t,
+) -> Result<(), Never> {
+  let universal_plan = match plan.data::<UniversalShapePlan>() {
+    Ok(data) => data,
+    Err(limit) => return buffer.record_limit(limit),
+  };
+
+  match universal_plan.arabic_plan {
+    Some(ref arabic_plan) => {
+      let Ok(()) =
+        crate::hb::ot_shaper_arabic::setup_masks_inner(arabic_plan, plan.script, buffer);
     }
-    false => {}
+    None => {}
   }
 
-  crate::hb::unicode::compose(a, b)
+  let Ok(()) = buffer.allocate_var(GlyphInfo::USE_CATEGORY_VAR);
+
+  for info in {
+    let explicit_value = match buffer.info_slice_mut() {
+      Ok(glyph) => glyph,
+      Err(limit) => return buffer.record_limit(limit),
+    };
+    explicit_value
+  } {
+    let category = match super::ot_shaper_use_table::hb_use_get_category(info.glyph_id) {
+      Ok(value) => value,
+      Err(super::unicode_table::MissingProperty) => category::O,
+    };
+    info.shaper_category = category;
+  }
+
+  Ok(())
 }
 
-fn setup_masks(plan: &ShapePlan, _: &mut FontFuncsDispatch, buffer: &mut hb_buffer_t) {
-  let universal_plan = plan.data::<UniversalShapePlan>();
+fn apply_joining_form(
+  buffer: &mut hb_buffer_t,
+  span: core::ops::Range<u64>,
+  previous: JoiningForm,
+  masks: &[hb_mask_t; 4],
+  other_masks: hb_mask_t,
+) -> Result<(), crate::BufferLimit> {
+  let mask = masks.glyph_record(u8::from(previous))?;
+  let Ok(range) = console_core_number_conversion::indices(span);
+  let glyphs = buffer
+    .info
+    .get_mut(range)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
 
-  if let Some(ref arabic_plan) = universal_plan.arabic_plan {
-    crate::hb::ot_shaper_arabic::setup_masks_inner(arabic_plan, plan.script, buffer);
+  for item in glyphs {
+    item.mask = (item.mask & other_masks) | *mask;
   }
 
-  buffer.allocate_var(GlyphInfo::USE_CATEGORY_VAR);
-
-  for info in buffer.info_slice_mut() {
-    info.set_use_category(super::ot_shaper_use_table::hb_use_get_category(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(info.glyph_id);
-        migrated_value
-      }),
-    ));
-  }
+  Ok(())
 }

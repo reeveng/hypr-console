@@ -329,7 +329,7 @@ mod tests {
     let chain = fixture_value?;
     assert_eq!(chain.default_flags(), Ok(1));
     let Ok(features) = chain.features();
-    let feature = *match <[_]>::get(&*features, 0) {
+    let feature = *match <[_]>::get(features, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::test_support::Failure::from(
@@ -354,7 +354,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(value_4.next(), "fixture value")?;
     let chain = fixture_value?;
     let subtable = {
-      let rearrangement_subtable = crate::test_support::fixture_value(
+      crate::test_support::fixture_value(
         ({
           let Ok(subtables) = chain.subtables();
           let Ok(explicit_value) = subtables.iter();
@@ -362,8 +362,7 @@ mod tests {
         })
         .next(),
         "fixture value",
-      )?;
-      rearrangement_subtable
+      )?
     }?;
     assert_eq!(subtable.coverage(), Ok(0x2000_0000));
 
@@ -390,7 +389,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(value_5.next(), "fixture value")?;
     let chain = fixture_value?;
     let subtable = {
-      let contextual_subtable = crate::test_support::fixture_value(
+      crate::test_support::fixture_value(
         ({
           let Ok(subtables) = chain.subtables();
           let Ok(explicit_value) = subtables.iter();
@@ -398,8 +397,7 @@ mod tests {
         })
         .next(),
         "fixture value",
-      )?;
-      contextual_subtable
+      )?
     }?;
     assert_eq!(subtable.coverage(), Ok(0x2000_0001));
 
@@ -412,9 +410,9 @@ mod tests {
         | crate::tables::morx::SubtableKind::Ligature(..)
         | crate::tables::morx::SubtableKind::NonContextual(..)
         | crate::tables::morx::SubtableKind::Insertion(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "expected contextual subtable!"
-          )));
+          return Err(crate::test_support::Failure::from(
+            "expected contextual subtable!",
+          ));
         }
       }
     };
@@ -441,7 +439,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(value_6.next(), "fixture value")?;
     let chain = fixture_value?;
     let subtable = {
-      let ligature_subtable = crate::test_support::fixture_value(
+      crate::test_support::fixture_value(
         ({
           let Ok(subtables) = chain.subtables();
           let Ok(explicit_value) = subtables.iter();
@@ -449,8 +447,7 @@ mod tests {
         })
         .next(),
         "fixture value",
-      )?;
-      ligature_subtable
+      )?
     }?;
     assert_eq!(subtable.coverage(), Ok(0x2000_0002));
 
@@ -463,9 +460,9 @@ mod tests {
         | crate::tables::morx::SubtableKind::Contextual(..)
         | crate::tables::morx::SubtableKind::NonContextual(..)
         | crate::tables::morx::SubtableKind::Insertion(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "expected ligature subtable!"
-          )));
+          return Err(crate::test_support::Failure::from(
+            "expected ligature subtable!",
+          ));
         }
       }
     };
@@ -526,7 +523,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(value_7.next(), "fixture value")?;
     let chain = fixture_value?;
     let subtable = {
-      let noncontextual_subtable = crate::test_support::fixture_value(
+      crate::test_support::fixture_value(
         ({
           let Ok(subtables) = chain.subtables();
           let Ok(explicit_value) = subtables.iter();
@@ -534,8 +531,7 @@ mod tests {
         })
         .next(),
         "fixture value",
-      )?;
-      noncontextual_subtable
+      )?
     }?;
     assert_eq!(subtable.coverage(), Ok(0x2000_0004));
 
@@ -548,9 +544,9 @@ mod tests {
         | crate::tables::morx::SubtableKind::Contextual(..)
         | crate::tables::morx::SubtableKind::Ligature(..)
         | crate::tables::morx::SubtableKind::Insertion(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "expected non-contextual subtable!"
-          )));
+          return Err(crate::test_support::Failure::from(
+            "expected non-contextual subtable!",
+          ));
         }
       }
     };
@@ -576,7 +572,7 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(value_8.next(), "fixture value")?;
     let chain = fixture_value?;
     let subtable = {
-      let insertion_subtable = crate::test_support::fixture_value(
+      crate::test_support::fixture_value(
         ({
           let Ok(subtables) = chain.subtables();
           let Ok(explicit_value) = subtables.iter();
@@ -584,8 +580,7 @@ mod tests {
         })
         .next(),
         "fixture value",
-      )?;
-      insertion_subtable
+      )?
     }?;
     assert_eq!(subtable.coverage(), Ok(0x2000_0005));
 
@@ -598,9 +593,9 @@ mod tests {
         | crate::tables::morx::SubtableKind::Contextual(..)
         | crate::tables::morx::SubtableKind::Ligature(..)
         | crate::tables::morx::SubtableKind::NonContextual(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "expected insertion subtable!"
-          )));
+          return Err(crate::test_support::Failure::from(
+            "expected insertion subtable!",
+          ));
         }
       }
     };

@@ -813,6 +813,20 @@ pub(crate) fn safe_read_array_to_end<'a, T: bytemuck::AnyBitPattern + FixedSize>
   data.read_array(offset..end)
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -832,14 +846,8 @@ mod tests {
     >>::from(&*buf))?;
 
     for gid in 0..=8 {
-      assert_eq!(
-        match lookup.value(gid) {
-          ::core::result::Result::Ok(read_value) => read_value,
-          ::core::result::Result::Err(read_error) =>
-            return ::core::result::Result::Err(read_error),
-        },
-        ::core::primitive::u16::wrapping_mul(gid, 2)
-      );
+      let sample = lookup.value(gid)?;
+      assert_eq!(sample, ::core::primitive::u16::wrapping_mul(gid, 2));
     }
 
     assert!(
@@ -1210,19 +1218,5 @@ mod tests {
     }
 
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

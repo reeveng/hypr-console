@@ -96,7 +96,7 @@ pub(crate) fn layout_ishikawa_diagram_typed(
     seen[root_id] = true;
     let upper_stats = side_stats(&model.nodes, causes.iter().step_by(2), &mut seen)?;
     let lower_stats = side_stats(&model.nodes, causes.iter().skip(1).step_by(2), &mut seen)?;
-    let descendant_total = upper_stats.total + lower_stats.total;
+    let descendant_total = upper_stats.total.wrapping_add(lower_stats.total);
 
     let mut upper_len = SPINE_BASE_LENGTH;
     let mut lower_len = SPINE_BASE_LENGTH;
@@ -179,7 +179,9 @@ fn side_stats<'a>(
 ) -> Result<SideStats> {
     nodes.try_fold(SideStats { total: 0, max: 0 }, |mut stats, &id| {
         let descendants = count_descendants(records, id, seen)?;
-        stats.total += descendants;
+
+        match (descendants, &mut stats.total) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         stats.max = stats.max.max(descendants);
         Ok(stats)
     })
@@ -202,7 +204,7 @@ fn count_descendants(records: &[IshikawaNode], root: usize, seen: &mut [bool]) -
             });
         }
 
-        count += 1;
+        count = count.wrapping_add(1);
         stack.extend(node.children.iter().copied());
     }
 
@@ -349,7 +351,7 @@ fn draw_branch(
     let mut ys = vec![start_y; entry_count];
 
     for (slot, entry_idx) in flattened.y_order.iter().enumerate() {
-        ys[*entry_idx] = start_y + dy * ((slot + 1) as f64 / (entry_count + 1) as f64);
+        ys[*entry_idx] = start_y + dy * (slot.wrapping_add(1) as f64 / entry_count.wrapping_add(1) as f64);
     }
 
     let mut bones = HashMap::new();
@@ -426,11 +428,13 @@ fn draw_branch(
                 children_drawn: 0,
             });
             let k = parent_2.children_drawn;
-            parent_2.children_drawn += 1;
+
+            match (1, &mut parent_2.children_drawn) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let bx0 = lerp(
                 parent_2.x0,
                 parent_2.x1,
-                (parent_2.child_count - k) as f64 / (parent_2.child_count + 1) as f64,
+                parent_2.child_count.wrapping_sub(k) as f64 / parent_2.child_count.wrapping_add(1) as f64,
             );
             let by0 = parent_2.y0;
             let bx1 = bx0 + diagonal_x * ((y - by0) / diagonal_y);
@@ -561,7 +565,7 @@ fn flatten_tree(records: &[IshikawaNode], children: &[usize], direction: f64) ->
                             records,
                             &node.children,
                             idx.cast_signed(),
-                            depth + 1,
+                            ::core::primitive::usize::wrapping_add(depth, 1),
                             direction,
                         );
                     }
@@ -574,7 +578,7 @@ fn flatten_tree(records: &[IshikawaNode], children: &[usize], direction: f64) ->
                             records,
                             &node.children,
                             idx.cast_signed(),
-                            depth + 1,
+                            ::core::primitive::usize::wrapping_add(depth, 1),
                             direction,
                         );
                     }
@@ -665,7 +669,7 @@ fn text_layout(
     let compatibility_height = if lines.is_empty() {
         single_height
     } else {
-        (((lines.len() - 1) as f64 * line_height) + single_height).max(single_height)
+        ((lines.len().wrapping_sub(1) as f64 * line_height) + single_height).max(single_height)
     };
 
     let min_x = x - horizontal.left;
@@ -887,7 +891,7 @@ fn wrap_text(text: &str, max_chars: usize) -> String {
 
     for word in text.split_whitespace() {
         if let Some(last) = lines.last_mut()
-            && last.len() + 1 + word.len() <= max_chars
+            && last.len().wrapping_add(1).wrapping_add(word.len()) <= max_chars
         {
             last.push(' ');
             last.push_str(word);

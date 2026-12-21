@@ -14,6 +14,7 @@
 //! grabbed the moment it appears, and a grabbed device delivers to the one that
 //! grabbed it and to nothing else.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
 use std::collections::BTreeSet;
@@ -67,14 +68,7 @@ const RECORDER: &str = "#!/bin/sh\n\
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
-fn root() -> Result<PathBuf, Never> {
-  let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-
-  match LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(&from)) {
-    Ok(found) => Ok(found),
-    Err(_not_there) => Ok(from),
-  }
-}
+use super::workspace::root;
 
 fn every_device() -> Result<BTreeSet<PathBuf>, Never> {
   let Ok(every) = LocalInput::run(Device::every());
@@ -145,7 +139,7 @@ impl Recording {
   fn stop(&mut self) -> Result<(), Never> {
     match self.socket.take() {
       Some(socket) => match console_operating_system_linux::unix_stream::LocalSocket::run(
-        console_operating_system_linux::unix_stream::connect((&socket).as_ref()),
+        console_operating_system_linux::unix_stream::connect(socket.as_ref()),
       ) {
         Ok(wake) => drop(wake),
         Err(fault) => eprintln!("the test compositor did not receive its stop signal: {fault}"),
@@ -211,18 +205,34 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
         Some(rest) => rest.replacen(' ', "\t", 1),
         None => line.replacen(' ', "\t", 1),
       };
-      let entry = format!("hyprctl\t{told}\n");
+      let reply = match told.as_str() {
+        "j/devices" => r#"{"mice":[],"keyboards":[],"tablets":[],"touch":[]}"#,
+        "j/layers" | "j/activewindow" => "{}",
+        "j/binds" | "j/clients" | "j/workspaces" | "j/monitors" => "[]",
+        request => {
+          let mut words = request.split('\t');
 
-      match recording.write_all(entry.as_bytes()) {
-        Ok(()) => {}
-        Err(fault) => {
-          eprintln!("the test compositor could not record a request: {fault}");
+          match (words.next(), words.next().and_then(|word| word.strip_prefix("hl.bind("))) {
+            (Some("eval"), Some(_binding)) => {}
+            _ => {
+              let entry = format!("hyprctl\t{told}\n");
 
-          continue;
+              match recording.write_all(entry.as_bytes()) {
+                Ok(()) => {}
+                Err(fault) => {
+                  eprintln!("the test compositor could not record a request: {fault}");
+
+                  continue;
+                }
+              }
+            }
+          }
+
+          "ok"
         }
-      }
+      };
 
-      match stream.write_all(b"ok") {
+      match stream.write_all(reply.as_bytes()) {
         Ok(()) => {}
         Err(fault) => eprintln!("the test compositor could not answer a request: {fault}"),
       }
@@ -243,15 +253,18 @@ pub struct Running {
   process: Option<BoundToParent>,
   ran_at: PathBuf,
   asked: Recording,
-  here: PathBuf,
+  _here: TemporaryPath,
 }
 
 impl Running {
   pub fn new() -> Result<Self, Failure> {
     let Ok(root) = root();
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::private("controller-live"),
     )?;
+    let Ok(here) = TemporaryPath::directory(location, |_, fault| {
+      eprintln!("removing test directory: {fault}")
+    });
     let ran_at = here.join("ran");
     let said_at = here.join("stderr");
 
@@ -312,7 +325,7 @@ impl Running {
       process: Some(process),
       ran_at,
       asked,
-      here,
+      _here: here,
     };
     let Ok(_) = running.reading();
 
@@ -463,13 +476,6 @@ impl Drop for Running {
     drop(self.process.take());
     let Ok(()) = self.go.close();
     let Ok(()) = self.asked.stop();
-
-    match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &self.here,
-    )) {
-      Ok(()) => {}
-      Err(fault) => eprintln!("could not remove the controller test directory: {fault}"),
-    }
   }
 }
 

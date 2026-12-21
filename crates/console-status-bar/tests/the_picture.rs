@@ -66,8 +66,14 @@ fn pointer_feedback_marks_the_click_target_and_leaves_the_progress_strip_plain()
     .shapes
     .strip_prefix(plain.shapes.as_slice())
     .ok_or("bar changed behind the marker")?;
-  assert!(matches!(marker, [Shape::Line(edge), Shape::Line(accent)]
-    if edge.width > accent.width && accent.color == wearing.pink));
+
+  match marker {
+    [Shape::Line(edge), Shape::Line(accent)] => {
+      assert_eq!(accent.color, wearing.pink);
+      assert!(edge.width > accent.width);
+    }
+    _ => return Err(Box::<dyn Error>::from("expected the hover edge and accent")),
+  }
 
   let Ok(last_row) = fitted::<_, i32>(plain.room.height.saturating_sub(1));
   let progress = Point { x: 1, y: last_row };

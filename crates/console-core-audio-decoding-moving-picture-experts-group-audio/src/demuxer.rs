@@ -21,13 +21,13 @@ use console_core_audio_decoding_interfaces::io::{
 use console_core_audio_decoding_interfaces::meta::{Metadata, MetadataLog};
 use console_core_audio_decoding_interfaces::probe::{Descriptor, Instantiate, QueryDescriptor};
 use console_core_audio_decoding_interfaces::support_format;
-use console_core_iteration::{Step, iterate};
-use console_core_moving_picture_experts_group_audio_frames::header::{
+use console_core_audio_decoding_moving_picture_experts_group_audio_frames::header::{
   MPEG_HEADER_LEN, parse_frame_header,
 };
-use console_core_moving_picture_experts_group_audio_frames::xing::{
+use console_core_audio_decoding_moving_picture_experts_group_audio_frames::xing::{
   Contents, XingInfoTag, contents, read_info_tag, read_vbri_tag,
 };
+use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::{fitted, index};
 
 use crate::common::{FrameHeader, Infallible, channel_set, codec, finished};

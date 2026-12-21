@@ -1,0 +1,13 @@
+use console_core_never::Never;
+use console_status_bar::{applets, preferences::Preferences};
+use std::path::{Path, PathBuf};
+
+pub trait StatusBar: 'static {
+  fn location() -> Result<Option<PathBuf>, Never>;
+
+  fn catalog() -> Result<Vec<applets::Applet>, Never>;
+
+  fn preferences(at: &Path) -> std::io::Result<Preferences>;
+
+  fn update(at: &Path, change: impl FnOnce(&mut Preferences)) -> std::io::Result<()>;
+}

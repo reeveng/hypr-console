@@ -12,6 +12,8 @@ use console_waiting::clock::SystemMonotonicClock;
 use super::{LocalThreads, ThreadService, spawn};
 use crate::{Cause, Defect, Effect, Exit};
 
+pub type WorkerExits<Name, Value, Failure> = Vec<(Name, Exit<Value, Failure>)>;
+
 #[doc = "Value worker with a cooperative stop signal and an owned join handle."]
 pub struct Fiber<Stop, Value, Failure: fmt::Display> {
   stop: Option<Stop>,
@@ -39,7 +41,7 @@ impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static>
   #[doc = "Start a worker whose sole owner is the returned fiber."]
   #[doc = ""]
   #[doc = "Dropping the stop signal must be a nonblocking operation.'\""]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Dependency: ThreadService>(
     stop: Stop,
     run: impl FnOnce() -> Exit<Value, Failure> + Send + 'static,
@@ -142,7 +144,11 @@ impl<Stop, Value, Failure: fmt::Display> Drop for Fiber<Stop, Value, Failure> {
       watchdog
     });
     let Ok(()) = self.request_interrupt();
-    let Ok(ended) = self.join_worker();
+    let Ok(ended) = console_core_state_machine::portable::run_on_drop(
+      Self::join_worker,
+      self,
+      "a dropped fiber must reap its worker after signalling it, with the shutdown watchdog bounding the join",
+    );
     drop(shutdown);
     let Ok(()) = report(ended);
   }
@@ -183,8 +189,7 @@ impl Shutdown {
         let remaining = budget.saturating_sub(elapsed);
 
         match waiting.recv_timeout(remaining) {
-          Ok(()) => (),
-          Err(RecvTimeoutError::Disconnected) => return,
+          Ok(()) | Err(RecvTimeoutError::Disconnected) => drop(waiting),
           Err(RecvTimeoutError::Timeout) => abort_shutdown(),
         }
       },
@@ -234,7 +239,7 @@ impl<Stop, Value: Send + 'static, Failure: fmt::Display + Send + 'static, Name>
   #[doc = "Start a worker and register its lifetime with this scope."]
   #[doc = ""]
   #[doc = "Dropping the stop signal must be a nonblocking operation."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn fork_scoped<Dependency: ThreadService>(
     &mut self,
     name: Name,
@@ -259,11 +264,11 @@ impl<Stop, Value, Failure: fmt::Display, Name> Scope<Stop, Value, Failure, Name>
   }
 
   #[doc = "Return each child's exit in registration order, including cleanup failures."]
-  pub fn close(mut self) -> Result<Vec<(Name, Exit<Value, Failure>)>, Never> {
-    self.shutdown()
+  pub fn close(mut self) -> Result<WorkerExits<Name, Value, Failure>, Never> {
+    self.stop_all()
   }
 
-  fn shutdown(&mut self) -> Result<Vec<(Name, Exit<Value, Failure>)>, Never> {
+  fn stop_all(&mut self) -> Result<WorkerExits<Name, Value, Failure>, Never> {
     let _shutdown = (!self.children.is_empty()).then(|| {
       let Ok(watchdog) = Shutdown::start(self.shutdown);
 
@@ -286,7 +291,7 @@ impl<Stop, Value, Failure: fmt::Display, Name> Scope<Stop, Value, Failure, Name>
 
 impl<Stop, Value, Failure: fmt::Display, Name> Drop for Scope<Stop, Value, Failure, Name> {
   fn drop(&mut self) {
-    let Ok(exits) = self.shutdown();
+    let Ok(exits) = self.stop_all();
 
     for (_, exit) in exits {
       let Ok(()) = report(Some(exit));
@@ -314,7 +319,7 @@ mod tests {
   use crate::acquire_release;
 
   #[derive(Debug)]
-  enum Fault {
+  enum ScopeError {
     Acquire,
     Work,
     Release,
@@ -393,20 +398,22 @@ mod tests {
     let releases = Cell::new(0_u32);
     let Ok(resource) = acquire_release(
       |_: &mut ()| Ok(()),
-      |(), exit: &Exit<(), Fault>| {
-        assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Work))));
+      |(), exit: &Exit<(), ScopeError>| {
+        assert!(matches!(exit, Exit::Failure(Cause::Fail(ScopeError::Work))));
         releases.set(releases.get().saturating_add(1));
 
-        Err(Fault::Release)
+        Err(ScopeError::Release)
       },
     );
-    let exit = resource.scoped(&mut (), |(), ()| Exit::Failure(Cause::Fail(Fault::Work)));
+    let exit = resource.scoped(&mut (), |(), ()| {
+      Exit::Failure(Cause::Fail(ScopeError::Work))
+    });
 
     assert_eq!(releases.get(), 1);
     assert!(matches!(
       exit,
       Exit::Failure(Cause::Sequential(work, cleanup))
-        if matches!((work.as_ref(), cleanup.as_ref()), (Cause::Fail(Fault::Work), Cause::Fail(Fault::Release)))
+        if matches!((work.as_ref(), cleanup.as_ref()), (Cause::Fail(ScopeError::Work), Cause::Fail(ScopeError::Release)))
     ));
   }
 
@@ -415,7 +422,7 @@ mod tests {
     let releases = Cell::new(0_u32);
     let Ok(resource) = acquire_release(
       |_: &mut ()| Ok(()),
-      |(), exit: &Exit<(), Fault>| {
+      |(), exit: &Exit<(), ScopeError>| {
         assert!(matches!(exit, Exit::Failure(Cause::Die(_))));
         releases.set(releases.get().saturating_add(1));
 
@@ -433,7 +440,7 @@ mod tests {
     let releases = Cell::new(0_u32);
     let Ok(resource) = acquire_release(
       |_: &mut ()| Ok(()),
-      |(), exit: &Exit<(), Fault>| -> Result<(), Fault> {
+      |(), exit: &Exit<(), ScopeError>| -> Result<(), ScopeError> {
         assert!(matches!(exit, Exit::Failure(Cause::Interrupt)));
         releases.set(releases.get().saturating_add(1));
 
@@ -454,8 +461,8 @@ mod tests {
   fn a_failed_acquisition_has_no_finalizer_to_run() {
     let releases = Cell::new(0_u32);
     let Ok(resource) = acquire_release(
-      |_: &mut ()| Err(Fault::Acquire),
-      |(), _exit: &Exit<(), Fault>| {
+      |_: &mut ()| Err(ScopeError::Acquire),
+      |(), _exit: &Exit<(), ScopeError>| {
         releases.set(releases.get().saturating_add(1));
 
         Ok(())
@@ -464,6 +471,9 @@ mod tests {
     let exit = resource.scoped(&mut (), |(), ()| Exit::Success(()));
 
     assert_eq!(releases.get(), 0);
-    assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Acquire))));
+    assert!(matches!(
+      exit,
+      Exit::Failure(Cause::Fail(ScopeError::Acquire))
+    ));
   }
 }

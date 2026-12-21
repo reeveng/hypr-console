@@ -216,34 +216,22 @@ fn settled(
 ) -> Result<Option<Live>, Unresumed> {
   let Ok(patience) = Schedule::asking_every(DISPLAY_WAIT, DISPLAY_POLL);
   let Ok(mut clock) = services.waiting_clock();
-  let Ok(current) = console_waiting::until_some_handed(patience, services, |host| {
-    let live = match Live::read(host) {
-      Ok(live) => {
-        let Ok(observed) = live.topology();
+  console_waiting::confirm(patience, services, rule, Live::read, |desired, live| {
+    let Ok(observed) = live.topology();
 
-        match Agreement::from(&observed == topology) {
-          Agreement::Same => live,
-          Agreement::Different => return Ok(Some(Err(Unresumed::DisplaysChanged))),
-        }
-      }
-      Err(fault) => return Ok(Some(Err(fault))),
-    };
-    let expected = Mode {
-      size: rule.mode,
-      refresh: rule.refresh,
-    };
+    match Agreement::from(&observed == topology) {
+      Agreement::Different => return Err(Unresumed::DisplaysChanged),
+      Agreement::Same => {}
+    }
+
     let changed = live.outputs.iter().any(|(_, output)| {
       let Ok(mode) = output.current_mode();
-      let Ok(agreement) = mode.matches(expected);
-      output.id == id
-        && agreement == ModeMatch::Same
-        && (output.scale.0 - rule.scale.0).abs() < 0.0001
+      let Ok(agreement) = desired.matches_mode_and_scale(mode, output.scale);
+      output.id == id && agreement == ModeMatch::Same
     });
-    Ok(changed.then_some(Ok(live)))
+    Ok(console_waiting::Ready::from(changed))
   })
-  .run(&mut clock);
-
-  current.transpose()
+  .run(&mut clock)
 }
 
 fn apply_preference(
@@ -253,15 +241,15 @@ fn apply_preference(
   id: i64,
   services: &mut impl DisplayServices,
 ) -> Result<Option<Live>, Unresumed> {
-  match Agreement::from(
-    previous.mode == wanted.mode
-      && (previous.refresh.0 - wanted.refresh.0).abs() < 0.0051
-      && (previous.scale.0 - wanted.scale.0).abs() < 0.0001,
-  ) {
-    Agreement::Same => {
-      return Ok(None);
-    }
-    Agreement::Different => {}
+  let prior = Mode {
+    size: previous.mode,
+    refresh: previous.refresh,
+  };
+  let Ok(agreement) = wanted.matches_mode_and_scale(prior, previous.scale);
+
+  match agreement {
+    ModeMatch::Same => return Ok(None),
+    ModeMatch::Different => {}
   }
 
   use change::{Effect, ModeChange, Reply, State};
@@ -270,7 +258,7 @@ fn apply_preference(
 
   let outcome = ModeChange::run_effects(first, 4, services, |host, effect| match effect {
     Effect::ApplyPreferred => Reply::Applied(apply_mode(wanted, host)),
-    Effect::VerifyPreferred => Reply::Settled(settled(wanted, topology, id, host)),
+    Effect::VerifyPreferred => Reply::Ready(settled(wanted, topology, id, host)),
     Effect::Restore(failure) => {
       match failure {
         Some(fault) => {
@@ -281,7 +269,7 @@ fn apply_preference(
 
       Reply::Applied(apply_mode(previous, host))
     }
-    Effect::VerifyRestore => Reply::Settled(settled(previous, topology, id, host)),
+    Effect::VerifyRestore => Reply::Ready(settled(previous, topology, id, host)),
   });
 
   match outcome {

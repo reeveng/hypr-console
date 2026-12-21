@@ -1043,7 +1043,7 @@ impl Kernel {
 
     (reading_handle.object == peer)
       .then_some(())
-      .ok_or_else(|| HandleError::BadHandle)?;
+      .ok_or(HandleError::BadHandle)?;
 
     let endpoint = self.endpoint(peer)?;
     let Ok(status) = endpoint.waiting.status();
@@ -1266,7 +1266,7 @@ impl Kernel {
 
     (address != 0 && address & 0x000f_ffff_ffff_f000 == address)
       .then_some(())
-      .ok_or_else(|| HandleError::BadState)?;
+      .ok_or(HandleError::BadState)?;
 
     let already_recorded = self.objects.values().any(
       |entry| matches!(entry.object, Object::PhysicalFrame(recorded) if recorded == address),
@@ -1274,7 +1274,7 @@ impl Kernel {
 
     (!(already_recorded))
       .then_some(())
-      .ok_or_else(|| HandleError::BadState)?;
+      .ok_or(HandleError::BadState)?;
 
     let owner = self.process(by)?;
     let paying = owner.job;
@@ -1572,7 +1572,7 @@ impl Kernel {
 
       (!(above.contains(&named.object)))
         .then_some(())
-        .ok_or_else(|| HandleError::SelfTransfer)?;
+        .ok_or(HandleError::SelfTransfer)?;
     }
 
     Ok(())
@@ -2223,11 +2223,11 @@ fn check_transfer(
   for value in moving {
     (!(*value == through))
       .then_some(())
-      .ok_or_else(|| HandleError::SelfTransfer)?;
+      .ok_or(HandleError::SelfTransfer)?;
 
     (named.insert(*value))
       .then_some(())
-      .ok_or_else(|| HandleError::RepeatedHandle)?;
+      .ok_or(HandleError::RepeatedHandle)?;
 
     let handle = writer.get(*value)?;
 

@@ -288,13 +288,15 @@ pub(super) fn canonical_info(
     #[cfg(feature = "editor-facts")] editor_demand: super::EditorFactsDemand,
     control: &crate::OperationControl,
 ) -> crate::OperationControlResult<super::SemanticConstruction<crate::SemanticDiagramModel>> {
-    Ok(crate::diagrams::info::parse_info_semantic_model_controlled(
+    let info_semantic_model_controlled = crate::diagrams::info::parse_info_semantic_model_controlled(
         code,
         &metadata.diagram_type,
         #[cfg(feature = "editor-facts")]
         editor_demand,
         control,
-    )?
+    )?;
+
+    Ok(info_semantic_model_controlled
     .map_model(crate::SemanticDiagramModel::Info))
 }
 
@@ -305,14 +307,16 @@ pub(super) fn canonical_pie(
     #[cfg(feature = "editor-facts")] editor_demand: super::EditorFactsDemand,
     control: &crate::OperationControl,
 ) -> crate::OperationControlResult<super::SemanticConstruction<crate::SemanticDiagramModel>> {
-    Ok(crate::diagrams::pie::parse_pie_semantic_model_controlled(
+    let pie_semantic_model_controlled = crate::diagrams::pie::parse_pie_semantic_model_controlled(
         code,
         &metadata.diagram_type,
         &metadata.semantic_config,
         #[cfg(feature = "editor-facts")]
         editor_demand,
         control,
-    )?
+    )?;
+
+    Ok(pie_semantic_model_controlled
     .map_model(crate::SemanticDiagramModel::Pie))
 }
 
@@ -323,15 +327,17 @@ pub(super) fn canonical_journey(
     #[cfg(feature = "editor-facts")] editor_demand: super::EditorFactsDemand,
     control: &crate::OperationControl,
 ) -> crate::OperationControlResult<super::SemanticConstruction<crate::SemanticDiagramModel>> {
+    let journey_semantic_model_controlled = crate::diagrams::journey::parse_journey_semantic_model_controlled(
+        code,
+        &metadata.diagram_type,
+        &metadata.semantic_config,
+        #[cfg(feature = "editor-facts")]
+        editor_demand,
+        control,
+    )?;
+
     Ok(
-        crate::diagrams::journey::parse_journey_semantic_model_controlled(
-            code,
-            &metadata.diagram_type,
-            &metadata.semantic_config,
-            #[cfg(feature = "editor-facts")]
-            editor_demand,
-            control,
-        )?
+        journey_semantic_model_controlled
         .map_model(crate::SemanticDiagramModel::Journey),
     )
 }
@@ -343,15 +349,17 @@ pub(super) fn canonical_state(
     #[cfg(feature = "editor-facts")] editor_demand: super::EditorFactsDemand,
     control: &crate::OperationControl,
 ) -> crate::OperationControlResult<super::SemanticConstruction<crate::SemanticDiagramModel>> {
+    let state_semantic_model_controlled = crate::diagrams::state::parse_state_semantic_model_controlled(
+        code,
+        &metadata.diagram_type,
+        &metadata.semantic_config,
+        #[cfg(feature = "editor-facts")]
+        editor_demand,
+        control,
+    )?;
+
     Ok(
-        crate::diagrams::state::parse_state_semantic_model_controlled(
-            code,
-            &metadata.diagram_type,
-            &metadata.semantic_config,
-            #[cfg(feature = "editor-facts")]
-            editor_demand,
-            control,
-        )?
+        state_semantic_model_controlled
         .map_model(crate::SemanticDiagramModel::State),
     )
 }
@@ -363,15 +371,17 @@ pub(super) fn canonical_timeline(
     #[cfg(feature = "editor-facts")] editor_demand: super::EditorFactsDemand,
     control: &crate::OperationControl,
 ) -> crate::OperationControlResult<super::SemanticConstruction<crate::SemanticDiagramModel>> {
+    let timeline_semantic_model_controlled = crate::diagrams::timeline::parse_timeline_semantic_model_controlled(
+        code,
+        &metadata.diagram_type,
+        &metadata.semantic_config,
+        #[cfg(feature = "editor-facts")]
+        editor_demand,
+        control,
+    )?;
+
     Ok(
-        crate::diagrams::timeline::parse_timeline_semantic_model_controlled(
-            code,
-            &metadata.diagram_type,
-            &metadata.semantic_config,
-            #[cfg(feature = "editor-facts")]
-            editor_demand,
-            control,
-        )?
+        timeline_semantic_model_controlled
         .map_model(crate::SemanticDiagramModel::Timeline),
     )
 }

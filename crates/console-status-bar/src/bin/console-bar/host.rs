@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -34,6 +34,7 @@ use console_operating_system_linux::program_runtime::commands::pressed_here;
 use console_operating_system_linux::resource_usage::LinuxUsage;
 use console_operating_system_process_supervision_local::{LocalSignals, ProcessSignals};
 use console_operating_system_resource_usage::{self, Usage};
+use console_panel_user_interface::handoff;
 use console_panel_user_interface::ui::theme::{LocalPalette, current_settings, spent_with};
 use console_program_lifetime::threads::{LocalThreads, ThreadService};
 use console_program_lifetime::{Detached, LocalChildren, Still};
@@ -41,6 +42,7 @@ use console_status_bar::applets::{self, Applet};
 use console_status_bar::clock::{ClockServices, LocalClock};
 use console_status_bar::dwindling::Watching;
 use console_status_bar::notifications::{Waiting, notifications};
+use console_status_bar::panels::Panel;
 use console_status_bar::preferences::{self, Preferences};
 use console_status_bar::reading::{Reading, StatusItem, battery_charge};
 use console_status_bar::showing::{Filling, Wearing};
@@ -123,6 +125,10 @@ pub(super) trait Services: WorkerServices {
   fn release_peer(&mut self) -> io::Result<()>;
 
   fn readings(&mut self) -> Result<Self::Readings, Never>;
+
+  fn bar_ready(&mut self) -> io::Result<()>;
+
+  fn request_panel(&mut self, panel: Panel) -> io::Result<Option<UnixStream>>;
 
   fn command(&mut self, program: InternalProgram) -> Result<Command, Never>;
 
@@ -248,7 +254,7 @@ impl Services for LocalHost {
 
     match native {
       Some(_control) => Ok(None),
-      None => Watch::session_with_clock(wake, ipc::Trace::Quiet, clock)
+      None => Watch::session_with_clock(wake, ipc::Trace::Disabled, clock)
         .run(&mut self.relay)
         .map(Some),
     }
@@ -310,6 +316,36 @@ impl Services for LocalHost {
 
   fn readings(&mut self) -> Result<Self::Readings, Never> {
     Ok(LocalReadings::default())
+  }
+
+  fn bar_ready(&mut self) -> io::Result<()> {
+    handoff::LocalHandoff::run(handoff::bar_ready())
+  }
+
+  fn request_panel(&mut self, panel: Panel) -> io::Result<Option<UnixStream>> {
+    let Ok((program, arguments)) = panel.invocation();
+
+    match panel {
+      Panel::Keyboard => {
+        use console_input_alphabets::keyboard_socket;
+
+        keyboard_socket::LocalKeyboardSocket::run(keyboard_socket::toggle())?;
+        Ok(None)
+      }
+      Panel::Calendar
+      | Panel::Launcher
+      | Panel::Clipboard
+      | Panel::Music
+      | Panel::Notifications
+      | Panel::Settings(_) => {
+        let Ok(name) = program.name();
+        let Ok(bar) = InternalProgram::Bar.name();
+        let Ok(route) = handoff::resident_panel(name, &arguments);
+        let who = route.ok_or(io::ErrorKind::Unsupported)?;
+
+        handoff::LocalHandoff::run(handoff::request_resident((who, bar), &arguments)).map(Some)
+      }
+    }
   }
 
   fn command(&mut self, program: InternalProgram) -> Result<Command, Never> {
@@ -402,7 +438,7 @@ impl Readings for LocalReadings {
       StatusItem::Battery => {
         let Ok(current) = LocalBattery::run(charge());
         let Ok(levels) = LocalAlertSettings::run(levels());
-        let Ok(()) = self.dwindling.record(current, levels);
+        let Ok(()) = Watching::record(current, levels).run(&mut self.dwindling);
         let Ok(quick) = self.dwindling.quick_poll();
         let Ok(value) = battery_charge(current);
 

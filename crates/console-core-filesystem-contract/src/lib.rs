@@ -18,7 +18,7 @@ pub trait NonblockingFiles {
   fn open_nonblocking_read(&mut self, at: &Path, links: LinkResolution) -> io::Result<File>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_nonblocking_read<Dependency: NonblockingFiles>(
   at: &Path,
   links: LinkResolution,

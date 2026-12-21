@@ -190,7 +190,7 @@ impl<'a> KanbanLineCursor<'a> {
         let start = self.offset;
         let rest = &self.source[start..];
         let end = if let Some(newline) = rest.find('\n') {
-            start + newline + 1
+            start.wrapping_add(newline).wrapping_add(1)
         } else {
             self.source.len()
         };
@@ -288,7 +288,8 @@ impl KanbanDb {
 
         if id.is_empty() {
             id = format!("kbn{}", self.next_auto_id);
-            self.next_auto_id += 1;
+
+            match (1, &mut self.next_auto_id) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let mut node = KanbanNode {
@@ -490,14 +491,14 @@ fn parse_node_spec_for_render(
 
     match node_delimiter_pair_at_start(input) {
         Some((start, end)) => {
-            let inner_start = input_start + start.len();
+            let inner_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(start.len())).0;
             let (inner, tail) = match extract_delimited(input, start, end) {
                 Ok(parts) => parts,
                 Err(message) => {
                     return Err(Error::diagram_parse_insertion_point(
                         "kanban",
                         message,
-                        input_start + input.len(),
+                        (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
                     ));
                 }
             };
@@ -506,13 +507,13 @@ fn parse_node_spec_for_render(
                 #[cfg(feature = "editor-facts")]
                 inner_start,
             );
-            let closing_start = inner_start + inner.len();
+            let closing_start = (::core::num::Wrapping(inner_start) + ::core::num::Wrapping(inner.len())).0;
 
             if !tail.trim().is_empty() {
-                let tail_start = input_start + input.len() - tail.len();
-                let leading = tail.len() - tail.trim_start().len();
+                let tail_start = (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0) - ::core::num::Wrapping(tail.len())).0;
+                let leading = tail.len().wrapping_sub(tail.trim_start().len());
                 let trailing = tail.trim_end().len();
-                let span = SourceSpan::new(tail_start + leading, tail_start + trailing);
+                let span = SourceSpan::new(tail_start.wrapping_add(leading), tail_start.wrapping_add(trailing));
                 return Err(Error::diagram_parse_exact(
                     "kanban",
                     "unexpected trailing input",
@@ -531,7 +532,7 @@ fn parse_node_spec_for_render(
                 entity: matches!(editor_demand, EditorFactsDemand::Capture).then_some(label),
                 #[cfg(feature = "editor-facts")]
                 label: None,
-                span: SourceSpan::new(input_start, closing_start + end.len()),
+                span: SourceSpan::new(input_start, closing_start.wrapping_add(end.len())),
             });
         },
         ::core::option::Option::None => {},
@@ -557,7 +558,7 @@ fn parse_node_spec_for_render(
             entity: id,
             #[cfg(feature = "editor-facts")]
             label: None,
-            span: SourceSpan::new(input_start, input_start + input.len()),
+            span: SourceSpan::new(input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0),
         });
     }
 
@@ -565,19 +566,19 @@ fn parse_node_spec_for_render(
         return Err(Error::diagram_parse_insertion_point(
             "kanban",
             "expected node delimiter",
-            input_start + id_raw.len(),
+            (::core::num::Wrapping(input_start) + ::core::num::Wrapping(id_raw.len())).0,
         ));
     };
 
-    let rest_start = input_start + id_raw.len();
-    let inner_start = rest_start + start.len();
+    let rest_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(id_raw.len())).0;
+    let inner_start = (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(start.len())).0;
     let (inner, tail) = match extract_delimited(rest, start, end) {
         Ok(parts) => parts,
         Err(message) => {
             return Err(Error::diagram_parse_insertion_point(
                 "kanban",
                 message,
-                rest_start + rest.len(),
+                (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0,
             ));
         }
     };
@@ -586,13 +587,13 @@ fn parse_node_spec_for_render(
         #[cfg(feature = "editor-facts")]
         inner_start,
     );
-    let closing_start = inner_start + inner.len();
+    let closing_start = inner_start.wrapping_add(inner.len());
 
     if !tail.trim().is_empty() {
-        let tail_start = rest_start + rest.len() - tail.len();
-        let leading = tail.len() - tail.trim_start().len();
+        let tail_start = (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0.wrapping_sub(tail.len());
+        let leading = tail.len().wrapping_sub(tail.trim_start().len());
         let trailing = tail.trim_end().len();
-        let span = SourceSpan::new(tail_start + leading, tail_start + trailing);
+        let span = SourceSpan::new(tail_start.wrapping_add(leading), tail_start.wrapping_add(trailing));
         return Err(Error::diagram_parse_exact(
             "kanban",
             "unexpected trailing input",
@@ -611,7 +612,7 @@ fn parse_node_spec_for_render(
         entity: id,
         #[cfg(feature = "editor-facts")]
         label: matches!(editor_demand, EditorFactsDemand::Capture).then_some(label),
-        span: SourceSpan::new(input_start, closing_start + end.len()),
+        span: SourceSpan::new(input_start, closing_start.wrapping_add(end.len())),
     })
 }
 
@@ -700,7 +701,7 @@ fn extract_delimited<'a>(
     let mut it = input[start_len..].char_indices().peekable();
 
     while let Some((off, ch)) = it.next() {
-        let idx = start_len + off;
+        let idx = start_len.wrapping_add(off);
 
         if in_backtick_quote {
             if ch == '`' && it.peek().is_some_and(|(_, next)| *next == '"') {
@@ -738,7 +739,7 @@ fn extract_delimited<'a>(
 
         if input[idx..].starts_with(end) {
             let inner = &input[start_len..idx];
-            let tail = &input[idx + end.len()..];
+            let tail = &input[idx.wrapping_add(end.len())..];
             return Ok((inner, tail));
         }
     }
@@ -1027,7 +1028,7 @@ fn consume_shape_data(
     let mut in_quote = false;
     let mut quoted = String::new();
     let block_start = first_start;
-    let mut current_scan_start = first_start + "@{".len();
+    let mut current_scan_start = (::core::num::Wrapping(first_start) + ::core::num::Wrapping("@{".len())).0;
     #[cfg(feature = "editor-facts")]
     let mut metadata = matches!(editor_demand, EditorFactsDemand::Capture)
         .then(|| KanbanMetadataCursor::new(lines.source));
@@ -1036,7 +1037,7 @@ fn consume_shape_data(
         let it = rest.char_indices().peekable();
 
         'inner_for_2: for (idx, ch) in it {
-            let source_offset = current_scan_start + idx;
+            let source_offset = ::core::primitive::usize::wrapping_add(current_scan_start, idx);
 
             if !in_quote && ch == '}' {
                 #[cfg(feature = "editor-facts")]
@@ -1046,14 +1047,14 @@ fn consume_shape_data(
                 } else {
                     Vec::new()
                 };
-                let after_close = &rest[idx + ch.len_utf8()..];
+                let after_close = &rest[(::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0..];
                 let visible_tail = strip_inline_comment(after_close);
 
                 if !visible_tail.trim().is_empty() {
-                    let leading = visible_tail.len() - visible_tail.trim_start().len();
+                    let leading = visible_tail.len().wrapping_sub(visible_tail.trim_start().len());
                     let trailing = visible_tail.trim_end().len();
-                    let tail_start = source_offset + ch.len_utf8();
-                    let span = SourceSpan::new(tail_start + leading, tail_start + trailing);
+                    let tail_start = source_offset.wrapping_add(ch.len_utf8());
+                    let span = SourceSpan::new(tail_start.wrapping_add(leading), tail_start.wrapping_add(trailing));
                     return Err(Error::diagram_parse_exact(
                         "kanban",
                         "unexpected trailing input",
@@ -1063,7 +1064,7 @@ fn consume_shape_data(
 
                 return Ok(KanbanShapeData {
                     text: out,
-                    span: SourceSpan::new(block_start, source_offset + ch.len_utf8()),
+                    span: SourceSpan::new(block_start, source_offset.wrapping_add(ch.len_utf8())),
                     #[cfg(feature = "editor-facts")]
                     fields,
                 });
@@ -1198,7 +1199,7 @@ fn split_node_and_shape_data(
             let shape_data = consume_shape_data(
                 lines,
                 &rest[idx..],
-                rest_start + idx,
+                (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(idx)).0,
                 #[cfg(feature = "editor-facts")]
                 editor_demand,
             )?;
@@ -1252,7 +1253,7 @@ fn construct_kanban_semantic_source_controlled(
         };
 
         let visible = strip_inline_comment(line.text);
-        let visible_start = visible.len() - visible.trim_start().len();
+        let visible_start = visible.len().wrapping_sub(visible.trim_start().len());
         let visible_end = visible.trim_end().len();
 
         if visible_start >= visible_end {
@@ -1260,7 +1261,7 @@ fn construct_kanban_semantic_source_controlled(
         }
 
         let trimmed = &visible[visible_start..visible_end];
-        let trimmed_start = line.start + visible_start;
+        let trimmed_start = line.start.wrapping_add(visible_start);
         let after_keyword = trimmed
             .get("kanban".len()..)
             .filter(|_| starts_with_case_insensitive(trimmed, "kanban"))
@@ -1270,7 +1271,7 @@ fn construct_kanban_semantic_source_controlled(
 
         match after_keyword {
             Some(after_keyword) => {
-                let keyword_end = trimmed_start + "kanban".len();
+                let keyword_end = trimmed_start.wrapping_add("kanban".len());
 
                 if !after_keyword.trim().is_empty() {
                     break Some((after_keyword.to_string(), keyword_end));
@@ -1281,7 +1282,7 @@ fn construct_kanban_semantic_source_controlled(
             ::core::option::Option::None => {},
         }
 
-        let span = SourceSpan::new(trimmed_start, trimmed_start + trimmed.len());
+        let span = SourceSpan::new(trimmed_start, trimmed_start.wrapping_add(trimmed.len()));
         return Ok(Err(KanbanParseFailure {
             error: Box::new(Error::diagram_parse_exact(
                 diagram_type,
@@ -1331,7 +1332,7 @@ fn construct_kanban_semantic_source_controlled(
         control.checkpoint()?;
 
         {
-            match parse_kanban_statement(
+            let kanban_statement = parse_kanban_statement(
                     &mut lines,
                     KanbanStatementContext {
                         db: &mut db,
@@ -1346,7 +1347,9 @@ fn construct_kanban_semantic_source_controlled(
                     },
                     source_line.text,
                     source_line.start,
-                )? {
+                )?;
+
+            match kanban_statement {
                 Err(error) => {
                     #[cfg(feature = "editor-facts")]
                     let fallback = SourceSpan::new(
@@ -1450,7 +1453,7 @@ fn parse_kanban_statement(
         return Ok(Ok(()));
     }
 
-    let rest_start = source_start + line.len() - rest.len();
+    let rest_start = (::core::num::Wrapping((::core::num::Wrapping(source_start) + ::core::num::Wrapping(line.len())).0) - ::core::num::Wrapping(rest.len())).0;
 
     if starts_with_case_insensitive(rest, "::icon(") {
         let value_start = "::icon(".len();
@@ -1459,7 +1462,7 @@ fn parse_kanban_statement(
             .char_indices()
             .find_map(|(offset, ch)| (ch == ')').then_some(offset));
         let raw_value = close.map_or(suffix, |end| &suffix[..end]);
-        let leading = raw_value.len() - raw_value.trim_start().len();
+        let leading = raw_value.len().wrapping_sub(raw_value.trim_start().len());
         let trailing = raw_value.trim_end().len();
         let icon = SpannedText {
             text: raw_value[leading.min(trailing)..trailing].to_string(),
@@ -1474,19 +1477,19 @@ fn parse_kanban_statement(
             return Ok(Err(Error::diagram_parse_insertion_point(
                 "kanban",
                 "unterminated icon decoration",
-                rest_start + rest.len(),
+                rest_start.wrapping_add(rest.len()),
             )));
         };
 
-        let close_start = rest_start + value_start + close;
-        let after_close = &suffix[close + 1..];
+        let close_start = rest_start.wrapping_add(value_start).wrapping_add(close);
+        let after_close = &suffix[::core::primitive::usize::wrapping_add(close, 1)..];
         let visible_tail = strip_inline_comment(after_close);
 
         if !visible_tail.trim().is_empty() {
-            let leading = visible_tail.len() - visible_tail.trim_start().len();
+            let leading = visible_tail.len().wrapping_sub(visible_tail.trim_start().len());
             let trailing = visible_tail.trim_end().len();
-            let tail_start = close_start + 1;
-            let span = SourceSpan::new(tail_start + leading, tail_start + trailing);
+            let tail_start = close_start.wrapping_add(1);
+            let span = SourceSpan::new(tail_start.wrapping_add(leading), tail_start.wrapping_add(trailing));
             return Ok(Err(Error::diagram_parse_exact(
                 "kanban",
                 "unexpected trailing input",
@@ -1588,10 +1591,11 @@ fn parse_kanban_statement(
     }
     let shape_data = match shape_data {
         Some(shape_data) => {
-            let document = match crate::inline_config::parse_mermaid_inline_object_controlled(
+            let mermaid_inline_object_controlled = crate::inline_config::parse_mermaid_inline_object_controlled(
                 &shape_data.text,
                 control,
-            )? {
+            )?;
+            let document = match mermaid_inline_object_controlled {
                 Ok(document) => document,
                 Err(error) => {
                     return Ok(Err(Error::diagram_parse_exact(

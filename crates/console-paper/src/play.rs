@@ -20,7 +20,7 @@ pub enum Timing {
 
 pub enum Activation {
   Unchanged,
-  Changed(Timing),
+  Modified(Timing),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +56,7 @@ pub enum Display {
 }
 
 pub enum Event<Peer> {
-  Asked(Peer, Request),
+  Command(Peer, Request),
   Decoded(Decoded),
   Activated(Peer, Activation, Instant),
   Woke(Instant, Display),
@@ -226,8 +226,10 @@ impl<Peer> Machine for Paper<Peer> {
     effects: &mut Queue<Effect<Peer>>,
   ) -> Result<State<Peer>, Never> {
     let Ok(()) = match event {
-      Event::Asked(peer, Request::Show(path, motion)) => state.load(peer, path, motion, effects),
-      Event::Asked(peer, Request::Clear(color)) => {
+      Event::Command(peer, Request::Show(path, motion)) => {
+        state.load(peer, path, motion, effects)
+      }
+      Event::Command(peer, Request::Clear(color)) => {
         let Ok(()) = state.cancel(effects);
         state.playback = Playback::Still;
         effects.offer_all([
@@ -236,8 +238,8 @@ impl<Peer> Machine for Paper<Peer> {
           Effect::Reply(peer, Ok(())),
         ])
       }
-      Event::Asked(peer, Request::Query) => effects.offer(Effect::ReadStatus(peer)),
-      Event::Asked(peer, Request::Quit) => {
+      Event::Command(peer, Request::Query) => effects.offer(Effect::ReadStatus(peer)),
+      Event::Command(peer, Request::Quit) => {
         let Ok(()) = state.cancel(effects);
         effects.offer_all([Effect::Reply(peer, Ok(())), Effect::Stop])
       }
@@ -245,7 +247,7 @@ impl<Peer> Machine for Paper<Peer> {
       Event::Activated(peer, Activation::Unchanged, _) => {
         effects.offer(Effect::Reply(peer, Ok(())))
       }
-      Event::Activated(peer, Activation::Changed(timing), now) => {
+      Event::Activated(peer, Activation::Modified(timing), now) => {
         let Ok(scheduled) = Playback::with_timing(timing, now);
         state.playback = scheduled;
         effects.offer_all([Effect::Present, Effect::Reply(peer, Ok(()))])
@@ -330,7 +332,7 @@ mod tests {
     };
     let Ok(first) = Paper::transition(
       state,
-      Event::Asked(
+      Event::Command(
         "first-wallpaper-client",
         Request::Show(PathBuf::from("/first.webp"), Motion::Play),
       ),
@@ -343,7 +345,7 @@ mod tests {
     assert!(matches!(older_frame.effects.as_slice(), [Effect::Advance]));
     let Ok(newer) = Paper::transition(
       older_frame.state,
-      Event::Asked(
+      Event::Command(
         "second-wallpaper-client",
         Request::Show(PathBuf::from("/second.webp"), Motion::Play),
       ),

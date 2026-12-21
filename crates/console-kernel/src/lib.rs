@@ -21,6 +21,20 @@ pub mod compute;
 pub mod document_store;
 pub mod events;
 pub mod frame_mappings;
+
+pub mod handles {
+  pub use console_kernel_handles::*;
+}
+
+#[cfg(feature = "paravirtual-devices")]
+pub mod paravirtual_devices {
+  pub use console_kernel_paravirtual_devices::*;
+}
+
+pub mod site_isolation {
+  pub use console_kernel_site_isolation::*;
+}
+
 pub mod heap;
 pub mod hibernation;
 pub mod interprocess_communication;

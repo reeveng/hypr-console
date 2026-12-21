@@ -11,13 +11,12 @@ use console_core_time::{Duration, MonotonicClock};
 use console_operating_system_linux::Effect;
 use console_operating_system_linux::descriptor_wait::{LocalPolling, Polling, Wake};
 use console_panel_user_interface::surface::Drawing;
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_waiting::clock::SystemMonotonicClock;
 use rustix::event::PollFd;
 use rustix::pipe::{PipeFlags, pipe_with};
 
 pub trait Host: MonotonicClock<Instant = Instant> + Polling {
   type Workers: Workers<StartError = io::Error>;
-  type CloseClock: Clock;
 
   fn workers(&mut self) -> &mut Self::Workers;
 
@@ -30,8 +29,6 @@ pub trait Host: MonotonicClock<Instant = Instant> + Polling {
     drawing: &Receiver<Drawing>,
     remaining: Duration,
   ) -> Result<Drawing, RecvTimeoutError>;
-
-  fn close_clock(&mut self) -> Result<Self::CloseClock, Never>;
 }
 
 pub struct DrawingLifetime {
@@ -67,7 +64,6 @@ impl Polling for LocalHost {
 
 impl Host for LocalHost {
   type Workers = HostWorkers;
-  type CloseClock = LiveClock;
 
   fn workers(&mut self) -> &mut Self::Workers {
     &mut self.0
@@ -90,13 +86,9 @@ impl Host for LocalHost {
   ) -> Result<Drawing, RecvTimeoutError> {
     drawing.recv_timeout(remaining)
   }
-
-  fn close_clock(&mut self) -> Result<Self::CloseClock, Never> {
-    LiveClock::started()
-  }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn drawing_within<Dependency: Host>(
   drawing: &Receiver<Drawing>,
   remaining: Duration,

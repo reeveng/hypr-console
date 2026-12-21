@@ -29,6 +29,7 @@ console-core-state-machine.workspace = true
 console-core-words.workspace = true
 console-lock-screen.workspace = true
 console-notifications.workspace = true
+console-events.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 

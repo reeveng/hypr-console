@@ -59,9 +59,11 @@ impl<'input> Iterator for Lexer<'input> {
             let value_len = rest
                 .find(|ch| ch == ';' || super::is_ecmascript_trim_char(ch))
                 .unwrap_or(rest.len());
-            self.pos += rest.find(['\n', ';']).unwrap_or(rest.len());
+
+            match (rest.find(['\n', ';']).unwrap_or(rest.len()), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.allow_header_direction = false;
-            let span = crate::SourceSpan::new(start, start + value_len);
+            let span = crate::SourceSpan::new(start, start.wrapping_add(value_len));
             return Some(Err({
                 let error = LexError::with_span("invalid flowchart direction", span);
                 #[cfg(feature = "editor-facts")]
@@ -132,31 +134,36 @@ impl<'input> Iterator for Lexer<'input> {
         }
 
         if self.starts_with_kw("flowchart-elk") {
-            self.pos += "flowchart-elk".len();
+            match ("flowchart-elk".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.allow_header_direction = true;
             return Some(Ok((start, Tok::KwFlowchartElk, self.pos)));
         }
 
         if self.starts_with_kw("swimlane-beta") {
-            self.pos += "swimlane-beta".len();
+            match ("swimlane-beta".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.allow_header_direction = true;
             return Some(Ok((start, Tok::KwSwimlane, self.pos)));
         }
 
         if self.starts_with_kw("flowchart") {
-            self.pos += "flowchart".len();
+            match ("flowchart".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.allow_header_direction = true;
             return Some(Ok((start, Tok::KwFlowchart, self.pos)));
         }
 
         if self.starts_with_kw("graph") {
-            self.pos += "graph".len();
+            match ("graph".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.allow_header_direction = true;
             return Some(Ok((start, Tok::KwGraph, self.pos)));
         }
 
         if self.starts_with_kw("subgraph") {
-            self.pos += "subgraph".len();
+            match ("subgraph".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let keyword_end = self.pos;
 
             match self.lex_subgraph_header_after_keyword(start) {
@@ -170,7 +177,8 @@ impl<'input> Iterator for Lexer<'input> {
         }
 
         if self.starts_with_kw("end") {
-            self.pos += "end".len();
+            match ("end".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Ok((start, Tok::KwEnd, self.pos)));
         }
 
@@ -210,7 +218,8 @@ impl<'input> Iterator for Lexer<'input> {
         }
 
 
-        self.pos += self.input[start..].chars().next().unwrap().len_utf8();
+        match (self.input[start..].chars().next().unwrap().len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(Err(LexError::with_span(
             format!("Unexpected character at {start}"),
             crate::SourceSpan::new(start, self.pos),

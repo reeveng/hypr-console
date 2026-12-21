@@ -275,7 +275,7 @@ impl<'a> AtticEntry<'a> {
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
       && !relative.as_os_str().as_encoded_bytes().contains(&0))
-    .then(|| Self(relative))
+    .then_some(Self(relative))
     .ok_or_else(|| {
       Unapplied::Pruning(
         on.to_path_buf(),
@@ -478,9 +478,8 @@ fn as_manifest(desktop: &[u8], quirks: Option<&[u8]>) -> Result<Manifest, Unappl
   let mine = match quirks {
     Some(held) => {
       let text = std::str::from_utf8(held).map_err(|fault| decode(machines::AT, fault))?;
-      let applicable = machines::here(text, Path::new(machines::FIRMWARE))?;
 
-      applicable
+      machines::here(text, Path::new(machines::FIRMWARE))?
     }
     None => String::new(),
   };

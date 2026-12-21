@@ -131,21 +131,23 @@ fn resolve(
   cache: &mut converter::Cache,
   parent: &mut Group,
 ) -> core::result::Result<Option<()>, console_core_never::Never> {
-  let stroke_scale = match {
+  let stroke_scale = {
     let Ok(explicit_value) = stroke_scale(shape_node, marker_node, state);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   }
   .get();
 
-  let r = match {
+  let r = {
     let Ok(explicit_value) = convert_rect(marker_node, state);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(viewbox) = marker_node.parse_viewbox();
@@ -183,12 +185,13 @@ fn resolve(
 
       let Ok(rect) = clip_rect.to_rect();
       let Ok(path_builder) = console_core_paths::PathBuilder::from_rect(rect);
-      let mut path_2 = match {
+      let mut path_2 = {
         let Ok(explicit_value) = Path::new_simple(Arc::new(path_builder));
-        explicit_value
-      } {
-        Some(value) => value,
-        None => return Ok(None),
+
+        match explicit_value {
+          Some(value) => value,
+          None => return Ok(None),
+        }
       };
       path_2.fill = Some(Fill::default());
 

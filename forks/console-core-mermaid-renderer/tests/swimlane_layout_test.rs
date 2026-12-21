@@ -458,7 +458,6 @@ fn node_by_id<'a>(
 
 #[test]
 fn disconnected_nodes_keep_source_order_in_tb_and_lr() {
-    // Mermaid 12.2 sourceOrder.spec.ts exercises the same non-alphabetical order.
     let expected = ["Wednesday", "Tuesday", "Friday", "Monday", "Thursday"];
     for direction in ["TB", "LR"] {
         let source = format!(
@@ -658,7 +657,6 @@ A -->|"&nbsp;Edge&nbsp;"| B
         .find(|node| node.is_edge_label)
         .expect("edge label node");
     assert_eq!(edge_label.label, "\u{00a0}Edge\u{00a0}");
-    // The 120px createText limit splits the final semicolon onto a second retained row.
     assert_eq!(edge_label.label_width, source_width("&nbsp;Edge&nbsp"));
 }
 
@@ -926,8 +924,6 @@ A -->|`This is **bold**`| B
         .find(|node| node.is_edge_label)
         .expect("edge label node");
     assert_eq!(label.label_type, "text");
-    // The public layout projection retains the semantic source spelling. Rendering uses the
-    // parser-owned label source and the converted labelRect's plain-text label type.
     assert_eq!(label.label, "`This is **bold**`");
 }
 

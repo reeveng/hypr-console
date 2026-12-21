@@ -12,11 +12,11 @@ use super::{
   zone::Zone,
 };
 use alloc::vec::Vec;
-use console_core_never::Never;
 use console_core_font_reading::{
   TableProvider,
   types::{F2Dot14, F26Dot6, Fixed, Point},
 };
+use console_core_never::Never;
 
 #[derive(Clone, Default)]
 pub struct HintInstance {

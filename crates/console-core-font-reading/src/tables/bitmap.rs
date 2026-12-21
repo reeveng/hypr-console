@@ -13,7 +13,7 @@ impl BitmapSize {
 
     ((start_glyph_index..=end_glyph_index).contains(&glyph_id))
       .then_some(())
-      .ok_or_else(|| ReadError::OutOfBounds)?;
+      .ok_or(ReadError::OutOfBounds)?;
 
     let subtable_list = self.index_subtable_list(offset_data)?;
     let mut location = BitmapLocation {
@@ -127,7 +127,7 @@ impl BitmapSize {
             ::core::primitive::u64::wrapping_mul(glyph_ix, data_size),
           );
           let Ok(big_metrics) = st.big_metrics();
-          location.metrics = Some(*match <[_]>::get(&*big_metrics, 0) {
+          location.metrics = Some(*match <[_]>::get(big_metrics, 0) {
             ::core::option::Option::Some(indexed_value) => indexed_value,
             ::core::option::Option::None => {
               return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -266,7 +266,7 @@ impl BitmapSize {
             value_19,
           );
           let Ok(big_metrics) = st.big_metrics();
-          location.metrics = Some(*match <[_]>::get(&*big_metrics, 0) {
+          location.metrics = Some(*match <[_]>::get(big_metrics, 0) {
             ::core::option::Option::Some(indexed_value) => indexed_value,
             ::core::option::Option::None => {
               return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -605,7 +605,7 @@ pub(crate) fn bitmap_data<'a>(
 fn read_small_metrics(cursor: &mut Cursor) -> Result<SmallGlyphMetrics, ReadError> {
   let array = cursor.read_array::<SmallGlyphMetrics>(1)?;
 
-  Ok(*match <[_]>::get(&*array, 0) {
+  Ok(*match <[_]>::get(array, 0) {
     ::core::option::Option::Some(indexed_value) => indexed_value,
     ::core::option::Option::None => {
       return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -616,7 +616,7 @@ fn read_small_metrics(cursor: &mut Cursor) -> Result<SmallGlyphMetrics, ReadErro
 fn read_big_metrics(cursor: &mut Cursor) -> Result<BigGlyphMetrics, ReadError> {
   let array = cursor.read_array::<BigGlyphMetrics>(1)?;
 
-  Ok(*match <[_]>::get(&*array, 0) {
+  Ok(*match <[_]>::get(array, 0) {
     ::core::option::Option::Some(indexed_value) => indexed_value,
     ::core::option::Option::None => {
       return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);

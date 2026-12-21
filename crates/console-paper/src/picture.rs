@@ -111,7 +111,7 @@ pub struct Ready {
 
 pub enum Prepared {
   Reuse(Motion),
-  Ready(Ready),
+  Ready(Box<Ready>),
 }
 
 impl Drawing {
@@ -174,7 +174,7 @@ impl Drawing {
         self.revision = self.revision.wrapping_add(1);
         self.content = self.content.wrapping_add(1);
 
-        Ok(Activation::Changed(timing))
+        Ok(Activation::Modified(timing))
       }
     }
   }
@@ -229,7 +229,7 @@ impl Drawing {
 }
 
 impl Decode {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn prepare<Files: NonblockingFiles>(self) -> impl Effect<Prepared, io::Error, Files> {
     move |files: &mut Files| self.read(files)
   }
@@ -260,7 +260,7 @@ impl Decode {
 
     let (size, pixels, content) = decode(bytes, self.ground)?;
 
-    Ok(Prepared::Ready(Ready {
+    Ok(Prepared::Ready(Box::new(Ready {
       named: Named {
         at: self.at,
         version,
@@ -269,7 +269,7 @@ impl Decode {
       },
       size,
       bytes: pixels,
-    }))
+    })))
   }
 }
 
@@ -337,7 +337,7 @@ fn change_motion(named: &mut Named, motion: Motion) -> Result<Activation, Never>
     (Motion::Play, Motion::Freeze) | (Motion::Freeze, Motion::Play) => {
       named.motion = motion;
       let Ok(timing) = named.timing();
-      Ok(Activation::Changed(timing))
+      Ok(Activation::Modified(timing))
     }
   }
 }

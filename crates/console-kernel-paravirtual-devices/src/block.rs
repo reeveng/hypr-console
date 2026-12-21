@@ -20,7 +20,7 @@ pub struct Sectors {
 pub struct Batch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fault {
+pub enum BlockError {
   Completion,
   Device,
   Timeout,
@@ -31,13 +31,13 @@ pub enum State {
   Submitting,
   Reading(Completions),
   Complete,
-  Failed(Fault),
+  Failed(BlockError),
 }
 
 pub enum Request {
   Submitted,
   Received(Slot),
-  Failed(Fault),
+  Failed(BlockError),
 }
 
 pub struct Read(pub Sectors);

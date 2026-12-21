@@ -1,5 +1,6 @@
 //! Memory allocation for TrueType scaling.
 
+use crate::explicit_answers::Flag;
 use core::mem::{align_of, size_of};
 
 use console_core_font_reading::{
@@ -9,7 +10,7 @@ use console_core_font_reading::{
 
 use super::{super::Hinting, Outline};
 
-/// Buffers used during HarfBuzz-style glyph scaling.
+#[doc = " Buffers used during HarfBuzz-style glyph scaling."]
 pub(crate) struct HarfBuzzOutlineMemory<'a> {
   pub points: &'a mut [Point<f32>],
   pub contours: &'a mut [u16],
@@ -20,37 +21,83 @@ pub(crate) struct HarfBuzzOutlineMemory<'a> {
 }
 
 impl<'a> HarfBuzzOutlineMemory<'a> {
-  pub(super) fn new(outline: &Outline, buf: &'a mut [u8]) -> Option<Self> {
-    let (points, buf) = alloc_slice(buf, outline.points)?;
-    let (contours, buf) = alloc_slice(buf, outline.contours)?;
-    let (flags, buf) = alloc_slice(buf, outline.points)?;
+  pub(super) fn new(
+    outline: &Outline,
+    buf: &'a mut [u8],
+  ) -> Result<Option<Self>, console_core_never::Never> {
+    let (points, buf_2) = {
+      let Ok(explicit_value) = alloc_slice(buf, outline.points);
 
-    let (deltas, iup_buffer, composite_deltas, _buf) = match outline.has_variations {
-      true => {
-        let (deltas, buf) = alloc_slice(buf, outline.max_simple_points)?;
-        let (iup_buffer, buf) = alloc_slice(buf, outline.max_simple_points)?;
-        let (composite_deltas, buf) = alloc_slice(buf, outline.max_component_delta_stack)?;
-        (deltas, iup_buffer, composite_deltas, buf)
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return Ok(None),
       }
-      false => (
+    };
+    let (contours, buf_3) = {
+      let Ok(explicit_value) = alloc_slice(buf_2, outline.contours);
+
+      match explicit_value {
+        Some(explicit_value_3) => explicit_value_3,
+        None => return Ok(None),
+      }
+    };
+    let (flags, buf_4) = {
+      let Ok(explicit_value) = alloc_slice(buf_3, outline.points);
+
+      match explicit_value {
+        Some(explicit_value_4) => explicit_value_4,
+        None => return Ok(None),
+      }
+    };
+
+    let (deltas, iup_buffer, composite_deltas, _buf) = match Flag::from(outline.has_variations) {
+      Flag::Set => {
+        let (deltas, buf_5) = {
+          let Ok(explicit_value) = alloc_slice(buf_4, outline.max_simple_points);
+
+          match explicit_value {
+            Some(explicit_value_5) => explicit_value_5,
+            None => return Ok(None),
+          }
+        };
+        let (iup_buffer, buf_6) = {
+          let Ok(explicit_value) = alloc_slice(buf_5, outline.max_simple_points);
+
+          match explicit_value {
+            Some(explicit_value_6) => explicit_value_6,
+            None => return Ok(None),
+          }
+        };
+        let (composite_deltas, buf_7) = {
+          let Ok(explicit_value) = alloc_slice(buf_6, outline.max_component_delta_stack);
+
+          match explicit_value {
+            Some(explicit_value_7) => explicit_value_7,
+            None => return Ok(None),
+          }
+        };
+        (deltas, iup_buffer, composite_deltas, buf_7)
+      }
+      Flag::Clear => (
         Default::default(),
         Default::default(),
         Default::default(),
-        buf,
+        buf_4,
       ),
     };
-    Some(Self {
+
+    Ok(Some(Self {
       points,
       contours,
       flags,
       deltas,
       iup_buffer,
       composite_deltas,
-    })
+    }))
   }
 }
 
-/// Buffers used during glyph scaling.
+#[doc = " Buffers used during glyph scaling."]
 pub(crate) struct FreeTypeOutlineMemory<'a> {
   pub unscaled: &'a mut [Point<i32>],
   pub scaled: &'a mut [Point<F26Dot6>],
@@ -69,61 +116,163 @@ pub(crate) struct FreeTypeOutlineMemory<'a> {
 }
 
 impl<'a> FreeTypeOutlineMemory<'a> {
-  pub(super) fn new(outline: &Outline, buf: &'a mut [u8], hinting: Hinting) -> Option<Self> {
+  pub(super) fn new(
+    outline: &Outline,
+    buf: &'a mut [u8],
+    hinting: Hinting,
+  ) -> Result<Option<Self>, console_core_never::Never> {
     let hinted = outline.has_hinting && hinting == Hinting::Embedded;
-    let (scaled, buf) = alloc_slice(buf, outline.points)?;
-    let (unscaled, buf) = alloc_slice(buf, outline.max_other_points)?;
+    let (scaled, buf_2) = {
+      let Ok(explicit_value) = alloc_slice(buf, outline.points);
 
-    let (original_scaled, buf) = match hinted {
-      true => alloc_slice(buf, outline.max_other_points)?,
-      false => (Default::default(), buf),
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return Ok(None),
+      }
+    };
+    let (unscaled, buf_3) = {
+      let Ok(explicit_value) = alloc_slice(buf_2, outline.max_other_points);
+
+      match explicit_value {
+        Some(explicit_value_3) => explicit_value_3,
+        None => return Ok(None),
+      }
     };
 
-    let (deltas, iup_buffer, composite_deltas, buf) = match outline.has_variations {
-      true => {
-        let (deltas, buf) = alloc_slice(buf, outline.max_simple_points)?;
-        let (iup_buffer, buf) = alloc_slice(buf, outline.max_simple_points)?;
-        let (composite_deltas, buf) = alloc_slice(buf, outline.max_component_delta_stack)?;
-        (deltas, iup_buffer, composite_deltas, buf)
+    let (original_scaled, buf_4) = match Flag::from(hinted) {
+      Flag::Set => {
+        let Ok(explicit_value) = alloc_slice(buf_3, outline.max_other_points);
+
+        match explicit_value {
+          Some(explicit_value_4) => explicit_value_4,
+          None => return Ok(None),
+        }
       }
-      false => (
+      Flag::Clear => (Default::default(), buf_3),
+    };
+
+    let (deltas, iup_buffer, composite_deltas, buf_8) = match Flag::from(outline.has_variations) {
+      Flag::Set => {
+        let (deltas, buf_5) = {
+          let Ok(explicit_value) = alloc_slice(buf_4, outline.max_simple_points);
+
+          match explicit_value {
+            Some(explicit_value_5) => explicit_value_5,
+            None => return Ok(None),
+          }
+        };
+        let (iup_buffer, buf_6) = {
+          let Ok(explicit_value) = alloc_slice(buf_5, outline.max_simple_points);
+
+          match explicit_value {
+            Some(explicit_value_6) => explicit_value_6,
+            None => return Ok(None),
+          }
+        };
+        let (composite_deltas, buf_7) = {
+          let Ok(explicit_value) = alloc_slice(buf_6, outline.max_component_delta_stack);
+
+          match explicit_value {
+            Some(explicit_value_7) => explicit_value_7,
+            None => return Ok(None),
+          }
+        };
+        (deltas, iup_buffer, composite_deltas, buf_7)
+      }
+      Flag::Clear => (
         Default::default(),
         Default::default(),
         Default::default(),
-        buf,
+        buf_4,
       ),
     };
 
-    let (stack, buf) = match hinted {
-      true => alloc_slice(buf, outline.max_stack)?,
-      false => (Default::default(), buf),
-    };
+    let (stack, buf_9) = match Flag::from(hinted) {
+      Flag::Set => {
+        let Ok(explicit_value) = alloc_slice(buf_8, outline.max_stack);
 
-    let (cvt, storage, buf) = match hinted {
-      true => {
-        let (cvt, buf) = alloc_slice(buf, outline.cvt_count)?;
-        let (storage, buf) = alloc_slice(buf, outline.storage_count)?;
-        (cvt, storage, buf)
+        match explicit_value {
+          Some(explicit_value_8) => explicit_value_8,
+          None => return Ok(None),
+        }
       }
-      false => (Default::default(), Default::default(), buf),
+      Flag::Clear => (Default::default(), buf_8),
     };
 
-    let (twilight_scaled, twilight_original_scaled, buf) = match hinted {
-      true => {
-        let (scaled, buf) = alloc_slice(buf, outline.max_twilight_points)?;
-        let (original_scaled, buf) = alloc_slice(buf, outline.max_twilight_points)?;
-        (scaled, original_scaled, buf)
+    let (cvt, storage, buf_12) = match Flag::from(hinted) {
+      Flag::Set => {
+        let (cvt, buf_10) = {
+          let Ok(explicit_value) = alloc_slice(buf_9, outline.cvt_count);
+
+          match explicit_value {
+            Some(explicit_value_9) => explicit_value_9,
+            None => return Ok(None),
+          }
+        };
+        let (storage, buf_11) = {
+          let Ok(explicit_value) = alloc_slice(buf_10, outline.storage_count);
+
+          match explicit_value {
+            Some(explicit_value_10) => explicit_value_10,
+            None => return Ok(None),
+          }
+        };
+        (cvt, storage, buf_11)
       }
-      false => (Default::default(), Default::default(), buf),
+      Flag::Clear => (Default::default(), Default::default(), buf_9),
     };
-    let (contours, buf) = alloc_slice(buf, outline.contours)?;
-    let (flags, buf) = alloc_slice(buf, outline.points)?;
 
-    let twilight_flags = match hinted {
-      true => alloc_slice(buf, outline.max_twilight_points)?.0,
-      false => Default::default(),
+    let (twilight_scaled, twilight_original_scaled, buf_15) = match Flag::from(hinted) {
+      Flag::Set => {
+        let (scaled_2, buf_13) = {
+          let Ok(explicit_value) = alloc_slice(buf_12, outline.max_twilight_points);
+
+          match explicit_value {
+            Some(explicit_value_11) => explicit_value_11,
+            None => return Ok(None),
+          }
+        };
+        let (original_scaled_2, buf_14) = {
+          let Ok(explicit_value) = alloc_slice(buf_13, outline.max_twilight_points);
+
+          match explicit_value {
+            Some(explicit_value_12) => explicit_value_12,
+            None => return Ok(None),
+          }
+        };
+        (scaled_2, original_scaled_2, buf_14)
+      }
+      Flag::Clear => (Default::default(), Default::default(), buf_12),
     };
-    Some(Self {
+    let (contours, buf_16) = {
+      let Ok(explicit_value) = alloc_slice(buf_15, outline.contours);
+
+      match explicit_value {
+        Some(explicit_value_13) => explicit_value_13,
+        None => return Ok(None),
+      }
+    };
+    let (flags, buf_17) = {
+      let Ok(explicit_value) = alloc_slice(buf_16, outline.points);
+
+      match explicit_value {
+        Some(explicit_value_14) => explicit_value_14,
+        None => return Ok(None),
+      }
+    };
+
+    let twilight_flags = match Flag::from(hinted) {
+      Flag::Set => {
+        (match alloc_slice(buf_17, outline.max_twilight_points) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        })
+        .0
+      }
+      Flag::Clear => Default::default(),
+    };
+
+    Ok(Some(Self {
       unscaled,
       scaled,
       original_scaled,
@@ -138,91 +287,113 @@ impl<'a> FreeTypeOutlineMemory<'a> {
       twilight_scaled,
       twilight_original_scaled,
       twilight_flags,
-    })
+    }))
   }
 }
 
-/// Allocates a mutable slice of `T` of the given length from the specified
-/// buffer.
-///
-/// Returns the allocated slice and the remainder of the buffer.
-fn alloc_slice<T>(buf: &mut [u8], len: usize) -> Option<(&mut [T], &mut [u8])>
+type Allocation<'a, T> = (&'a mut [T], &'a mut [u8]);
+
+#[doc = " Allocates a mutable slice of `T` of the given length from the specified"]
+#[doc = " buffer."]
+#[doc = ""]
+#[doc = " Returns the allocated slice and the remainder of the buffer."]
+fn alloc_slice<T>(
+  buf: &mut [u8],
+  len: u64,
+) -> Result<Option<Allocation<'_, T>>, console_core_never::Never>
 where
   T: bytemuck::AnyBitPattern + bytemuck::NoUninit,
 {
-  match len == 0 {
-    true => {
-      return Some((Default::default(), buf));
+  match len {
+    0 => {
+      return Ok(Some((Default::default(), buf)));
     }
-    false => {}
+    _ => {}
   }
 
-  let base_ptr = buf.as_ptr() as usize;
-  let aligned_ptr = align_up(base_ptr, align_of::<T>());
-  let aligned_offset = aligned_ptr - base_ptr;
-  let buf = buf.get_mut(aligned_offset..)?;
+  let Ok(offset) =
+    ::console_core_number_conversion::fixed_index(buf.as_ptr().align_offset(align_of::<T>()));
+  let Ok(indices_from) = console_core_number_conversion::indices_from(
+    {
+      let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
+        match ::console_core_number_conversion::index(offset) {
+          Ok(native_position_) => native_position_,
+        },
+      );
+      native_position
+    }..,
+  );
+  let aligned = match buf.get_mut(indices_from) {
+    Some(available) => available,
+    None => return Ok(None),
+  };
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<T>());
+  let bytes = match len.checked_mul(fixed_index) {
+    Some(bytes_required) => bytes_required,
+    None => return Ok(None),
+  };
+  let (slice_buf, rest) = match aligned.split_at_mut_checked({
+    let Ok(native_position) = console_core_number_conversion::index(bytes);
+    native_position
+  }) {
+    Some(parts) => parts,
+    None => return Ok(None),
+  };
 
-  let len_in_bytes = len * size_of::<T>();
-  match len_in_bytes > buf.len() {
-    true => {
-      return None;
-    }
-    false => {}
+  match bytemuck::try_cast_slice_mut(slice_buf) {
+    Ok(slice) => Ok(Some((slice, rest))),
+    Err(_invalid_layout) => Ok(None),
   }
-  let (slice_buf, rest) = buf.split_at_mut(len_in_bytes);
-
-  let slice = bytemuck::try_cast_slice_mut(slice_buf).ok()?;
-  Some((slice, rest))
-}
-
-fn align_up(len: usize, alignment: usize) -> usize {
-  len + (len.wrapping_neg() & (alignment - 1))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  #[test]
-  fn unaligned_buffer() {
-    let mut buf = [0u8; 40];
-    let alignment = align_of::<i32>();
-    let addr = buf.as_ptr() as usize;
-    let mut unaligned_addr = addr;
+  fn misaligned_bytes(
+    bytes: &mut [u8],
+  ) -> Result<&mut [u8], console_core_font_reading::ReadError> {
+    let rest = bytes
+      .get_mut(1..)
+      .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
 
-    match unaligned_addr % alignment == 0 {
-      true => {
-        unaligned_addr += 1;
-      }
-      false => {}
+    match Flag::from(rest.as_ptr().cast::<i32>().is_aligned()) {
+      Flag::Set => rest
+        .get_mut(1..)
+        .ok_or(console_core_font_reading::ReadError::OutOfBounds),
+      Flag::Clear => Ok(rest),
     }
-    let unaligned_offset = unaligned_addr - addr;
-    let unaligned = &mut buf[unaligned_offset..];
-    assert!(unaligned.as_ptr() as usize % alignment != 0);
-    let (slice, _) = alloc_slice::<i32>(unaligned, 8).unwrap();
-    assert_eq!(slice.as_ptr() as usize % alignment, 0);
   }
 
   #[test]
-  fn fail_unaligned_buffer() {
+  fn unaligned_buffer() -> Result<(), console_core_font_reading::ReadError> {
     let mut buf = [0u8; 40];
-    let alignment = align_of::<i32>();
-    let addr = buf.as_ptr() as usize;
-    let mut unaligned_addr = addr;
-
-    match unaligned_addr % alignment == 0 {
-      true => {
-        unaligned_addr += 1;
-      }
-      false => {}
-    }
-    let unaligned_offset = unaligned_addr - addr;
-    let unaligned = &mut buf[unaligned_offset..];
-    assert_eq!(alloc_slice::<i32>(unaligned, 16), None);
+    let unaligned = misaligned_bytes(&mut buf)?;
+    assert!(!unaligned.as_ptr().cast::<i32>().is_aligned());
+    let Ok(allocated) = alloc_slice::<i32>(unaligned, 8);
+    let (slice, _) = allocated.ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+    assert!(slice.as_ptr().is_aligned());
+    Ok(())
   }
 
   #[test]
-  fn outline_memory() {
+  fn fail_unaligned_buffer() -> Result<(), console_core_font_reading::ReadError> {
+    let mut buf = [0u8; 40];
+    let unaligned = misaligned_bytes(&mut buf)?;
+    let Ok(result) = alloc_slice::<i32>(unaligned, 16);
+    assert_eq!(result, None);
+    Ok(())
+  }
+
+  #[test]
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "Allocation is measured from the fixed outline literal in this alignment test"
+    )
+  )]
+  fn outline_memory() -> Result<(), &'static str> {
     let outline_info = Outline {
       glyph: None,
       glyph_id: Default::default(),
@@ -239,24 +410,54 @@ mod tests {
       has_variations: true,
       has_overlaps: false,
     };
-    let required_size = outline_info.required_buffer_size(Hinting::None);
-    let mut buf = vec![0u8; required_size];
-    let memory = FreeTypeOutlineMemory::new(&outline_info, &mut buf, Hinting::None).unwrap();
-    assert_eq!(memory.scaled.len(), outline_info.points);
-    assert_eq!(memory.unscaled.len(), outline_info.max_other_points);
+    let Ok(required_size) = outline_info.required_buffer_size(Hinting::None);
+    let mut buf = vec![
+      0u8;
+      match console_core_number_conversion::index(required_size) {
+        Ok(converted) => converted,
+      }
+    ];
+    let memory = match FreeTypeOutlineMemory::new(&outline_info, &mut buf, Hinting::None) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(memory.scaled.len());
+    assert_eq!(fixed_index, outline_info.points);
+    let Ok(unscaled_len) = console_core_number_conversion::fixed_index(memory.unscaled.len());
+    assert_eq!(unscaled_len, outline_info.max_other_points);
 
-    assert_eq!(memory.original_scaled.len(), 0);
-    assert_eq!(memory.flags.len(), outline_info.points);
-    assert_eq!(memory.contours.len(), outline_info.contours);
-    assert_eq!(memory.deltas.len(), outline_info.max_simple_points);
-    assert_eq!(memory.iup_buffer.len(), outline_info.max_simple_points);
-    assert_eq!(
-      memory.composite_deltas.len(),
-      outline_info.max_component_delta_stack
-    );
+    let Ok(original_scaled_len) =
+      console_core_number_conversion::fixed_index(memory.original_scaled.len());
+    assert_eq!(original_scaled_len, 0);
+    let Ok(flags_len) = console_core_number_conversion::fixed_index(memory.flags.len());
+    assert_eq!(flags_len, outline_info.points);
+    let Ok(contours_len) = console_core_number_conversion::fixed_index(memory.contours.len());
+    assert_eq!(contours_len, outline_info.contours);
+    let Ok(deltas_len) = console_core_number_conversion::fixed_index(memory.deltas.len());
+    assert_eq!(deltas_len, outline_info.max_simple_points);
+    let Ok(iup_buffer_len) = console_core_number_conversion::fixed_index(memory.iup_buffer.len());
+    assert_eq!(iup_buffer_len, outline_info.max_simple_points);
+    let Ok(composite_deltas_len) =
+      console_core_number_conversion::fixed_index(memory.composite_deltas.len());
+    assert_eq!(composite_deltas_len, outline_info.max_component_delta_stack);
+    Ok(())
   }
 
   #[test]
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "This test deliberately supplies five fewer bytes than the fixed outline literal requires"
+    )
+  )]
   fn fail_outline_memory() {
     let outline_info = Outline {
       glyph: None,
@@ -275,8 +476,24 @@ mod tests {
       has_overlaps: false,
     };
 
-    let not_enough = outline_info.required_buffer_size(Hinting::None) - 5;
-    let mut buf = vec![0u8; not_enough];
-    assert!(FreeTypeOutlineMemory::new(&outline_info, &mut buf, Hinting::None).is_none());
+    let not_enough = ({
+      let Ok(explicit_value) = outline_info.required_buffer_size(Hinting::None);
+      explicit_value
+    })
+    .wrapping_sub(5);
+    let mut buf = vec![
+      0u8;
+      match console_core_number_conversion::index(not_enough) {
+        Ok(converted) => converted,
+      }
+    ];
+    assert!(
+      ({
+        let Ok(explicit_value) =
+          FreeTypeOutlineMemory::new(&outline_info, &mut buf, Hinting::None);
+        explicit_value
+      })
+      .is_none()
+    );
   }
 }

@@ -7,9 +7,9 @@
 use core::ops::{Bound, Range, RangeBounds};
 
 use bytemuck::AnyBitPattern;
+use console_core_font_types::{BigEndian, FixedSize, Scalar};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_font_types::{BigEndian, FixedSize, Scalar};
 
 use crate::array::{ComputedArray, VarLenArray};
 use crate::read::{ComputeSize, FontReadWithArgs, ReadError};
@@ -75,6 +75,10 @@ impl<'a> FontData<'a> {
     fitted(self.bytes.as_ptr().addr())
   }
 
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> Result<u64, Never> {
     fitted(self.bytes.len())
   }

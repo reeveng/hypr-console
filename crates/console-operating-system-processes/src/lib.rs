@@ -10,7 +10,7 @@ pub mod commands;
 #[cfg(unix)]
 pub mod pipe;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wait_for_exit() -> impl Effect<ExitStatus, io::Error, Command> {
   cfg_select! {
     unix => commands::command_status(commands::COMMAND_TIMEOUT),
@@ -18,7 +18,7 @@ pub fn wait_for_exit() -> impl Effect<ExitStatus, io::Error, Command> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_output() -> impl Effect<Output, io::Error, Command> {
   cfg_select! {
     unix => |command: &mut Command| {
@@ -84,7 +84,7 @@ pub fn require_executable(metadata: &std::fs::Metadata) -> io::Result<()> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn replace_process() -> impl Effect<console_core_never::Never, io::Error, Command> {
   |command: &mut Command| {
     cfg_select! {

@@ -1,7 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Quadratic Bézier segments.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::ops::{Mul, Range};
 
@@ -18,11 +18,9 @@ use crate::{
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A single quadratic Bézier segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[allow(missing_docs)]
 pub struct QuadBez {
     pub p0: Point,
     pub p1: Point,
@@ -30,20 +28,18 @@ pub struct QuadBez {
 }
 
 impl QuadBez {
-    /// Create a new quadratic Bézier segment.
     #[inline]
+    #[must_use]
     pub fn new<V: Into<Point>>(p0: V, p1: V, p2: V) -> QuadBez {
         QuadBez {
-            p0: p0.into(),
-            p1: p1.into(),
-            p2: p2.into(),
+            p0: <_ as ::core::convert::Into<crate::point::Point>>::into(p0),
+            p1: <_ as ::core::convert::Into<crate::point::Point>>::into(p1),
+            p2: <_ as ::core::convert::Into<crate::point::Point>>::into(p2),
         }
     }
 
-    /// Raise the order by 1.
-    ///
-    /// Returns a cubic Bézier segment that exactly represents this quadratic.
     #[inline]
+    #[must_use]
     pub fn raise(&self) -> CubicBez {
         CubicBez::new(
             self.p0,
@@ -53,9 +49,9 @@ impl QuadBez {
         )
     }
 
-    /// Estimate the number of subdivisions for flattening.
+    #[must_use]
     pub(crate) fn estimate_subdiv(&self, sqrt_tol: f64) -> FlattenParams {
-        // Determine transformation to $y = x^2$ parabola.
+
         let d01 = self.p1 - self.p0;
         let d12 = self.p2 - self.p1;
         let dd = d01 - d12;
@@ -64,16 +60,17 @@ impl QuadBez {
         let x2 = d12.dot(dd) * cross.recip();
         let scale = (cross / (dd.hypot() * (x2 - x0))).abs();
 
-        // Compute number of subdivisions needed.
+
         let a0 = approx_parabola_integral(x0);
         let a2 = approx_parabola_integral(x2);
         let val = if scale.is_finite() {
             let da = (a2 - a0).abs();
             let sqrt_scale = scale.sqrt();
+
             if x0.signum() == x2.signum() {
                 da * sqrt_scale
             } else {
-                // Handle cusp case (segment contains curvature maximum)
+
                 let xmin = sqrt_tol / sqrt_scale;
                 sqrt_tol * da / approx_parabola_integral(xmin)
             }
@@ -92,29 +89,27 @@ impl QuadBez {
         }
     }
 
-    // Maps a value from 0..1 to 0..1.
+
+    #[must_use]
     pub(crate) fn determine_subdiv_t(&self, params: &FlattenParams, x: f64) -> f64 {
         let a = params.a0 + (params.a2 - params.a0) * x;
         let u = approx_parabola_inv_integral(a);
         (u - params.u0) * params.uscale
     }
 
-    /// Is this quadratic Bezier curve finite?
     #[inline]
+    #[must_use]
     pub const fn is_finite(&self) -> bool {
         self.p0.is_finite() && self.p1.is_finite() && self.p2.is_finite()
     }
 
-    /// Is this quadratic Bezier curve NaN?
     #[inline]
+    #[must_use]
     pub const fn is_nan(&self) -> bool {
         self.p0.is_nan() || self.p1.is_nan() || self.p2.is_nan()
     }
 
-    /// Finds the value of `t` for which `self.eval(t)` is about `y`.
-    ///
-    /// Assumes that this segment is monotonic in `y` and that it crosses
-    /// the height `y`. (Under these assumptions, there is a unique answer.)
+    #[must_use]
     pub(crate) fn solve_monotonic_for_y(&self, y: f64) -> f64 {
         let start = self.start();
         let end = self.end();
@@ -130,11 +125,11 @@ impl QuadBez {
             }
         }
 
-        // Even though we asserted that our y range contains `y`, it's possible
-        // that we failed to find a solution numerically. (For example, rounding
-        // of a, b, or c might have pushed the root outside of [0.0, 1.0].)
-        // If we failed to find a solution, the real solution should be close
-        // to one of the endpoints. So just find whichever endpoint was closer.
+
+
+
+
+
         if (start.y - y).abs() <= (end.y - y).abs() {
             0.0
         } else {
@@ -143,7 +138,6 @@ impl QuadBez {
     }
 }
 
-/// An iterator for quadratic beziers.
 pub struct QuadBezIter {
     quad: QuadBez,
     ix: usize,
@@ -180,7 +174,8 @@ impl Iterator for QuadBezIter {
     type Item = PathEl;
 
     fn next(&mut self) -> Option<PathEl> {
-        self.ix += 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         match self.ix {
             1 => Some(PathEl::MoveTo(self.quad.p0)),
             2 => Some(PathEl::QuadTo(self.quad.p1, self.quad.p2)),
@@ -194,19 +189,16 @@ pub(crate) struct FlattenParams {
     a2: f64,
     u0: f64,
     uscale: f64,
-    /// The number of `subdivisions * 2 * sqrt_tol`.
     pub(crate) val: f64,
 }
 
-/// An approximation to $\int (1 + 4x^2) ^ -0.25 dx$
-///
-/// This is used for flattening curves.
+#[must_use]
 fn approx_parabola_integral(x: f64) -> f64 {
     const D: f64 = 0.67;
     x / (1.0 - D + (D.powi(4) + 0.25 * x * x).sqrt().sqrt())
 }
 
-/// An approximation to the inverse parabola integral.
+#[must_use]
 fn approx_parabola_inv_integral(x: f64) -> f64 {
     const B: f64 = 0.39;
     x * (1.0 - B + (B * B + 0.25 * x * x).sqrt())
@@ -229,7 +221,6 @@ impl ParamCurve for QuadBez {
         QuadBez { p0, p1, p2 }
     }
 
-    /// Subdivide into halves, using de Casteljau.
     #[inline]
     fn subdivide(&self) -> (QuadBez, QuadBez) {
         let pm = self.eval(0.5);
@@ -263,26 +254,17 @@ impl ParamCurveDeriv for QuadBez {
 }
 
 impl ParamCurveArclen for QuadBez {
-    /// Arclength of a quadratic Bézier segment.
-    ///
-    /// This computation is based on an analytical formula. Since that formula suffers
-    /// from numerical instability when the curve is very close to a straight line, we
-    /// detect that case and fall back to Legendre-Gauss quadrature.
-    ///
-    /// Accuracy should be better than 1e-13 over the entire range.
-    ///
-    /// Adapted from <http://www.malczak.linuxpl.com/blog/quadratic-bezier-curve-length/>
-    /// with permission.
     fn arclen(&self, _accuracy: f64) -> f64 {
         let d2 = self.p0.to_vec2() - 2.0 * self.p1.to_vec2() + self.p2.to_vec2();
         let a = d2.hypot2();
         let d1 = self.p1 - self.p0;
         let c = d1.hypot2();
+
         if a < 5e-4 * c {
-            // This case happens for nearly straight Béziers.
-            //
-            // Calculate arclength using Legendre-Gauss quadrature using formula from Behdad
-            // in https://github.com/Pomax/BezierInfo-2/issues/77
+
+
+
+
             let v0 = (-0.492943519233745 * self.p0.to_vec2()
                 + 0.430331482911935 * self.p1.to_vec2()
                 + 0.0626120363218102 * self.p2.to_vec2())
@@ -294,6 +276,7 @@ impl ParamCurveArclen for QuadBez {
             .hypot();
             return v0 + v1 + v2;
         }
+
         let b = 2.0 * d2.dot(d1);
 
         let sabc = (a + b + c).sqrt();
@@ -303,14 +286,14 @@ impl ParamCurveArclen for QuadBez {
         let ba_c2 = b * a2 + c2;
 
         let v0 = 0.25 * a2 * a2 * b * (2.0 * sabc - c2) + sabc;
-        // TODO: justify and fine-tune this exact constant.
-        // The factor of a2 here is a little arbitrary: we really want
-        // to test whether ba_c2 is small, but it's also important for
-        // this comparison to be scale-invariant. We chose a2 (instead of,
-        // for example, c2 on the rhs) because it's unchanged under
-        // reversing the parametrization.
+
+
+
+
+
+
         if ba_c2 * a2 < 1e-13 {
-            // This case happens for Béziers with a sharp kink.
+
             v0
         } else {
             v0 + 0.25
@@ -331,15 +314,19 @@ impl ParamCurveArea for QuadBez {
 }
 
 impl ParamCurveNearest for QuadBez {
-    /// Find the nearest point, using analytical algorithm based on cubic root finding.
     fn nearest(&self, p: Point, _accuracy: f64) -> Nearest {
         fn eval_t(p: Point, t_best: &mut f64, r_best: &mut Option<f64>, t: f64, p0: Point) {
             let r = (p0 - p).hypot2();
-            if r_best.map(|r_best| r < r_best).unwrap_or(true) {
+
+            if match r_best.map(|r_best| r < r_best) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => true,
+            } {
                 *r_best = Some(r);
                 *t_best = t;
             }
         }
+
         fn try_t(
             q: &QuadBez,
             p: Point,
@@ -350,9 +337,11 @@ impl ParamCurveNearest for QuadBez {
             if !(0.0..=1.0).contains(&t) {
                 return true;
             }
+
             eval_t(p, t_best, r_best, t, q.eval(t));
             false
         }
+
         let d0 = self.p1 - self.p0;
         let d1 = self.p0.to_vec2() + self.p2.to_vec2() - 2.0 * self.p1.to_vec2();
         let d = self.p0 - p;
@@ -364,12 +353,15 @@ impl ParamCurveNearest for QuadBez {
         let mut r_best = None;
         let mut t_best = 0.0;
         let mut need_ends = false;
+
         if roots.is_empty() {
             need_ends = true;
         }
+
         for &t in &roots {
             need_ends |= try_t(self, p, &mut t_best, &mut r_best, t);
         }
+
         if need_ends {
             eval_t(p, &mut t_best, &mut r_best, 0.0, self.p0);
             eval_t(p, &mut t_best, &mut r_best, 1.0, self.p2);
@@ -390,21 +382,27 @@ impl ParamCurveExtrema for QuadBez {
         let d0 = self.p1 - self.p0;
         let d1 = self.p2 - self.p1;
         let dd = d1 - d0;
-        if dd.x != 0.0 {
+
+        if !::core::matches!(::core::primitive::f64::classify(dd.x), ::core::num::FpCategory::Zero) {
             let t = -d0.x / dd.x;
+
             if t > 0.0 && t < 1.0 {
                 result.push(t);
             }
         }
-        if dd.y != 0.0 {
+
+        if !::core::matches!(::core::primitive::f64::classify(dd.y), ::core::num::FpCategory::Zero) {
             let t = -d0.y / dd.y;
+
             if t > 0.0 && t < 1.0 {
                 result.push(t);
+
                 if result.len() == 2 && result[0] > t {
                     result.swap(0, 1);
                 }
             }
         }
+
         result
     }
 }
@@ -465,7 +463,7 @@ mod tests {
     #[test]
     fn quadbez_arclen_pathological() {
         let q = QuadBez::new((-1.0, 0.0), (1.03, 0.0), (1.0, 0.0));
-        let true_arclen = 2.0008737864167325; // A rough empirical calculation
+        let true_arclen = 2.0008737864167325;
         let accuracy = 1e-11;
         let est = q.arclen(accuracy);
         assert!(
@@ -506,7 +504,7 @@ mod tests {
 
     #[test]
     fn quadbez_signed_area() {
-        // y = 1 - x^2
+
         let q = QuadBez::new((1.0, 0.0), (0.5, 1.0), (0.0, 1.0));
         let epsilon = 1e-12;
         assert!((q.signed_area() - 2.0 / 3.0).abs() < epsilon);
@@ -524,7 +522,7 @@ mod tests {
 
     #[test]
     fn quadbez_nearest() {
-        // y = x^2
+
         let q = QuadBez::new((-1.0, 1.0), (0.0, -1.0), (1.0, 1.0));
         verify(q.nearest((0.0, 0.0).into(), 1e-3), 0.5);
         verify(q.nearest((0.0, 0.1).into(), 1e-3), 0.5);
@@ -537,8 +535,8 @@ mod tests {
         verify((a * q).nearest(a * Point::new(0.5, 0.25), 1e-3), 0.75);
     }
 
-    // This test exposes a degenerate case in the solver used internally
-    // by the "nearest" calculation - the cubic term is zero.
+
+
     #[test]
     fn quadbez_nearest_low_order() {
         let q = QuadBez::new((-1.0, 0.0), (0.0, 0.0), (1.0, 0.0));
@@ -555,14 +553,14 @@ mod tests {
             (0.0, 1.9333333333333333),
         );
         let test = Point::new(-1.7976931348623157e308, 0.8571428571428571);
-        // accuracy ignored
+
         let _res = quad.nearest(test, 1e-6);
-        // if we got here then we didn't panic
+
     }
 
     #[test]
     fn quadbez_extrema() {
-        // y = x^2
+
         let q = QuadBez::new((-1.0, 1.0), (0.0, -1.0), (1.0, 1.0));
         let extrema = q.extrema();
         assert_eq!(extrema.len(), 1);
@@ -574,7 +572,7 @@ mod tests {
         assert!((extrema[0] - 1.0 / 3.0).abs() < 1e-6);
         assert!((extrema[1] - 2.0 / 3.0).abs() < 1e-6);
 
-        // Reverse direction
+
         let q = QuadBez::new((0.5, 0.0), (1.0, 1.0), (0.0, 0.5));
         let extrema = q.extrema();
         assert_eq!(extrema.len(), 2);
@@ -582,8 +580,8 @@ mod tests {
         assert!((extrema[1] - 2.0 / 3.0).abs() < 1e-6);
     }
 
-    // A regression test for #477: the approximate-linearity test for
-    // using the analytic solution needs to be scale-invariant.
+
+
     #[test]
     fn perimeter_not_nan() {
         let q = QuadBez::new((2685., -1251.), (2253., -1303.), (2253., -1303.));

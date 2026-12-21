@@ -456,7 +456,7 @@ impl DecodeExecutor for DecodeWorkers {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn measure<Dependency: PictureSources>(
   at: &Path,
 ) -> impl Effect<Option<Size<u32>>, PictureError, Dependency> {
@@ -632,12 +632,13 @@ fn drawn_from_paths(
     },
   );
 
-  let mut pixmap = match {
+  let mut pixmap = {
     let Ok(explicit_value) = console_core_path_rasterizer::Pixmap::new(made.width, made.height);
-    explicit_value
-  } {
-    Some(pixmap) => pixmap,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(pixmap) => pixmap,
+      None => return Ok(None),
+    }
   };
 
   console_core_scalable_vector_graphics_rasterizer::render(
@@ -671,7 +672,7 @@ fn fixture_path(extension: &str) -> Result<PathBuf, console_core_temporary_direc
   Ok(resolved.join("picture").with_extension(extension))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn decoded<Dependency: PictureSources>(
   cores: Cores,
   at: &Path,
@@ -726,7 +727,7 @@ pub use console_core_portable_pixmap_files::{
   from_portable_pixmap, portable_pixmap, read_portable_pixmap,
 };
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn square<Dependency: PictureSources>(
   cores: Cores,
   at: &Path,
@@ -762,7 +763,7 @@ fn square_with(
   Ok(Some(pixels))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn full_size<Dependency: PictureSources>(
   cores: Cores,
   at: &Path,
@@ -798,6 +799,20 @@ fn full_size_with(
     Ok(Some(bitmap)) => FullSize::Decoded(format, bitmap),
     Ok(None) => FullSize::Rejected(format),
   })
+}
+
+enum HeaderSource {
+  RegularFile,
+  Other,
+}
+
+impl From<bool> for HeaderSource {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::RegularFile,
+      false => Self::Other,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -1662,19 +1677,5 @@ mod tests {
     );
 
     Ok(())
-  }
-}
-
-enum HeaderSource {
-  RegularFile,
-  Other,
-}
-
-impl From<bool> for HeaderSource {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::RegularFile,
-      false => Self::Other,
-    }
   }
 }

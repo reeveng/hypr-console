@@ -2631,7 +2631,7 @@ impl From<Rav1dFrameHeaderSegmentation> for Dav1dFrameHeaderSegmentation {
         <crate::include::dav1d::headers::Dav1dSegmentationDataSet as ::core::convert::From<
           crate::include::dav1d::headers::Rav1dSegmentationDataSet,
         >>::from(seg_data),
-      lossless: lossless.map(|e| <u8 as ::core::convert::From<::core::primitive::bool>>::from(e)),
+      lossless: lossless.map(<u8 as ::core::convert::From<::core::primitive::bool>>::from),
       qidx,
     }
   }

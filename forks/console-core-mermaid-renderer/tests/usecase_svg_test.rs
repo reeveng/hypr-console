@@ -265,8 +265,6 @@ Plain approved@-- "Approved" --> Business
                     })
                     .unwrap()
             };
-            // util.ts labelHelper centers only Y; custom positionLabel helpers
-            // center the local bbox and subtract its signed SVG Y offset.
             let plain = label(node("Plain"), "label");
             assert_eq!(translation(plain), (0.0, -TEXT_HEIGHT / 2.0));
             for (id, class, width) in [
@@ -302,7 +300,6 @@ Plain approved@-- "Approved" --> Business
                 }
             }
             actor_baseline = Some((y_offset, actor_y));
-            // JSON custom positioning centers each text bbox in its painted cell.
             for (class, cell_class, width) in [
                 (
                     "label usecase-json-title",
@@ -400,7 +397,6 @@ style inline animation:dash 2s linear infinite
             ("slow", Some("edge-animation-slow"), true),
             ("disabled", None, false),
             ("styled", None, true),
-            // edges.js considers compiled class animation, not an inline path style.
             ("inline", None, false),
         ] {
             let path = document
@@ -639,8 +635,6 @@ fn usecase_elk_spreads_implicit_ports_on_ellipses() {
             offsets.iter().all(|offset| offset.abs() < half_height),
             "{offsets:?}"
         );
-        // CENTER compresses port gaps on short sides. A tall root font restores
-        // enough room for the default 20px gaps and distinguishes DISTRIBUTED.
         if font_size == 40 {
             for (actual, expected) in offsets.iter().zip([-20.0, 0.0, 20.0]) {
                 assert!((actual - expected).abs() < 1e-9, "{offsets:?}");
@@ -793,7 +787,6 @@ fn usecase_svg_terminal_font_uses_matching_selectors_while_html_keeps_role_font(
                 height: request.style.font_size * 1.5,
                 line_count: 1,
             };
-            // Freeze the font oracle at both the wrapping and final emitted-text operations.
             Ok(match request.operation {
                 TextMeasurementOperation::Wrapped => Some(HostTextMeasurement::Metrics(metrics)),
                 TextMeasurementOperation::CanvasMeasureTextWidth
@@ -904,7 +897,6 @@ fn usecase_svg_terminal_font_uses_matching_selectors_while_html_keeps_role_font(
                 assert!(style.contains("font-weight:bold !important"), "{style}");
                 assert!(style.contains("font-style:italic !important"), "{style}");
             }
-            // Neither role selector matches this SVG label or any of its ancestors.
             assert!(
                 !terminal
                     .ancestors()
@@ -981,7 +973,6 @@ fn assert_usecase_svg_relative_role_font(
                 height: request.style.font_size * 1.5,
                 line_count: 1,
             };
-            // Relative font-size assertions use host geometry, not the built-in fallback.
             Ok(match request.operation {
                 TextMeasurementOperation::Wrapped => Some(HostTextMeasurement::Metrics(metrics)),
                 TextMeasurementOperation::TspanBBoxWidth => {
@@ -1075,8 +1066,6 @@ fn assert_usecase_svg_relative_role_font(
         root_style.contains(&format!("--mermaid-usecase-{role}font-size: 14px;")),
         "{root_style}"
     );
-    // The important declaration replaces the role default on g: root 32px
-    // becomes 48px (150%) or 64px (2em), then text repeats it: 72px or 128px.
     let geometry = projection["layout"]["UsecaseDiagram"]["nodes"]
         .as_array()
         .unwrap()
@@ -1350,7 +1339,6 @@ A("first\nsecond")"#,
             .descendants()
             .find(|node| node.attribute("data-usecase-id") == Some("A"))
             .unwrap();
-        // The accessible name is computed before display-only line-break normalization upstream.
         assert_eq!(
             node.attribute("aria-label"),
             Some(r"use case first\nsecond")
@@ -1821,7 +1809,6 @@ fn usecase_elk_hops_rewrite_explicit_masks_without_moving_markers() {
                     .collect();
                 assert_eq!(mask.len(), 4);
                 assert_eq!([mask[0], mask[1], mask[3]], [0.0, 4.0, 4.0]);
-                // getTotalLength() returns an SVG DOM float before marker-offset arithmetic.
                 let length =
                     f64::from(kurbo::BezPath::from_svg(&after[0]).unwrap().perimeter(1e-6) as f32);
                 assert!((mask[2] - (length - 8.0).max(0.0)).abs() < 1e-9);
@@ -1896,7 +1883,6 @@ Data -- Login
         environment: RenderEnvironment,
         requirement: ThemePortabilityRequirement,
     ) -> merman_render::Result<(merman_model::ManagedJson, family::RenderedFamilySvg)> {
-        // Each parse must use the same compatibility recipe as its own render session.
         let engine = common::install_parse_compatibility(theme, MermaidEngine::new())
             .with_site_config(
                 merman_core::presentation::SourcePresentationConfig::from_value(config),
@@ -2500,7 +2486,6 @@ Data -- Login
     #[test]
     fn usecase_source_property_spelling_survives_without_a_theme_or_with_an_empty_theme() {
         let empty = compile(ThemeRuleSet::default());
-        // A hyphenated mixed-case name is a CSS_IDENTIFIER in the pinned grammar.
         let source = "usecase-beta\nA(Alpha)\nstyle A stroke:#ccddee,stroke-WIDTH:3px\n";
         for html in [false, true] {
             let (_, baseline) = render_config(
@@ -2839,8 +2824,6 @@ Data -- Login
                 label_property(&document, "Login", "font-size").as_deref(),
                 Some("30px")
             );
-            // The actor selector/custom property retains the explicit size; its family still
-            // comes from the compiled theme and its measured bbox uses that same role font.
             let root = document.root_element().attribute("style").unwrap();
             assert!(root.contains("--mermaid-usecase-actor-font-size: 21px;"));
             if html {
@@ -2962,7 +2945,6 @@ Data -- Login
                             );
                         }
                         if edge_id == "cross" {
-                            // Cross markers are open lines and have no fill channel.
                             assert_eq!(property(child, "fill"), property(baseline_child, "fill"));
                         } else {
                             assert_eq!(property(child, "fill").as_deref(), Some("#abcdef"));
@@ -3100,7 +3082,6 @@ Data -- Login
             .iter()
             .map(|node| node.attribute("id").unwrap())
             .collect();
-        // Two shared look resources remain; exactly one new resource belongs to the body.
         assert_eq!(filters.len(), baseline_filters.len() + 1);
         assert_eq!(filter_ids.len(), filters.len(), "duplicate filter IDs");
         for id in &baseline_filters {

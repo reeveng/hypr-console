@@ -74,9 +74,8 @@ pub(super) fn measure_zero_width_lane_titles(
     }
 }
 
-#[must_use]
-fn normalize_direction(direction: Option<&str>) -> SwimlaneDirection {
-    match direction
+fn normalize_direction(direction: Option<&str>) -> ::core::result::Result<SwimlaneDirection, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(match direction
         .unwrap_or("TB")
         .trim()
         .to_ascii_uppercase()
@@ -87,7 +86,7 @@ fn normalize_direction(direction: Option<&str>) -> SwimlaneDirection {
         "RL" => SwimlaneDirection::Rl,
         "TB" | "TD" => SwimlaneDirection::Tb,
         _ => SwimlaneDirection::Tb,
-    }
+    })
 }
 
 struct MeasureContext<'a> {
@@ -103,13 +102,12 @@ struct MeasureContext<'a> {
     edge_label_padding: crate::flowchart::FlowchartEdgeLabelPadding,
 }
 
-#[must_use]
 fn measure_content_node(
     node: &FlowNode,
     render_label: &str,
     owner: Option<FlowchartSvgLabelOwner>,
     ctx: &MeasureContext<'_>,
-) -> WorkingNode {
+) -> ::core::result::Result<WorkingNode, ::core::convert::Infallible> {
     let wrap_mode = ctx.settings.node_wrap_mode;
     let wrapping_width = crate::flowchart::bpmn::wrapping_width(
         node.layout_shape.as_deref(),
@@ -175,7 +173,7 @@ fn measure_content_node(
         node_asset_height: node.asset_height,
     });
 
-    WorkingNode {
+    ::core::result::Result::Ok(WorkingNode {
         id: node.id.clone(),
 
 
@@ -203,7 +201,7 @@ fn measure_content_node(
         order: 0,
         content_top: None,
         title_rect: None,
-    }
+    })
 }
 
 fn measure_edge_label(
@@ -282,9 +280,8 @@ fn measure_edge_label(
     })
 }
 
-#[must_use]
-fn working_edge(edge: &FlowEdge, transport_id: &str) -> WorkingEdge {
-    WorkingEdge {
+fn working_edge(edge: &FlowEdge, transport_id: &str) -> ::core::result::Result<WorkingEdge, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(WorkingEdge {
         id: transport_id.to_string(),
         from: edge.from.clone(),
         to: edge.to.clone(),
@@ -292,7 +289,7 @@ fn working_edge(edge: &FlowEdge, transport_id: &str) -> WorkingEdge {
         label_node_id: None,
         reversed_for_layout: false,
         points: Vec::new(),
-    }
+    })
 }
 
 #[must_use]
@@ -360,7 +357,7 @@ pub(super) fn prepare(
 ) -> crate::Result<WorkingLayout> {
     let render_model = FlowchartRenderModelRef::new(model, render_label_sources);
     let model_2 = &render_model;
-    let direction = normalize_direction(model_2.direction.as_deref());
+    let ::core::result::Result::Ok(direction) = normalize_direction(model_2.direction.as_deref());
     let config_view = FlowchartConfigView::new(effective_config.as_value());
     let swimlane_title_html_labels = config_view.swimlane_title_html_labels();
     let settings = svg_label_sidecar.map_or_else(
@@ -460,7 +457,7 @@ pub(super) fn prepare(
         }
 
         let render_label = model_2.node_label_for_render(node).unwrap_or(&node.id);
-        let mut measured = measure_content_node(
+        let ::core::result::Result::Ok(mut measured) = measure_content_node(
             node,
             render_label,
             Some(FlowchartSvgLabelOwner::SwimlaneNode(node_index)),
@@ -495,7 +492,7 @@ pub(super) fn prepare(
             link_target: None,
             have_callback: false,
         };
-        let mut measured = measure_content_node(&synthetic, id, None, &measure_ctx);
+        let ::core::result::Result::Ok(mut measured) = measure_content_node(&synthetic, id, None, &measure_ctx);
         measured.parent_id = parent_by_id.get(id).cloned();
         nodes.insert(id.clone(), measured);
     }
@@ -616,7 +613,7 @@ pub(super) fn prepare(
                     "missing Swimlane transport id for semantic edge owner {edge_index}"
                 ),
             })?;
-        let mut original = working_edge(edge, transport_id);
+        let ::core::result::Result::Ok(mut original) = working_edge(edge, transport_id);
         let render_label = model_2.edge_label_for_render(edge_index, edge);
         let has_label = render_label.is_some_and(|label| !label.is_empty());
 
@@ -631,7 +628,7 @@ pub(super) fn prepare(
 
             while nodes.contains_key(&unique_label_node_id) {
                 unique_label_node_id = format!("{label_node_id}-{suffix}");
-                suffix += 1;
+                suffix = suffix.wrapping_add(1);
             }
 
             let label_node_id_2 = unique_label_node_id;

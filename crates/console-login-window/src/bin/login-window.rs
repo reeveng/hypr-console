@@ -36,6 +36,9 @@
 //! controlling terminal; what it prints goes where this prints, the journal,
 //! because a compositor's log written to tty1 is a screen of it on the device
 //! before the first frame covers it.
+//!
+//! The login worker and its PAM session both run until logout. A command
+//! deadline on either process would tear down a healthy desktop.
 
 use console_core_places::LocalPlaces;
 use std::ffi::OsStr;
@@ -51,6 +54,7 @@ use console_core_internal_programs::InternalProgram;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_login_session::{
   Credentials, LoginError, Request, Rules, Session, Transaction, trusted,
 };
@@ -63,9 +67,10 @@ use console_login_window::sessions::{self, SESSIONS};
 use console_login_window::stored_pattern::{self, Hash, PatternAttempts, PatternStoreError};
 use console_login_window::system::{self, LocalLoginResources, Person, Terminal};
 use console_login_window::way_in::{Autologin, Before, Ended, FELL, WayIn, way_in};
-use console_operating_system_process_supervision_local::alongside;
-use console_session::LoginBackend;
-use console_session_plasma::PlasmaLogin;
+use console_operating_system_linux::descriptor_wait::{self, LocalPolling, Polling, Wake};
+use console_operating_system_process_supervision_local::{LocalSignals, alongside};
+use console_program_lifetime::LocalChildren;
+use console_session::{LoginBackend, PlasmaLogin};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
@@ -176,12 +181,19 @@ fn main() -> ExitCode {
           return ExitCode::FAILURE;
         }
       };
-      let Ok(status) = console_core_processes::pipe::LocalPipes::run(password::work(
-        service,
-        login_name,
-        input,
-        &console_waiting::clock::SystemMonotonicClock,
-      ));
+      let Ok(status) = console_core_state_machine::portable::Effect::run(
+        password::work(
+          service,
+          login_name,
+          input,
+          &console_waiting::clock::SystemMonotonicClock,
+        ),
+        &mut (
+          console_core_processes::pipe::LocalPipes,
+          console_login_window::LocalAuthenticationFiles,
+          console_login_session::LocalPam,
+        ),
+      );
       return status;
     }
     Some((fingerprint::WORKER, [operation, person])) => {
@@ -194,13 +206,16 @@ fn main() -> ExitCode {
         console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
       let Ok(now) =
         console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      let Ok(status) = fingerprint::work(
-        fingerprint::WorkerRequest {
-          operation,
-          person,
-          login_name,
-        },
-        now,
+      let Ok(status) = console_core_state_machine::portable::Effect::run(
+        fingerprint::work(
+          fingerprint::WorkerRequest {
+            operation,
+            person,
+            login_name,
+          },
+          now,
+        ),
+        &mut (fingerprint::LocalBus, console_login_session::LocalPam),
       );
       return status;
     }
@@ -436,13 +451,17 @@ fn opened(
     .map(|(name, value)| (name.as_str(), value.as_str()))
     .collect();
   let terminal = format!("tty{NUMBER}");
-  let session = transaction.open_session(&terminal, &pairs, credentials);
+  let session = console_login_session::LocalPam::run(transaction.open_session(
+    &terminal,
+    &pairs,
+    credentials,
+  ));
 
   session.map_err(LoginWindowError::Session)
 }
 
 fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result<(), Never> {
-  let Ok(pairs) = session.environment();
+  let Ok(pairs) = console_login_session::LocalPam::run(session.environment());
 
   command.env_clear();
 
@@ -464,10 +483,35 @@ fn prepared(command: &mut Command, session: &Session, person: &Person) -> Result
 
 fn desktop(person: &Person) -> Result<Ended, LoginWindowError> {
   let Ok(mut starting) = worker(Worker::Desktop, person);
-  let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
+  run_session(&mut starting, &mut LocalPolling)
+}
+
+fn run_session(
+  starting: &mut Command,
+  polling: &mut impl Polling,
+) -> Result<Ended, LoginWindowError> {
+  let began = console_operating_system_linux::Effect::run(alongside(), starting);
   let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_waiting::clock::LiveClock::run(running.wait());
-  let status = waited.map_err(LoginWindowError::Starting)?;
+  let descriptor = LocalSignals::run(running.exit_descriptor());
+  let exited = descriptor.map_err(LoginWindowError::Starting)?;
+  let mut watched = [PollFd::new(&exited, PollFlags::IN)];
+  let waited = iterate((&mut watched, polling), |(watching, service)| {
+    let wake =
+      console_operating_system_linux::Effect::run(descriptor_wait::wait(watching, None), service);
+    Ok(match wake {
+      Ok(Wake::Interrupted | Wake::TimedOut) => Step::Again((watching, service)),
+      Ok(Wake::Ready) => Step::Halt(Ok(())),
+      Err(fault) => Step::Halt(Err(fault)),
+    })
+  });
+  let ready = waited.map_err(|why| LoginWindowError::Starting(io::Error::other(why)))?;
+  ready.map_err(LoginWindowError::Starting)?;
+  let observed = LocalChildren::run(running.try_wait()).map_err(LoginWindowError::Starting)?;
+  let status = observed.ok_or_else(|| {
+    LoginWindowError::Starting(io::Error::other(
+      "session exit descriptor signalled before exit",
+    ))
+  })?;
 
   Ok(match status.code() {
     Some(0) => Ended::Well,
@@ -522,7 +566,7 @@ fn desktop_session(
     person: &person.name,
     rules: Rules::System,
   };
-  let begun = trusted(request);
+  let begun = console_login_session::LocalPam::run(trusted(request));
   let transaction = begun.map_err(LoginWindowError::Session)?;
   let opened = opened(transaction, person, "user", Credentials::Establish);
   let session = opened?;
@@ -541,17 +585,10 @@ fn desktop_session(
     Terminal::Controlling,
   ))
   .map_err(LoginWindowError::Starting)?;
-  let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
-  let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_waiting::clock::LiveClock::run(running.wait());
-  let status = waited.map_err(LoginWindowError::Starting)?;
-
+  let ended = run_session(&mut starting, &mut LocalPolling);
   drop(session);
 
-  Ok(match status.code() {
-    Some(0) => Ended::Well,
-    Some(_) | None => Ended::Fell,
-  })
+  ended
 }
 
 fn wired(command: &mut Command, console: &File) -> Result<(), LoginWindowError> {
@@ -576,7 +613,7 @@ fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindo
     person: &greeter.name,
     rules: Rules::System,
   };
-  let begun = trusted(request);
+  let begun = console_login_session::LocalPam::run(trusted(request));
   let transaction = begun.map_err(LoginWindowError::Session)?;
   let opened = opened(transaction, greeter, "greeter", Credentials::Without);
   let session = opened?;
@@ -592,17 +629,10 @@ fn greeter_session(greeter: &Person, before: Before) -> Result<Ended, LoginWindo
 
   LocalLoginResources::run(system::started_as(&mut starting, greeter, Terminal::None))
     .map_err(LoginWindowError::Starting)?;
-  let began = console_operating_system_linux::Effect::run(alongside(), &mut starting);
-  let mut running = began.map_err(LoginWindowError::Starting)?;
-  let waited = console_waiting::clock::LiveClock::run(running.wait());
-  let status = waited.map_err(LoginWindowError::Starting)?;
-
+  let ended = run_session(&mut starting, &mut LocalPolling);
   drop(session);
 
-  Ok(match status.code() {
-    Some(0) => Ended::Well,
-    Some(_) | None => Ended::Fell,
-  })
+  ended
 }
 
 fn greeted(
@@ -623,7 +653,7 @@ fn greeted(
     (Some(from_greeter), Some(to_greeter)) => (from_greeter, to_greeter),
     (None, _) | (Some(_), None) => return Err(LoginWindowError::GreeterLeft),
   };
-  let Ok(fingerprint) = Verifier::new(&person.name);
+  let Ok(fingerprint) = Verifier::new(&person.name).run(&mut LocalLoginResources);
   let input = Reader::new(pipe, REQUEST_BYTES).map_err(LoginWindowError::Starting)?;
   let mut conversation = Conversation {
     input,
@@ -695,7 +725,7 @@ impl Conversation {
             Some(reply)
           }
           Some(FromGreeter::Fingerprint) => {
-            let Ok(event) = self.fingerprint.scan();
+            let Ok(event) = Verifier::scan().run(&mut self.fingerprint);
             event.map(ToGreeter::from)
           }
           Some(FromGreeter::Terminal) => return Ok(Step::Halt(Choice::Terminal)),
@@ -706,7 +736,7 @@ impl Conversation {
         }
       }
       Ready::Fingerprint => {
-        let Ok(event) = self.fingerprint.response();
+        let Ok(event) = Verifier::response().run(&mut self.fingerprint);
         event.map(ToGreeter::from)
       }
     };
@@ -793,12 +823,53 @@ fn send(writing: &mut impl Write, message: &ToGreeter) -> Result<(), Never> {
 mod tests {
   use super::*;
 
+  #[derive(Default)]
+  struct SessionPoll {
+    calls: u32,
+  }
+
+  impl Polling for SessionPoll {
+    fn wait(
+      &mut self,
+      descriptors: &mut [PollFd<'_>],
+      timeout: Option<console_core_time::Duration>,
+    ) -> io::Result<Wake> {
+      assert_eq!(
+        timeout, None,
+        "a session must never inherit a command budget"
+      );
+      assert_eq!(descriptors.len(), 1);
+      self.calls = self.calls.saturating_add(1);
+
+      match self.calls {
+        1 => Ok(Wake::Interrupted),
+        2 => Ok(Wake::TimedOut),
+        3 => LocalPolling.wait(descriptors, Some(console_core_time::Duration::from_secs(5))),
+        _ => Err(io::Error::other("session fixture did not exit")),
+      }
+    }
+  }
+
+  #[test]
+  fn only_the_session_process_exiting_ends_a_login() -> io::Result<()> {
+    for (code, expected) in [("0", Ended::Well), ("7", Ended::Fell)] {
+      let Ok(mut command) = console_core_external_programs::Program::Sh.command();
+      command.args(["-c", "exit \"$1\"", "sh", code]);
+      let mut polling = SessionPoll::default();
+      let ended = run_session(&mut command, &mut polling)
+        .map_err(|why| io::Error::other(why.to_string()))?;
+
+      assert_eq!(ended, expected);
+      assert!(polling.calls >= 3);
+    }
+
+    Ok(())
+  }
+
   #[test]
   fn a_session_entry_has_one_file_name() {
-    assert!(matches!(
-      SessionEntry::from_name("gamescope-session-steam.desktop"),
-      Ok(_)
-    ));
+    let entry = SessionEntry::from_name("gamescope-session-steam.desktop");
+    assert!(matches!(entry, Ok(_valid)));
     assert!(matches!(
       SessionEntry::from_name("other/gamescope-session-steam.desktop"),
       Err(LoginWindowError::NoDesktop(_))

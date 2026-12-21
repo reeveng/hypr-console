@@ -1160,7 +1160,7 @@ fn svg_asset_content(svg: &'static str) -> &'static str {
         }
     };
 
-    let content_start = svg_start + open_end + 1;
+    let content_start = ::core::primitive::usize::wrapping_add(svg_start, open_end).wrapping_add(1);
 
     let content_end = {
         let optional_content_end = svg.rfind("</svg>");

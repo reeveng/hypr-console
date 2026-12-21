@@ -85,7 +85,7 @@ impl<E> SingleEffectMachine for Installation<E> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn install<CommandPlatform: Platform>()
 -> impl crate::Effect<(), Error<CommandPlatform::Error>, CommandPlatform> {
   perform::<CommandPlatform>

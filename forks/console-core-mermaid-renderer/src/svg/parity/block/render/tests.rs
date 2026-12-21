@@ -143,7 +143,6 @@ fn render_block_direct_with_edge_theme(
     let effective_config = &parsed.metadata().effective_config;
     let mut typography_theme = BlockTypographyThemePlan::resolve(None, effective_config).unwrap();
     typography_theme.prepare_class_definitions(&model.class_defs);
-    // Keep this helper's resource policy targeted at emission, as before.
     let layout_meter = std::sync::Arc::new(crate::resources::OperationWorkMeter::new(
         RenderResourcePolicy::unbounded_for_trusted_input(),
     ));

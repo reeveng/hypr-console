@@ -122,8 +122,6 @@ pub struct UsecaseRelationship {
     pub source: String,
     pub target: String,
     pub relationship_type: UsecaseRelationshipType,
-    /// Upstream ARROW_TYPE: point, reversed point, line, circle, cross,
-    /// reversed circle, and reversed cross, respectively.
     pub arrow_type: UsecaseArrowType,
     pub label: Option<String>,
     pub label_type: Option<UsecaseLabelType>,
@@ -144,8 +142,6 @@ pub struct UsecaseNote {
     pub label_type: UsecaseLabelType,
 }
 
-/// JavaScript JSON numbers whose binary64 value overflows. Compatibility JSON
-/// serializes these as null, while Usecase table labels retain their sign.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum UsecaseJsonInfinity {
@@ -153,9 +149,6 @@ pub enum UsecaseJsonInfinity {
     Negative,
 }
 
-/// Lossless JSON string storage for values containing unpaired UTF-16 surrogates.
-/// In this mode every object key and string value is a complete canonical JSON
-/// string literal. Decode explicitly; these strings are not ordinary display text.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum UsecaseJsonStringEncoding {
     #[serde(rename = "json-utf16")]
@@ -169,10 +162,7 @@ pub struct UsecaseJsonNode {
     pub value: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub string_encoding: Option<UsecaseJsonStringEncoding>,
-    /// Source property order, keyed by RFC 6901 JSON pointers, including the root.
     pub property_order: BTreeMap<String, Vec<String>>,
-    /// Non-finite table values keyed by RFC 6901 JSON pointers. Their entries in
-    /// `value` are null, matching JavaScript JSON.stringify serialization.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub non_finite_numbers: BTreeMap<String, UsecaseJsonInfinity>,
     pub classes: Vec<String>,
@@ -180,8 +170,6 @@ pub struct UsecaseJsonNode {
 }
 
 impl UsecaseJsonNode {
-    /// Returns UTF-8 display text, replacing each unpaired surrogate only at the
-    /// rendering boundary, as Mermaid CLI's TextEncoder does for SVG output.
     pub fn display_string<'a>(
         &self,
         value: &'a str,
@@ -195,12 +183,13 @@ impl UsecaseJsonNode {
             ::core::option::Option::None => {},
         }
 
+        let code_units = json_string::code_units(value)?;
+
         Ok(std::borrow::Cow::Owned(String::from_utf16_lossy(
-            &json_string::code_units(value)?,
+            &code_units,
         )))
     }
 
-    /// Returns the original JavaScript UTF-16 code units without replacement.
     pub fn string_code_units(
         &self,
         value: &str,
@@ -217,9 +206,6 @@ impl UsecaseJsonNode {
         json_string::code_units(value)
     }
 
-    /// Exports ordinary JavaScript JSON, restoring encoded keys and strings.
-    /// Non-finite values remain null, matching JSON.stringify. Property order
-    /// follows the source-order metadata; malformed encoded strings return errors.
     pub fn to_javascript_json(&self) -> std::result::Result<String, serde_json::Error> {
         fn write_value(
             node: &UsecaseJsonNode,
@@ -243,10 +229,12 @@ impl UsecaseJsonNode {
                         ::core::primitive::bool::then_some(node.string_encoding.is_some(), ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            output.push_str(&json_string::canonical(value)?);
+                            let canonical = json_string::canonical(value)?;
+                            output.push_str(&canonical);
                         },
                         ::core::option::Option::None => {
-                            output.push_str(&serde_json::to_string(value)?);
+                            let string = serde_json::to_string(value)?;
+                            output.push_str(&string);
                         },
                     }
                 }
@@ -267,7 +255,7 @@ impl UsecaseJsonNode {
                             node,
                             value,
                             &format!("{pointer}/{index}"),
-                            depth + 1,
+                            (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0,
                             output,
                         )?;
                     }
@@ -281,8 +269,13 @@ impl UsecaseJsonNode {
                     let mut first = true;
 
                     for key in order.into_iter().flatten().chain(values.keys()) {
-                        let Some(value) = values.get(key) else {
-                            continue;
+                        let value = {
+                            let optional_value = values.get(key);
+
+                            match optional_value {
+                                Some(matched_value) => matched_value,
+                                ::core::option::Option::None => continue,
+                            }
                         };
 
                         match {
@@ -309,10 +302,12 @@ impl UsecaseJsonNode {
                             ::core::primitive::bool::then_some(node.string_encoding.is_some(), ())
                         } {
                             ::core::option::Option::Some(()) => {
-                                output.push_str(&json_string::canonical(key)?);
+                                let canonical = json_string::canonical(key)?;
+                                output.push_str(&canonical);
                             },
                             ::core::option::Option::None => {
-                                output.push_str(&serde_json::to_string(key)?);
+                                let string = serde_json::to_string(key)?;
+                                output.push_str(&string);
                             },
                         }
 
@@ -322,14 +317,18 @@ impl UsecaseJsonNode {
                             node,
                             value,
                             &format!("{pointer}/{escaped}"),
-                            depth + 1,
+                            (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0,
                             output,
                         )?;
                     }
 
                     output.push('}');
                 }
-                _ => output.push_str(&serde_json::to_string(value)?),
+                _ => {
+                    let string = serde_json::to_string(value)?;
+
+                    output.push_str(&string)
+                }
             }
 
             Ok(())
@@ -348,7 +347,6 @@ pub struct UsecaseClassDef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-/// Resolved use cases, actors, boundaries, relationships, and source-authored JSON records.
 pub struct UsecaseDiagramModel {
     pub direction: String,
     pub nodes: Vec<UsecaseNode>,

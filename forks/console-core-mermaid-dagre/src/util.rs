@@ -41,9 +41,9 @@ where
         }
     }
 
-    // Pinned Dagre creates each simplified edge at the first occurrence of its endpoint pair and
-    // only updates the label for later parallel edges. Preserve that insertion order explicitly;
-    // sorting endpoint pairs changes network-simplex tie-breaking because `g.edges()` is ordered.
+
+
+
     let mut merged_index: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut merged: Vec<(usize, usize, f64, usize)> = Vec::new();
     g.for_each_edge_ix(|v_ix, w_ix, _key, lbl| {
@@ -188,11 +188,11 @@ pub fn intersect_rect(rect: Rect, point: Point) -> Point {
     let mut w = rect.width / 2.0;
     let mut h = rect.height / 2.0;
 
-    // The canonical layout pipeline detects this source error before calling the helper and
-    // returns `LayoutError::DegenerateEdgeGeometry`. Keep this lower-level geometry utility total
-    // for direct callers that intentionally need a deterministic fallback point.
+
+
+
     match {
-        ::core::primitive::bool::then_some(dx == 0.0 && dy == 0.0, ())
+        ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(dx), ::core::num::FpCategory::Zero) && ::core::matches!(::core::primitive::f64::classify(dy), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             return Point { x: x + w, y };
@@ -276,14 +276,14 @@ where
     }
 
     let shift = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(min_rank), &::core::convert::identity(0)); _explicit_ordering } {
-        ::core::cmp::Ordering::Less => { -min_rank },
+        ::core::cmp::Ordering::Less => { ::core::primitive::i32::wrapping_neg(min_rank) },
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => { 0 },
     };
-    let len = (max_rank + shift + 1).max(0) as usize;
+    let len = ::core::primitive::i32::wrapping_add(::core::primitive::i32::wrapping_add(max_rank, shift), 1).max(0) as usize;
     let mut layers: Vec<Vec<(usize, String)>> = vec![Vec::new(); len];
 
     for (rank, order, id) in entries {
-        let idx = (rank + shift).max(0) as usize;
+        let idx = ::core::primitive::i32::wrapping_add(rank, shift).max(0) as usize;
 
         match {
             ::core::primitive::bool::then_some(idx < layers.len(), ())
@@ -331,7 +331,7 @@ where
     g.for_each_node_mut(|_id, n| {
         match n.rank {
             Some(rank) => {
-                n.rank = Some(rank - min_rank);
+                n.rank = Some(::core::primitive::i32::wrapping_sub(rank, min_rank));
             },
             ::core::option::Option::None => {},
         }
@@ -373,7 +373,7 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
             Some(matched_rank) => matched_rank,
             ::core::option::Option::None => return,
         };
-        let idx = u64::try_from(i64::from(rank) - i64::from(offset)).unwrap_or(0);
+        let idx = u64::try_from(::core::primitive::i64::wrapping_sub(i64::from(rank), i64::from(offset))).unwrap_or(0);
         ranked_nodes.push((idx, id.to_string()));
     });
     ranked_nodes.sort_by_key(|(rank, _id)| *rank);
@@ -387,19 +387,19 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
         }
 
-        let through_end = end / factor + 1;
+        let through_end = ::core::primitive::u64::wrapping_add(end / factor, 1);
         let before_start = match start {
             0 => {
                 0
             },
             _ => {
-                (start - 1) / factor + 1
+                ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(start, 1) / factor, 1)
             },
         };
-        through_end - before_start
+        ::core::primitive::u64::wrapping_sub(through_end, before_start)
     }
 
-    let factor = u64::try_from(factor).unwrap_or(u64::MAX);
+    let factor_2 = u64::try_from(factor).unwrap_or(u64::MAX);
     let mut delta = 0i64;
     let mut previous_rank: Option<u64> = None;
     let mut cursor = 0usize;
@@ -408,17 +408,18 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
         let rank_index = ranked_nodes[cursor].0;
 
         match previous_rank {
-            Some(previous_rank) => {
-                let start = previous_rank.saturating_add(1);
+            Some(previous_rank_2) => {
+                let start = previous_rank_2.saturating_add(1);
                 let end = rank_index.saturating_sub(1);
 
                 match {
                     ::core::primitive::bool::then_some(start <= end, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        let empty = end - start + 1;
-                        let preserved = multiples_in_range(start, end, factor);
-                        delta -= i64::try_from(empty - preserved).unwrap_or(i64::MAX);
+                        let empty = ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1);
+                        let preserved = multiples_in_range(start, end, factor_2);
+
+                        match (i64::try_from(::core::primitive::u64::wrapping_sub(empty, preserved)).unwrap_or(i64::MAX), &mut delta) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     },
                     ::core::option::Option::None => {},
                 }
@@ -426,10 +427,10 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
             ::core::option::Option::None => {},
         }
 
-        let mut next = cursor + 1;
+        let mut next = cursor.wrapping_add(1);
 
         while next < ranked_nodes.len() && ranked_nodes[next].0 == rank_index {
-            next += 1;
+            next = next.wrapping_add(1);
         }
 
         match delta {
@@ -439,12 +440,12 @@ pub fn remove_empty_ranks(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
                     if let Some(node) = g.node_mut(id)
                         && let Some(rank) = node.rank
                     {
-                        let adjusted = i64::from(rank) + delta;
+                        let adjusted = ::core::primitive::i64::wrapping_add(i64::from(rank), delta);
 
                         {
                             match i32::try_from(adjusted) {
-                                Ok(adjusted) => {
-                                    node.rank = Some(adjusted);
+                                Ok(adjusted_2) => {
+                                    node.rank = Some(adjusted_2);
                                 },
                                 ::core::result::Result::Err(_) => {},
                             };
@@ -463,7 +464,7 @@ static UNIQUE_ID_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 #[must_use]
 pub fn unique_id(prefix: impl ToString) -> String {
-    let id = UNIQUE_ID_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;
+    let id = UNIQUE_ID_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     format!("{}{}", prefix.to_string(), id)
 }
 
@@ -493,13 +494,15 @@ pub fn range_with(start: i32, limit: i32, step: i32) -> Vec<i32> {
         ::core::cmp::Ordering::Greater => {
             while i < limit {
                 out.push(i);
-                i += step;
+
+                match (step, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         },
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
             while limit < i {
                 out.push(i);
-                i += step;
+
+                match (step, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         },
     }

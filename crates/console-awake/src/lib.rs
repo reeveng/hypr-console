@@ -142,7 +142,7 @@ impl Inhibitor for LocalInhibitor {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn inhibit<InhibitorService: Inhibitor>(
   kept: InhibitReason,
 ) -> impl Effect<InhibitResult, Never, InhibitorService> {
@@ -211,7 +211,7 @@ fn remote_inhibitor(kept: InhibitReason) -> Result<String, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn taking_on<InhibitorService: Inhibitor>(
   host: &str,
   kept: InhibitReason,

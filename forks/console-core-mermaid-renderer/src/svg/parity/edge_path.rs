@@ -3,8 +3,6 @@
 mod fix_corners;
 pub(super) use fix_corners::maybe_fix_corners;
 
-/// Mirrors Mermaid `edges.js`'s static Neo marker mask, independently of path clipping.
-/// Class, State, ER, and Requirement markers have no entry in `markerOffsets2`.
 pub(super) fn write_neo_edge_mask(
     out: &mut String,
     path_length: f64,
@@ -101,7 +99,7 @@ pub(super) fn line_with_offset_points_into(
     }
 
     let start = &input[0];
-    let end = &input[input.len() - 1];
+    let end = &input[input.len().wrapping_sub(1)];
 
     let x_direction_is_left = start.x < end.x;
     let y_direction_is_down = start.y < end.y;
@@ -123,11 +121,11 @@ pub(super) fn line_with_offset_points_into(
                 },
                 ::core::option::Option::None => {},
             }
-        } else if i == input.len() - 1
+        } else if i == input.len().wrapping_sub(1)
             && let Some(h) = end_marker_height
         {
             let (angle, delta_x, delta_y) =
-                calculate_delta_and_angle(&input[input.len() - 1], &input[input.len() - 2]);
+                calculate_delta_and_angle(&input[input.len().wrapping_sub(1)], &input[input.len().wrapping_sub(2)]);
             ox = h * angle.cos() * if delta_x >= 0.0 { 1.0 } else { -1.0 };
             oy = h * angle.sin().abs() * if delta_y >= 0.0 { 1.0 } else { -1.0 };
         }
@@ -222,11 +220,11 @@ pub(super) fn rounded_line_with_marker_offsets_points(
 
     match marker_offset_for(arrow_type_end) {
         Some(offset) => {
-            let p1 = &input[n - 1];
-            let p2 = &input[n - 2];
+            let p1 = &input[n.wrapping_sub(1)];
+            let p2 = &input[n.wrapping_sub(2)];
             let angle = (p1.y - p2.y).atan2(p1.x - p2.x);
-            out[n - 1].x = p1.x - offset * angle.cos();
-            out[n - 1].y = p1.y - offset * angle.sin();
+            out[n.wrapping_sub(1)].x = p1.x - offset * angle.cos();
+            out[n.wrapping_sub(1)].y = p1.y - offset * angle.sin();
         },
         ::core::option::Option::None => {},
     }
@@ -234,8 +232,6 @@ pub(super) fn rounded_line_with_marker_offsets_points(
     out
 }
 
-/// The shared renderer resolves a Usecase Dagre edge through flowchart.curve; ELK supplies
-/// rounded for routed sections and linear when a provider returns no sections.
 pub(super) fn render_path(
     points: &mut Vec<crate::model::LayoutPoint>,
     kind: &str,

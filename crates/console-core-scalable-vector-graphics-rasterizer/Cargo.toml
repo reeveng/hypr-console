@@ -11,7 +11,7 @@
 
 [package]
 edition = "2024"
-rust-version = "1.85.0"
+rust-version.workspace = true
 name = "console-core-scalable-vector-graphics-rasterizer"
 version = "0.48.1"
 build = false

@@ -35,6 +35,8 @@
 pub use console_core_failures::{Audience, Classification, Classified, Recovery};
 
 mod iteration;
+pub mod pausable;
+pub use pausable::Pausable;
 mod supervisor;
 pub use console_core_reconnect::{Wait, retry_scheduled};
 pub use console_core_state_machine::portable;

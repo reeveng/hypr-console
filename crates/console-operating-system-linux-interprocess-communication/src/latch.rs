@@ -71,22 +71,22 @@ impl Wakeups for LocalWakeups {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn pipe<Dependency: Wakeups>() -> impl Effect<Latch, io::Error, Dependency> {
   Dependency::pipe
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn drain<Dependency: Wakeups>(waiting: &OwnedFd) -> impl Effect<(), Never, Dependency> {
   move |wakeups: &mut Dependency| wakeups.drain(waiting)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn duplicate_writer<'writer>() -> impl Effect<File, io::Error, &'writer File> {
   |writer: &mut &'writer File| writer.try_clone()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn signal<'writer>() -> impl Effect<(), io::Error, &'writer File> {
   |writer: &mut &'writer File| {
     let _written = write(*writer, &[1])?;
@@ -102,7 +102,7 @@ pub enum Notification {
 }
 
 #[doc = "Write a wakeup, accepting a full pipe or an interruption and reporting a closed reader."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn offer<'writer>() -> impl Effect<Notification, io::Error, &'writer File> {
   |writer: &mut &'writer File| match write(*writer, &[1]) {
     Ok(_) | Err(Errno::AGAIN | Errno::INTR) => Ok(Notification::Active),
@@ -112,7 +112,7 @@ pub fn offer<'writer>() -> impl Effect<Notification, io::Error, &'writer File> {
 }
 
 #[doc = "Read into a nonempty buffer, reporting a closed writer separately from an empty pipe."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn notification<'descriptor>(
   buffer: &mut [u8],
 ) -> impl Effect<Notification, io::Error, &'descriptor OwnedFd> {
@@ -125,15 +125,15 @@ pub fn notification<'descriptor>(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-  Quiet,
+  Idle,
   Signaled,
 }
 
 #[doc = "Drain a nonblocking notification descriptor and report whether it held data."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn drain_pending<'descriptor>() -> impl Effect<Activity, Never, &'descriptor OwnedFd> {
   |source: &mut &'descriptor OwnedFd| {
-    let drained = iterate(([0_u8; 4096], Activity::Quiet), |(mut room, activity)| {
+    let drained = iterate(([0_u8; 4096], Activity::Idle), |(mut room, activity)| {
       Ok(match read(*source, &mut room) {
         Ok(0) | Err(Errno::AGAIN | Errno::INTR) => Step::Halt(activity),
         Ok(_bytes) => Step::Again((room, Activity::Signaled)),
@@ -147,7 +147,7 @@ pub fn drain_pending<'descriptor>() -> impl Effect<Activity, Never, &'descriptor
 
     Ok(match drained {
       Ok(activity) => activity,
-      Err(_endless) => Activity::Quiet,
+      Err(_endless) => Activity::Idle,
     })
   }
 }
@@ -160,7 +160,7 @@ pub enum Ready {
 }
 
 #[doc = "A closed writer wakes every poll on the reader. Give stop priority over data."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wait<Dependency: Wakeups>(
   stopped: BorrowedFd<'_>,
   input: Option<BorrowedFd<'_>>,
@@ -175,7 +175,7 @@ fn wait_local(
   timeout: Option<Duration>,
 ) -> io::Result<Ready> {
   let poll_timeout = timeout
-    .map(|span| Timespec::try_from(span))
+    .map(Timespec::try_from)
     .transpose()
     .map_err(io::Error::other)?;
   let stop = PollFd::from_borrowed_fd(stopped, PollFlags::IN);
@@ -261,7 +261,7 @@ mod tests {
     );
     assert_eq!(
       run_shared(drain_pending(), &woken.waiting),
-      Ok(Activity::Quiet)
+      Ok(Activity::Idle)
     );
 
     Ok(())

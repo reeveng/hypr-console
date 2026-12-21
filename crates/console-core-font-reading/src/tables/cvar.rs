@@ -195,8 +195,10 @@ mod tests {
 
   #[test]
   fn scaled_deltas() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let font =
-      crate::test_support::fixture_value(FontRef::new(console_core_font_fixtures::CVAR), "fixture value")?;
+    let font = crate::test_support::fixture_value(
+      FontRef::new(console_core_font_fixtures::CVAR),
+      "fixture value",
+    )?;
 
     let cvar = crate::test_support::fixture_value(font.cvar(), "fixture value")?;
     let fixture_value = crate::test_support::fixture_value(font.fvar(), "fixture value")?;
@@ -243,11 +245,8 @@ mod tests {
   fn raw_tuple_deltas() -> ::core::result::Result<(), crate::read::ReadError> {
     let font = FontRef::new(console_core_font_fixtures::CVAR)?;
     let cvar = font.cvar()?;
-    let Ok(axis_count) = match font.fvar() {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => return ::core::result::Result::Err(read_error),
-    }
-    .axis_count();
+    let axes = font.fvar()?;
+    let Ok(axis_count) = axes.axis_count();
     let cvar_data = cvar.variation_data(axis_count)?;
 
     let expected = [

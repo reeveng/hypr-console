@@ -13,7 +13,6 @@ pub(crate) struct KanbanSectionCssBinding {
     pub(crate) c_scale_inv: String,
 }
 
-/// Final common and family CSS prepared before Kanban writers consume it.
 #[derive(Debug)]
 pub(crate) struct KanbanCssBinding {
     pub(crate) common: PreparedCommonCss,

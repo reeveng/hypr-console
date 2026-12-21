@@ -208,6 +208,20 @@ impl Scrollbar {
   }
 }
 
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -255,19 +269,5 @@ mod tests {
     );
     assert!(matches!(bar.press(Point { x: 339.0, y: 200.0 }), Ok(None)));
     Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

@@ -76,8 +76,8 @@ where
                         ::core::primitive::bool::then_some(!result.has_node(u), ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            let lbl = g.node(u).cloned().unwrap_or_default();
-                            result.set_node(u.to_string(), lbl);
+                            let lbl_2 = g.node(u).cloned().unwrap_or_default();
+                            result.set_node(u.to_string(), lbl_2);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -97,7 +97,7 @@ where
                 });
             }
             Relationship::OutEdges => {
-                // Reverse out-edges so `barycenter(...)` can always read `in_edges(...)`.
+
                 g.for_each_out_edge(v, None, |ek, lbl| {
                     let u = ek.w.as_str();
 
@@ -105,8 +105,8 @@ where
                         ::core::primitive::bool::then_some(!result.has_node(u), ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            let lbl = g.node(u).cloned().unwrap_or_default();
-                            result.set_node(u.to_string(), lbl);
+                            let lbl_3 = g.node(u).cloned().unwrap_or_default();
+                            result.set_node(u.to_string(), lbl_3);
                         },
                         ::core::option::Option::None => {},
                     }

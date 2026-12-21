@@ -53,7 +53,7 @@ pub(crate) fn remove_self_edges_with_count(
         }
 
         let _ = g.remove_edge_key(&ek);
-        removed += 1;
+        removed = removed.wrapping_add(1);
     }
 
     removed
@@ -74,9 +74,9 @@ pub fn insert_self_edges(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
         ::core::option::Option::None => {},
     }
 
-    // This public compatibility helper accepts arbitrary caller-assigned ranks and orders. Group
-    // only ranks that actually exist so extreme sparse i32 values remain O(V) in memory. The
-    // canonical layout path keeps using the exact indexed matrix owned by controlled ordering.
+
+
+
     let layers = compact_public_layering(g);
     let mut work_control = NoopWorkControl;
     let mut layering = IndexedLayerMatrix::from_dense_layers(layers)
@@ -100,7 +100,7 @@ fn compact_public_layering(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Vec<V
         }
     });
 
-    // Rust's stable sort preserves pinned Graphlib Object.keys order when rank and order tie.
+
     entries.sort_by_key(|&(rank, order, _graph_ix)| (rank, order));
 
     let mut layers: Vec<Vec<usize>> = Vec::new();
@@ -131,8 +131,8 @@ pub(crate) fn insert_self_edges_with_layering_controlled(
     layering: &mut IndexedLayerMatrix,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), WorkError> {
-    // The indexed matrix is the exact artifact accepted by ordering. Scan it once to plan every
-    // derived dummy before changing either graph labels or layer storage.
+
+
     work_control.charge(checked_add(layering.rank_count(), layering.slot_count())?)?;
     let mut layer_capacities = Vec::with_capacity(layering.rank_count());
     let mut source_nodes = 0usize;
@@ -167,9 +167,9 @@ pub(crate) fn insert_self_edges_with_layering_controlled(
 
     let final_slots = checked_add(layering.slot_count(), dummy_count)?;
     let final_occupied_entries = checked_add(layering.occupied_entries(), dummy_count)?;
-    // Global `_seN` candidates never repeat. Across the complete batch, every failed probe can
-    // therefore collide with at most one pre-existing live node, followed by one success per
-    // dummy. Charge that conservative bound before generating IDs or mutating the graph.
+
+
+
     let id_probe_bound = checked_add(g.node_count(), dummy_count)?;
     let execution_work = checked_add(
         checked_add(layering.rank_count(), final_slots)?,
@@ -196,13 +196,13 @@ pub(crate) fn insert_self_edges_with_layering_controlled(
         'over_graph_ix_2: for graph_ix in source_layer {
             let Some((rank, self_edges)) = g.node_label_mut_by_ix(graph_ix).and_then(|node| {
                 let rank = node.rank?;
-                // The expanded layer itself is the authoritative Dagre order artifact. Reading
-                // its admitted length avoids a second order accumulator and any unchecked sum.
+
+
                 node.order = Some(expanded.len());
                 Some((rank, std::mem::take(&mut node.self_edges)))
             }) else {
-                // Canonical layout produces dense, unique layers. Preserve any defensive sparse
-                // slot here so an internal invariant failure is not silently re-ordered.
+
+
                 expanded.push(graph_ix);
                 continue 'over_graph_ix_2;
             };
@@ -284,10 +284,10 @@ where
         }
     });
 
-    // Generated self-edge dummies always point back to ordinary source nodes. A malformed graph
-    // can instead make one dummy depend on another; immediate removal then affects later endpoint
-    // lookup and `set_edge_named` endpoint recreation. Keep the former sequential semantics for
-    // that defensive case rather than admitting it into a non-equivalent batch.
+
+
+
+
     match {
         ::core::primitive::bool::then_some(has_cross_dummy_dependency(g, &ids), ())
     } {
@@ -330,8 +330,8 @@ where
         ::core::option::Option::None => {},
     }
 
-    // Edge restoration is complete, so one graph-wide pass can retire the independent dummies
-    // without changing surviving edge order.
+
+
     retire_batch(g, &retired_ids);
 }
 
@@ -418,8 +418,8 @@ fn restore_self_edge(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>, id: &str) 
         }
     };
 
-    // Match upstream Dagre (`positionSelfEdges`): do not apply any extra snapping before
-    // computing the 2/3 and 5/6 fractions.
+
+
     let i = vx + v_node.width / 2.0;
     let a = vy;
     let o = x - i;

@@ -4,7 +4,6 @@ use crate::text::TextStyle;
 
 use super::prepared_text::PieTextRole;
 
-/// A prepared stylesheet token retains Mermaid's authored spelling, including browser-only CSS.
 #[derive(Debug)]
 pub(crate) struct PieCssBinding {
     pub(crate) common: PreparedCommonCss,
@@ -24,7 +23,6 @@ pub(crate) struct PieCssBinding {
     text_styles: [Option<String>; 3],
 }
 
-/// An absent surface keeps its baseline CSS without admitting a typed terminal application.
 #[derive(Debug)]
 pub(crate) struct PieSurfaceStroke {
     visible: String,

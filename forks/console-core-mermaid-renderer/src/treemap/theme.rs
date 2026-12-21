@@ -186,12 +186,6 @@ impl TreemapResolvedTextStyle {
     }
 }
 
-/// Final inherited Treemap font stack shared by CSS emission, text fitting, and evidence.
-///
-/// Treemap's other text sizes are role-local values from Mermaid (`14px`, `12px`, `10px`, and
-/// the adaptive leaf sizes), so base `FontSize` remains intentionally unsupported. The inherited
-/// stack is nevertheless a real consumer: Mermaid uses it for the title and all section/leaf text
-/// while measuring those same terminals through `getComputedTextLength()`.
 #[derive(Debug)]
 pub(crate) struct TreemapTypographyThemePlan {
     css: super::css_binding::TreemapCssBinding,
@@ -335,7 +329,11 @@ impl TreemapTypographyThemePlan {
             .chain(&leaf_source_styles)
             .try_fold(
                 inherited_font_stack.font_family_css().len(),
-                |retained, style| retained.checked_add(style.retained_bytes()?),
+                |retained, style| {
+                    let style_retained_bytes = style.retained_bytes()?;
+
+                    retained.checked_add(style_retained_bytes)
+                },
             )
             .ok_or_else(|| crate::Error::from(work_meter.arithmetic_overflow()))?;
         retained_reservation.reconcile_downward(retained_bytes);
@@ -543,10 +541,10 @@ impl TreemapTypographyThemePlan {
 
         match node_label_terminals {
             Some(terminals) => {
-                let theme = theme.ok_or_else(invalid_receipt)?;
+                let theme_2 = theme.ok_or_else(invalid_receipt)?;
 
                 node_visual::record_text_paint_evidence(
-                    theme,
+                    theme_2,
                     &terminals,
                     &mut fallback_evidence,
                     work_meter,
@@ -683,8 +681,6 @@ fn treemap_source_style_retained_upper_bound(
     Ok(retained_bytes)
 }
 
-/// CSS facts returned after successful writes, borrowing the prepared values. The typography
-/// receipt never reparses the final stylesheet.
 #[derive(Debug, Clone)]
 pub(crate) struct TreemapTypographyCssEmission<'a> {
     font_family_css: &'a str,
@@ -904,7 +900,7 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
         let ordinal = if section {
             index
         } else {
-            self.section_count + index
+            (::core::num::Wrapping(self.section_count) + ::core::num::Wrapping(index)).0
         };
         self.terminals.record(TreemapVerification::from(
             self.stylesheet != TreemapStylesheetVerification::Pending && ordinal == self.next_node,
@@ -914,8 +910,8 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
         } else {
             self.plan.leaf_visual(index)
         };
-        self.terminals.record(TreemapVerification::from(visual.is_some_and(|visual| {
-            visual.fill == fill && visual.stroke == stroke && visual.rect_style == style
+        self.terminals.record(TreemapVerification::from(visual.is_some_and(|visual_2| {
+            visual_2.fill == fill && visual_2.stroke == stroke && visual_2.rect_style == style
         })));
         self.next_node = self.next_node.saturating_add(1);
     }
@@ -1030,7 +1026,7 @@ impl<'a> TreemapTypographyThemeReceipt<'a> {
             && self.terminals == TreemapVerification::Verified
             && self.next_role == self.expected_terminal_count()
             && (!self.plan.node_paint_requested
-                || self.next_node == self.section_count + self.leaf_count))
+                || self.next_node == self.section_count.wrapping_add(self.leaf_count)))
             .then_some(TreemapTypographyTerminalSeal {
                 fallback_evidence: None,
                 participating_count: self.participating_count,
@@ -1182,7 +1178,6 @@ fn resolve_treemap_source_text_style(
     Ok(style)
 }
 
-/// Final Treemap title fill shared by stylesheet emission and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct TreemapTitleThemePlan {
     fill: SingleTitleFillPlan,
@@ -1243,7 +1238,6 @@ impl TreemapTitleThemePlan {
     }
 }
 
-/// Writer-owned proof that the selected title fill reached both the stylesheet and title node.
 #[derive(Debug)]
 pub(crate) struct TreemapTitleThemeReceipt<'a> {
     expected_fill: &'a str,

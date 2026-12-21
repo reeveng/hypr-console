@@ -147,7 +147,7 @@ pub fn connector_name(of: &Path) -> Result<Option<String>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn plugged<Dependency: FileSystem>(at: &Path) -> impl Effect<Plugged, Never, Dependency> {
   move |files: &mut Dependency| read_status(at, files)
 }
@@ -164,7 +164,7 @@ fn read_status(at: &Path, files: &mut impl FileSystem) -> Result<Plugged, Never>
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn mode<Dependency: FileSystem>(
   at: &Path,
 ) -> impl Effect<Option<Size<u32>>, Never, Dependency> {
@@ -196,7 +196,7 @@ fn read_mode(at: &Path, files: &mut impl FileSystem) -> Result<Option<Size<u32>>
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn find_panels<Dependency: FileSystem>(
   under: &Path,
 ) -> impl Effect<Vec<Panel>, Never, Dependency> {
@@ -236,7 +236,7 @@ fn read_panels(under: &Path, files: &mut impl FileSystem) -> Result<Vec<Panel>, 
   Ok(every)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn panel<Dependency: FileSystem>(
   under: &Path,
 ) -> impl Effect<Option<Panel>, Never, Dependency> {
@@ -247,7 +247,7 @@ pub fn panel<Dependency: FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: FileSystem>() -> impl Effect<Option<Panel>, Never, Dependency> {
   panel(Path::new(DRM))
 }

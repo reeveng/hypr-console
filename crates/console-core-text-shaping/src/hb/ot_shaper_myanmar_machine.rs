@@ -1,17 +1,8 @@
 #![allow(
-  dead_code,
   non_upper_case_globals,
-  unused_assignments,
-  unused_parens,
-  while_true,
-  clippy::assign_op_pattern,
-  clippy::collapsible_if,
-  clippy::comparison_chain,
-  clippy::double_parens,
-  clippy::unnecessary_cast,
-  clippy::single_match,
-  clippy::never_loop
+  reason = "generated state tables keep their original symbol names and transition structure"
 )]
+use console_core_font_reading::array::FontSlice;
 
 use super::buffer::{HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE, hb_buffer_t};
 
@@ -21,16 +12,16 @@ static _myanmar_syllable_machine_trans_keys: [u8; 108] = [
   1, 22, 3, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 3, 22, 0, 8, 1, 22, 1, 22, 1, 22, 1, 22, 1,
   22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 1, 22, 0, 22, 0, 8, 0, 0,
 ];
-static _myanmar_syllable_machine_char_class: [i8; 59] = [
+static _myanmar_syllable_machine_char_class: [u8; 57] = [
   0, 0, 1, 2, 3, 3, 4, 5, 6, 7, 7, 4, 4, 4, 8, 4, 4, 9, 4, 10, 11, 12, 13, 4, 4, 4, 4, 4, 4, 4,
-  4, 14, 4, 4, 15, 16, 17, 18, 19, 20, 21, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 22, 0, 0,
+  4, 14, 4, 4, 15, 16, 17, 18, 19, 20, 21, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 22,
 ];
-static _myanmar_syllable_machine_index_offsets: [i16; 55] = [
+static _myanmar_syllable_machine_index_offsets: [u16; 55] = [
   0, 23, 45, 65, 85, 107, 127, 149, 171, 193, 215, 237, 257, 266, 288, 310, 332, 354, 376, 398,
   420, 442, 464, 486, 508, 530, 550, 570, 592, 612, 634, 656, 678, 700, 722, 742, 751, 773, 795,
   817, 839, 861, 883, 905, 927, 949, 971, 993, 1015, 1037, 1059, 1081, 1104, 0, 0,
 ];
-static _myanmar_syllable_machine_indices: [i8; 1115] = [
+static _myanmar_syllable_machine_indices: [u8; 1115] = [
   2, 3, 4, 5, 1, 6, 7, 2, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 25, 26,
   23, 27, 28, 23, 23, 23, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 27, 26, 23, 27, 23, 23,
   23, 23, 23, 23, 23, 32, 41, 23, 23, 23, 23, 38, 23, 23, 27, 26, 23, 27, 23, 23, 23, 23, 23, 23,
@@ -78,393 +69,272 @@ static _myanmar_syllable_machine_indices: [i8; 1115] = [
   35, 36, 37, 38, 23, 40, 27, 2, 3, 4, 49, 48, 6, 7, 2, 2, 48, 10, 11, 12, 13, 14, 15, 16, 17,
   18, 19, 20, 21, 6, 2, 61, 61, 61, 61, 61, 61, 2, 2, 0, 0,
 ];
-static _myanmar_syllable_machine_index_defaults: [i8; 55] = [
+static _myanmar_syllable_machine_index_defaults: [u8; 55] = [
   1, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
   23, 48, 51, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
   48, 23, 23, 48, 61, 0, 0,
 ];
-static _myanmar_syllable_machine_cond_targs: [i8; 64] = [
+static _myanmar_syllable_machine_cond_targs: [u8; 64] = [
   0, 0, 1, 25, 35, 0, 26, 30, 49, 52, 37, 38, 39, 29, 41, 42, 44, 45, 46, 27, 48, 43, 26, 0, 2,
   12, 0, 3, 7, 13, 14, 15, 6, 17, 18, 20, 21, 22, 4, 24, 19, 11, 5, 8, 9, 10, 16, 23, 0, 0, 34,
   0, 28, 31, 32, 33, 36, 40, 47, 50, 51, 0, 0, 0,
 ];
-static _myanmar_syllable_machine_cond_actions: [i8; 64] = [
+static _myanmar_syllable_machine_cond_actions: [u8; 64] = [
   0, 3, 0, 0, 0, 4, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 7, 0, 0, 8, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 10, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0,
   0,
 ];
-static _myanmar_syllable_machine_to_state_actions: [i8; 55] = [
+static _myanmar_syllable_machine_to_state_actions: [u8; 55] = [
   1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-static _myanmar_syllable_machine_from_state_actions: [i8; 55] = [
+static _myanmar_syllable_machine_from_state_actions: [u8; 55] = [
   2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-static _myanmar_syllable_machine_eof_trans: [i8; 55] = [
+static _myanmar_syllable_machine_eof_trans: [u16; 55] = [
   1, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
   24, 49, 52, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49, 49,
   49, 24, 24, 49, 62, 0, 0,
 ];
-static myanmar_syllable_machine_start: i32 = 0;
-static myanmar_syllable_machine_first_final: i32 = 0;
-static myanmar_syllable_machine_error: i32 = -1;
-static myanmar_syllable_machine_en_main: i32 = 0;
+static myanmar_syllable_machine_start: u8 = 0;
+
 #[derive(Clone, Copy)]
 pub enum SyllableType {
-  ConsonantSyllable = 0,
+  ConsonantSyllable,
   PunctuationCluster,
   BrokenCluster,
   NonMyanmarCluster,
 }
 
-pub fn find_syllables_myanmar(buffer: &mut hb_buffer_t) {
-  let mut cs = 0;
-  let mut ts = 0;
-  let mut te;
-  let mut act = 0;
-  let mut p = 0;
-  let pe = buffer.len;
-  let eof = buffer.len;
-  let mut syllable_serial = 1u8;
-
-  macro_rules! found_syllable {
-    ($kind:expr) => {{
-      found_syllable(ts, te, &mut syllable_serial, $kind, buffer);
-    }};
-  }
-
-  {
-    cs = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, i32>((myanmar_syllable_machine_start));
-      migrated_value
-    });
-    ts = 0;
-    te = 0;
-    act = 0;
-  }
-
-  {
-    let mut _trans = 0;
-    let mut _keys: i32 = 0;
-    let mut _inds: i32 = 0;
-    let mut _ic = 0;
-    '_resume: while (p != pe || p == eof) {
-      '_again: while (true) {
-        match (_myanmar_syllable_machine_from_state_actions[({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-          migrated_value
-        })]) {
-          2 => {
-            ts = p;
-          }
-
-          _ => {}
-        }
-        match (p == eof) {
-          true => match (_myanmar_syllable_machine_eof_trans[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-            migrated_value
-          })]
-            > 0)
-          {
-            true => {
-              _trans = ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                  (_myanmar_syllable_machine_eof_trans[({
-                    let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-                    migrated_value
-                  })]),
-                );
-                migrated_value
-              }) - 1;
-            }
-            false => {}
-          },
-          false => {
-            _keys = ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>((cs << 1));
-              migrated_value
-            });
-            _inds = ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                (_myanmar_syllable_machine_index_offsets[({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-                  migrated_value
-                })]),
-              );
-              migrated_value
-            });
-            match (({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(
-                buffer.info[p].myanmar_category(),
-              );
-              migrated_value
-            }) <= 57
-              && ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(
-                  buffer.info[p].myanmar_category(),
-                );
-                migrated_value
-              }) >= 1)
-            {
-              true => {
-                _ic = ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                    (_myanmar_syllable_machine_char_class[({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(
-                        (({
-                          let Ok(myanmar_category) =
-                            console_core_number_conversion::wrapped::<_, u8>(
-                              buffer.info[p].myanmar_category(),
-                            );
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped::<_, i32>(myanmar_category);
-                          migrated_value
-                        }) - 1),
-                      );
-                      migrated_value
-                    })]),
-                  );
-                  migrated_value
-                });
-                match (_ic
-                  <= ({
-                    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                      (_myanmar_syllable_machine_trans_keys[({
-                        let Ok(migrated_value) =
-                          console_core_number_conversion::wrapped_index((_keys + 1));
-                        migrated_value
-                      })]),
-                    );
-                    migrated_value
-                  })
-                  && _ic
-                    >= ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                        (_myanmar_syllable_machine_trans_keys[({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped_index((_keys));
-                          migrated_value
-                        })]),
-                      );
-                      migrated_value
-                    })) {
-                  true => {
-                    _trans = ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                        (_myanmar_syllable_machine_indices[({
-                          let Ok(keys) = console_core_number_conversion::wrapped_index((_keys));
-                          let Ok(myanmar_syllable_machine_trans_key) =
-                            console_core_number_conversion::wrapped::<_, i32>(
-                              (_myanmar_syllable_machine_trans_keys[keys]),
-                            );
-                          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(
-                            (_inds
-                              + ({
-                                let Ok(migrated_value) =
-                                  console_core_number_conversion::wrapped::<_, i32>(
-                                    (_ic - myanmar_syllable_machine_trans_key),
-                                  );
-                                migrated_value
-                              })),
-                          );
-                          migrated_value
-                        })]),
-                      );
-                      migrated_value
-                    });
-                  }
-                  false => {
-                    _trans = ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                        (_myanmar_syllable_machine_index_defaults[({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped_index((cs));
-                          migrated_value
-                        })]),
-                      );
-                      migrated_value
-                    });
-                  }
-                }
-              }
-              false => {
-                _trans = ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                    (_myanmar_syllable_machine_index_defaults[({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped_index((cs));
-                      migrated_value
-                    })]),
-                  );
-                  migrated_value
-                });
-              }
-            }
-          }
-        }
-        cs = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-            (_myanmar_syllable_machine_cond_targs[({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-              migrated_value
-            })]),
-          );
-          migrated_value
-        });
-        match (_myanmar_syllable_machine_cond_actions[({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-          migrated_value
-        })]
-          != 0)
-        {
-          true => match (_myanmar_syllable_machine_cond_actions[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-            migrated_value
-          })]) {
-            8 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::ConsonantSyllable);
-              }
-            }
-            4 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::NonMyanmarCluster);
-              }
-            }
-            10 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::BrokenCluster);
-                buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-              }
-            }
-            3 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::NonMyanmarCluster);
-              }
-            }
-            7 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::ConsonantSyllable);
-              }
-            }
-            9 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::BrokenCluster);
-                buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-              }
-            }
-            12 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::NonMyanmarCluster);
-              }
-            }
-            11 => match (act) {
-              2 => {
-                p = (te) - 1;
-                {
-                  found_syllable!(SyllableType::NonMyanmarCluster);
-                }
-              }
-              3 => {
-                p = (te) - 1;
-                {
-                  found_syllable!(SyllableType::BrokenCluster);
-                  buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-                }
-              }
-
-              _ => {}
-            },
-            6 => {
-              {
-                {
-                  te = p + 1;
-                }
-              }
-              {
-                {
-                  act = 2;
-                }
-              }
-            }
-            5 => {
-              {
-                {
-                  te = p + 1;
-                }
-              }
-              {
-                {
-                  act = 3;
-                }
-              }
-            }
-
-            _ => {}
-          },
-          false => {}
-        }
-        break '_again;
-      }
-      match (p == eof) {
-        true => match (cs >= 0) {
-          true => {
-            break '_resume;
-          }
-          false => {}
-        },
-        false => {
-          match (_myanmar_syllable_machine_to_state_actions[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-            migrated_value
-          })]) {
-            1 => {
-              ts = 0;
-            }
-
-            _ => {}
-          }
-          p += 1;
-          continue '_resume;
-        }
-      }
-      break '_resume;
+impl From<SyllableType> for u8 {
+  fn from(value: SyllableType) -> Self {
+    match value {
+      SyllableType::ConsonantSyllable => 0,
+      SyllableType::PunctuationCluster => 1,
+      SyllableType::BrokenCluster => 2,
+      SyllableType::NonMyanmarCluster => 3,
     }
   }
 }
 
+static TRANSITIONS: super::syllable_machine::Transitions = super::syllable_machine::Transitions {
+  targets: &_myanmar_syllable_machine_cond_targs,
+  actions: &_myanmar_syllable_machine_cond_actions,
+  starts: &_myanmar_syllable_machine_from_state_actions,
+  resets: &_myanmar_syllable_machine_to_state_actions,
+  finish: &_myanmar_syllable_machine_eof_trans,
+};
+
+static CLASSES: super::syllable_machine::CharacterClasses =
+  super::syllable_machine::CharacterClasses {
+    first: 1,
+    classes: &_myanmar_syllable_machine_char_class,
+    keys: &_myanmar_syllable_machine_trans_keys,
+    offsets: &_myanmar_syllable_machine_index_offsets,
+    indices: &_myanmar_syllable_machine_indices,
+    defaults: &_myanmar_syllable_machine_index_defaults,
+  };
+
+pub fn find_syllables_myanmar(
+  buffer: &mut hb_buffer_t,
+) -> core::result::Result<(), console_core_never::Never> {
+  let mut ts = 0;
+  let mut te = 0;
+  let mut act = 0;
+  let mut p = 0u64;
+  let eof = buffer.len;
+  let mut syllable_serial = 1u8;
+  let mut state = myanmar_syllable_machine_start;
+
+  for _transition in 0..buffer.max_ops {
+    let category = match console_core_computer_concepts::Equality::from(p == eof) {
+      console_core_computer_concepts::Equality::Equal => None,
+      console_core_computer_concepts::Equality::Unequal => {
+        let glyph = match buffer.info.font_record(p) {
+          Ok(value) => value,
+          Err(_missing) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+        };
+        Some(glyph.shaper_category)
+      }
+    };
+    let next = CLASSES
+      .transition(state, category)
+      .and_then(|index| TRANSITIONS.step(state, index));
+    let step = match next {
+      Ok(step) => step,
+      Err(_invalid_state) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+    state = step.state;
+
+    match step.start {
+      0 => {}
+      _ => ts = p,
+    }
+
+    let action = step.action;
+
+    match action {
+      8 => {
+        te = u64::wrapping_add(p, 1);
+
+        let Ok(()) = found_syllable(
+          ts..te,
+          &mut syllable_serial,
+          SyllableType::ConsonantSyllable,
+          buffer,
+        );
+      }
+      4 => {
+        te = u64::wrapping_add(p, 1);
+
+        let Ok(()) = found_syllable(
+          ts..te,
+          &mut syllable_serial,
+          SyllableType::NonMyanmarCluster,
+          buffer,
+        );
+      }
+      10 => {
+        te = u64::wrapping_add(p, 1);
+
+        {
+          let Ok(()) = found_syllable(
+            ts..te,
+            &mut syllable_serial,
+            SyllableType::BrokenCluster,
+            buffer,
+          );
+          buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+        }
+      }
+      3 => {
+        te = u64::wrapping_add(p, 1);
+
+        let Ok(()) = found_syllable(
+          ts..te,
+          &mut syllable_serial,
+          SyllableType::NonMyanmarCluster,
+          buffer,
+        );
+      }
+      7 => {
+        te = p;
+        p = u64::wrapping_sub(p, 1);
+
+        let Ok(()) = found_syllable(
+          ts..te,
+          &mut syllable_serial,
+          SyllableType::ConsonantSyllable,
+          buffer,
+        );
+      }
+      9 => {
+        te = p;
+        p = u64::wrapping_sub(p, 1);
+
+        {
+          let Ok(()) = found_syllable(
+            ts..te,
+            &mut syllable_serial,
+            SyllableType::BrokenCluster,
+            buffer,
+          );
+          buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+        }
+      }
+      12 => {
+        te = p;
+        p = u64::wrapping_sub(p, 1);
+
+        let Ok(()) = found_syllable(
+          ts..te,
+          &mut syllable_serial,
+          SyllableType::NonMyanmarCluster,
+          buffer,
+        );
+      }
+      11 => match act {
+        2 => {
+          p = u64::wrapping_sub(te, 1);
+
+          let Ok(()) = found_syllable(
+            ts..te,
+            &mut syllable_serial,
+            SyllableType::NonMyanmarCluster,
+            buffer,
+          );
+        }
+        3 => {
+          p = u64::wrapping_sub(te, 1);
+
+          {
+            let Ok(()) = found_syllable(
+              ts..te,
+              &mut syllable_serial,
+              SyllableType::BrokenCluster,
+              buffer,
+            );
+            buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+          }
+        }
+
+        _ => {}
+      },
+      6 => {
+        te = u64::wrapping_add(p, 1);
+
+        act = 2;
+      }
+      5 => {
+        te = u64::wrapping_add(p, 1);
+
+        act = 3;
+      }
+
+      _ => {}
+    }
+
+    match console_core_computer_concepts::Equality::from(p == eof) {
+      console_core_computer_concepts::Equality::Equal => return Ok(()),
+      console_core_computer_concepts::Equality::Unequal => {}
+    }
+
+    match step.reset {
+      0 => {}
+      _ => ts = 0,
+    }
+
+    p = p.wrapping_add(1);
+  }
+
+  buffer.record_limit(crate::BufferLimit::Operations)
+}
+
 #[inline]
 fn found_syllable(
-  start: usize,
-  end: usize,
+  core::ops::Range { start, end }: core::ops::Range<u64>,
   syllable_serial: &mut u8,
   kind: SyllableType,
   buffer: &mut hb_buffer_t,
-) {
+) -> core::result::Result<(), console_core_never::Never> {
   for i in start..end {
-    buffer.info[i].set_syllable((*syllable_serial << 4) | kind as u8);
+    match buffer.info.font_record_mut(i) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    }
+    .layout
+    .syllable = ::core::primitive::u8::wrapping_shl(*syllable_serial, 4_u32) | u8::from(kind);
   }
 
-  *syllable_serial += 1;
+  *syllable_serial = u8::wrapping_add(*syllable_serial, 1);
 
-  match *syllable_serial == 16 {
-    true => {
+  match console_core_computer_concepts::Equality::from(*syllable_serial == 16) {
+    console_core_computer_concepts::Equality::Equal => {
       *syllable_serial = 1;
     }
-    false => {}
+    console_core_computer_concepts::Equality::Unequal => {}
   }
+
+  Ok(())
 }

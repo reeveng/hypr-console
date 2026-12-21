@@ -8,7 +8,6 @@ use super::recipe::is_theme_compatibility_identifier;
 use super::validation::ConfigConstructionBudget;
 use super::{PresentationConfigError, ThemeCompatibilityRecipe};
 
-/// Conceptual Mermaid compatibility input, independent of its surviving physical assignments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ThemeCompatibilityFieldKind {
     Theme,
@@ -16,10 +15,6 @@ pub enum ThemeCompatibilityFieldKind {
     Variable,
 }
 
-/// One declared conceptual field and its exact surviving physical paths.
-///
-/// A derived path can survive after the original input is shadowed. Different conceptual fields
-/// can also own the same derived path. Neither relationship authenticates source history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeCompatibilityField {
     opaque_id: Arc<str>,
@@ -28,10 +23,6 @@ pub struct ThemeCompatibilityField {
 }
 
 impl ThemeCompatibilityField {
-    /// Checks the field vocabulary, path domain, uniqueness, and construction budget.
-    ///
-    /// The containing config additionally checks the normalized recipe association and the
-    /// presence of surviving assignments. Path order is retained exactly as declared.
     pub fn try_new_controlled(
         opaque_id: Arc<str>,
         kind: ThemeCompatibilityFieldKind,
@@ -46,7 +37,9 @@ impl ThemeCompatibilityField {
         };
         let mut budget = ConfigConstructionBudget::new(policy, control);
 
-        match field.charge(&mut budget)? {
+        let charge = field.charge(&mut budget)?;
+
+        match charge {
             Err(error) => {
                 return Ok(Err(error));
             },
@@ -84,7 +77,6 @@ impl ThemeCompatibilityField {
         &self.surviving_assignment_paths
     }
 
-    /// Records one exact surviving physical path accounted for by a family consumer.
     #[must_use]
     pub fn consume_assignment_path(
         &self,
@@ -183,7 +175,7 @@ impl ThemeCompatibilityField {
                 ::core::primitive::bool::then_some(!original_root
                 && !path
                     .strip_prefix("themeVariables.")
-                    .is_some_and(|path| path.split('.').all(is_theme_compatibility_identifier)), ())
+                    .is_some_and(|path_2| path_2.split('.').all(is_theme_compatibility_identifier)), ())
             } {
                 ::core::option::Option::Some(()) => {
                     return Ok(Err(PresentationConfigError::InvalidAssignmentPath {
@@ -243,14 +235,12 @@ impl ThemeCompatibilityField {
     }
 }
 
-/// Why a family adapter can retire one compatibility assignment path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ThemeCompatibilityConsumptionDisposition {
     ReplacedByTypedSurface,
     NotReadByFamily,
 }
 
-/// One path-level consumption event tied to its conceptual field identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeCompatibilityFieldConsumption {
     field_opaque_id: Arc<str>,
@@ -293,7 +283,6 @@ impl ThemeCompatibilityReconciliation {
     }
 }
 
-/// Shared frozen recipe and residual fields, without any claim of a parse origin.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemeCompatibilityEvidence {
     recipe: Option<ThemeCompatibilityRecipe>,
@@ -360,10 +349,6 @@ impl ThemeCompatibilityEvidence {
         &self.mermaid_fields
     }
 
-    /// Reconciles actual consumer events against conceptual fields.
-    ///
-    /// Identical duplicates are idempotent. Conflicting dispositions fail closed. A conceptual
-    /// field is consumed only when every surviving physical path is covered.
     #[must_use]
     pub fn reconcile_mermaid_consumptions<'a>(
         &self,

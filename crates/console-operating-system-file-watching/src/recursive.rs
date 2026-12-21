@@ -20,7 +20,7 @@ pub enum TreeRequest {
   Overflow,
   TopologyChanged,
   Entry(FilePath),
-  Quiet,
+  Idle,
 }
 
 pub enum TreeEffect {
@@ -68,8 +68,8 @@ impl SingleEffectMachine for Tree {
         }
         TreeState::Watching => (TreeState::Watching, None),
       },
-      TreeRequest::Entry(at) => (state, Some(FileInvalidation::Changed(at))),
-      TreeRequest::Quiet => (state, None),
+      TreeRequest::Entry(at) => (state, Some(FileInvalidation::Modified(at))),
+      TreeRequest::Idle => (state, None),
     };
 
     Ok(SingleTransition {

@@ -1,15 +1,21 @@
 use crate::languages::{Language, Locale, Made, Names, generation_state};
 use console_application_settings_controls::rows::{Chosen, leading, running, the_language};
 use console_application_settings_controls::words::Word;
-use console_application_settings_general::machine::MachineSetting;
+
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::Program;
+
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row};
-use console_program_contract::Command;
 
 pub fn dictation_rows(language: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
+  dictation_rows_with::<console_application_settings_controls::Linux>(language, back)
+}
+
+pub fn dictation_rows_with<P: crate::LanguageSettings>(
+  language: &str,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(tab) = the_language();
   let Ok(way_back) = Row::back(&tab, move |showing| leaving(showing));
@@ -25,7 +31,7 @@ pub fn dictation_rows(language: &str, back: impl Chosen) -> Result<Vec<Row>, Nev
     let key = offered.key;
     let back_2 = back.clone();
     let Ok(chooses) = Handler::and_stay(move |showing| {
-      let Ok(()) = console_input_dictation::languages::choose(key);
+      let Ok(()) = P::set_dictation(key);
 
       back_2(showing);
     });
@@ -111,6 +117,18 @@ pub fn place_rows(
   standing: Option<&Locale>,
   back: impl Chosen,
 ) -> Result<Vec<Row>, Never> {
+  place_rows_with::<console_application_settings_controls::Linux>(
+    language, names, generated, standing, back,
+  )
+}
+
+pub fn place_rows_with<P: crate::LanguageSettings>(
+  language: &Language,
+  names: &Names,
+  generated: &[String],
+  standing: Option<&Locale>,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(where_) = LocalLocale::run(text(&Word::Region));
   let Ok(mut rows) = leading(&where_, leaving);
@@ -142,17 +160,7 @@ pub fn place_rows(
       }
     };
 
-    let Ok(language_2) = MachineSetting::Language.word();
-    let Ok(choosing) = Command::external(
-      Program::Sudo,
-      &[
-        "-n",
-        "console-machine",
-        language_2,
-        &locale.name,
-        &locale.charset,
-      ],
-    );
+    let Ok(choosing) = P::set_locale(locale);
     let Ok(chooses) = running(choosing, note, back.clone());
     let Ok(row) = Row::new(&says, Aside(&mark), chooses);
 

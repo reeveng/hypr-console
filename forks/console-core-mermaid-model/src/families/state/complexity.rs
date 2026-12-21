@@ -28,7 +28,6 @@ pub(super) struct StateRecordFields<'a> {
 }
 
 impl StateRecord {
-    /// Borrows the scalar compatibility record, leaving nested documents to the caller.
     #[must_use]
     pub fn compatibility_fields(&self) -> impl Serialize + '_ {
         self.fields_with_document(false)
@@ -115,12 +114,13 @@ impl StateDiagramModel {
 impl StateDocument {
     #[must_use]
     pub(super) fn semantic_nesting_depth(&self) -> usize {
-        let Some(root) = self.root else {
-            return 0;
+        let root = match self.root {
+            Some(matched_root) => matched_root,
+            ::core::option::Option::None => return 0,
         };
 
         let mut maximum = 0usize;
-        // Grammar documents form a tree; state records may share references to that tree.
+
         let mut pending = vec![(root, 0usize)];
 
         while let Some((id, depth)) = pending.pop() {
@@ -245,7 +245,7 @@ impl Serialize for StatementFields<'_> {
             StateStatement::AccTitle(text) | StateStatement::AccDescr(text) => {
                 return text.serialize(serializer);
             }
-            _ => serializer.serialize_map(None)?,
+            StateStatement::State(_) | StateStatement::Relation(_) | StateStatement::ClassDef { .. } | StateStatement::ApplyClass { .. } | StateStatement::Style { .. } | StateStatement::Direction(_) | StateStatement::Click(_) => serializer.serialize_map(None)?,
         };
 
         match self.statement {
@@ -345,12 +345,12 @@ impl StateDocument {
 
             let mut stack = vec![(StateDocumentId(root), false)];
 
-            while let Some((id, visited)) = stack.pop() {
+            'inner_while_2: while let Some((id, visited)) = stack.pop() {
                 match {
                     ::core::primitive::bool::then_some(completed[id.0].is_some(), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        continue;
+                        continue 'inner_while_2;
                     },
                     ::core::option::Option::None => {},
                 }
@@ -369,7 +369,7 @@ impl StateDocument {
                             }
                         }
 
-                        continue;
+                        continue 'inner_while_2;
                     },
                     ::core::option::Option::None => {},
                 }
@@ -385,7 +385,7 @@ impl StateDocument {
                         statement,
                         canonical: false,
                     });
-                    // The serializer reports depth relative to its root container.
+
                     let depth = usize::from(matches!(
                         statement,
                         StateStatement::State(_)
@@ -409,11 +409,11 @@ impl StateDocument {
                     if let StateStatement::State(state) = statement
                         && let Some(child) = state.doc
                     {
-                        let child: DocumentComplexity =
+                        let child_2: DocumentComplexity =
                             completed[child.0].expect("child document completed first");
-                        result.items = result.items.saturating_add(child.items);
-                        result.text_bytes = result.text_bytes.saturating_add(child.text_bytes);
-                        result.depth = result.depth.max(2usize.saturating_add(child.depth));
+                        result.items = result.items.saturating_add(child_2.items);
+                        result.text_bytes = result.text_bytes.saturating_add(child_2.text_bytes);
+                        result.depth = result.depth.max(2usize.saturating_add(child_2.depth));
                     }
                 }
 
@@ -429,7 +429,6 @@ impl StateDocument {
 }
 
 impl StateStatement {
-    /// Borrows the shallow Mermaid statement shape; child documents are projected separately.
     #[must_use]
     pub fn compatibility_fields(&self) -> impl Serialize + '_ {
         StatementFields {

@@ -36,7 +36,6 @@ impl LayoutWorkBudget {
         })
     }
 
-    /// Checks a conservative internal estimate without reserving or consuming it.
     pub(super) fn preflight(&self, additional_ticks: usize) -> Result<()> {
         let ticks = self.pending_ticks.saturating_add(additional_ticks);
         let whole_units = ticks / self.ticks_per_work_unit;
@@ -109,7 +108,7 @@ pub(super) fn sorting_work_units(items: usize) -> usize {
         ::core::cmp::Ordering::Greater => {},
     }
 
-    let passes = (usize::BITS - items.saturating_sub(1).leading_zeros()) as usize;
+    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.saturating_sub(1).leading_zeros()) as usize;
     items.saturating_mul(passes)
 }
 

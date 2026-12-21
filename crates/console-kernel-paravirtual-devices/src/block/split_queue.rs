@@ -7,7 +7,7 @@
 use console_concurrency::pair::{Completions, DuplicateCompletion};
 use console_core_state_machine::Never;
 
-use super::{Fault, Slot};
+use super::{BlockError, Slot};
 
 pub const QUEUE_SIZE: u32 = 8;
 pub const PAGE_BYTES: u64 = 4096;
@@ -47,7 +47,7 @@ pub enum Transfer {
 }
 
 impl Transfer {
-  pub fn check_completion(self, written: u32, status: u8) -> Result<(), Fault> {
+  pub fn check_completion(self, written: u32, status: u8) -> Result<(), BlockError> {
     let expected = match self {
       Self::Read(_) => WRITTEN,
       Self::Write(_) | Self::Flush => 1,
@@ -55,8 +55,8 @@ impl Transfer {
 
     match (status, written == expected) {
       (0, true) => Ok(()),
-      (0, false) => Err(Fault::Completion),
-      (_, _) => Err(Fault::Device),
+      (0, false) => Err(BlockError::Completion),
+      (_, _) => Err(BlockError::Device),
     }
   }
 }
@@ -180,31 +180,35 @@ impl From<Completions> for UsedReads {
 }
 
 impl UsedReads {
-  pub fn next_entry(&self, produced: u16) -> Result<Option<u64>, Fault> {
+  pub fn next_entry(&self, produced: u16) -> Result<Option<u64>, BlockError> {
     match (self.0, produced) {
       (Completions::Waiting, 0)
       | (Completions::First | Completions::Second, 1)
       | (Completions::Both, 2) => Ok(None),
       (Completions::Waiting, 1 | 2) => Ok(Some(FIRST_USED_ENTRY)),
       (Completions::First | Completions::Second, 2) => Ok(Some(SECOND_USED_ENTRY)),
-      _ => Err(Fault::Completion),
+      _ => Err(BlockError::Completion),
     }
   }
 
-  pub fn slot(&self, DescriptorHead(head): DescriptorHead, written: u32) -> Result<Slot, Fault> {
+  pub fn slot(
+    &self,
+    DescriptorHead(head): DescriptorHead,
+    written: u32,
+  ) -> Result<Slot, BlockError> {
     let slot = match (u16::try_from(head), written) {
       (Ok(FIRST_HEAD), 1..=WRITTEN) => Slot::First,
       (Ok(SECOND_HEAD), 1..=WRITTEN) => Slot::Second,
-      _ => return Err(Fault::Completion),
+      _ => return Err(BlockError::Completion),
     };
 
     match self.0.record(slot) {
       Ok(_) => Ok(slot),
-      Err(DuplicateCompletion) => Err(Fault::Completion),
+      Err(DuplicateCompletion) => Err(BlockError::Completion),
     }
   }
 
-  pub fn check_status(written: u32, status: u8) -> Result<(), Fault> {
+  pub fn check_status(written: u32, status: u8) -> Result<(), BlockError> {
     Transfer::Read(0).check_completion(written, status)
   }
 }
@@ -216,7 +220,7 @@ mod tests {
   #[test]
   fn an_out_of_order_completion_advances_the_ring_once() {
     let reads = UsedReads::from(Completions::Waiting);
-    assert_eq!(reads.next_entry(3), Err(Fault::Completion));
+    assert_eq!(reads.next_entry(3), Err(BlockError::Completion));
     assert_eq!(reads.next_entry(2), Ok(Some(FIRST_USED_ENTRY)));
     assert!(matches!(
       reads.slot(DescriptorHead(3), WRITTEN),
@@ -224,16 +228,16 @@ mod tests {
     ));
     assert!(matches!(
       reads.slot(DescriptorHead(0x1_0003), WRITTEN),
-      Err(Fault::Completion)
+      Err(BlockError::Completion)
     ));
-    assert_eq!(UsedReads::check_status(1, 0), Err(Fault::Completion));
+    assert_eq!(UsedReads::check_status(1, 0), Err(BlockError::Completion));
     assert_eq!(reads.next_entry(2), Ok(Some(FIRST_USED_ENTRY)));
     assert_eq!(UsedReads::check_status(WRITTEN, 0), Ok(()));
 
     let after_second = UsedReads::from(Completions::Second);
     assert!(matches!(
       after_second.slot(DescriptorHead(3), WRITTEN),
-      Err(Fault::Completion)
+      Err(BlockError::Completion)
     ));
     assert_eq!(after_second.next_entry(2), Ok(Some(SECOND_USED_ENTRY)));
     assert_eq!(UsedReads::from(Completions::Both).next_entry(2), Ok(None));

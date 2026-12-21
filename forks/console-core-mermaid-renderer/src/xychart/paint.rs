@@ -18,7 +18,6 @@ use crate::family::{
 use crate::model::{XyChartDiagramLayout, XyChartDrawableElem};
 use crate::resources::OperationWorkMeter;
 
-/// The drawable position identifies the actual writer terminal, including renderer-created labels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum XyChartPaintTerminalId {
     Text { drawable: usize, item: usize },
@@ -91,7 +90,6 @@ impl TextPlacement {
     }
 }
 
-/// Role paint and typography retain author order and property-local source ownership.
 #[derive(Debug, Default)]
 pub(crate) struct XyChartPaintPlan {
     terminals: Option<Arc<BTreeMap<XyChartPaintTerminalId, PaintTerminal>>>,
@@ -176,12 +174,13 @@ impl XyChartPaintPlan {
             )
         }) {
             let mut style = line_style.clone();
-            style.merge_from(&theme_2.style_with_work_meter(
+            let style_with_work_meter = theme_2.style_with_work_meter(
                 ThemeTarget::AxisTick,
                 ThemeVariant::Default,
                 None,
                 work_meter,
-            )?);
+            )?;
+            style.merge_from(&style_with_work_meter);
             Some(style)
         } else {
             None
@@ -579,7 +578,9 @@ impl XyChartPaintPlan {
 
     #[must_use]
     pub(crate) fn terminal_id(&self, id: XyChartPaintTerminalId) -> Option<XyChartPaintTerminalId> {
-        self.terminals.as_ref()?.contains_key(&id).then_some(id)
+        let terminals = self.terminals.as_ref()?;
+
+        terminals.contains_key(&id).then_some(id)
     }
 
     #[must_use]
@@ -762,7 +763,7 @@ impl<'a> PaintAccounting<'a> {
         let line = matches!(target, ThemeTarget::Axis | ThemeTarget::AxisTick);
 
         if !line {
-            self.text_ordinal += 1;
+            match (1, &mut self.text_ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let axis_ordinal = if matches!(
@@ -773,13 +774,17 @@ impl<'a> PaintAccounting<'a> {
                 .role_ordinals
                 .entry((ThemeTarget::Axis, line))
                 .or_default();
-            *ordinal += 1;
+
+            match (1, &mut *ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Some(*ordinal)
         } else {
             None
         };
         let ordinal = self.role_ordinals.entry((target, line)).or_default();
-        *ordinal += 1;
+
+        match (1, &mut *ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let ordinal_2 = *ordinal;
 
         if !self.has_ordinal && !self.static_channels.insert((channel, line)) {
@@ -800,12 +805,13 @@ impl<'a> PaintAccounting<'a> {
                 )?; checked_value_3 };
 
                 if target == ThemeTarget::AxisTick {
-                    dynamic.merge_from(&self.theme.style_with_work_meter(
+                    let style_with_work_meter = self.theme.style_with_work_meter(
                         target,
                         ThemeVariant::Default,
                         Some(ordinal_2),
                         self.meter,
-                    )?);
+                    )?;
+                    dynamic.merge_from(&style_with_work_meter);
                 }
             } else {
                 dynamic = { let checked_value_2 = self.theme.style_with_work_meter(
@@ -817,12 +823,13 @@ impl<'a> PaintAccounting<'a> {
 
                 match axis_ordinal {
                     Some(axis_ordinal_2) => {
-                        dynamic.merge_from(&self.theme.style_with_work_meter(
+                        let style_with_work_meter = self.theme.style_with_work_meter(
                             ThemeTarget::Axis,
                             ThemeVariant::Default,
                             Some(axis_ordinal_2),
                             self.meter,
-                        )?);
+                        )?;
+                        dynamic.merge_from(&style_with_work_meter);
                     },
                     ::core::option::Option::None => {},
                 }

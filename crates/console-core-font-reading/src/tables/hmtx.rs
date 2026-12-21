@@ -2,10 +2,10 @@
 
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
+use console_core_font_types::{BigEndian, FixedSize, GlyphId, Tag};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::ops::Range;
-use console_core_font_types::{BigEndian, FixedSize, GlyphId, Tag};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Copy, bytemuck::AnyBitPattern)]
 #[repr(C)]

@@ -34,7 +34,7 @@ pub(super) fn apply(
 
   (size == field_size && size == destination_size)
     .then_some(())
-    .ok_or_else(|| Error::InvalidRegion)?;
+    .ok_or(Error::InvalidRegion)?;
 
   let Ok(horizontal) = map.x_channel_selector();
   let Ok(vertical) = map.y_channel_selector();

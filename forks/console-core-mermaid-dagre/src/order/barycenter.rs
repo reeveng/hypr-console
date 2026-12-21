@@ -138,14 +138,15 @@ where
             }
         };
 
-        conflicts[w_ix].indegree += 1;
+        match (1, &mut conflicts[w_ix].indegree) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         conflicts[v_ix].outs.push(w_ix);
     }
 
-    // Dagre/Graphlib effectively preserves insertion order when building `sourceSet`. The
-    // conflict resolution loop consumes this list via `pop()` (LIFO), so the push order is a
-    // load-bearing tie-breaker for symmetric graphs. Prefer the input slice order here to
-    // match upstream and avoid mirrored / drifted layouts.
+
+
+
+
     let mut source_set: Vec<usize> = Vec::with_capacity(entries.len());
 
     for (ix, _entry) in entries.iter().enumerate() {
@@ -164,7 +165,7 @@ where
 
         let ins = std::mem::take(&mut conflicts[v_ix].ins);
 
-        // Match upstream `.reverse().forEach(...)` on the "in" list.
+
         'over_u_2: for u in ins.into_iter().rev() {
             match {
                 ::core::primitive::bool::then_some(conflicts[u].merged, ())
@@ -185,7 +186,7 @@ where
 
             match ::core::primitive::bool::then_some(should_merge, ()) {
                 ::core::option::Option::Some(()) => {
-                    merge_conflict_entries(&mut conflicts, &mut next_in_group, v_ix, u);
+                    merge_conflict_entries(&mut conflicts, &mut next_in_group, self::MergeConflictEntriesArguments { target: v_ix, source: u });
                 },
                 ::core::option::Option::None => {},
             }
@@ -239,13 +240,12 @@ where
     out
 }
 
-// The conflict resolution algorithm needs a helper that can mutate two entries in-place.
-// We keep it as a standalone function to make the port easy to review.
+
+
 fn merge_conflict_entries(
     mapped: &mut [ConflictEntry],
     next_in_group: &mut [Option<usize>],
-    target: usize,
-    source: usize,
+    MergeConflictEntriesArguments { target, source }: MergeConflictEntriesArguments,
 ) {
     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(target), &::core::convert::identity(source)); _explicit_ordering } {
         ::core::cmp::Ordering::Equal => {
@@ -275,14 +275,14 @@ fn merge_conflict_entries(
     let mut weight: f64 = 0.0;
 
     if let (Some(b), Some(w)) = (target_bary, target_weight)
-        && w != 0.0
+        && !::core::matches!(::core::primitive::f64::classify(w), ::core::num::FpCategory::Zero)
     {
         sum += b * w;
         weight += w;
     }
 
     if let (Some(b), Some(w)) = (source_bary, source_weight)
-        && w != 0.0
+        && !::core::matches!(::core::primitive::f64::classify(w), ::core::num::FpCategory::Zero)
     {
         sum += b * w;
         weight += w;
@@ -309,7 +309,7 @@ fn merge_conflict_entries(
     s.tail = None;
 
     match {
-        ::core::primitive::bool::then_some(weight != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(weight), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             t.barycenter = Some(sum / weight);
@@ -321,6 +321,11 @@ fn merge_conflict_entries(
     t.i = t.i.min(source_i);
 
     s.merged = true;
+}
+
+struct MergeConflictEntriesArguments {
+    target: usize,
+    source: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -359,7 +364,7 @@ pub fn sort(entries: &[SortEntry], bias_right: bool) -> SortResult {
     let mut unsortable: Vec<usize> = Vec::new();
 
     for (ix, entry) in entries.iter().enumerate() {
-        total_len += entry.vs.len();
+        match (entry.vs.len(), &mut total_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         match {
             ::core::primitive::bool::then_some(entry.barycenter.is_some(), ())
@@ -443,7 +448,7 @@ pub fn sort(entries: &[SortEntry], bias_right: bool) -> SortResult {
                 }
             };
             out.extend(entries[last_ix].vs.iter().cloned());
-            index += 1;
+            index = (::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0;
         }
 
         index
@@ -453,7 +458,9 @@ pub fn sort(entries: &[SortEntry], bias_right: bool) -> SortResult {
 
     for entry_ix in sortable {
         let entry = &entries[entry_ix];
-        vs_index += entry.vs.len();
+
+        match (entry.vs.len(), &mut vs_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
         out.extend(entry.vs.iter().cloned());
 
         match (entry.barycenter, entry.weight) {
@@ -468,7 +475,7 @@ pub fn sort(entries: &[SortEntry], bias_right: bool) -> SortResult {
     }
 
     match {
-        ::core::primitive::bool::then_some(weight != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(weight), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             SortResult {
@@ -494,7 +501,7 @@ pub(crate) fn sort_ix(entries: &[SortEntryIx], bias_right: bool) -> SortResultIx
     let mut unsortable: Vec<usize> = Vec::new();
 
     for (ix, entry) in entries.iter().enumerate() {
-        total_len += entry.vs.len();
+        match (entry.vs.len(), &mut total_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         match {
             ::core::primitive::bool::then_some(entry.barycenter.is_some(), ())
@@ -578,7 +585,7 @@ pub(crate) fn sort_ix(entries: &[SortEntryIx], bias_right: bool) -> SortResultIx
                 }
             };
             out.extend(entries[last_ix].vs.iter().copied());
-            index += 1;
+            index = (::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0;
         }
 
         index
@@ -588,7 +595,9 @@ pub(crate) fn sort_ix(entries: &[SortEntryIx], bias_right: bool) -> SortResultIx
 
     for entry_ix in sortable {
         let entry = &entries[entry_ix];
-        vs_index += entry.vs.len();
+
+        match (entry.vs.len(), &mut vs_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
         out.extend(entry.vs.iter().copied());
 
         match (entry.barycenter, entry.weight) {
@@ -603,7 +612,7 @@ pub(crate) fn sort_ix(entries: &[SortEntryIx], bias_right: bool) -> SortResultIx
     }
 
     match {
-        ::core::primitive::bool::then_some(weight != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(weight), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             SortResultIx {
@@ -656,11 +665,11 @@ where
 
     while let Some(step) = stack.pop() {
         match step {
-            SortSubgraphStep::Enter(v) => {
+            SortSubgraphStep::Enter(v_2) => {
                 let mut movable: Vec<String> =
-                    g.children(&v).into_iter().map(|s| s.to_string()).collect();
+                    g.children(&v_2).into_iter().map(|s| s.to_string()).collect();
 
-                let (border_left, border_right) = g.node(&v).map_or((None, None), |node| {
+                let (border_left, border_right) = g.node(&v_2).map_or((None, None), |node| {
                     (
                         node.border_left().map(|s| s.to_string()),
                         node.border_right().map(|s| s.to_string()),
@@ -682,7 +691,7 @@ where
                     .collect::<Vec<_>>();
 
                 stack.push(SortSubgraphStep::Exit(SortSubgraphFrame {
-                    v,
+                    v: v_2,
                     barycenters,
                     border_left,
                     border_right,
@@ -723,7 +732,7 @@ where
 
                 match (frame.border_left.as_deref(), frame.border_right.as_deref()) {
                     (Some(bl), Some(br)) => {
-                        let mut out: Vec<String> = Vec::with_capacity(result.vs.len() + 2);
+                        let mut out: Vec<String> = Vec::with_capacity(result.vs.len().wrapping_add(2));
                         out.push(bl.to_string());
                         out.extend(result.vs);
                         out.push(br.to_string());

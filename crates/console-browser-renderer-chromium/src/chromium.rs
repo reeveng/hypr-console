@@ -11,6 +11,10 @@ mod context;
 mod host;
 #[path = "chromium/reading.rs"]
 mod reading;
+#[path = "chromium/recovery.rs"]
+pub(crate) mod recovery;
+use console_operating_system_linux::program_runtime::background_job::queue::BrowserTransfer;
+use console_program_contract::background_job::Activity;
 
 use console_core_time::Duration;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -19,7 +23,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use console_browser_renderer::{Effect, MAX_SIDE, invalid};
@@ -285,7 +289,7 @@ mod preference_tests {
 }
 
 impl Pipe {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn start<Dependency: DebuggingProcess>(
     profile: PathBuf,
     diagnostics: Diagnostics,
@@ -352,7 +356,7 @@ impl Pipe {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn send<Dependency: DebuggingTransport>(
     &mut self,
     session: Option<&str>,
@@ -427,7 +431,7 @@ impl Pipe {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn read<Dependency: DebuggingTransport>(
     &mut self,
     until: Instant,
@@ -480,7 +484,7 @@ impl Pipe {
     Err(invalid("Chromium sent an oversized reply"))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn call<Dependency: DebuggingTransport>(
     &mut self,
     session: Option<&str>,
@@ -529,7 +533,7 @@ impl Pipe {
     Err(invalid("Chromium did not reply after 4096 messages"))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn close<Dependency: DebuggingProcess>(&mut self) -> impl Effect<(), io::Error, Dependency> {
     move |transport: &mut Dependency| {
       let Ok(process_id) = self._process.id();
@@ -683,6 +687,7 @@ enum DevtoolsEvent {
   TargetCreated(TargetInfo),
   TargetClosed(String),
   DownloadStarted(Id, PendingDownload),
+  DownloadProgress(Id),
   DownloadEnded(Id, DownloadEnd),
   FileChooser(u64),
 }
@@ -693,6 +698,8 @@ enum DownloadEnd {
 }
 
 struct PendingDownload {
+  address: Option<String>,
+  transfer: Option<BrowserTransfer>,
   name: Name,
   site: Option<String>,
 }
@@ -761,6 +768,15 @@ fn decode_message(bytes: &[u8]) -> io::Result<Message> {
           Message::Event(DevtoolsEvent::DownloadStarted(
             id,
             PendingDownload {
+              transfer: None,
+              address: params_5
+                .get("url")
+                .and_then(Value::as_str)
+                .and_then(|url| {
+                  let Ok(link) = recovery::address(url);
+                  link
+                })
+                .map(str::to_owned),
               name: suggested,
               site: site.map(str::to_owned),
             },
@@ -774,6 +790,12 @@ fn decode_message(bytes: &[u8]) -> io::Result<Message> {
     (Some("Browser.downloadProgress" | "Page.downloadProgress"), Some(mut params_6)) => {
       let Ok(guid) = take_string(&mut params_6, "guid");
       let state = match params_6.get("state").and_then(Value::as_str) {
+        Some("inProgress") => {
+          return Ok(match guid.as_deref().map(Id::parse) {
+            Some(Ok(id)) => Message::Event(DevtoolsEvent::DownloadProgress(id)),
+            Some(Err(console_browser_downloads::InvalidId)) | None => Message::Ignored,
+          });
+        }
         Some("completed") => DownloadEnd::Completed,
         Some("canceled") => DownloadEnd::Canceled,
         Some(_) | None => return Ok(Message::Ignored),
@@ -1021,6 +1043,7 @@ struct Chromium {
   address: String,
   staging: Option<PathBuf>,
   downloads: HashMap<Id, PendingDownload>,
+  context: String,
 }
 
 impl Chromium {
@@ -1071,6 +1094,7 @@ impl Chromium {
       address: "about:blank".to_owned(),
       staging,
       downloads: HashMap::new(),
+      context: context.to_owned(),
     };
     browser.resize(
       pipe,
@@ -1631,23 +1655,67 @@ impl Chromium {
         self.file_chooser = Some(id);
         self.event(&Event::FileChooser(id), None)
       }
-      DevtoolsEvent::DownloadStarted(id, mut download) => {
-        download.site = download.site.or_else(|| {
-          let Ok(site) = console_browser_downloads::source_site(&self.address);
+      DevtoolsEvent::DownloadProgress(id) => {
+        match self
+          .downloads
+          .get(&id)
+          .and_then(|job| job.transfer.as_ref())
+          .map(BrowserTransfer::activity)
+        {
+          Some(Ok(Activity::Idle)) => {
+            let Ok(guid) = id.as_str();
+            LocalDebuggingTransport::run(pipe.send(
+              None,
+              "Browser.cancelDownload",
+              json!({"guid":guid, "browserContextId":self.context}),
+            ))?;
+            self.downloads.remove(&id);
+          }
+          Some(Err(fault)) => console_core_logging::warn!("checking browser download: {fault}"),
+          Some(Ok(Activity::Running)) | None => {}
+        }
 
-          site.map(str::to_owned)
-        });
-
-        let Ok(filename) = download.name.as_str();
-        self.event(
-          &Event::Download(DownloadState::Started, filename.to_owned()),
-          None,
-        )?;
-        self.downloads.insert(id, download);
         Ok(())
       }
+      DevtoolsEvent::DownloadStarted(id, download) => self.download_started(id, download),
       DevtoolsEvent::DownloadEnded(id, state) => self.download_ended(id, state, clock),
     }
+  }
+
+  fn download_started(&mut self, id: Id, mut download: PendingDownload) -> io::Result<()> {
+    download.site = download.site.or_else(|| {
+      let Ok(site) = console_browser_downloads::source_site(&self.address);
+
+      site.map(str::to_owned)
+    });
+
+    let Ok(filename) = download.name.as_str();
+    let Ok(guid) = id.as_str();
+
+    match (download.address.take(), self.staging.as_ref()) {
+      (Some(address), Some(_)) => {
+        match BrowserTransfer::track(
+          console_program_contract::background_job::Work::BrowserDownload {
+            id: guid.to_owned(),
+            address,
+            filename: filename.to_owned(),
+          },
+        ) {
+          Ok(transfer) => download.transfer = Some(transfer),
+          Err(fault) => {
+            console_core_logging::warn!("saving browser download request: {fault}")
+          }
+        }
+      }
+      _ => {}
+    }
+
+    self.event(
+      &Event::Download(DownloadState::Started, filename.to_owned()),
+      None,
+    )?;
+    self.downloads.insert(id, download);
+    Ok(())
   }
 
   fn load_completed(&mut self, pipe: &mut Pipe) -> io::Result<()> {
@@ -1686,7 +1754,12 @@ impl Chromium {
     state: DownloadEnd,
     mut clock: &impl WallClock,
   ) -> io::Result<()> {
-    let PendingDownload { name, site } = match self.downloads.remove(&id) {
+    let PendingDownload {
+      name,
+      site,
+      transfer,
+      ..
+    } = match self.downloads.remove(&id) {
       Some(download) => download,
       None => return Ok(()),
     };
@@ -1695,13 +1768,21 @@ impl Chromium {
       (DownloadEnd::Completed, Some(staging)) => {
         let completed_at = completion_time().run(&mut clock)?;
 
-        match console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
-          staging,
-          &id,
-          &name,
-          site.as_deref(),
-          completed_at,
-        )) {
+        let publish = || {
+          console_browser_downloads::LocalDownloads::run(console_browser_downloads::publish(
+            staging,
+            &id,
+            &name,
+            site.as_deref(),
+            completed_at,
+          ))
+        };
+        let saved = match transfer {
+          Some(job) => job.publish(publish),
+          None => publish(),
+        };
+
+        match saved {
           Ok(()) => DownloadState::Saved,
           Err(fault) => {
             console_core_logging::warn!("could not save browser download {filename:?}: {fault}");
@@ -1937,20 +2018,14 @@ impl Chromium {
   }
 }
 
-#[must_use]
-pub(crate) fn pool_main(
+#[must_use = "this effect does nothing until it is run"]
+pub(crate) fn pool_main<Channel: AsFd>(
   profile: PathBuf,
   diagnostics: Diagnostics,
-) -> core::result::Result<ExitCode, console_core_never::Never> {
-  Ok(
-    match host::shared(profile, diagnostics, std::io::stdin().as_fd()) {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(fault) => {
-        console_core_logging::error!("shared Chromium: {fault}");
-        ExitCode::FAILURE
-      }
-    },
-  )
+) -> impl Effect<(), io::Error, Channel> {
+  move |channel: &mut Channel| {
+    LocalDebuggingTransport::run(host::shared(profile, diagnostics, channel.as_fd()))
+  }
 }
 
 enum DevtoolsTargetKind {

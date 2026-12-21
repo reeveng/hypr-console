@@ -79,7 +79,7 @@ pub enum Choice<'a> {
 
 pub enum Rotation {
   Follow,
-  Keep,
+  Retain,
 }
 
 pub fn wallpaper_rows(
@@ -98,7 +98,7 @@ pub fn wallpaper_rows(
     dropped,
   } = found;
   let (weather_status, enable_following) = match selection {
-    ActiveWallpaper::Following => (NOW, Rotation::Keep),
+    ActiveWallpaper::Following => (NOW, Rotation::Retain),
     ActiveWallpaper::Still | ActiveWallpaper::Live(_) => ("", Rotation::Follow),
   };
   let Ok(weather) = Row::new(

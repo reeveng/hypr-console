@@ -12,11 +12,6 @@ use crate::family::{
 };
 use crate::model::JourneyDiagramLayout;
 
-/// Resolves Journey's inherited base typography once for layout, CSS, and evidence.
-///
-/// Journey task and title typography are intentionally not part of this plan. Mermaid gives
-/// those roles their own configuration paths and the native fallback text writer emits them
-/// explicitly.
 #[derive(Debug)]
 pub(crate) struct JourneyTypographyThemePlan {
     css: super::JourneyCssBinding,
@@ -33,7 +28,6 @@ struct JourneyTypographyTerminalSeal {
     has_visible_base_text: bool,
 }
 
-/// Writer-owned proof for Journey's inherited stylesheet and visible text candidates.
 #[derive(Debug)]
 pub(crate) struct JourneyTypographyThemeReceipt<'a> {
     expected_font_family_css: &'a str,

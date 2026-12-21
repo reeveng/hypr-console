@@ -11,9 +11,7 @@ pub const REL_COMPOSITION: i32 = 2;
 pub const REL_DEPENDENCY: i32 = 3;
 pub const REL_NONE: i32 = -1;
 
-/// Stable Class route and DOM identity prefix used by Mermaid.
 pub const MERMAID_DOM_ID_PREFIX: &str = "classId-";
-/// Class relation endpoint representing a lollipop interface.
 pub const REL_LOLLIPOP: i32 = 4;
 
 #[cfg(all(test, feature = "presentation-data"))]
@@ -29,7 +27,6 @@ use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-/// Authored Class diagram meaning, before DOM ids and namespace render configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassDiagramModel {
     #[serde(rename = "type")]
@@ -50,11 +47,6 @@ pub struct ClassDiagramModel {
     pub interfaces: Vec<ClassInterface>,
     #[serde(default)]
     pub namespaces: IndexMap<String, Namespace>,
-    /// Parser-owned provenance for qualified relation endpoints synthesized as facade classes.
-    ///
-    /// Typed serde preserves this provenance so a model can round-trip without changing relation
-    /// routing. The Mermaid-compatible JSON projection removes it explicitly because it is
-    /// renderer metadata rather than an authored Mermaid field.
     #[serde(rename = "namespaceFacadeAliases", default)]
     pub namespace_facade_aliases: BTreeMap<String, String>,
     #[serde(rename = "styleClasses")]
@@ -66,10 +58,6 @@ pub struct ClassDiagramModel {
 }
 
 impl ClassDiagramModel {
-    /// Borrows the canonical graph with its requested namespace and routing topology.
-    ///
-    /// The caller supplies the already-admitted configuration and operation control. Authored
-    /// classes, relations, notes, interfaces, and style witnesses remain in this model.
     pub fn topology(
         &self,
         config: &crate::MermaidConfig,
@@ -81,13 +69,6 @@ impl ClassDiagramModel {
         })
     }
 
-    /// Borrows the Class graph after the caller admits each topology construction step.
-    ///
-    /// The callback runs before requested collection slots, copied/generated UTF-8 bytes, and
-    /// actual traversal or collision steps. Units bound construction work and requested storage;
-    /// they are not allocator byte measurements. Rejection stops construction immediately.
-    /// Zero-unit boundary calls let the caller replay an already-recorded terminal error.
-    /// The ordinary and full parser paths use the same constructor with no-op admission.
     #[doc(hidden)]
     pub fn topology_with_admission<E>(
         &self,
@@ -110,10 +91,6 @@ impl ClassDiagramModel {
     }
 }
 
-/// Requested namespace and routing projection of a canonical Class diagram.
-///
-/// Namespace ids historically named `namespace_dom_ids` are also the stable route identities
-/// used by terminal output. Class DOM ids are owned separately by `ClassPresentation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassTopology {
@@ -156,13 +133,15 @@ impl ClassTopology {
             let key = Self::copy_text(id, control, admit_work)?;
             Self::admit(control, admit_work, prefix.len())?;
             Self::admit(control, admit_work, id.len())?;
-            Self::admit(control, admit_work, 1 + Self::decimal_digits(ordinal))?;
+            Self::admit(control, admit_work, Self::decimal_digits(ordinal).wrapping_add(1))?;
             namespace_dom_ids.insert(key, format!("{prefix}{id}-{ordinal}"));
         }
 
-        let hierarchical = config
-            .get_bool("class.hierarchicalNamespaces")
-            .unwrap_or(true);
+        let hierarchical = match config
+            .get_bool("class.hierarchicalNamespaces") {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => true,
+        };
         Self::admit(control, admit_work, model.classes.len())?;
         let mut class_parents = IndexMap::with_capacity(model.classes.len());
 
@@ -185,13 +164,14 @@ impl ClassTopology {
 
         for note in &model.notes {
             Self::admit(control, admit_work, 1)?;
-            note_parents.push(Self::project_parent(
+            let project_parent = Self::project_parent(
                 &model.namespaces,
                 note.parent.as_deref(),
                 hierarchical,
                 control,
                 admit_work,
-            )?);
+            )?;
+            note_parents.push(project_parent);
         }
 
         let mut namespaces = match ::core::primitive::bool::then_some(hierarchical, ()) {
@@ -291,13 +271,14 @@ impl ClassTopology {
 
         for ordinal in 0..model.notes.len() {
             Self::admit(control, admit_work, 1)?;
-            note_ids.push(Self::unique_id(
+            let unique_id = Self::unique_id(
                 "note",
                 ordinal,
                 &mut occupied,
                 control,
                 admit_work,
-            )?);
+            )?;
+            note_ids.push(unique_id);
         }
 
         let mut interface_id_remaps = BTreeMap::new();
@@ -323,9 +304,11 @@ impl ClassTopology {
                         ::core::option::Option::None => {},
                     }
 
+                    let copy_text = Self::copy_text(&interface.id, control, admit_work)?;
+                    let class_topology_copy_text = Self::copy_text(&id, control, admit_work)?;
                     interface_id_remaps.insert(
-                        Self::copy_text(&interface.id, control, admit_work)?,
-                        Self::copy_text(&id, control, admit_work)?,
+                        copy_text,
+                        class_topology_copy_text,
                     );
                 },
                 ::core::option::Option::None => {},
@@ -350,7 +333,7 @@ impl ClassTopology {
             {
                 match parent
                     .as_deref()
-                    .and_then(|id| projection.namespaces.get_mut(id)) {
+                    .and_then(|id_2| projection.namespaces.get_mut(id_2)) {
                     Some(namespace) => {
                         Self::push_namespace_member(&mut namespace.class_ids, id, control, admit_work)?;
                     },
@@ -365,7 +348,7 @@ impl ClassTopology {
             {
                 match parent
                     .as_deref()
-                    .and_then(|id| projection.namespaces.get_mut(id)) {
+                    .and_then(|id_3| projection.namespaces.get_mut(id_3)) {
                     Some(namespace) => {
                         Self::push_namespace_member(&mut namespace.note_ids, id, control, admit_work)?;
                     },
@@ -480,7 +463,7 @@ impl ClassTopology {
 
     #[must_use]
     fn decimal_digits(value: usize) -> usize {
-        value.checked_ilog10().map_or(1, |power| power as usize + 1)
+        value.checked_ilog10().map_or(1, |power| (::core::num::Wrapping(power as usize) + ::core::num::Wrapping(1)).0)
     }
 
     fn push_namespace_member<E>(
@@ -496,7 +479,7 @@ impl ClassTopology {
             ::core::primitive::bool::then_some(members.len() == members.capacity(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // Admit geometric growth rather than reallocating for every namespace member.
+
                 let additional = members.capacity().max(4);
                 Self::admit(control, admit_work, additional)?;
                 members.reserve_exact(additional);
@@ -521,7 +504,7 @@ impl ClassTopology {
         match ::core::primitive::bool::then_some(hierarchical, ()) {
             ::core::option::Option::Some(()) => {
                 return id
-                    .map(|id| Self::copy_text(id, control, admit_work))
+                    .map(|id_2| Self::copy_text(id_2, control, admit_work))
                     .transpose();
             },
             ::core::option::Option::None => {},
@@ -530,19 +513,27 @@ impl ClassTopology {
         let mut current = id;
 
         for _ in 0..namespaces.len() {
-            let Some(id) = current else { return Ok(None) };
+            let id_3 = match current {
+                Some(matched_id) => matched_id,
+                ::core::option::Option::None => return Ok(None),
+            };
 
             Self::admit(control, admit_work, 1)?;
 
-            let Some(namespace) = namespaces.get(id) else {
-                return Ok(None);
+            let namespace = {
+                let optional_namespace = namespaces.get(id_3);
+
+                match optional_namespace {
+                    Some(matched_namespace) => matched_namespace,
+                    ::core::option::Option::None => return Ok(None),
+                }
             };
 
             match {
                 ::core::primitive::bool::then_some(namespace.explicit, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    return Ok(Some({ let checked_value = Self::copy_text(id, control, admit_work)?; checked_value }));
+                    return Ok(Some({ let checked_value = Self::copy_text(id_3, control, admit_work)?; checked_value }));
                 },
                 ::core::option::Option::None => {},
             }
@@ -573,7 +564,8 @@ impl ClassTopology {
         } {
             ::core::option::Option::Some(()) => {
                 Self::admit(control, admit_work, 1)?;
-                occupied.insert(Self::copy_text(&base, control, admit_work)?);
+                let copy_text = Self::copy_text(&base, control, admit_work)?;
+                occupied.insert(copy_text);
                 return Ok(base);
             },
             ::core::option::Option::None => {},
@@ -583,7 +575,7 @@ impl ClassTopology {
 
         loop {
             Self::admit(control, admit_work, base.len())?;
-            Self::admit(control, admit_work, 1 + Self::decimal_digits(disambiguator))?;
+            Self::admit(control, admit_work, Self::decimal_digits(disambiguator).wrapping_add(1))?;
             let candidate = format!("{base}${disambiguator}");
             Self::admit(control, admit_work, 1)?;
 
@@ -592,7 +584,8 @@ impl ClassTopology {
             } {
                 ::core::option::Option::Some(()) => {
                     Self::admit(control, admit_work, 1)?;
-                    occupied.insert(Self::copy_text(&candidate, control, admit_work)?);
+                    let copy_text = Self::copy_text(&candidate, control, admit_work)?;
+                    occupied.insert(copy_text);
                     return Ok(candidate);
                 },
                 ::core::option::Option::None => {},
@@ -882,11 +875,6 @@ mod topology_admission_tests {
     }
 }
 
-/// A canonical Class graph borrowed together with its privately paired topology.
-///
-/// Serialization preserves the canonical authored fields at the top level and adds the paired
-/// effective namespace and routing facts under `topology`. It does not construct a visual Class
-/// carrier or class DOM ids, and it is not Mermaid's compatibility JSON projection.
 #[derive(Debug, Serialize)]
 pub struct ClassTopologyView<'a> {
     #[serde(flatten)]
@@ -900,13 +888,11 @@ impl ClassTopologyView<'_> {
         self.model
     }
 
-    /// Bytes retained by the requested topology, excluding the borrowed canonical graph.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         self.topology.retained_bytes()
     }
 
-    /// Returns the topology paired with this graph, including retained detached wire identities.
     #[must_use]
     pub fn topology(&self) -> &ClassTopology {
         self.topology.as_ref()
@@ -1021,7 +1007,6 @@ impl std::ops::Deref for NamespaceTopologyView<'_> {
     }
 }
 
-/// Full Class presentation with one shared topology and a requested class DOM map.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClassPresentation {
@@ -1104,11 +1089,10 @@ impl ClassPresentation {
     }
 }
 
-/// Full typed Class result with one canonical owner and a requested visual sidecar.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone)]
 pub struct ClassDiagram {
-    // Keep full parse carriers small on caller-owned stacks.
+
     inner: Box<ClassDiagramInner>,
 }
 
@@ -1131,7 +1115,6 @@ impl ClassDiagram {
         &self.inner.presentation
     }
 
-    /// Borrows the existing full topology, including detached wire identities, without rebuilding.
     #[must_use]
     pub fn topology_view(&self) -> ClassTopologyView<'_> {
         ClassTopologyView {
@@ -1140,13 +1123,11 @@ impl ClassDiagram {
         }
     }
 
-    /// Returns the canonical graph for editing before rebuilding its presentation.
     #[must_use]
     pub fn into_model(self) -> ClassDiagramModel {
         self.inner.model
     }
 
-    /// Borrows only the accessibility metadata; graph and paired routing identities stay intact.
     pub fn accessibility_mut(&mut self) -> (&mut Option<String>, &mut Option<String>) {
         (
             &mut self.inner.model.acc_title,
@@ -1268,7 +1249,6 @@ impl ClassDiagram {
     }
 }
 
-/// Borrowed full node fields, including visual parent and DOM id.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy)]
 pub struct ClassNodeRenderView<'a> {
@@ -1439,7 +1419,7 @@ impl Serialize for ClassNoteRenderView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let mut note =
-            serializer.serialize_struct("ClassNote", 3 + usize::from(self.parent.is_some()))?;
+            serializer.serialize_struct("ClassNote", ::core::primitive::usize::wrapping_add(3, usize::from(self.parent.is_some())))?;
         note.serialize_field("id", &self.id)?;
         note.serialize_field("class", &self.note.class_id)?;
         note.serialize_field("text", &self.note.text)?;
@@ -1489,8 +1469,8 @@ impl Serialize for ClassInterfaceRenderView<'_> {
     }
 }
 
-// Full equality follows the published visual fields, as it did before canonical extraction.
-// A legacy full wire document cannot preserve parser-only authored structure or style witnesses.
+
+
 #[cfg(feature = "presentation-data")]
 impl PartialEq for ClassDiagram {
     fn eq(&self, other: &Self) -> bool {
@@ -1505,11 +1485,11 @@ impl PartialEq for ClassDiagram {
             && self.inner.model.classes.len() == other.inner.model.classes.len()
             && self
                 .classes()
-                .all(|(id, node)| other.class(id).is_some_and(|other| node == other))
+                .all(|(id, node)| other.class(id).is_some_and(|other_2| node == other_2))
             && self.inner.presentation.namespaces.len() == other.inner.presentation.namespaces.len()
             && self
                 .namespaces()
-                .all(|(id, namespace)| other.namespace(id).is_some_and(|other| namespace == other))
+                .all(|(id, namespace)| other.namespace(id).is_some_and(|other_3| namespace == other_3))
             && self.relations().eq(other.relations())
             && self.notes().eq(other.notes())
             && self.interfaces().eq(other.interfaces())
@@ -1717,8 +1697,8 @@ impl<'de> Deserialize<'de> for ClassDiagram {
                         .ok_or_else(|| serde::de::Error::missing_field("constants"))?; checked_value_15 },
                     style_precedence_facts: ClassStylePrecedenceFacts::default(),
                 };
-                // An old full wire document already contains a visual projection. Retain that
-                // projection verbatim; it cannot recover authored namespaces or original ids.
+
+
                 let presentation = ClassPresentation {
                     class_dom_ids,
                     topology: ClassTopology {
@@ -1752,7 +1732,6 @@ impl<'de> Deserialize<'de> for ClassDiagram {
     }
 }
 
-/// Parser-owned witnesses for ClassDiagram encounter-order styling behavior.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassStylePrecedenceFacts {
     assignment_before_definition_copy: Option<ClassStylePrecedenceWitness>,
@@ -1762,10 +1741,6 @@ pub struct ClassStylePrecedenceFacts {
 }
 
 impl ClassStylePrecedenceFacts {
-    /// Checks witness targets and encounter-order relationships against one completed model.
-    ///
-    /// These are declared output facts, not proof of parsing history. Style-event ordinals count
-    /// actions independently from graph entities; only each precedence pair has an ordering bound.
     #[cfg(feature = "presentation-data")]
     pub fn validate_for_model_controlled(
         &self,
@@ -1773,7 +1748,7 @@ impl ClassStylePrecedenceFacts {
         control: &crate::OperationControl,
     ) -> crate::OperationControlResult<Result<(), &'static str>> {
         control.checkpoint()?;
-        let model = model.model();
+        let model_2 = model.model();
 
         for witness in [
             self.assignment_before_definition_copy.as_ref(),
@@ -1785,7 +1760,7 @@ impl ClassStylePrecedenceFacts {
             control.checkpoint()?;
 
             match {
-                ::core::primitive::bool::then_some(!model.classes.contains_key(&witness.target), ())
+                ::core::primitive::bool::then_some(!model_2.classes.contains_key(&witness.target), ())
             } {
                 ::core::option::Option::Some(()) => {
                     return Ok(Err("class style precedence witness target is not a class"));
@@ -1794,7 +1769,7 @@ impl ClassStylePrecedenceFacts {
             }
 
             match {
-                ::core::primitive::bool::then_some(!model.style_classes.contains_key(&witness.class_name), ())
+                ::core::primitive::bool::then_some(!model_2.style_classes.contains_key(&witness.class_name), ())
             } {
                 ::core::option::Option::Some(()) => {
                     return Ok(Err(
@@ -1830,7 +1805,7 @@ impl ClassStylePrecedenceFacts {
         match &self.inline_paint {
             Some(witness) => {
                 match {
-                    ::core::primitive::bool::then_some(!model.classes.contains_key(&witness.target), ())
+                    ::core::primitive::bool::then_some(!model_2.classes.contains_key(&witness.target), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         return Ok(Err("class inline paint witness target is not a class"));
@@ -1855,7 +1830,7 @@ impl ClassStylePrecedenceFacts {
         match &self.classdef_typography {
             Some(witness) => {
                 match {
-                    ::core::primitive::bool::then_some(!model.style_classes.contains_key(&witness.target), ())
+                    ::core::primitive::bool::then_some(!model_2.style_classes.contains_key(&witness.target), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         return Ok(Err(
@@ -1881,8 +1856,6 @@ impl ClassStylePrecedenceFacts {
         Ok(Ok(()))
     }
 
-    /// Takes one completed set of encounter-order witnesses without rewriting identifiers,
-    /// declarations, or ordinals. The source adapter owns observation and first-witness selection.
     #[must_use]
     pub fn from_witnesses(
         assignment_before_definition_copy: Option<ClassStylePrecedenceWitness>,
@@ -1898,19 +1871,16 @@ impl ClassStylePrecedenceFacts {
         }
     }
 
-    /// Whether a non-empty class definition copied paint into an already assigned class.
     #[must_use]
     pub const fn assignment_before_definition_copy(&self) -> bool {
         self.assignment_before_definition_copy.is_some()
     }
 
-    /// Whether a later assignment retained the class name without replaying prior paint.
     #[must_use]
     pub const fn definition_before_assignment_no_backfill(&self) -> bool {
         self.definition_before_assignment_no_backfill.is_some()
     }
 
-    /// Returns the concrete target and declaration witness for copy semantics.
     #[must_use]
     pub fn assignment_before_definition_copy_witness(
         &self,
@@ -1918,7 +1888,6 @@ impl ClassStylePrecedenceFacts {
         self.assignment_before_definition_copy.as_ref()
     }
 
-    /// Returns the concrete target and declaration witness for no-backfill semantics.
     #[must_use]
     pub fn definition_before_assignment_no_backfill_witness(
         &self,
@@ -1926,13 +1895,11 @@ impl ClassStylePrecedenceFacts {
         self.definition_before_assignment_no_backfill.as_ref()
     }
 
-    /// Returns one explicit `style` paint declaration observed by the parser.
     #[must_use]
     pub fn inline_paint_witness(&self) -> Option<&ClassStyleDeclarationWitness> {
         self.inline_paint.as_ref()
     }
 
-    /// Returns one layout-affecting classDef typography declaration observed by the parser.
     #[must_use]
     pub fn classdef_typography_witness(&self) -> Option<&ClassStyleDeclarationWitness> {
         self.classdef_typography.as_ref()
@@ -1962,7 +1929,6 @@ impl ClassStylePrecedenceFacts {
     }
 }
 
-/// One parser-observed style declaration with its concrete target and encounter ordinal.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassStyleDeclarationWitness {
     target: String,
@@ -1971,7 +1937,6 @@ pub struct ClassStyleDeclarationWitness {
 }
 
 impl ClassStyleDeclarationWitness {
-    /// Takes a concrete observed declaration, preserving its target and encounter ordinal.
     #[must_use]
     pub fn new(target: String, styles: Vec<String>, style_event_ordinal: usize) -> Self {
         Self {
@@ -2005,7 +1970,6 @@ impl ClassStyleDeclarationWitness {
     }
 }
 
-/// One parser-observed class style application witness.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassStylePrecedenceWitness {
     class_name: String,
@@ -2016,7 +1980,6 @@ pub struct ClassStylePrecedenceWitness {
 }
 
 impl ClassStylePrecedenceWitness {
-    /// Takes a completed observation, preserving the class, target, and both encounter ordinals.
     #[must_use]
     pub fn new(
         class_name: String,
@@ -2109,14 +2072,12 @@ pub struct ClassNode {
 
 #[cfg(feature = "presentation-data")]
 impl ClassNode {
-    /// Returns the visible title text used by Mermaid's SVG class renderer.
     #[must_use]
     pub fn title_text_for_render(&self) -> String {
         let decoded = text::decode_entities_minimal(self.text.trim());
         decoded.strip_prefix('\\').unwrap_or(&decoded).to_string()
     }
 
-    /// Returns the first visible class annotation wrapped in Mermaid's guillemets.
     #[must_use]
     pub fn annotation_text_for_render(&self) -> Option<String> {
         self.annotations.first().map(|annotation| {
@@ -2146,7 +2107,6 @@ pub struct ClassMember {
 
 #[cfg(feature = "presentation-data")]
 impl ClassMember {
-    /// Returns the visible member or method text used by Mermaid's SVG class renderer.
     #[must_use]
     pub fn display_text_for_render(&self) -> String {
         let decoded = text::decode_entities_minimal(self.display_text.trim());
@@ -2159,13 +2119,8 @@ pub struct ClassRelation {
     pub id: String,
     pub id1: String,
     pub id2: String,
-    /// Authored label attached to the first endpoint, or `None` when no label was authored.
-    ///
-    /// Mermaid's compatibility JSON projects `None` as `"none"`; typed consumers must use this
-    /// optional field rather than interpreting that boundary representation.
     #[serde(default, rename = "relationTitle1")]
     pub relation_title_1: Option<String>,
-    /// Authored label attached to the second endpoint, or `None` when no label was authored.
     #[serde(default, rename = "relationTitle2")]
     pub relation_title_2: Option<String>,
     pub title: String,
@@ -2373,7 +2328,6 @@ mod full_topology_tests {
     }
 }
 
-/// Counts the requested graph projection and its retained authored and topology text.
 #[must_use]
 pub fn class_topology_complexity(
     view: &ClassTopologyView<'_>,

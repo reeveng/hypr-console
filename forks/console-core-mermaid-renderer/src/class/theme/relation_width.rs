@@ -16,8 +16,6 @@ enum WidthAction {
     },
 }
 
-/// Raw stylesheet spelling and geometry interpretation share one property-local owner.
-/// An authored opaque token suppresses typed paint even without a measurable width.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClassRelationWidthBinding {
     compatibility_css: String,

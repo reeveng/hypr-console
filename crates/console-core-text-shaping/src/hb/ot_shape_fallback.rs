@@ -1,3 +1,8 @@
+use crate::explicit_answers::{Flag, Flow, MarkClass, MarkOffsets, Orientation, Requirements};
+use crate::hb::buffer::GlyphSlice;
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+
 use console_core_font_reading::types::GlyphId;
 
 use super::buffer::{GlyphPosition, hb_buffer_t};
@@ -15,40 +20,30 @@ struct FallbackShapeContext<'a, 'x, 'u> {
   font_funcs: &'x mut FontFuncsDispatch<'a, 'u>,
 }
 
-fn recategorize_combining_class(u: u32, mut class: u8) -> u8 {
-  match class >= 200 {
-    true => {
-      return class;
+#[must_use]
+fn recategorize_combining_class(u: u32, mut class: u8) -> Result<u8, console_core_never::Never> {
+  match crate::explicit_answers::Minimum::from(class >= 200) {
+    crate::explicit_answers::Minimum::Reached => return Ok(class),
+    crate::explicit_answers::Minimum::NotReached => {}
+  }
+
+  match (class, u) {
+    (0, 0x0E31 | 0x0E34 | 0x0E35 | 0x0E36 | 0x0E37 | 0x0E47 | 0x0E4C | 0x0E4D | 0x0E4E) => {
+      class = combining_class::AboveRight;
     }
-    false => {}
+
+    (0, 0x0EB1 | 0x0EB4 | 0x0EB5 | 0x0EB6 | 0x0EB7 | 0x0EBB | 0x0ECC | 0x0ECD) => {
+      class = combining_class::Above;
+    }
+
+    (0, 0x0EBC) => class = combining_class::Below,
+
+    (0, 0x0E3A) => {}
+    (_, 0x0E3A) => class = combining_class::BelowRight,
+    _ => {}
   }
 
-  match u & !0xFF == 0x0E00 {
-    true => match class == 0 {
-      true => match u {
-        0x0E31 | 0x0E34 | 0x0E35 | 0x0E36 | 0x0E37 | 0x0E47 | 0x0E4C | 0x0E4D | 0x0E4E => {
-          class = combining_class::AboveRight;
-        }
-
-        0x0EB1 | 0x0EB4 | 0x0EB5 | 0x0EB6 | 0x0EB7 | 0x0EBB | 0x0ECC | 0x0ECD => {
-          class = combining_class::Above;
-        }
-
-        0x0EBC => class = combining_class::Below,
-
-        _ => {}
-      },
-      false => match u == 0x0E3A {
-        true => {
-          class = combining_class::BelowRight;
-        }
-        false => {}
-      },
-    },
-    false => {}
-  }
-
-  match class {
+  Ok(match class {
     modified_combining_class::CCC10 => combining_class::Below,
     modified_combining_class::CCC11 => combining_class::Below,
     modified_combining_class::CCC12 => combining_class::Below,
@@ -89,52 +84,94 @@ fn recategorize_combining_class(u: u32, mut class: u8) -> u8 {
     modified_combining_class::CCC132 => combining_class::Below,
 
     _ => class,
-  }
+  })
 }
 
 pub fn _hb_ot_shape_fallback_mark_position_recategorize_marks(
   _: &ShapePlan,
   _: &Shaper,
   buffer: &mut hb_buffer_t,
-) {
+) -> Result<(), console_core_never::Never> {
   let len = buffer.len;
-  for info in &mut buffer.info[..len] {
-    match info.general_category() == GeneralCategory::NON_SPACING_MARK {
-      true => {
-        let mut class = info.modified_combining_class();
-        class = recategorize_combining_class(info.glyph_id, class);
-        info.set_modified_combining_class(class);
+
+  let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
+
+  for info in match buffer.info.get_mut(indices_to) {
+    Some(element) => element,
+    None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+  } {
+    match Equality::from(
+      ({
+        let Ok(explicit_value) = info.general_category();
+        explicit_value
+      }) == GeneralCategory::NON_SPACING_MARK,
+    ) {
+      Equality::Equal => {
+        let Ok(mut class) = info.modified_combining_class();
+        class = {
+          let Ok(explicit_value) = recategorize_combining_class(info.glyph_id, class);
+          explicit_value
+        };
+        let Ok(()) = info.set_modified_combining_class(class);
       }
-      false => {}
+      Equality::Unequal => {}
     }
   }
+
+  Ok(())
 }
 
 fn zero_mark_advances(
   buffer: &mut hb_buffer_t,
-  start: usize,
-  end: usize,
-  adjust_offsets_when_zeroing: bool,
-) {
-  for (info, pos) in buffer.info[start..end]
-    .iter()
-    .zip(&mut buffer.pos[start..end])
-  {
-    match info.general_category() == GeneralCategory::NON_SPACING_MARK {
-      true => {
-        match adjust_offsets_when_zeroing {
-          true => {
-            pos.x_offset -= pos.x_advance;
-            pos.y_offset -= pos.y_advance;
+  ZeroMarkAdvancesArguments { start, end }: ZeroMarkAdvancesArguments,
+  mark_offsets: MarkOffsets,
+) -> Result<(), console_core_never::Never> {
+  let adjust_offsets_when_zeroing = matches!(mark_offsets, MarkOffsets::Adjust);
+
+  let Ok(indices) = console_core_number_conversion::indices(start..end);
+
+  for (info, pos) in match buffer.info.get(indices) {
+    Some(element) => element,
+    None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+  }
+  .iter()
+  .zip(
+    match buffer.pos.get_mut({
+      let Ok(range) = console_core_number_conversion::indices(start..end);
+      range
+    }) {
+      Some(element) => element,
+      None => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    },
+  ) {
+    match Equality::from(
+      ({
+        let Ok(explicit_value) = info.general_category();
+        explicit_value
+      }) == GeneralCategory::NON_SPACING_MARK,
+    ) {
+      Equality::Equal => {
+        match Flag::from(adjust_offsets_when_zeroing) {
+          Flag::Set => {
+            pos.x_offset = i32::wrapping_sub(pos.x_offset, pos.x_advance);
+            pos.y_offset = i32::wrapping_sub(pos.y_offset, pos.y_advance);
           }
-          false => {}
+          Flag::Clear => {}
         }
+
         pos.x_advance = 0;
         pos.y_advance = 0;
       }
-      false => {}
+      Equality::Unequal => {}
     }
   }
+
+  Ok(())
+}
+
+struct ZeroMarkAdvancesArguments {
+  start: u64,
+  end: u64,
 }
 
 fn position_mark(
@@ -145,34 +182,53 @@ fn position_mark(
   pos: &mut GlyphPosition,
   base_extents: &mut GlyphExtents,
   combining_class: u8,
-) {
-  let mark_extents = match font_funcs.extents(glyph) {
-    Some(mark_extents) => mark_extents,
-    None => {
-      return;
+) -> Result<(), console_core_never::Never> {
+  let mark_extents = {
+    let Ok(explicit_value) = font_funcs.extents(glyph);
+
+    match explicit_value {
+      Some(mark_extents) => mark_extents,
+      None => return Ok(()),
     }
   };
 
-  let y_gap = font_funcs.scale().scale_y(
-    ({
+  let Ok(y_gap) = ({
+    let Ok(explicit_value) = font_funcs.scale();
+    explicit_value
+  })
+  .scale_y(i32::wrapping_div(
+    {
       let Ok(migrated_value) =
         console_core_number_conversion::wrapped::<_, i32>(face.units_per_em);
       migrated_value
-    }) / 16,
-  );
+    },
+    16,
+  ));
   pos.x_offset = 0;
   pos.y_offset = 0;
 
   match combining_class {
-    combining_class::DoubleBelow | combining_class::DoubleAbove if direction.is_horizontal() => {
+    combining_class::DoubleBelow | combining_class::DoubleAbove
+      if matches!(
+        {
+          let Ok(explicit_value) = direction.is_horizontal();
+          explicit_value
+        },
+        Orientation::Horizontal
+      ) =>
+    {
       pos.x_offset = pos
         .x_offset
         .saturating_add(base_extents.x_bearing)
-        .saturating_add(match direction.is_forward() {
-          true => base_extents.width,
-          false => 0,
+        .saturating_add({
+          let Ok(explicit_value) = direction.is_forward();
+
+          match explicit_value {
+            Flow::Forward => base_extents.width,
+            Flow::Backward => 0,
+          }
         })
-        .saturating_sub(mark_extents.width / 2)
+        .saturating_sub(i32::wrapping_div(mark_extents.width, 2))
         .saturating_sub(mark_extents.x_bearing);
     }
 
@@ -196,15 +252,14 @@ fn position_mark(
         .saturating_sub(mark_extents.x_bearing);
     }
 
-    combining_class::AttachedBelow
-    | combining_class::AttachedAbove
-    | combining_class::Below
-    | combining_class::Above
-    | _ => {
+    _ => {
       pos.x_offset = pos
         .x_offset
         .saturating_add(base_extents.x_bearing)
-        .saturating_add((base_extents.width.saturating_sub(mark_extents.width)) / 2)
+        .saturating_add(i32::wrapping_div(
+          base_extents.width.saturating_sub(mark_extents.width),
+          2,
+        ))
         .saturating_sub(mark_extents.x_bearing);
     }
   }
@@ -224,11 +279,11 @@ fn position_mark(
     | combining_class::BelowRight
     | combining_class::AttachedBelowLeft
     | combining_class::AttachedBelow => {
-      match !is_attached {
-        true => {
+      match Flag::from(is_attached) {
+        Flag::Clear => {
           base_extents.height = base_extents.height.saturating_sub(y_gap);
         }
-        false => {}
+        Flag::Set => {}
       }
 
       pos.y_offset = base_extents
@@ -236,12 +291,12 @@ fn position_mark(
         .saturating_add(base_extents.height)
         .saturating_sub(mark_extents.y_bearing);
 
-      match (y_gap > 0) == (pos.y_offset > 0) {
-        true => {
+      match Equality::from((y_gap > 0) == (pos.y_offset > 0)) {
+        Equality::Equal => {
           base_extents.height = base_extents.height.saturating_sub(pos.y_offset);
           pos.y_offset = 0;
         }
-        false => {}
+        Equality::Unequal => {}
       }
 
       base_extents.height = base_extents.height.saturating_add(mark_extents.height);
@@ -253,26 +308,26 @@ fn position_mark(
     | combining_class::AboveRight
     | combining_class::AttachedAbove
     | combining_class::AttachedAboveRight => {
-      match !is_attached {
-        true => {
+      match Flag::from(is_attached) {
+        Flag::Clear => {
           base_extents.y_bearing = base_extents.y_bearing.saturating_add(y_gap);
           base_extents.height = base_extents.height.saturating_sub(y_gap);
         }
-        false => {}
+        Flag::Set => {}
       }
 
       pos.y_offset = base_extents
         .y_bearing
         .saturating_sub(mark_extents.y_bearing.saturating_add(mark_extents.height));
 
-      match (y_gap > 0) != (pos.y_offset > 0) {
-        true => {
-          let correction = -pos.y_offset / 2;
+      match Equality::from((y_gap > 0) == (pos.y_offset > 0)) {
+        Equality::Unequal => {
+          let correction = i32::wrapping_div((pos.y_offset).wrapping_neg(), 2);
           base_extents.y_bearing = base_extents.y_bearing.saturating_add(correction);
           base_extents.height = base_extents.height.saturating_sub(correction);
           pos.y_offset = pos.y_offset.saturating_add(correction);
         }
-        false => {}
+        Equality::Equal => {}
       }
 
       base_extents.y_bearing = base_extents.y_bearing.saturating_sub(mark_extents.height);
@@ -281,49 +336,81 @@ fn position_mark(
 
     _ => {}
   }
+
+  Ok(())
 }
 
-fn position_around_base(ctx: &mut FallbackShapeContext, base: usize, end: usize) {
-  let mut horizontal_dir = Direction::Invalid;
+fn position_around_base(
+  ctx: &mut FallbackShapeContext,
+  PositionAroundBaseArguments { base, end }: PositionAroundBaseArguments,
+) -> Result<(), console_core_never::Never> {
+  match position_around_base_checked(ctx, PositionAroundBaseArguments { base, end }) {
+    Ok(()) => Ok(()),
+    Err(limit) => ctx.buffer.record_limit(limit),
+  }
+}
+
+fn position_around_base_checked(
+  ctx: &mut FallbackShapeContext,
+  PositionAroundBaseArguments { base, end }: PositionAroundBaseArguments,
+) -> Result<(), crate::BufferLimit> {
+  let Ok(horizontal_dir) = mark_direction(ctx.plan);
   let face = ctx.face;
-  ctx.buffer.unsafe_to_break(Some(base), Some(end));
+  let Ok(()) = ctx.buffer.unsafe_to_break(Some(base), Some(end));
 
-  let base_info = ctx.buffer.info[base];
-  let base_pos = ctx.buffer.pos[base];
-  let base_glyph = base_info.as_glyph();
+  let glyph_base = ctx.buffer.info.glyph_record(base)?;
+  let base_info = *glyph_base;
+  let glyph_base_2 = ctx.buffer.pos.glyph_record(base)?;
+  let base_pos = *glyph_base_2;
+  let Ok(base_glyph) = base_info.as_glyph();
 
-  let mut base_extents = match ctx.font_funcs.extents(base_glyph) {
-    Some(base_extents) => base_extents,
-    None => {
-      zero_mark_advances(ctx.buffer, base + 1, end, ctx.adjust_offsets_when_zeroing);
-      return;
+  let mut base_extents = {
+    let Ok(explicit_value) = ctx.font_funcs.extents(base_glyph);
+
+    match explicit_value {
+      Some(base_extents) => base_extents,
+      None => {
+        let Ok(()) = zero_mark_advances(
+          ctx.buffer,
+          self::ZeroMarkAdvancesArguments {
+            start: base.wrapping_add(1),
+            end,
+          },
+          MarkOffsets::from(ctx.adjust_offsets_when_zeroing),
+        );
+        return Ok(());
+      }
     }
   };
 
-  base_extents.y_bearing += base_pos.y_offset;
+  base_extents.y_bearing = i32::wrapping_add(base_extents.y_bearing, base_pos.y_offset);
   base_extents.x_bearing = 0;
 
-  base_extents.width = ctx.font_funcs.advance_width(base_glyph);
+  base_extents.width = {
+    let Ok(explicit_value) = ctx.font_funcs.advance_width(base_glyph);
+    explicit_value
+  };
 
-  let lig_id = ({
-    let Ok(migrated_value) =
-      console_core_number_conversion::wrapped::<_, u32>(base_info.lig_id());
-    migrated_value
+  let Ok(lig_id) = console_core_number_conversion::wrapped::<_, u32>({
+    let Ok(explicit_value) = base_info.lig_id();
+    explicit_value
   });
-  let num_lig_components = ({
-    let Ok(migrated_value) =
-      console_core_number_conversion::wrapped::<_, i32>(base_info.lig_num_comps());
-    migrated_value
+  let Ok(num_lig_components) = console_core_number_conversion::wrapped::<_, i32>({
+    let Ok(explicit_value) = base_info.lig_num_comps();
+    explicit_value
   });
 
   let mut x_offset = 0;
   let mut y_offset = 0;
-  match ctx.buffer.direction.is_forward() {
-    true => {
-      x_offset -= base_pos.x_advance;
-      y_offset -= base_pos.y_advance;
+
+  let Ok(is_forward) = ctx.buffer.direction.is_forward();
+
+  match is_forward {
+    Flow::Forward => {
+      x_offset = i32::wrapping_sub(x_offset, base_pos.x_advance);
+      y_offset = i32::wrapping_sub(y_offset, base_pos.y_advance);
     }
-    false => {}
+    Flow::Backward => {}
   }
 
   let mut last_lig_component: i32 = -1;
@@ -333,81 +420,64 @@ fn position_around_base(ctx: &mut FallbackShapeContext, base: usize, end: usize)
   let direction = ctx.buffer.direction;
   let font_funcs = &mut *ctx.font_funcs;
 
-  for (info, pos) in ctx.buffer.info[base + 1..end]
-    .iter()
-    .zip(&mut ctx.buffer.pos[base + 1..end])
-  {
-    match info.modified_combining_class() != 0 {
-      true => {
-        match num_lig_components > 1 {
-          true => {
-            let this_lig_id = ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(info.lig_id());
-              migrated_value
-            });
-            let mut this_lig_component = ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(info.lig_comp());
-              migrated_value
-            }) - 1;
+  let Ok(indices) = console_core_number_conversion::indices(base.wrapping_add(1)..end);
 
-            match lig_id == 0 || lig_id != this_lig_id || this_lig_component >= num_lig_components
-            {
-              true => {
-                this_lig_component = num_lig_components - 1;
-              }
-              false => {}
-            }
+  let glyphs = ctx
+    .buffer
+    .info
+    .get(indices)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+  let positions = ctx
+    .buffer
+    .pos
+    .get_mut({
+      let Ok(range) = console_core_number_conversion::indices(base.wrapping_add(1)..end);
+      range
+    })
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
 
-            match last_lig_component != this_lig_component {
-              true => {
-                last_lig_component = this_lig_component;
-                last_combining_class = 255;
-                component_extents = base_extents;
+  for (info, pos) in glyphs.iter().zip(positions) {
+    let Ok(info_modified_combining_class) = info.modified_combining_class();
 
-                match horizontal_dir == Direction::Invalid {
-                  true => {
-                    horizontal_dir = match ctx.plan.direction.is_horizontal() {
-                      true => ctx.plan.direction,
-                      false => ctx
-                        .plan
-                        .script
-                        .and_then(Direction::from_script)
-                        .unwrap_or(Direction::LeftToRight),
-                    };
-                  }
-                  false => {}
-                }
+    match Equality::from(info_modified_combining_class == 0) {
+      Equality::Unequal => {
+        let Ok(located) = ligature_component(info, lig_id, num_lig_components);
 
-                component_extents.x_bearing += (match horizontal_dir == Direction::LeftToRight {
-                  true => this_lig_component,
-                  false => num_lig_components - 1 - this_lig_component,
-                } * component_extents.width)
-                  / num_lig_components;
-
-                component_extents.width /= num_lig_components;
-              }
-              false => {}
-            }
+        match located.filter(|number| *number != last_lig_component) {
+          Some(number) => {
+            last_lig_component = number;
+            last_combining_class = 255;
+            let checked_value = ligature_extents(
+              base_extents,
+              horizontal_dir,
+              LigaturePart {
+                number,
+                count: num_lig_components,
+              },
+            )?;
+            component_extents = checked_value;
           }
-          false => {}
+          None => {}
         }
 
-        let this_combining_class = info.modified_combining_class();
-        match last_combining_class != this_combining_class {
-          true => {
+        let Ok(this_combining_class) = info.modified_combining_class();
+
+        match Equality::from(last_combining_class == this_combining_class) {
+          Equality::Unequal => {
             last_combining_class = this_combining_class;
             cluster_extents = component_extents;
           }
-          false => {}
+          Equality::Equal => {}
         }
 
-        position_mark(
+        let Ok(()) = position_mark(
           face,
           direction,
           font_funcs,
-          info.as_glyph(),
+          {
+            let Ok(explicit_value) = info.as_glyph();
+            explicit_value
+          },
           pos,
           &mut cluster_extents,
           this_combining_class,
@@ -415,65 +485,120 @@ fn position_around_base(ctx: &mut FallbackShapeContext, base: usize, end: usize)
 
         pos.x_advance = 0;
         pos.y_advance = 0;
-        pos.x_offset += x_offset;
-        pos.y_offset += y_offset;
+        pos.x_offset = i32::wrapping_add(pos.x_offset, x_offset);
+        pos.y_offset = i32::wrapping_add(pos.y_offset, y_offset);
       }
-      false => match direction.is_forward() {
-        true => {
-          x_offset -= pos.x_advance;
-          y_offset -= pos.y_advance;
+      Equality::Equal => {
+        let Ok(direction_is_forward) = direction.is_forward();
+
+        match direction_is_forward {
+          Flow::Forward => {
+            x_offset = i32::wrapping_sub(x_offset, pos.x_advance);
+            y_offset = i32::wrapping_sub(y_offset, pos.y_advance);
+          }
+          Flow::Backward => {
+            x_offset = i32::wrapping_add(x_offset, pos.x_advance);
+            y_offset = i32::wrapping_add(y_offset, pos.y_advance);
+          }
         }
-        false => {
-          x_offset += pos.x_advance;
-          y_offset += pos.y_advance;
-        }
-      },
+      }
     }
   }
+
+  Ok(())
 }
 
-fn position_cluster_impl(ctx: &mut FallbackShapeContext, start: usize, end: usize) {
+struct PositionAroundBaseArguments {
+  base: u64,
+  end: u64,
+}
+
+fn position_cluster_impl(
+  ctx: &mut FallbackShapeContext,
+  PositionClusterImplArguments { start, end }: PositionClusterImplArguments,
+) -> Result<(), ::console_core_never::Never> {
   let mut i = start;
-  while i < end {
-    match !ctx.buffer.info[i].is_unicode_mark() {
-      true => {
-        let mut j = i + 1;
-        while j < end
-          && (ctx.buffer.info[j].is_hidden()
-            || ctx.buffer.info[j].is_default_ignorable()
-            || ctx.buffer.info[j].is_unicode_mark())
-        {
-          j += 1;
+
+  let i_steps = i..end;
+
+  for _i_step in i_steps {
+    match Requirements::from(i < end) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
+
+    let Ok(is_unicode_mark) = (*match ctx.buffer.info.font_record(i) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    })
+    .is_unicode_mark();
+
+    match is_unicode_mark {
+      MarkClass::Other => {
+        let mut j = i.wrapping_add(1);
+
+        let j_steps = j..end;
+
+        'over__step_2: for _step in j_steps {
+          let info = match ctx.buffer.info.font_record(j) {
+            Ok(glyph) => glyph,
+            Err(_index) => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+          };
+          let Ok(kind) = continues_cluster(info);
+
+          match kind {
+            Requirements::Unmet => break 'over__step_2,
+            Requirements::Met => j = j.wrapping_add(1),
+          }
         }
 
-        position_around_base(ctx, i, j);
-        i = j - 1;
+        let Ok(()) =
+          position_around_base(ctx, self::PositionAroundBaseArguments { base: i, end: j });
+        i = j.wrapping_sub(1);
       }
-      false => {}
+      MarkClass::Mark => {}
     }
-    i += 1;
+
+    i = i.wrapping_add(1);
   }
+
+  Ok(())
+}
+
+struct PositionClusterImplArguments {
+  start: u64,
+  end: u64,
 }
 
 #[inline(always)]
-fn position_cluster(ctx: &mut FallbackShapeContext, start: usize, end: usize) {
-  match end - start < 2 {
-    true => {
-      return;
-    }
-    false => {}
+fn position_cluster(
+  ctx: &mut FallbackShapeContext,
+  PositionClusterArguments { start, end }: PositionClusterArguments,
+) -> Result<(), console_core_never::Never> {
+  match crate::explicit_answers::LowerBound::from(end.wrapping_sub(start) < 2) {
+    crate::explicit_answers::LowerBound::Below => return Ok(()),
+    crate::explicit_answers::LowerBound::NotBelow => {}
   }
 
-  position_cluster_impl(ctx, start, end);
+  let Ok(()) = position_cluster_impl(ctx, self::PositionClusterImplArguments { start, end });
+
+  Ok(())
+}
+
+struct PositionClusterArguments {
+  start: u64,
+  end: u64,
 }
 
 pub fn position_marks<'a, 'x>(
   plan: &'a ShapePlan,
   face: &'a Shaper<'a>,
   buffer: &'x mut hb_buffer_t,
-  adjust_offsets_when_zeroing: bool,
+  mark_offsets: MarkOffsets,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
-) {
+) -> Result<(), console_core_never::Never> {
+  let adjust_offsets_when_zeroing = matches!(mark_offsets, MarkOffsets::Adjust);
+
   let mut ctx = FallbackShapeContext {
     plan,
     face,
@@ -482,146 +607,365 @@ pub fn position_marks<'a, 'x>(
     font_funcs,
   };
 
-  ctx.buffer.assert_gsubgpos_vars();
+  let Ok(()) = ctx.buffer.assert_gsubgpos_vars();
 
   let mut start = 0;
   let len = ctx.buffer.len;
+
   for i in 1..len {
-    match !ctx.buffer.info[i].is_unicode_mark()
-      && !ctx.buffer.info[i].is_hidden()
-      && !ctx.buffer.info[i].is_default_ignorable()
-    {
-      true => {
-        position_cluster(&mut ctx, start, i);
+    let Ok(is_unicode_mark) = (*match ctx.buffer.info.font_record(i) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    })
+    .is_unicode_mark();
+
+    match Requirements::from(
+      !matches!(is_unicode_mark, MarkClass::Mark)
+        && !matches!(
+          {
+            let Ok(explicit_value) =
+              match ctx
+                .buffer
+                .info
+                .get(match console_core_number_conversion::index(i) {
+                  Ok(position) => position,
+                }) {
+                Some(part) => part,
+                None => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+              }
+              .is_hidden();
+            explicit_value
+          },
+          crate::explicit_answers::Visibility::Hidden
+        )
+        && !matches!(
+          {
+            let Ok(explicit_value) =
+              match ctx
+                .buffer
+                .info
+                .get(match console_core_number_conversion::index(i) {
+                  Ok(position) => position,
+                }) {
+                Some(part) => part,
+                None => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+              }
+              .is_default_ignorable();
+            explicit_value
+          },
+          crate::explicit_answers::DefaultHandling::Ignorable
+        ),
+    ) {
+      Requirements::Met => {
+        let Ok(()) = position_cluster(&mut ctx, self::PositionClusterArguments { start, end: i });
         start = i;
       }
-      false => {}
+      Requirements::Unmet => {}
     }
   }
 
-  position_cluster(&mut ctx, start, len);
+  let Ok(()) = position_cluster(&mut ctx, self::PositionClusterArguments { start, end: len });
+
+  Ok(())
 }
 
-pub fn _hb_ot_shape_fallback_kern(_: &ShapePlan, _: &Shaper, _: &mut hb_buffer_t) {}
+pub fn _hb_ot_shape_fallback_kern(
+  _: &ShapePlan,
+  _: &Shaper,
+  _: &mut hb_buffer_t,
+) -> Result<(), console_core_never::Never> {
+  {};
+
+  Ok(())
+}
 
 pub fn _hb_ot_shape_fallback_spaces<'a, 'x>(
   plan: &'a ShapePlan,
   face: &'a Shaper<'a>,
   buffer: &'x mut hb_buffer_t,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
-) {
+) -> Result<(), console_core_never::Never> {
+  match hb_ot_shape_fallback_spaces_checked(plan, face, buffer, font_funcs) {
+    Ok(()) => Ok(()),
+    Err(limit) => buffer.record_limit(limit),
+  }
+}
+
+fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
+  plan: &'a ShapePlan,
+  face: &'a Shaper<'a>,
+  buffer: &'x mut hb_buffer_t,
+  font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
+) -> Result<(), crate::BufferLimit> {
   let _ = plan;
   let len = buffer.len;
-  let horizontal = buffer.direction.is_horizontal();
-  let scale = *font_funcs.scale();
-  for (info, pos) in buffer.info[..len].iter().zip(&mut buffer.pos[..len]) {
-    match info.is_unicode_space() && !info.ligated() {
-      true => {
-        let space_type = info.unicode_space_fallback_type();
-        match space_type {
-          hb_unicode_funcs_t::SPACE_EM
-          | hb_unicode_funcs_t::SPACE_EM_2
-          | hb_unicode_funcs_t::SPACE_EM_3
-          | hb_unicode_funcs_t::SPACE_EM_4
-          | hb_unicode_funcs_t::SPACE_EM_5
-          | hb_unicode_funcs_t::SPACE_EM_6
-          | hb_unicode_funcs_t::SPACE_EM_16 => {
-            let length = (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(face.units_per_em);
-              migrated_value
-            }) + ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(space_type);
-              migrated_value
-            }) / 2)
-              / ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(space_type);
-                migrated_value
-              });
-            match horizontal {
-              true => {
-                pos.x_advance = scale.scale_x(length);
-              }
-              false => {
-                pos.y_advance = -scale.scale_y(length);
-              }
-            }
+  let Ok(is_horizontal) = buffer.direction.is_horizontal();
+  let horizontal = matches!(is_horizontal, Orientation::Horizontal);
+  let scale = *({
+    let Ok(explicit_value) = font_funcs.scale();
+    explicit_value
+  });
+
+  let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
+
+  let glyphs = buffer
+    .info
+    .get(indices_to)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+  let positions_2 = buffer
+    .pos
+    .get_mut({
+      let Ok(range) = console_core_number_conversion::indices_to(..len);
+      range
+    })
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+  for (info, pos) in glyphs.iter().zip(positions_2) {
+    let Ok(is_unicode_space) = info.is_unicode_space();
+
+    match Requirements::from(
+      matches!(
+        is_unicode_space,
+        crate::explicit_answers::UnicodeSpaceClass::UnicodeSpace
+      ) && !matches!(
+        {
+          let Ok(explicit_value) = info.ligated();
+          explicit_value
+        },
+        crate::explicit_answers::Ligation::Ligated
+      ),
+    ) {
+      Requirements::Unmet => continue,
+      Requirements::Met => {}
+    }
+
+    let Ok(space_type) = info.unicode_space_fallback_type();
+
+    match space_type {
+      hb_unicode_funcs_t::SPACE_EM
+      | hb_unicode_funcs_t::SPACE_EM_2
+      | hb_unicode_funcs_t::SPACE_EM_3
+      | hb_unicode_funcs_t::SPACE_EM_4
+      | hb_unicode_funcs_t::SPACE_EM_5
+      | hb_unicode_funcs_t::SPACE_EM_6
+      | hb_unicode_funcs_t::SPACE_EM_16 => {
+        let Ok(units) = console_core_number_conversion::wrapped::<_, i32>(face.units_per_em);
+        let Ok(divisor) = console_core_number_conversion::wrapped::<_, i32>(space_type);
+        let length = match units
+          .wrapping_add(divisor.wrapping_div(2))
+          .checked_div(divisor)
+        {
+          Some(width) => width,
+          None => continue,
+        };
+
+        match Orientation::from(horizontal) {
+          Orientation::Horizontal => {
+            let Ok(scale_scale_x) = scale.scale_x(length);
+            pos.x_advance = scale_scale_x;
           }
-
-          hb_unicode_funcs_t::SPACE_4_EM_18 => {
-            let length = ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                (({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, i64>(face.units_per_em);
-                  migrated_value
-                }) * 4
-                  / 18),
-              );
-              migrated_value
-            });
-            match horizontal {
-              true => {
-                pos.x_advance = scale.scale_x(length);
-              }
-              false => {
-                pos.y_advance = -scale.scale_y(length);
-              }
-            }
+          Orientation::Vertical => {
+            let Ok(scale_scale_y) = scale.scale_y(length);
+            pos.y_advance = scale_scale_y.wrapping_neg();
           }
-
-          hb_unicode_funcs_t::SPACE_FIGURE => {
-            for u in '0'..='9' {
-              match font_funcs.nominal_glyph(u as u32) {
-                Some(glyph) => {
-                  match horizontal {
-                    true => {
-                      pos.x_advance = font_funcs.advance_width(glyph);
-                    }
-                    false => {
-                      pos.y_advance = font_funcs.advance_height(glyph);
-                    }
-                  }
-                  break;
-                }
-                None => {}
-              }
-            }
-          }
-
-          hb_unicode_funcs_t::SPACE_PUNCTUATION => {
-            let punct = font_funcs
-              .nominal_glyph('.' as u32)
-              .or_else(|| font_funcs.nominal_glyph(',' as u32));
-
-            match punct {
-              Some(glyph) => match horizontal {
-                true => {
-                  pos.x_advance = font_funcs.advance_width(glyph);
-                }
-                false => {
-                  pos.y_advance = font_funcs.advance_height(glyph);
-                }
-              },
-              None => {}
-            }
-          }
-
-          hb_unicode_funcs_t::SPACE_NARROW => match horizontal {
-            true => {
-              pos.x_advance /= 2;
-            }
-            false => {
-              pos.y_advance /= 2;
-            }
-          },
-
-          _ => {}
         }
       }
-      false => {}
+
+      hb_unicode_funcs_t::SPACE_4_EM_18 => {
+        let Ok(units_per_em_i64) =
+          console_core_number_conversion::wrapped::<_, i64>(face.units_per_em);
+        let Ok(length) = console_core_number_conversion::wrapped::<_, i32>(i64::wrapping_div(
+          i64::wrapping_mul(units_per_em_i64, 4),
+          18,
+        ));
+
+        match Orientation::from(horizontal) {
+          Orientation::Horizontal => {
+            let Ok(scale_scale_x_2) = scale.scale_x(length);
+            pos.x_advance = scale_scale_x_2;
+          }
+          Orientation::Vertical => {
+            let Ok(scale_scale_y_2) = scale.scale_y(length);
+            pos.y_advance = scale_scale_y_2.wrapping_neg();
+          }
+        }
+      }
+
+      hb_unicode_funcs_t::SPACE_FIGURE => {
+        let Ok(()) = use_digit_advance(font_funcs, pos, Orientation::from(horizontal));
+      }
+
+      hb_unicode_funcs_t::SPACE_PUNCTUATION => {
+        let Ok(()) = use_punctuation_advance(font_funcs, pos, Orientation::from(horizontal));
+      }
+
+      hb_unicode_funcs_t::SPACE_NARROW => match Orientation::from(horizontal) {
+        Orientation::Horizontal => {
+          pos.x_advance = pos.x_advance.wrapping_div(2);
+        }
+        Orientation::Vertical => {
+          pos.y_advance = pos.y_advance.wrapping_div(2);
+        }
+      },
+
+      _ => {}
     }
   }
+
+  Ok(())
+}
+
+fn mark_direction(plan: &ShapePlan) -> Result<Direction, console_core_never::Never> {
+  let Ok(orientation) = plan.direction.is_horizontal();
+
+  match orientation {
+    Orientation::Horizontal => Ok(plan.direction),
+    Orientation::Vertical => {
+      let script = match plan.script {
+        Some(value) => value,
+        None => return Ok(Direction::LeftToRight),
+      };
+      let Ok(direction) = Direction::from_script(script);
+      Ok(match direction {
+        Some(value) => value,
+        None => Direction::LeftToRight,
+      })
+    }
+  }
+}
+
+struct LigaturePart {
+  number: i32,
+  count: i32,
+}
+
+fn ligature_extents(
+  mut extents: GlyphExtents,
+  direction: Direction,
+  part: LigaturePart,
+) -> Result<GlyphExtents, crate::BufferLimit> {
+  let column = match Equality::from(direction == Direction::LeftToRight) {
+    Equality::Equal => part.number,
+    Equality::Unequal => part.count.wrapping_sub(1).wrapping_sub(part.number),
+  };
+  let offset = column
+    .wrapping_mul(extents.width)
+    .checked_div(part.count)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+  extents.x_bearing = extents.x_bearing.wrapping_add(offset);
+  let checked_value = extents
+    .width
+    .checked_div(part.count)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+  extents.width = checked_value;
+  Ok(extents)
+}
+
+fn continues_cluster(info: &crate::GlyphInfo) -> Result<Requirements, console_core_never::Never> {
+  let Ok(hidden) = info.is_hidden();
+  let Ok(ignorable) = info.is_default_ignorable();
+  let Ok(mark) = info.is_unicode_mark();
+  Ok(Requirements::from(
+    matches!(hidden, crate::explicit_answers::Visibility::Hidden)
+      || matches!(
+        ignorable,
+        crate::explicit_answers::DefaultHandling::Ignorable
+      )
+      || matches!(mark, MarkClass::Mark),
+  ))
+}
+
+fn use_digit_advance(
+  font_funcs: &mut FontFuncsDispatch,
+  pos: &mut GlyphPosition,
+  orientation: Orientation,
+) -> Result<(), console_core_never::Never> {
+  'over_u_2: for u in '0'..='9' {
+    let Ok(explicit_value) =
+      font_funcs.nominal_glyph(<u32 as ::core::convert::From<char>>::from(u));
+
+    match explicit_value {
+      Some(glyph) => {
+        match orientation {
+          Orientation::Horizontal => {
+            let Ok(font_funcs_advance_width) = font_funcs.advance_width(glyph);
+            pos.x_advance = font_funcs_advance_width;
+          }
+          Orientation::Vertical => {
+            let Ok(font_funcs_advance_height) = font_funcs.advance_height(glyph);
+            pos.y_advance = font_funcs_advance_height;
+          }
+        }
+
+        break 'over_u_2;
+      }
+      None => {}
+    }
+  }
+
+  Ok(())
+}
+
+fn ligature_component(
+  info: &crate::GlyphInfo,
+  lig_id: u32,
+  num_lig_components: i32,
+) -> Result<Option<i32>, console_core_never::Never> {
+  match crate::explicit_answers::UpperBound::from(num_lig_components > 1) {
+    crate::explicit_answers::UpperBound::NotAbove => return Ok(None),
+    crate::explicit_answers::UpperBound::Above => {}
+  }
+
+  let Ok(info_lig_id) = info.lig_id();
+  let Ok(this_lig_id) = console_core_number_conversion::wrapped::<_, u32>(info_lig_id);
+  let mut this_lig_component = i32::wrapping_sub(
+    {
+      let Ok(info_lig_comp) = info.lig_comp();
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(info_lig_comp);
+      migrated_value
+    },
+    1,
+  );
+
+  match crate::explicit_answers::Alternatives::from(
+    lig_id == 0 || lig_id != this_lig_id || this_lig_component >= num_lig_components,
+  ) {
+    crate::explicit_answers::Alternatives::Any => {
+      this_lig_component = i32::wrapping_sub(num_lig_components, 1);
+    }
+    crate::explicit_answers::Alternatives::None => {}
+  }
+
+  Ok(Some(this_lig_component))
+}
+
+fn use_punctuation_advance(
+  font_funcs: &mut FontFuncsDispatch,
+  pos: &mut GlyphPosition,
+  orientation: Orientation,
+) -> Result<(), console_core_never::Never> {
+  let Ok(period) = font_funcs.nominal_glyph(u32::from('.'));
+  let punct = match period {
+    Some(glyph) => Some(glyph),
+    None => {
+      let Ok(comma) = font_funcs.nominal_glyph(u32::from(','));
+      comma
+    }
+  };
+
+  match punct {
+    Some(glyph) => match orientation {
+      Orientation::Horizontal => {
+        let Ok(font_funcs_advance_width_2) = font_funcs.advance_width(glyph);
+        pos.x_advance = font_funcs_advance_width_2;
+      }
+      Orientation::Vertical => {
+        let Ok(font_funcs_advance_height_2) = font_funcs.advance_height(glyph);
+        pos.y_advance = font_funcs_advance_height_2;
+      }
+    },
+    None => {}
+  }
+
+  Ok(())
 }

@@ -4,7 +4,7 @@ use std::{io, os::fd::OwnedFd};
 
 use crate::serving::Publisher;
 
-use console_bus::connection::{Bus, ConnectionError};
+use console_bus::connection::{BUS, Bus, ConnectionError};
 use console_bus::connection::{Effect, LocalBus};
 use console_bus::messages::{Kind, Message};
 use console_bus::properties;
@@ -17,11 +17,16 @@ use crate::sources::{self, Worker};
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const OWNER_CHANGED: &str = "NameOwnerChanged";
 const LAST_SCAN: &str = "LastScan";
 pub(crate) const SCAN_COMPLETE: &str = "scan-complete";
 
 fn listen(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
   let mut bus = Bus::system_until(stop).run(&mut LocalBus)?;
+  Bus::subscribe(&format!(
+    "type='signal',sender='{BUS}',interface='{BUS}',member='{OWNER_CHANGED}',arg0='{SERVICE}'"
+  ))
+  .run(&mut bus)?;
   let interface = properties::INTERFACE;
   let member = properties::CHANGED;
   Bus::subscribe(&format!(
@@ -61,18 +66,32 @@ fn scanned(message: &Message) -> Result<Worth, Never> {
   Ok(Worth::from(changed.is_some() || needs_read))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn hold<Dependency: console_operating_system_linux::latch::Wakeups>(
   clock: LiveClock,
   say: Publisher,
 ) -> impl console_operating_system_linux::Effect<Worker, io::Error, Dependency> {
-  sources::bus(clock, EventGroup::Wifi, say, listen, |message| {
-    let Ok(worth) = scanned(message);
+  sources::bus(clock, EventGroup::Wifi, say, listen, event)
+}
 
-    Ok(match worth {
-      Worth::Ignoring => None,
-      Worth::Querying => Some(SCAN_COMPLETE.to_string()),
-    })
+fn event(message: &Message) -> Result<Option<String>, Never> {
+  match (
+    message.kind,
+    message.interface.as_deref(),
+    message.member.as_deref(),
+    message.values.as_slice(),
+  ) {
+    (Kind::Signal, Some(BUS), Some(OWNER_CHANGED), [name, _, _]) => {
+      let Ok(owner) = name.text();
+      return Ok((owner == Some(SERVICE)).then(|| sources::REFRESH.to_owned()));
+    }
+    _other_message => {}
+  }
+
+  let Ok(worth) = scanned(message);
+  Ok(match worth {
+    Worth::Ignoring => None,
+    Worth::Querying => Some(SCAN_COMPLETE.to_string()),
   })
 }
 
@@ -80,6 +99,27 @@ pub(crate) fn hold<Dependency: console_operating_system_linux::latch::Wakeups>(
 mod tests {
   use super::*;
   use console_bus::messages::Value;
+
+  #[test]
+  fn a_network_manager_restart_refreshes_views_without_triggering_roaming() {
+    for (old, new) in [(":1.2", ""), ("", ":1.3"), (":1.3", ":1.4")] {
+      let mut message = Message {
+        kind: Kind::Signal,
+        interface: Some(BUS.to_owned()),
+        member: Some(OWNER_CHANGED.to_owned()),
+        values: vec![
+          Value::Word(SERVICE.to_owned()),
+          Value::Word(old.to_owned()),
+          Value::Word(new.to_owned()),
+        ],
+        ..Message::default()
+      };
+      assert_eq!(event(&message), Ok(Some(sources::REFRESH.to_owned())));
+      assert_eq!(crate::again::scanned(sources::REFRESH), Ok(Worth::Ignoring));
+      message.values = vec![Value::Word("org.bluez".to_owned()); 3];
+      assert_eq!(event(&message), Ok(None));
+    }
+  }
 
   struct PropertyChange<'a> {
     interface: &'a str,

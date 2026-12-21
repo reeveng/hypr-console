@@ -182,7 +182,7 @@ fn scan_while(
             control.checkpoint()?;
         }
 
-        offset += 1;
+        offset = (::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0;
     }
 
     Ok(offset)
@@ -203,8 +203,6 @@ fn push(tokens: &mut Vec<Token>, kind: TokenKind, start: usize, end: usize) {
     });
 }
 
-/// The order here follows the pinned Chevrotain token vocabulary, including its
-/// keyword longer alternatives and the dedicated JSON/stereotype lexer modes.
 pub(super) fn lex(
     source: &str,
     control: &OperationControl,
@@ -227,36 +225,37 @@ pub(super) fn lex(
         }
 
         if matches!(byte, b'\n' | b'\r') {
-            offset += if remaining.starts_with("\r\n") { 2 } else { 1 };
+            match (if remaining.starts_with("\r\n") { 2 } else { 1 }, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             push(&mut tokens, NewLine, start, offset);
             indented_line_start = true;
             continue;
         }
 
         if remaining.starts_with("\"`") {
-            offset = start + 2;
+            offset = ::core::primitive::usize::wrapping_add(start, 2);
 
-            while offset + 1 < bytes.len() && !(bytes[offset] == b'`' && bytes[offset + 1] == b'"')
+            while ::core::primitive::usize::wrapping_add(offset, 1) < bytes.len() && !(bytes[offset] == b'`' && bytes[::core::primitive::usize::wrapping_add(offset, 1)] == b'"')
             {
                 if offset & 1023 == 0 {
                     control.checkpoint()?;
                 }
 
-                offset += 1;
+                offset = ::core::primitive::usize::wrapping_add(offset, 1);
             }
 
-            if offset + 1 >= bytes.len() {
+            if ::core::primitive::usize::wrapping_add(offset, 1) >= bytes.len() {
                 return Ok(Err(issue("Unclosed Markdown string", start, bytes.len())));
             }
 
-            offset += 2;
+            offset = ::core::primitive::usize::wrapping_add(offset, 2);
             push(&mut tokens, MarkdownString, start, offset);
             indented_line_start = false;
             continue;
         }
 
         if indented_line_start && remaining.starts_with("%%") {
-            offset = scan_while(bytes, start + 2, |b| !matches!(b, b'\n' | b'\r'), control)?;
+            offset = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, 2), |b| !matches!(b, b'\n' | b'\r'), control)?;
             push(&mut tokens, Comment, start, offset);
             indented_line_start = false;
             continue;
@@ -272,12 +271,12 @@ pub(super) fn lex(
             };
 
             if let Some((kind, length)) = accessibility {
-                let delimiter = scan_while(bytes, start + length, hws, control)?;
+                let delimiter = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, length), hws, control)?;
 
                 if bytes.get(delimiter) == Some(&b':') {
                     offset = scan_while(
                         bytes,
-                        delimiter + 1,
+                        ::core::primitive::usize::wrapping_add(delimiter, 1),
                         |b| !matches!(b, b'\n' | b'\r'),
                         control,
                     )?;
@@ -287,10 +286,10 @@ pub(super) fn lex(
                 }
 
                 if kind == AccDescrLine && bytes.get(delimiter) == Some(&b'{') {
-                    let end = scan_while(bytes, delimiter + 1, |b| b != b'}', control)?;
+                    let end = scan_while(bytes, ::core::primitive::usize::wrapping_add(delimiter, 1), |b| b != b'}', control)?;
 
                     if end < bytes.len() {
-                        offset = end + 1;
+                        offset = ::core::primitive::usize::wrapping_add(end, 1);
                         push(&mut tokens, AccDescrBlock, start, offset);
                         indented_line_start = false;
                         continue;
@@ -301,13 +300,13 @@ pub(super) fn lex(
 
         indented_line_start = false;
 
-        if remaining.starts_with("json") && bytes.get(start + 4).is_some_and(|b| hws(*b)) {
-            let id_start = scan_while(bytes, start + 4, hws, control)?;
+        if remaining.starts_with("json") && bytes.get(::core::primitive::usize::wrapping_add(start, 4)).is_some_and(|b| hws(*b)) {
+            let id_start = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, 4), hws, control)?;
             let id_end = scan_while(bytes, id_start, word, control)?;
             let at = scan_while(bytes, id_end, hws, control)?;
 
             if id_end > id_start && bytes.get(at) == Some(&b'@') {
-                let brace = scan_while(bytes, at + 1, hws, control)?;
+                let brace = scan_while(bytes, ::core::primitive::usize::wrapping_add(at, 1), hws, control)?;
 
                 if bytes.get(brace) == Some(&b'{') {
                     push(&mut tokens, JsonDeclarationStart, start, brace);
@@ -322,7 +321,7 @@ pub(super) fn lex(
                         }
 
                         let byte = bytes[offset];
-                        offset += 1;
+                        offset = ::core::primitive::usize::wrapping_add(offset, 1);
 
                         if quoted {
                             if escaped {
@@ -335,9 +334,9 @@ pub(super) fn lex(
                         } else if byte == b'"' {
                             quoted = true;
                         } else if byte == b'{' {
-                            depth += 1;
+                            depth = depth.wrapping_add(1);
                         } else if byte == b'}' {
-                            depth -= 1;
+                            depth = depth.wrapping_sub(1);
 
                             match depth {
                                 0 => {
@@ -398,11 +397,12 @@ pub(super) fn lex(
                 remaining.starts_with(image)
             }
         }) {
-            if identifier_end > start + image.len() {
+            if identifier_end > (::core::num::Wrapping(start) + ::core::num::Wrapping(image.len())).0 {
                 offset = identifier_end;
                 push(&mut tokens, Identifier, start, offset);
             } else {
-                offset += image.len();
+                match (image.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 push(&mut tokens, kind, start, offset);
             }
 
@@ -410,33 +410,33 @@ pub(super) fn lex(
         }
 
         if remaining.starts_with("<<") {
-            push(&mut tokens, StereotypeStart, start, start + 2);
-            offset = start + 2;
+            push(&mut tokens, StereotypeStart, start, ::core::primitive::usize::wrapping_add(start, 2));
+            offset = ::core::primitive::usize::wrapping_add(start, 2);
 
             while offset < bytes.len()
                 && !matches!(bytes[offset], b'\n' | b'\r')
-                && !(bytes[offset] == b'>' && bytes.get(offset + 1) == Some(&b'>'))
+                && !(bytes[offset] == b'>' && bytes.get(::core::primitive::usize::wrapping_add(offset, 1)) == Some(&b'>'))
             {
                 if offset & 1023 == 0 {
                     control.checkpoint()?;
                 }
 
-                offset += 1;
+                offset = ::core::primitive::usize::wrapping_add(offset, 1);
             }
 
-            if bytes.get(offset..offset + 2) != Some(b">>") {
+            if bytes.get(offset..::core::primitive::usize::wrapping_add(offset, 2)) != Some(b">>") {
                 return Ok(Err(issue("Unclosed stereotype", start, offset)));
             }
 
-            let stereotype = &source[start + 2..offset];
+            let stereotype = &source[::core::primitive::usize::wrapping_add(start, 2)..offset];
 
             if stereotype.is_empty() || stereotype.chars().all(is_ecmascript_whitespace) {
-                return Ok(Err(issue("Expected stereotype text", start + 2, offset)));
+                return Ok(Err(issue("Expected stereotype text", ::core::primitive::usize::wrapping_add(start, 2), offset)));
             }
 
-            push(&mut tokens, StereotypeText, start + 2, offset);
-            push(&mut tokens, StereotypeEnd, offset, offset + 2);
-            offset += 2;
+            push(&mut tokens, StereotypeText, ::core::primitive::usize::wrapping_add(start, 2), offset);
+            push(&mut tokens, StereotypeEnd, offset, ::core::primitive::usize::wrapping_add(offset, 2));
+            offset = ::core::primitive::usize::wrapping_add(offset, 2);
             continue;
         }
 
@@ -449,19 +449,20 @@ pub(super) fn lex(
             .into_iter()
             .find(|(image, _)| remaining.starts_with(image))
         {
-            offset += image.len();
+            match (image.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             push(&mut tokens, kind, start, offset);
             continue;
         }
 
         if remaining.starts_with("--") {
-            let dash_end = scan_while(bytes, start + 2, |b| b == b'-', control)?;
+            let dash_end = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, 2), |b| b == b'-', control)?;
             let (kind, end) = if bytes.get(dash_end) == Some(&b'>') {
-                (ForwardSolid, dash_end + 1)
+                (ForwardSolid, ::core::primitive::usize::wrapping_add(dash_end, 1))
             } else if remaining.starts_with("--o") {
-                (ForwardCircle, start + 3)
+                (ForwardCircle, ::core::primitive::usize::wrapping_add(start, 3))
             } else if remaining.starts_with("--x") {
-                (ForwardCross, start + 3)
+                (ForwardCross, ::core::primitive::usize::wrapping_add(start, 3))
             } else {
                 (MarkerlessSolid, dash_end)
             };
@@ -471,13 +472,13 @@ pub(super) fn lex(
         }
 
         if remaining.starts_with("<--") {
-            offset = scan_while(bytes, start + 3, |b| b == b'-', control)?;
+            offset = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, 3), |b| b == b'-', control)?;
             push(&mut tokens, BackwardSolid, start, offset);
             continue;
         }
 
         if remaining.starts_with("o--") || remaining.starts_with("x--") {
-            offset += 3;
+            offset = ::core::primitive::usize::wrapping_add(offset, 3);
             push(
                 &mut tokens,
                 match byte {
@@ -495,7 +496,7 @@ pub(super) fn lex(
         }
 
         if remaining.starts_with("@{") {
-            offset += 2;
+            offset = ::core::primitive::usize::wrapping_add(offset, 2);
             push(&mut tokens, MetadataStart, start, offset);
             continue;
         }
@@ -503,7 +504,7 @@ pub(super) fn lex(
         if matches!(byte, b'"' | b'\'') {
             offset = scan_while(
                 bytes,
-                start + 1,
+                ::core::primitive::usize::wrapping_add(start, 1),
                 |b| b != byte && !matches!(b, b'\n' | b'\r'),
                 control,
             )?;
@@ -512,16 +513,16 @@ pub(super) fn lex(
                 return Ok(Err(issue("Unclosed quoted string", start, offset)));
             }
 
-            offset += 1;
+            offset = ::core::primitive::usize::wrapping_add(offset, 1);
             push(&mut tokens, PlainString, start, offset);
             continue;
         }
 
         match byte {
             b'#' => {
-                let end = scan_while(bytes, start + 1, |b| b.is_ascii_hexdigit(), control)?;
+                let end = scan_while(bytes, ::core::primitive::usize::wrapping_add(start, 1), |b| b.is_ascii_hexdigit(), control)?;
 
-                if end > start + 1 {
+                if end > ::core::primitive::usize::wrapping_add(start, 1) {
                     offset = end;
                     push(&mut tokens, HashColor, start, offset);
                     continue;
@@ -534,9 +535,9 @@ pub(super) fn lex(
             let mut css_end = identifier_end;
 
             while bytes.get(css_end) == Some(&b'-')
-                && bytes.get(css_end + 1).is_some_and(|b| word(*b))
+                && bytes.get(::core::primitive::usize::wrapping_add(css_end, 1)).is_some_and(|b| word(*b))
             {
-                css_end = scan_while(bytes, css_end + 1, word, control)?;
+                css_end = scan_while(bytes, ::core::primitive::usize::wrapping_add(css_end, 1), word, control)?;
             }
 
             if css_end > identifier_end {
@@ -549,14 +550,14 @@ pub(super) fn lex(
         let mut number_end = start;
 
         if byte.is_ascii_digit()
-            || (byte == b'.' && bytes.get(start + 1).is_some_and(u8::is_ascii_digit))
+            || (byte == b'.' && bytes.get(::core::primitive::usize::wrapping_add(start, 1)).is_some_and(u8::is_ascii_digit))
         {
             number_end = scan_while(bytes, start, |b| b.is_ascii_digit(), control)?;
 
             if bytes.get(number_end) == Some(&b'.')
-                && bytes.get(number_end + 1).is_some_and(u8::is_ascii_digit)
+                && bytes.get(::core::primitive::usize::wrapping_add(number_end, 1)).is_some_and(u8::is_ascii_digit)
             {
-                number_end = scan_while(bytes, number_end + 1, |b| b.is_ascii_digit(), control)?;
+                number_end = scan_while(bytes, ::core::primitive::usize::wrapping_add(number_end, 1), |b| b.is_ascii_digit(), control)?;
             }
 
             number_end = scan_while(bytes, number_end, |b| b.is_ascii_alphabetic(), control)?;
@@ -578,7 +579,7 @@ pub(super) fn lex(
         }
 
         if remaining.starts_with("\\,") {
-            offset += 2;
+            offset = ::core::primitive::usize::wrapping_add(offset, 2);
             push(&mut tokens, CssEscapedComma, start, offset);
             continue;
         }
@@ -609,7 +610,7 @@ pub(super) fn lex(
                 control,
             )?
         } else {
-            start + 1
+            ::core::primitive::usize::wrapping_add(start, 1)
         };
         push(&mut tokens, kind, start, offset);
     }

@@ -9,8 +9,12 @@ license.workspace = true
 name = "console_kernel"
 path = "src/lib.rs"
 
+[features]
+paravirtual-devices = ["dep:console-kernel-paravirtual-devices"]
+
 [dependencies]
-console-browser-site-isolation.workspace = true
+console-kernel-paravirtual-devices = { workspace = true, optional = true }
+console-kernel-site-isolation.workspace = true
 console-core-bitmap-font.workspace = true
 console-core-checksums.workspace = true
 console-core-geometry.workspace = true

@@ -162,7 +162,7 @@ fn console_point(criterion: &mut Criterion, binary: &Path) -> Result<(), Never> 
 }
 
 fn client(at: &Path) -> Result<Client, Failure> {
-  console_events::ipc::LocalEvents::run(Client::at(at, Trace::Quiet)).map_err(Failure::from)
+  console_events::ipc::LocalEvents::run(Client::at(at, Trace::Disabled)).map_err(Failure::from)
 }
 
 fn ping(peer: &mut Client) -> Result<(), Failure> {
@@ -173,7 +173,7 @@ fn ping(peer: &mut Client) -> Result<(), Failure> {
 
   match replied {
     Reply::Pong => Ok(()),
-    Reply::Workspace(_) | Reply::Fault(_) => Err(Failure::from("unexpected ping reply")),
+    Reply::Workspace(_) | Reply::Failure(_) => Err(Failure::from("unexpected ping reply")),
   }
 }
 
@@ -224,7 +224,7 @@ fn reference_point(criterion: &mut Criterion) -> Result<(), Never> {
 
 fn legacy(at: &Path) -> Result<BufReader<UnixStream>, Failure> {
   let mut peer = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at),
   )?;
   peer.set_read_timeout(Some(TIMEOUT))?;
   peer.set_write_timeout(Some(TIMEOUT))?;
@@ -499,7 +499,8 @@ fn live_workspace(criterion: &mut Criterion) -> Result<(), Never> {
 
   criterion.bench_function("workspace/live_shared_snapshot", |bench| {
     let Ok(peer) = checked(
-      console_events::ipc::LocalEvents::run(Client::session(Trace::Quiet)).map_err(Failure::from),
+      console_events::ipc::LocalEvents::run(Client::session(Trace::Disabled))
+        .map_err(Failure::from),
     );
     let Ok(()) = timed(bench, peer, |client| {
       let snapshot = cached(client)?;
@@ -530,7 +531,7 @@ fn cached(peer: &mut Client) -> Result<Snapshot, Failure> {
 
   match reply {
     Reply::Workspace(Workspace::Fresh { snapshot, .. }) => Ok(snapshot),
-    Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Fault(_) => Err(Failure::from(
+    Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Failure(_) => Err(Failure::from(
       "the workspace feed must have a fresh snapshot before benchmarking",
     )),
   }

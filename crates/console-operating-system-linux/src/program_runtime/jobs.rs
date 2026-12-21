@@ -156,7 +156,7 @@ fn start<E: Send + 'static>(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn collect<E: Send + 'static, Dependency: Workers>(
   child: Forked,
   fork: Fork,

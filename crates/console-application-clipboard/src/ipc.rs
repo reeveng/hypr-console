@@ -137,7 +137,7 @@ fn capture_path(places: &mut impl Locations) -> io::Result<PathBuf> {
   Ok(socket.with_file_name("paused"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Error, Dependency> {
   |services: &mut Dependency| {
     let flag = capture_path(services.places())?;
@@ -152,7 +152,7 @@ pub fn capture<Dependency: ClipboardServices>() -> impl Effect<Capture, io::Erro
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_capture<Dependency: ClipboardServices>(
   capture: Capture,
 ) -> impl Effect<(), io::Error, Dependency> {
@@ -196,7 +196,7 @@ fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn listen<Dependency: ClipboardServices>() -> impl Effect<UnixListener, io::Error, Dependency>
 {
   |services: &mut Dependency| {
@@ -279,7 +279,7 @@ fn finish_request(stream: &UnixStream, timed: Within<'_>) -> io::Result<Reply> {
   read(timed, MAX_REPLY)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask<Dependency: ClipboardServices>(
   request: Request,
 ) -> impl Effect<Reply, io::Error, Dependency> {
@@ -292,7 +292,7 @@ pub fn ask<Dependency: ClipboardServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn copy_png<Dependency: ClipboardServices>(
   input: impl Read,
 ) -> impl Effect<Reply, io::Error, Dependency> {

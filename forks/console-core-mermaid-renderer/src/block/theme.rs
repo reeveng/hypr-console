@@ -22,7 +22,6 @@ use crate::family::{
 use crate::model::BlockDiagramLayout;
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Block edge-label background owner, shared with Flowchart.
 #[derive(Debug)]
 pub(crate) struct BlockLabelBackgroundPlan(crate::family::EdgeLabelBackgroundPlan, Box<str>);
 
@@ -66,7 +65,6 @@ impl BlockLabelBackgroundPlan {
     }
 }
 
-/// Per-node label paint, resolved against source ownership for the SVG writer.
 #[derive(Debug)]
 pub(crate) struct BlockNodeLabelPaintPlan {
     paints: Box<[Option<DirectPaintExpectation>]>,
@@ -262,13 +260,15 @@ impl BlockNodeLabelPaintPlan {
             work.charge(1)?;
             let source = sources.get(node.id.as_str());
             let html_paint = if html_labels {
-                Some(BlockHtmlLabelPaintFacts::prepare(
+                let prepare = BlockHtmlLabelPaintFacts::prepare(
                     match prepared_labels.node_xhtml(&node.id) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => "",
                     },
                     work,
-                )?)
+                )?;
+
+                Some(prepare)
             } else {
                 None
             };
@@ -329,7 +329,7 @@ impl BlockNodeLabelPaintPlan {
                 }) > 0.0;
             let ordinal_cluster_style;
             let cluster = if composites.contains(node.id.as_str()) {
-                cluster_index += 1;
+                cluster_index = ::core::primitive::usize::wrapping_add(cluster_index, 1);
                 cluster_owned_fill.push(owned || !visible);
 
                 if visible {
@@ -359,7 +359,7 @@ impl BlockNodeLabelPaintPlan {
                 dynamic_style = { let checked_value_2 = theme_2.text_style_with_work_meter(
                     ThemeTarget::NodeLabel,
                     ThemeVariant::Default,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work,
                 )?; checked_value_2 };
                 &dynamic_style
@@ -581,7 +581,8 @@ impl BlockNodeLabelPaintPlan {
             }
         };
 
-        receipt.recorded += 1;
+        match (1, &mut receipt.recorded) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         receipt.ledger.record(
             Some(expected),
             false,
@@ -613,7 +614,6 @@ enum BlockTypographyOutcome {
     ConfigOwned,
 }
 
-/// Final Block typography shared by layout measurement and SVG CSS.
 #[derive(Debug)]
 pub(crate) struct BlockTypographyThemePlan {
     css_binding: BlockCssThemeBinding,
@@ -834,7 +834,6 @@ struct BlockNodePaint {
     stroke: Option<Box<str>>,
 }
 
-/// Block node shell paint resolved once for the SVG writer.
 #[derive(Debug)]
 pub(crate) struct BlockNodePaintThemePlan {
     bindings: Box<[Option<super::node_binding::BlockNodeTerminalBinding>]>,
@@ -937,7 +936,7 @@ impl BlockNodePaintThemePlan {
                 ordinal_node_style = { let checked_value_3 = theme_2.style_with_work_meter(
                     ThemeTarget::Node,
                     ThemeVariant::Default,
-                    Some(node_index + 1),
+                    Some(node_index.wrapping_add(1)),
                     work_meter,
                 )?; checked_value_3 };
                 &ordinal_node_style
@@ -956,7 +955,7 @@ impl BlockNodePaintThemePlan {
             );
 
             if composites.contains(layout.nodes[node_index].id.as_str()) {
-                cluster_index += 1;
+                cluster_index = ::core::primitive::usize::wrapping_add(cluster_index, 1);
 
 
                 let owned_fill_2 = source_fill || cluster_config_fill || paint.fill.is_some();
@@ -1246,7 +1245,6 @@ struct NodeRuleObservation {
     capabilities: BTreeMap<ResolvedStyleProperty, ThemeCapability>,
 }
 
-/// Precomputed Mermaid source-style owners for Block node shell paint.
 struct BlockNodePaintSourceOwnership {
     fill_classes: BTreeSet<String>,
     stroke_classes: BTreeSet<String>,

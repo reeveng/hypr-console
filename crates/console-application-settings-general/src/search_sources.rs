@@ -115,7 +115,7 @@ impl Sources {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<SettingsStore: Store>() -> impl Effect<Sources, Never, SettingsStore> {
   |store: &mut SettingsStore| {
     let Ok(path) = store.path();
@@ -137,7 +137,7 @@ pub fn current<SettingsStore: Store>() -> impl Effect<Sources, Never, SettingsSt
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn set<SettingsStore: Store>(
   source: Source,
   state: State,

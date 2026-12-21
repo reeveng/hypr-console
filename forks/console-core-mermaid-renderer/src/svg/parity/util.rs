@@ -7,8 +7,6 @@ use std::fmt::Write as _;
 
 use super::SvgOutput;
 
-/// CSS selector identity that preserves the renderer-owned diagram-id projection for every
-/// selector occurrence while still supporting raw test identifiers.
 #[derive(Clone, Copy)]
 pub(super) struct CssSelectorDiagramId<I>(I);
 
@@ -39,8 +37,6 @@ pub(super) const fn css_selector_diagram_id<I>(diagram_id: I) -> CssSelectorDiag
     CssSelectorDiagramId(diagram_id)
 }
 
-/// Returns only the style attribute accepted by the output sink.
-/// Final document checkpoints still own failures in subsequent writes.
 pub(super) fn write_style_attribute<'a>(
     out: &mut impl SvgOutput,
     style: Option<&'a str>,
@@ -317,14 +313,14 @@ fn append_fixed_3dp_trimmed(out: &mut impl SvgOutput, k: i64) {
     }
 
     let mut frac_str = [b'0'; 3];
-    *{ let [_explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', (::core::primitive::u64::wrapping_div(frac, 100) as u8));
-    *{ let [_, _explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', (::core::primitive::u64::wrapping_rem(::core::primitive::u64::wrapping_div(frac, 10), 10) as u8));
-    *{ let [_, _, _explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', (::core::primitive::u64::wrapping_rem(frac, 10) as u8));
+    *{ let [_explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', ::core::primitive::u64::wrapping_div(frac, 100) as u8);
+    *{ let [_, _explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', ::core::primitive::u64::wrapping_rem(::core::primitive::u64::wrapping_div(frac, 10), 10) as u8);
+    *{ let [_, _, _explicit_part, ..] = &mut frac_str; _explicit_part } = ::core::primitive::u8::wrapping_add(b'0', ::core::primitive::u64::wrapping_rem(frac, 10) as u8);
 
     let mut end = 3usize;
 
     for _ in (::core::ops::Range { start: 0, end }).rev() {
-        match frac_str[end - 1] {
+        match frac_str[end.wrapping_sub(1)] {
             b'0' => {},
             _ => break,
         };
@@ -441,7 +437,7 @@ fn xml_text_replacement(
     };
     *trailing_brackets = match ch {
         ']' => {
-            (*trailing_brackets + 1).min(2)
+            ::core::primitive::u8::wrapping_add(*trailing_brackets, 1).min(2)
         },
         _ => {
             0
@@ -482,9 +478,6 @@ pub(super) fn escape_xml_raw_into(out: &mut impl SvgOutput, text: &str) {
     escape_xml_raw_into_mode(out, text, false);
 }
 
-/// Serialize a text node with the same conservative escaping used by browser XMLSerializer.
-/// Chromium emits `&gt;` for every literal greater-than character in text content, even though
-/// XML only requires that escape when it would close a CDATA section.
 pub(super) fn escape_xml_serialized_text_into(out: &mut impl SvgOutput, text: &str) {
     escape_xml_raw_into_mode(out, text, true);
 }
@@ -520,7 +513,7 @@ fn escape_xml_raw_into_mode(out: &mut impl SvgOutput, text: &str, escape_greater
         }
 
         out.push_str(replacement_2);
-        start = i + ch.len_utf8();
+        start = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     if start < text.len() {
@@ -574,7 +567,7 @@ impl std::fmt::Display for EscapeXmlDisplay<'_> {
             }
 
             f.write_str(replacement_2)?;
-            start = i + ch.len_utf8();
+            start = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
         }
 
         if start < text.len() {
@@ -616,7 +609,7 @@ pub(super) fn escape_attr_into(out: &mut impl SvgOutput, text: &str) {
         }
 
         out.push_str(replacement);
-        start = i + ch.len_utf8();
+        start = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     if start < text.len() {
@@ -656,7 +649,7 @@ impl<T: std::fmt::Display> std::fmt::Display for EscapeAttrDisplay<T> {
                     }
 
                     self.formatter.write_str(replacement)?;
-                    start = i + ch.len_utf8();
+                    start = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
                 }
 
                 if start < text.len() {

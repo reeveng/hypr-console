@@ -52,7 +52,7 @@ pub(crate) fn default_use_max_width() -> bool {
 
 #[must_use]
 fn section_index(full_section: i64, theme_color_limit: usize) -> i64 {
-    (full_section % theme_color_limit as i64) - 1
+    ::core::primitive::i64::wrapping_sub(full_section % theme_color_limit as i64, 1)
 }
 
 #[must_use]
@@ -110,7 +110,7 @@ fn wrap_tokens(text: &str) -> Vec<String> {
                     break 'inner_while_2;
                 }
 
-                i += c.len_utf8();
+                match (c.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             out.push(" ".to_string());
@@ -132,11 +132,11 @@ fn wrap_tokens(text: &str) -> Vec<String> {
             }
 
             if rest.starts_with("<br>") {
-                i += "<br>".len();
+                match ("<br>".len(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else if rest.starts_with("<br/>") {
-                i += "<br/>".len();
+                match ("<br/>".len(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else {
-                i += "<br />".len();
+                match ("<br />".len(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             out.push("<br>".to_string());
@@ -144,7 +144,8 @@ fn wrap_tokens(text: &str) -> Vec<String> {
         }
 
         buf.push(ch);
-        i += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if !buf.is_empty() {
@@ -712,7 +713,7 @@ fn layout_timeline_horizontal(
             orphan_x += TASK_STEP_X;
 
             if !disable_multicolor {
-                orphan_section_color += 1;
+                orphan_section_color = ::core::primitive::i64::wrapping_add(orphan_section_color, 1);
             }
         }
     }
@@ -931,7 +932,7 @@ fn layout_vertical_tasks<'a>(
         task_y += task_spacing;
 
         if advance_section_color {
-            section_color += 1;
+            section_color = ::core::primitive::i64::wrapping_add(section_color, 1);
         }
     }
 

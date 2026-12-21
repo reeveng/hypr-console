@@ -106,7 +106,7 @@ impl<'a> Stream<'a> {
 
     (!(link.contains('\'') || link.contains('"')))
       .then_some(())
-      .ok_or_else(|| Error::InvalidValue)?;
+      .ok_or(Error::InvalidValue)?;
 
     let Ok(()) = self.skip_spaces();
 

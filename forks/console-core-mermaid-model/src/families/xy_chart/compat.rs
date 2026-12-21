@@ -38,25 +38,31 @@ pub fn project(
 
 #[must_use]
 fn option_string_value(value: &Option<String>) -> Value {
-    value
+    match (value
         .as_ref()
-        .map(|value| Value::String(value.clone()))
-        .unwrap_or(Value::Null)
+        .map(|value_2| Value::String(value_2.clone())), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    }
 }
 
 #[must_use]
 fn optional_f64_value(value: Option<f64>) -> Value {
-    value
+    match (value
         .and_then(Number::from_f64)
-        .map(Value::Number)
-        .unwrap_or(Value::Null)
+        .map(Value::Number), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    }
 }
 
 #[must_use]
 fn f64_value(value: f64) -> Value {
-    Number::from_f64(value)
-        .map(Value::Number)
-        .unwrap_or(Value::Null)
+    match (Number::from_f64(value)
+        .map(Value::Number), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    }
 }
 
 #[must_use]
@@ -99,7 +105,10 @@ fn plot_value(plot: &XyChartPlotModel) -> Value {
     );
     out.insert(
         "title".to_string(),
-        Value::String(plot.title.clone().unwrap_or_default()),
+        Value::String(match plot.title.clone() {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => ::std::string::String::new(),
+        }),
     );
     out.insert(
         "values".to_string(),

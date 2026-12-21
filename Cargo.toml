@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*", "forks/console-core-networking"]
+members = ["crates/*"]
 exclude = ["tools", "forks", "crates/console-browser-renderer-servo", "crates/console-browser-renderer-webkit"]
 resolver = "3"
 
@@ -51,8 +51,8 @@ console-core-facsimile-images = { path = "crates/console-core-facsimile-images" 
 console-core-byte-sources = { path = "crates/console-core-byte-sources" }
 console-core-markdown = { path = "forks/console-core-markdown" }
 console-core-mermaid = { path = "forks/console-core-mermaid", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
-console-core-audio-metadata = { path = "crates/console-core-audio-metadata", default-features = false }
-console-core-moving-picture-experts-group-audio-frames = { path = "crates/console-core-moving-picture-experts-group-audio-frames" }
+console-core-audio-decoding-metadata = { path = "crates/console-core-audio-decoding-metadata", default-features = false }
+console-core-audio-decoding-moving-picture-experts-group-audio-frames = { path = "crates/console-core-audio-decoding-moving-picture-experts-group-audio-frames" }
 console-core-audio-decoding = { path = "crates/console-core-audio-decoding" }
 console-core-audio-decoding-opus = { path = "crates/console-core-audio-decoding-opus" }
 console-core-video-decoding = { path = "crates/console-core-video-decoding" }
@@ -60,6 +60,7 @@ console-core-video-decoding-advanced-video-coding = { path = "crates/console-cor
 console-core-aomedia-video-1-digital-signal-processing = { path = "crates/console-core-aomedia-video-1-digital-signal-processing" }
 console-core-aomedia-video-1-entropy-decoding = { path = "crates/console-core-aomedia-video-1-entropy-decoding" }
 console-core-aomedia-video-1-quantization = { path = "crates/console-core-aomedia-video-1-quantization" }
+console-core-aomedia-video-1-digital-signal-processing-scalar = { path = "crates/console-core-aomedia-video-1-digital-signal-processing-scalar" }
 console-core-aomedia-video-1-digital-signal-processing-x86 = { path = "crates/console-core-aomedia-video-1-digital-signal-processing-x86" }
 console-core-aomedia-video-1-digital-signal-processing-aarch64 = { path = "crates/console-core-aomedia-video-1-digital-signal-processing-aarch64" }
 console-core-video-decoding-aomedia-video-1 = { path = "crates/console-core-video-decoding-aomedia-video-1" }
@@ -209,6 +210,7 @@ console-panel-service = { path = "crates/console-panel-service" }
 console-core-quick-response-codes = { path = "crates/console-core-quick-response-codes" }
 console-core-places = { path = "crates/console-core-places" }
 console-core-time = { path = "crates/console-core-time" }
+console-core-networking = { path = "crates/console-core-networking" }
 console-program-contract = { path = "crates/console-program-contract" }
 console-program-runtime = { path = "crates/console-program-runtime" }
 console-operating-system-audio = { path = "crates/console-operating-system-audio" }
@@ -266,6 +268,7 @@ console-repository = { path = "crates/console-repository" }
 console-screen = { path = "crates/console-screen" }
 console-draw-surface = { path = "crates/console-draw-surface" }
 console-session = { path = "crates/console-session" }
+console-session-contract = { path = "crates/console-session-contract" }
 console-session-plasma = { path = "crates/console-session-plasma" }
 console-application-settings = { path = "crates/console-application-settings" }
 console-night-light = { path = "crates/console-night-light" }
@@ -287,7 +290,7 @@ console-kernel-paravirtual-devices = { path = "crates/console-kernel-paravirtual
 console-kernel-scheduling = { path = "crates/console-kernel-scheduling" }
 console-kernel-files = { path = "crates/console-kernel-files" }
 console-kernel-software = { path = "crates/console-kernel-software" }
-console-browser-site-isolation = { path = "crates/console-browser-site-isolation" }
+console-kernel-site-isolation = { path = "crates/console-kernel-site-isolation" }
 console-waiting = { path = "crates/console-waiting" }
 console-sound-effects = { path = "crates/console-sound-effects" }
 console-core-words = { path = "crates/console-core-words" }

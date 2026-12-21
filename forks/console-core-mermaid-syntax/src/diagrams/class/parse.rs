@@ -370,12 +370,14 @@ pub(crate) fn parse_class_typed_with_render_context_controlled(
         Ok(source) => {
             let model = source.db.into_semantic_model(&meta.diagram_type);
             let style_facts = model.style_precedence_facts.clone();
+            let class_diagram = class_typed::ClassDiagram::new_controlled(
+                model,
+                meta.effective_config.as_config(),
+                control,
+            )?;
+
             Ok(Ok((
-                class_typed::ClassDiagram::new_controlled(
-                    model,
-                    meta.effective_config.as_config(),
-                    control,
-                )?,
+                class_diagram,
                 style_facts,
             )))
         }

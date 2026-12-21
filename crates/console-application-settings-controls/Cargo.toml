@@ -5,9 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+testing = []
+
 [dependencies]
 console-core-controls.workspace = true
 console-core-localization.workspace = true
+console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-notifications.workspace = true

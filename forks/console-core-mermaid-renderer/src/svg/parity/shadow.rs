@@ -55,7 +55,7 @@ pub(super) fn write_theme_shadow_application(
 
                     let input = match stage.input {
                         EffectInput::SourceGraphic => "SourceGraphic".to_owned(),
-                        EffectInput::Previous => format!("merman-shadow-{}-result", index - 1),
+                        EffectInput::Previous => format!("merman-shadow-{}-result", ::core::primitive::usize::wrapping_sub(index, 1)),
                     };
                     let _ = write!(
                         out,

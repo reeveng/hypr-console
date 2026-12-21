@@ -15,9 +15,9 @@
 //! the digitizer read beside the compositor, and both answer a question the
 //! layer shell already answers: a strip `EDGE` deep along the top, on the
 //! overlay layer, is where every pull starts, and a touch that starts on a
-//! surface keeps reporting to it wherever the finger goes after. What it costs
-//! is the top `EDGE` points of whatever is under it, which on this desktop is
-//! the top of the bar.
+//! surface keeps reporting to it wherever the finger goes after. Keep this
+//! strip within the bar's outer margin. A tap inside the strip cannot reach
+//! the button underneath it, even when the gesture ends without a swipe.
 //!
 //! The sheet goes the way it came: a swipe up puts it away, and so does a tap
 //! outside its buttons, because a finger that has left the button has
@@ -43,7 +43,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32};
 use console_core_shapes::{Covers, Edge, Panel, Round, Shape, Text, Weight};
 
-pub const EDGE: u32 = 10;
+pub const EDGE: u32 = console_onscreen::CONTROL_CENTER_EDGE;
 
 const MARGIN: u32 = 16;
 

@@ -28,7 +28,7 @@ use crate::socket_effect::{self, FrameError, Frames, Readiness};
 const MAX_RESTARTS: u32 = 8;
 
 #[derive(Debug)]
-enum Fault {
+enum CompositorError {
   Locating(io::Error),
   Opening(PathBuf, io::Error),
   Reading(ReadError),
@@ -36,7 +36,7 @@ enum Fault {
   Waiting(io::Error),
 }
 
-impl fmt::Display for Fault {
+impl fmt::Display for CompositorError {
   fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Locating(fault) => write!(to, "locating the compositor socket: {fault}"),
@@ -48,9 +48,9 @@ impl fmt::Display for Fault {
   }
 }
 
-impl std::error::Error for Fault {}
+impl std::error::Error for CompositorError {}
 
-impl Classified for Fault {
+impl Classified for CompositorError {
   fn classification(&self) -> Result<Classification, Never> {
     let Ok(recovery) = match self {
       Self::Locating(_) | Self::Waiting(_) => Ok(Recovery::Fatal),
@@ -67,15 +67,15 @@ impl Classified for Fault {
   }
 }
 
-impl From<Fault> for io::Error {
-  fn from(fault: Fault) -> Self {
+impl From<CompositorError> for io::Error {
+  fn from(fault: CompositorError) -> Self {
     let kind = match &fault {
-      Fault::Locating(_) => io::ErrorKind::InvalidInput,
-      Fault::Opening(_, source)
-      | Fault::Reading(ReadError::Io(source))
-      | Fault::Waiting(source) => source.kind(),
-      Fault::Closed => io::ErrorKind::UnexpectedEof,
-      Fault::Reading(ReadError::TooLong { .. } | ReadError::NotUtf8(_)) => {
+      CompositorError::Locating(_) => io::ErrorKind::InvalidInput,
+      CompositorError::Opening(_, source)
+      | CompositorError::Reading(ReadError::Io(source))
+      | CompositorError::Waiting(source) => source.kind(),
+      CompositorError::Closed => io::ErrorKind::UnexpectedEof,
+      CompositorError::Reading(ReadError::TooLong { .. } | ReadError::NotUtf8(_)) => {
         io::ErrorKind::InvalidData
       }
     };
@@ -112,20 +112,20 @@ where
 
 fn connection<E>(
   at: impl Fn() -> Result<PathBuf, E> + Send + Sync + 'static,
-) -> Effect<UnixStream, Fault>
+) -> Effect<UnixStream, CompositorError>
 where
   E: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
   Effect::from_sync(move |_| {
     at()
-      .map_err(|why| Fault::Locating(io::Error::other(why)))
+      .map_err(|why| CompositorError::Locating(io::Error::other(why)))
       .and_then(|path| {
         let connected = console_operating_system_linux::Effect::run(
           connect_nonblocking(&path),
           &mut LocalSocket,
         );
 
-        connected.map_err(|fault| Fault::Opening(path, fault))
+        connected.map_err(|fault| CompositorError::Opening(path, fault))
       })
   })
 }
@@ -139,10 +139,10 @@ where
 )]
 fn start_with(
   runtime: Runtime,
-  open: Effect<UnixStream, Fault>,
+  open: Effect<UnixStream, CompositorError>,
   say: Publisher,
   io: Arc<Readiness>,
-  observe: impl Fn(WorkerEvent<'_, Fault>) -> Result<(), Never> + Send + Sync + 'static,
+  observe: impl Fn(WorkerEvent<'_, CompositorError>) -> Result<(), Never> + Send + Sync + 'static,
 ) -> io::Result<Worker> {
   let input = Arc::clone(&io);
   let make = move |stopped: Arc<std::os::fd::OwnedFd>| {
@@ -150,7 +150,7 @@ fn start_with(
       let exit = match sources::check_stop(&stopped) {
         Ok(()) => Exit::Success(()),
         Err(cause) => {
-          let Ok(fault) = cause.map_error(Fault::Waiting);
+          let Ok(fault) = cause.map_error(CompositorError::Waiting);
           Exit::Failure(fault)
         }
       };
@@ -163,9 +163,9 @@ fn start_with(
       max_restarts: MAX_RESTARTS,
       steady_after: STOOD,
     };
-    policy.supervise(checked, move |socket| stream(socket, &say, &input), observe)
+    policy.boot(checked, move |socket| stream(socket, &say, &input), observe)
   };
-  let (stop, run) = socket_effect::worker(runtime, io, make, Fault::Waiting)?;
+  let (stop, run) = socket_effect::worker(runtime, io, make, CompositorError::Waiting)?;
   let Ok(worker) = Worker::new(stop, move || match run() {
     Exit::Success(()) => Exit::Success(()),
     Exit::Failure(cause) => {
@@ -183,7 +183,11 @@ fn start_with(
     reason = "the scoped relay and its current socket reader share only the readiness registration. The socket has one owner"
   )
 )]
-fn stream(socket: UnixStream, say: &Publisher, readiness: &Arc<Readiness>) -> Effect<(), Fault> {
+fn stream(
+  socket: UnixStream,
+  say: &Publisher,
+  readiness: &Arc<Readiness>,
+) -> Effect<(), CompositorError> {
   let connection = Mutex::new(Some(socket));
   let publisher = say.clone();
   let reader = Arc::clone(readiness);
@@ -208,7 +212,7 @@ async fn forward(
   say: &Publisher,
   readiness: &Readiness,
   clock: &AsyncClock,
-) -> Result<(), Fault> {
+) -> Result<(), CompositorError> {
   use console_compositor::socket::Connection;
   let Ok(native) = console_compositor::LocalCompositor::default().native_control();
 
@@ -224,10 +228,10 @@ async fn forward(
       .read(readiness, clock, None)
       .await
       .map_err(|fault| match fault {
-        FrameError::Reading(read) => Fault::Reading(read),
-        FrameError::Waiting(wait) => Fault::Waiting(wait),
+        FrameError::Reading(read) => CompositorError::Reading(read),
+        FrameError::Waiting(wait) => CompositorError::Waiting(wait),
       })?;
-    let frame = received.ok_or(Fault::Closed)?;
+    let frame = received.ok_or(CompositorError::Closed)?;
     let Ok(change) = sources::line_change(EventGroup::Compositor, frame);
 
     Ok(match say.send_async(change).await {
@@ -244,25 +248,26 @@ async fn forward_native(
   readiness: &Readiness,
   clock: &AsyncClock,
   endpoint: &std::path::Path,
-) -> Result<(), Fault> {
+) -> Result<(), CompositorError> {
   use console_compositor::native::{Changes, WorkspaceUpdate, read_update};
   use rustix::event::epoll::EventFlags;
 
   iterate_async(Changes::default(), |mut changes| async move {
     socket_effect::ready_before(socket, readiness, clock, EventFlags::IN, None)
       .await
-      .map_err(Fault::Waiting)?;
-    let update = read_update(socket).map_err(|fault| Fault::Reading(ReadError::Io(fault)))?;
+      .map_err(CompositorError::Waiting)?;
+    let update = console_compositor::native::run_shared(read_update(), socket)
+      .map_err(|fault| CompositorError::Reading(ReadError::Io(fault)))?;
 
     match update {
-      WorkspaceUpdate::Disconnected => return Err(Fault::Closed),
+      WorkspaceUpdate::Disconnected => return Err(CompositorError::Closed),
       WorkspaceUpdate::Pending => return Ok(Step::Again(changes)),
-      WorkspaceUpdate::Changed => {}
+      WorkspaceUpdate::Modified => {}
     }
 
     let updates = changes
       .refresh(endpoint)
-      .map_err(|fault| Fault::Reading(ReadError::Io(io::Error::other(fault))))?;
+      .map_err(|fault| CompositorError::Reading(ReadError::Io(io::Error::other(fault))))?;
 
     for text in updates {
       let change = console_program_contract::Change {
@@ -281,7 +286,7 @@ async fn forward_native(
   .await
 }
 
-fn report(event: WorkerEvent<'_, Fault>) -> Result<(), Never> {
+fn report(event: WorkerEvent<'_, CompositorError>) -> Result<(), Never> {
   match event {
     WorkerEvent::Retrying {
       cause,

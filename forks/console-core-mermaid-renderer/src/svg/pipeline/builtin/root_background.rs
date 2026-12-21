@@ -103,8 +103,8 @@ pub(crate) fn set_root_background_color(
         Some((style_value_start, style_value_end)) => {
             let style = &tag[style_value_start..style_value_end];
             let rewritten = set_background_in_style_attr(style, &escaped_color);
-            let absolute_value_start = svg_start + style_value_start;
-            let absolute_value_end = svg_start + style_value_end;
+            let absolute_value_start = ::core::primitive::usize::wrapping_add(svg_start, style_value_start);
+            let absolute_value_end = ::core::primitive::usize::wrapping_add(svg_start, style_value_end);
 
             return Some(RootBackgroundEdit::new(
                 absolute_value_start..absolute_value_end,
@@ -115,7 +115,7 @@ pub(crate) fn set_root_background_color(
     }
 
     let insert_at = if svg.as_bytes().get(svg_end.saturating_sub(1)) == Some(&b'/') {
-        svg_end - 1
+        ::core::primitive::usize::wrapping_sub(svg_end, 1)
     } else {
         svg_end
     };

@@ -33,7 +33,7 @@ const NO_ATOM: Error = Error::DecodeError("isomp4: no atom is open to read");
 const ATOM_SIZE_INVALID: Error = Error::DecodeError("isomp4: atom size is invalid");
 
 enum Required {
-  Missing,
+  Absent,
   Seen,
 }
 
@@ -41,7 +41,7 @@ impl Required {
   fn checked(self, missing: Error) -> Result<()> {
     match self {
       Self::Seen => Ok(()),
-      Self::Missing => Err(missing),
+      Self::Absent => Err(missing),
     }
   }
 }

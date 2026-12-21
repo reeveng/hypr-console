@@ -54,7 +54,7 @@ pub struct Adjustments(u8);
 
 enum Decision {
   Adjust,
-  Keep,
+  Retain,
 }
 
 enum Fit {
@@ -77,7 +77,7 @@ impl Adjustments {
     let Ok(mask) = rule.mask();
 
     Ok(match (self.0 & mask, fit) {
-      (0, _) | (_, Fit::Inside) => Decision::Keep,
+      (0, _) | (_, Fit::Inside) => Decision::Retain,
       (_, Fit::Constrained) => Decision::Adjust,
     })
   }
@@ -131,7 +131,7 @@ impl Positioner {
         .adjustments
         .decide(Adjustment::Flip, fits(initial));
       let flipped = match flip {
-        Decision::Keep => initial,
+        Decision::Retain => initial,
         Decision::Adjust => {
           let Ok(anchor) = alignment.anchor.opposite();
           let Ok(gravity) = alignment.gravity.opposite();
@@ -147,13 +147,13 @@ impl Positioner {
         .adjustments
         .decide(Adjustment::Slide, fits(flipped));
       let slid = match slide {
-        Decision::Keep => flipped,
+        Decision::Retain => flipped,
         Decision::Adjust => flipped.clamp(start, end.saturating_sub(length).max(start)),
       };
       let Ok(resize) = alignment.adjustments.decide(Adjustment::Resize, fits(slid));
 
       match resize {
-        Decision::Keep => (slid, length),
+        Decision::Retain => (slid, length),
         Decision::Adjust => {
           let clipped_start = slid.max(start);
           let clipped_end = slid.saturating_add(length).min(end);

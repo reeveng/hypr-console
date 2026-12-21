@@ -81,9 +81,6 @@ fn contains_malformed_xml_entity_reference(s: &str) -> bool {
 
 #[test]
 fn rendered_svgs_do_not_contain_mermaid_entity_placeholders() {
-    // Mermaid preprocesses input with `encodeEntities(...)`, which introduces placeholder sequences
-    // like `ﬂ°...¶ß` (to avoid grammar conflicts with `#...;`). Rendered SVG output should not leak
-    // these internal placeholders.
     let fixtures = vec![
         "quadrantchart/stress_quadrantchart_batch1_unicode_quotes_punct_009.mmd",
         "sequence/stress_html_entities_and_escaping_038.mmd",

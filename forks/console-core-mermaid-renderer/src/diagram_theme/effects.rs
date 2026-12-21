@@ -13,7 +13,6 @@ pub enum EffectInput {
     Previous,
 }
 
-/// Whether ordered shadows consume the preceding result or share the original silhouette.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EffectComposition {
     #[default]
@@ -21,8 +20,6 @@ pub enum EffectComposition {
     Independent,
 }
 
-/// Color interpolation used by every primitive in an effect graph.
-/// Existing typed effects retain the SVG default; CSS-derived recipes select sRGB explicitly.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EffectColorSpace {
     #[default]
@@ -171,7 +168,6 @@ impl EffectGraph {
         self.color_space
     }
 
-    /// Independent composition is a bounded shadow stack, not a general filter graph.
     pub fn with_composition(
         mut self,
         composition: EffectComposition,
@@ -359,7 +355,6 @@ impl DiagramEffectSet {
         self.graphs.iter().find(|graph| graph.id == id)
     }
 
-    /// Builders own local bounds and uniqueness; compilation owns cross-graph references.
     pub(crate) fn validate_references(&self) -> Result<(), ThemeCompileValidationError> {
         let ids = self
             .graphs
@@ -386,7 +381,6 @@ impl DiagramEffectSet {
     }
 }
 
-/// Immutable effect-resource facts captured while the authored graph is constructed.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct EffectResourceReceipt {
     primitives_per_graph: Vec<usize>,

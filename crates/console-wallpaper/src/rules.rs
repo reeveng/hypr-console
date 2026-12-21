@@ -212,7 +212,7 @@ impl Rule {
 
 pub type Rules = BTreeMap<String, Rule>;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn directory<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(at) = Base::Configuration.ours().run(places);
@@ -265,7 +265,7 @@ fn read(at: &Path, files: &mut impl Reader) -> Result<Option<Rule>, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: WallpaperFiles>(
   name: &str,
 ) -> impl Effect<Option<Rule>, Never, Dependency> {
@@ -278,7 +278,7 @@ pub fn load<Dependency: WallpaperFiles>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save<'rule, Dependency: WallpaperFiles>(
   name: &'rule str,
   rule: &'rule Rule,
@@ -293,7 +293,7 @@ pub fn save<'rule, Dependency: WallpaperFiles>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reset<Dependency: WallpaperFiles>(name: &str) -> impl Effect<(), io::Error, Dependency> {
   move |wallpapers: &mut Dependency| remove_rule(name, wallpapers)
 }
@@ -310,7 +310,7 @@ fn remove_rule(name: &str, wallpapers: &mut impl WallpaperFiles) -> io::Result<(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed<Dependency: WallpaperFiles>() -> impl Effect<Rules, Never, Dependency> {
   |wallpapers: &mut Dependency| list_rules(wallpapers)
 }

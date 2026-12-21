@@ -1,22 +1,21 @@
 //! The Wi-Fi and Bluetooth settings tabs.
 
+use console_application_settings_controls::{Freshness, Reading, rows::unavailable};
 use console_bluetooth_client::device::Device;
-use console_bluetooth_pairing_agent::command;
-use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_panel_user_interface::before::{self, LocalObservations, last, run_and_note};
+use console_events::again::always;
 use console_panel_user_interface::page::{ActionOutcome, Page, Showing};
 use console_panel_user_interface::tasks::Task;
-use console_program_contract::{Effect, Event};
+use console_program_contract::{Effect, Event, EventGroup};
 
-use console_application_settings_controls::rows::computed;
+use console_application_settings_controls::rows::previewed;
 use console_application_settings_navigation::choosing::{
   Destination, Meeting, SettingsEffect, SettingsEvent,
 };
 use console_application_settings_navigation::{Navigation, back_up, looking_at, press};
 
-use crate::rows::{Opens, bluetooth_rows, join, meeting_rows, wifi_rows};
-use crate::{bluetooth, network_code, wifi};
+use crate::rows::{Opens, bluetooth_rows_with, join_with, meeting_rows_with, wifi_rows_with};
+use crate::{Devices, wifi};
 
 enum WifiView {
   Networks,
@@ -35,95 +34,43 @@ fn wifi_view(held: &Navigation) -> Result<WifiView, Never> {
   Ok(shared.map_or(WifiView::Networks, WifiView::Share))
 }
 
-const WIFI_RADIO: &str = "wifi radio";
-const KNOWN: &str = "wifi known";
-const IN_RANGE: &str = "wifi in range";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Wifi<'a> {
-  radio: &'a str,
-  known: &'a str,
-  in_range: &'a str,
-}
-
-fn wifi_at(
-  said: Wifi<'_>,
+fn wifi_tab<P: crate::WifiSettings>(
   looking: &Navigation,
-) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let on = wifi::on(said.radio)?;
-  let networks = wifi::networks(said.in_range)?;
-  let saved = wifi::saved(said.known)?;
-
-  wifi_rows(on, networks, &saved, join, |network| {
-    let held = looking.clone();
-    Ok(move |showing: &dyn Showing| {
-      let Ok(()) = press(&held, SettingsEvent::ShowNetwork(network.clone()), showing);
-    })
-  })
-}
-
-fn wifi_tab(looking: &Navigation) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(shown) = wifi_view(looking);
-
-  match shown {
-    WifiView::Share(network) => return network_code::rows(&network),
-    WifiView::Networks => {}
-  }
-
-  let Ok(radio) =
-    LocalObservations::run(run_and_note(WIFI_RADIO, Program::Nmcli, &["radio", "wifi"]));
-  let Ok(known) = LocalObservations::run(run_and_note(KNOWN, Program::Nmcli, &wifi::KNOWN));
-  let Ok(in_range) = LocalObservations::run(run_and_note(
-    IN_RANGE,
-    Program::Nmcli,
-    &["-t", "-f", wifi::FIELDS, "device", "wifi", "list"],
-  ));
-
-  wifi_at(
-    Wifi {
-      radio: &radio,
-      known: &known,
-      in_range: &in_range,
-    },
-    looking,
-  )
-}
-
-fn wifi_meanwhile(
-  looking: &Navigation,
+  reading: Reading,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(shown) = wifi_view(looking);
 
-  match shown {
-    WifiView::Share(_) => return Ok(Vec::new()),
-    WifiView::Networks => {}
+  match (shown, reading) {
+    (WifiView::Share(network), Reading::Fresh) => return P::share(&network),
+    (WifiView::Share(_), Reading::Cached) => return Ok(Vec::new()),
+    (WifiView::Networks, _) => {}
   }
 
-  let Ok(radio) = LocalObservations::run(last(WIFI_RADIO));
-  let Ok(known) = LocalObservations::run(last(KNOWN));
-  let Ok(in_range) = LocalObservations::run(last(IN_RANGE));
+  let Ok(networks) = P::wifi(reading);
 
-  wifi_at(
-    Wifi {
-      radio: &radio,
-      known: &known,
-      in_range: &in_range,
+  match networks.freshness {
+    Freshness::Unavailable => {
+      return unavailable(
+        "Wi-Fi",
+        networks.available.into_iter().map(|network| network.name),
+      );
+    }
+    Freshness::Preview | Freshness::Current => {}
+  }
+
+  wifi_rows_with::<P, _>(
+    networks.radio,
+    networks.available,
+    &networks.saved,
+    join_with::<P>,
+    |network| {
+      let held = looking.clone();
+      Ok(move |showing: &dyn Showing| {
+        let Ok(()) = press(&held, SettingsEvent::ShowNetwork(network.clone()), showing);
+      })
     },
-    looking,
   )
 }
-
-fn look_again(showing: &dyn Showing) -> Result<(), Never> {
-  let Ok(rescanning) =
-    console_program_contract::Command::external(Program::Nmcli, &["device", "wifi", "rescan"]);
-  let Ok(rescans) = Task::of(rescanning);
-
-  showing.run(rescans);
-
-  Ok(())
-}
-
-const BLUETOOTH: &str = "bluetooth";
 
 fn meeting(looking: &Navigation) -> Result<impl Opens, Never> {
   let held = looking.clone();
@@ -141,14 +88,24 @@ fn meeting(looking: &Navigation) -> Result<impl Opens, Never> {
   })
 }
 
-fn bluetooth_at(
+fn bluetooth_at<P: crate::BluetoothSettings>(
   looking: &Navigation,
-  answer: &[u8],
+  reading: Reading,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(objects) = bluetooth::read(answer);
-  let Ok(shown) = bluetooth::shown(&objects);
-  let Ok(power) = objects.power();
-  let Ok(discovery) = objects.discovery();
+  let Ok(Devices {
+    freshness,
+    shown,
+    power,
+    discovery,
+  }) = P::bluetooth(reading);
+
+  match freshness {
+    Freshness::Unavailable => {
+      return unavailable("Bluetooth", shown.into_iter().map(|device| device.alias));
+    }
+    Freshness::Preview | Freshness::Current => {}
+  }
+
   let Ok(onto) = looking_at(looking);
 
   let standing = match onto {
@@ -175,51 +132,31 @@ fn bluetooth_at(
     Some(device) => {
       let Ok(back) = back_up(looking);
 
-      meeting_rows(&device, back)
+      meeting_rows_with::<P>(&device, back)
     }
     None => {
       let Ok(opens) = meeting(looking);
 
-      bluetooth_rows(power, discovery, shown, opens)
+      bluetooth_rows_with::<P>(power, discovery, shown, opens)
     }
   }
 }
 
-fn bluetooth_tab(
-  looking: &Navigation,
-) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(answer) = bluetooth::asked();
-  let Ok(()) = LocalObservations::run(before::keep(BLUETOOTH, &answer));
-
-  bluetooth_at(looking, &answer)
-}
-
-fn bluetooth_meanwhile(
-  looking: &Navigation,
-) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(kept) = LocalObservations::run(before::kept(BLUETOOTH));
-
-  bluetooth_at(looking, &kept)
-}
-
 pub fn bluetooth_page(title: &str, looking: &Navigation) -> Result<Page, Never> {
-  let drawing_bluetooth = looking.clone();
-  let waiting_bluetooth = looking.clone();
+  bluetooth_page_with::<console_application_settings_controls::Linux>(title, looking)
+}
+
+pub fn bluetooth_page_with<P: crate::BluetoothSettings>(
+  title: &str,
+  looking: &Navigation,
+) -> Result<Page, Never> {
+  let drawing = looking.clone();
   let backing_bluetooth = looking.clone();
-
-  let Ok(asked) = computed(move || bluetooth_tab(&drawing_bluetooth));
-  let Ok(page) = Page::new(title, asked);
-  let Ok(page_2) = page.meanwhile(move || {
-    let Ok(rows) = bluetooth_meanwhile(&waiting_bluetooth);
-
-    rows
-  });
-  let Ok(searching) = command::command_line(&command::Action::Search);
-  let words: Vec<&str> = searching.iter().map(String::as_str).collect();
-  let Ok(watch) = console_panel_user_interface::page::Watch::command(&words);
-  let Ok(page_3) = page_2.with_watch(watch);
-
-  page_3.on_back(move |showing| {
+  let Ok(page) = previewed(title, move |reading| bluetooth_at::<P>(&drawing, reading));
+  let Ok(watch) = P::watch();
+  let Ok(watched) = page.with_watch(watch);
+  let Ok(listening) = watched.with_subscription(EventGroup::Bluetooth, always);
+  listening.on_back(move |showing| {
     let Ok(was) = looking_at(&backing_bluetooth);
 
     match was {
@@ -246,17 +183,17 @@ pub fn bluetooth_page(title: &str, looking: &Navigation) -> Result<Page, Never> 
 }
 
 pub fn wifi_page(title: &str, looking: &Navigation) -> Result<Page, Never> {
-  let drawing = looking.clone();
-  let waiting = looking.clone();
-  let sharing = looking.clone();
-  let Ok(asked) = computed(move || wifi_tab(&drawing));
-  let Ok(page) = Page::new(title, asked);
-  let Ok(page_2) = page.meanwhile(move || {
-    let Ok(rows) = wifi_meanwhile(&waiting);
+  wifi_page_with::<console_application_settings_controls::Linux>(title, looking)
+}
 
-    rows
-  });
-  let Ok(page_3) = page_2.on_back(move |showing| {
+pub fn wifi_page_with<P: crate::WifiSettings>(
+  title: &str,
+  looking: &Navigation,
+) -> Result<Page, Never> {
+  let drawing = looking.clone();
+  let sharing = looking.clone();
+  let Ok(page) = previewed(title, move |reading| wifi_tab::<P>(&drawing, reading));
+  let Ok(sharing_page) = page.on_back(move |showing| {
     let back = match sharing
       .address
       .send(Event::Custom(SettingsEvent::HideNetwork))
@@ -270,7 +207,7 @@ pub fn wifi_page(title: &str, looking: &Navigation) -> Result<Page, Never> {
         ActionOutcome::Close
       }
     };
-    let Ok(()) = network_code::put_away();
+    let Ok(()) = P::stop_sharing();
 
     match back {
       ActionOutcome::Stay => showing.refresh(),
@@ -280,7 +217,11 @@ pub fn wifi_page(title: &str, looking: &Navigation) -> Result<Page, Never> {
     back
   });
 
-  page_3.on_arriving(|showing| {
-    let Ok(()) = look_again(showing);
+  let Ok(links) = sharing_page.with_subscription(EventGroup::Network, always);
+  let Ok(scans) = links.with_subscription(EventGroup::Wifi, always);
+  scans.on_arriving(|showing| {
+    let Ok(command) = P::rescan();
+    let Ok(task) = Task::of(command);
+    showing.run(task);
   })
 }

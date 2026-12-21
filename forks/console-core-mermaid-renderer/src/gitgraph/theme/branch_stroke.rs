@@ -33,7 +33,6 @@ struct RuleObservation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// Direct GitGraph branch-line stroke behind the existing family theme-plan seam.
 #[derive(Debug)]
 pub(super) struct GitGraphBranchStrokePlan {
     stroke: Option<GitGraphBranchStroke>,
@@ -289,7 +288,6 @@ impl GitGraphBranchStrokePlan {
     }
 }
 
-/// Writer-owned proof for `.branch` CSS and each line, with either inherited or inline stroke.
 #[derive(Debug)]
 pub(crate) struct GitGraphBranchStrokeReceipt {
     expected_stroke: Box<str>,

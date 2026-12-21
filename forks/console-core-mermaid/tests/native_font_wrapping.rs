@@ -138,7 +138,6 @@ fn texts(group: &usvg::Group, boxes: &mut Vec<usvg::Rect>) {
 
 fn assert_drawn_text_inside_node(svg: &str, context: &NativeFontContext) {
     let document = roxmltree::Document::parse(svg).unwrap();
-    // Annotate the existing rectangle only to identify its unchanged geometry in usvg.
     let position = shape(&document).range().start + "<rect".len();
     let mut annotated = svg.to_owned();
     annotated.insert_str(position, " id=\"native-wrapping-shape\"");
@@ -219,8 +218,6 @@ fn default_html_geometry_and_resvg_safe_rows_share_native_wrapping() {
     else {
         panic!("expected native wrapped HTML metrics")
     };
-    // CSS break-spaces retains each trailing space: two five-character segments cannot fit
-    // this 9.5-character line, whereas the last segment has no trailing space.
     assert_eq!(metrics.line_count, 5);
     assert!(
         (dimension(foreign, "height") - metrics.height).abs() < 0.02,

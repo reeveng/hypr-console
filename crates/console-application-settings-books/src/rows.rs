@@ -1,6 +1,4 @@
-use console_application_books::appearance::{
-  self, Appearance, ColorRole, Paint, TYPEFACES, Typeface,
-};
+use console_application_books::appearance::{self, Appearance, ColorRole, Paint, TYPEFACES};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Active, Aside, ButtonPress, Handler, NOW, Row};
@@ -30,9 +28,9 @@ where
   )
 }
 
-fn swatches(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
+fn swatches<P: crate::Books>(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
   let Ok(default) = Handler::and_stay(move |showing| {
-    let Ok(()) = painted.choose(Paint::Desktop);
+    let Ok(()) = P::paint(painted, Paint::Desktop);
 
     showing.refresh();
   });
@@ -62,7 +60,7 @@ fn swatches(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
         Equality::Unequal => Active::No,
       };
       let Ok(press) = ButtonPress::swatch(color, in_effect, move |showing| {
-        let Ok(()) = painted.choose(chosen);
+        let Ok(()) = P::paint(painted, chosen);
 
         showing.refresh();
       });
@@ -79,10 +77,14 @@ fn swatches(painted: ColorRole, now: Paint) -> Result<Vec<Row>, Never> {
 }
 
 pub fn books_rows(now: Appearance) -> Result<Vec<Row>, Never> {
+  books_rows_with::<console_application_settings_controls::Linux>(now)
+}
+
+pub(crate) fn books_rows_with<P: crate::Books>(now: Appearance) -> Result<Vec<Row>, Never> {
   let Ok(background) = Row::placeholder("Background");
-  let Ok(pages) = swatches(ColorRole::Background, now.background);
+  let Ok(pages) = swatches::<P>(ColorRole::Background, now.background);
   let Ok(text) = Row::placeholder("Text");
-  let Ok(inks) = swatches(ColorRole::Text, now.text);
+  let Ok(inks) = swatches::<P>(ColorRole::Text, now.text);
   let Ok(font) = Row::placeholder("Font");
   let mut rows = vec![background];
 
@@ -93,7 +95,7 @@ pub fn books_rows(now: Appearance) -> Result<Vec<Row>, Never> {
 
   for typeface in TYPEFACES {
     let Ok(says) = typeface.says();
-    let Ok(row) = chosen_among(says, *typeface, now.typeface, Typeface::choose);
+    let Ok(row) = chosen_among(says, *typeface, now.typeface, P::typeface);
 
     rows.push(row);
   }

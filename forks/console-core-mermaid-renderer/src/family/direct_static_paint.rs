@@ -7,7 +7,6 @@ use crate::diagram_theme::{
 pub(crate) enum DirectStaticSelectorDomain {
     Unqualified,
     Default,
-    /// A state-specific static rule, with the unqualified rule as its fallback.
     State(ThemeVariant),
 }
 

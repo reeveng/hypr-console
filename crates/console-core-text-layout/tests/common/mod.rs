@@ -179,7 +179,8 @@ impl DrawTestCfg {
     let fonts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fonts");
     let Ok(mut database) = Database::new();
 
-    let Ok(()) = console_core_font_database::LocalFontSources::run(database.load_fonts_dir(fonts));
+    let Ok(()) =
+      console_core_font_database::LocalFontSources::run(database.load_fonts_dir(fonts));
 
     let Ok(mut fonts_2) = FontSystem::new_with_locale_and_db(String::from("En-US"), database);
     let Ok(metrics) = Metrics::new(self.font_size.0, self.line_height);
@@ -250,15 +251,16 @@ fn rasterized(
       let Ok(y_2) = console_core_number_conversion::narrow_f32(f64::from(y.saturating_add(5)));
       let Ok(width_2) = console_core_number_conversion::narrow_f32(f64::from(width));
       let Ok(height_2) = console_core_number_conversion::narrow_f32(f64::from(height));
-      let rect = match {
+      let rect = {
         let Ok(explicit_value) = FloatRectangle::from_xywh(x_2, y_2, width_2, height_2);
-        explicit_value
-      } {
-        Some(rect) => rect,
-        None => {
-          raster_2.error = Some(std::io::Error::other("Invalid fixture drawing rectangle"));
 
-          return;
+        match explicit_value {
+          Some(rect) => rect,
+          None => {
+            raster_2.error = Some(std::io::Error::other("Invalid fixture drawing rectangle"));
+
+            return;
+          }
         }
       };
       let Ok(red) = color_2.r();

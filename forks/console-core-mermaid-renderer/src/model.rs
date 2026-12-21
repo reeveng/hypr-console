@@ -76,7 +76,6 @@ pub struct ClassPreparedHtmlNodeLabels {
     pub(crate) _retained_reservation: Option<crate::resources::PreparedTextRetainedReservation>,
 }
 
-/// Prepared labels share ownership through `Arc` without copying their admitted allocations.
 #[derive(Debug)]
 #[cfg(feature = "diagram-class")]
 pub enum ClassNodeLabelPlan {
@@ -105,9 +104,7 @@ pub struct LayoutCluster {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// Mermaid cluster "diff" value used during cluster positioning.
     pub diff: f64,
-    /// Mermaid cluster "offsetY" value: title bbox height minus half padding.
     pub offset_y: f64,
     pub title: String,
     pub title_label: LayoutLabel,
@@ -137,46 +134,21 @@ pub struct LayoutEdge {
     pub end_label_left: Option<LayoutLabel>,
     #[serde(default)]
     pub end_label_right: Option<LayoutLabel>,
-    /// Optional SVG marker id for marker-start (e.g. ER cardinality markers).
     #[serde(default)]
     pub start_marker: Option<String>,
-    /// Optional SVG marker id for marker-end (e.g. ER cardinality markers).
     #[serde(default)]
     pub end_marker: Option<String>,
-    /// Optional SVG dash pattern (e.g. identifying vs non-identifying ER relationships).
     #[serde(default)]
     pub stroke_dasharray: Option<String>,
 }
 
-/// Edge geometry prepared by the same family-local route and label decisions as SVG.
-///
-/// `LayoutEdge::points` precedes endpoint clipping. This projection refines those routes without
-/// serializing SVG. It reports the `data-points` polyline, before later cluster path clipping,
-/// rather than the complete visible curve.
-///
-/// Coordinates are in the **same space as `LayoutEdge::points`** (layout coordinates), so a
-/// consumer can treat this as a refinement of the layout projection rather than a second,
-/// unrelated geometry system.
 #[derive(Debug, Clone, Serialize)]
 pub struct EdgePaintGeometry {
-    /// Matches `LayoutEdge::id`.
     pub id: String,
-    /// Edge polyline after clipping to the endpoint shapes' ink, and after any swimlane line
-    /// hops. This is the exact point list emitted as the `data-points` attribute.
-    ///
-    /// `None` when the renderer produced no path for this edge (for example an edge with fewer
-    /// than two layout points).
     pub points: Option<Vec<LayoutPoint>>,
-    /// Center of the edge label after paint-time positioning, in layout coordinates.
-    ///
-    /// `None` when the edge has no positioned label.
     pub label_position: Option<LayoutPoint>,
 }
 
-/// Versioned container for [`EdgePaintGeometry`].
-///
-/// Versioned independently of the crate, so consumers can pin a payload shape without pinning a
-/// merman release — the same contract `svg-plan-json` establishes for the capability plan.
 #[derive(Debug, Clone, Serialize)]
 pub struct EdgePaintGeometryOutput {
     schema_version: u32,
@@ -185,7 +157,6 @@ pub struct EdgePaintGeometryOutput {
 }
 
 impl EdgePaintGeometryOutput {
-    /// Bumped whenever the payload shape changes incompatibly.
     pub const SCHEMA_VERSION: u32 = 1;
 
     #[must_use]
@@ -212,9 +183,6 @@ impl EdgePaintGeometryOutput {
         &self.edges
     }
 
-    /// Encodes geometry with exact byte admission and cooperative cancellation.
-    ///
-    /// Typed geometry construction does not consume this encoded-output budget.
     pub fn write_json_controlled(
         &self,
         writer: &mut impl std::io::Write,
@@ -265,7 +233,8 @@ impl<W: std::io::Write> std::io::Write for GeometryJsonWriter<'_, W> {
             }
 
             self.writer.write_all(chunk)?;
-            self.written += chunk.len();
+
+            match (chunk.len(), &mut self.written) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Ok(bytes.len())
@@ -303,16 +272,8 @@ pub struct RequirementDiagramLayout {
 pub struct ArchitectureDiagramLayout {
     pub nodes: Vec<LayoutNode>,
     pub edges: Vec<LayoutEdge>,
-    /// Local Cytoscape child contribution phases for Architecture services.
-    ///
-    /// These bounds are exposed for source-backed group/content audits. SVG renderers should use
-    /// their own phase-specific logic instead of treating this as a generic root-bounds source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cytoscape_service_bounds: Vec<ArchitectureCytoscapeServiceBounds>,
-    /// Final FCoSE compound rectangles exposed for source-backed Architecture audits.
-    ///
-    /// Renderers should not treat these as Mermaid SVG group rects without a phase-specific
-    /// source audit; they are layout-engine rects, not browser `node.boundingBox()` values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fcose_compound_bounds: Vec<ArchitectureCompoundBounds>,
     pub bounds: Option<Bounds>,
@@ -352,7 +313,6 @@ pub struct MindmapDiagramLayout {
     pub nodes: Vec<LayoutNode>,
     pub edges: Vec<LayoutEdge>,
     pub bounds: Option<Bounds>,
-    /// Swimlane decoration owned by the selected renderer, not semantic Mindmap nodes.
     #[serde(skip)]
     pub swimlane_lanes: Vec<LayoutCluster>,
 }
@@ -757,18 +717,12 @@ pub struct QuadrantChartDiagramLayout {
 pub struct FlowchartLayout {
     pub nodes: Vec<LayoutNode>,
     pub edges: Vec<LayoutEdge>,
-    /// Render-only occurrence ownership for `edges`.
-    ///
-    /// The typed sidecar is intentionally crate-private: compatibility JSON exposes Mermaid's raw
-    /// edge id, while render internals bind geometry to the semantic occurrence key.
     #[serde(skip)]
     pub(crate) edge_owners: crate::flowchart::FlowchartEdgeOwners,
     pub clusters: Vec<LayoutCluster>,
     pub bounds: Option<Bounds>,
-    /// Mermaid's DOM insertion order for each extracted root graph (`""` = top-level root).
     #[serde(skip)]
     pub dom_node_order_by_root: std::collections::HashMap<String, Vec<String>>,
-    /// Whether SVG emission follows Mermaid's ELK adapter DOM structure.
     #[serde(skip)]
     pub uses_elk_adapter_dom: bool,
 }
@@ -867,9 +821,7 @@ pub struct SwimlaneLaneLayout {
     pub width: f64,
     pub height: f64,
     pub padding: f64,
-    /// Prepared terminal label width shared by Swimlane layout and SVG rendering.
     pub title_label_width: f64,
-    /// Prepared terminal label height shared by Swimlane layout and SVG rendering.
     pub title_label_height: f64,
     #[serde(default)]
     pub content_top: Option<f64>,
@@ -909,7 +861,6 @@ pub struct SwimlaneLayout {
     pub nodes: Vec<SwimlaneNodeLayout>,
     pub lanes: Vec<SwimlaneLaneLayout>,
     pub edges: Vec<SwimlaneEdgeLayout>,
-    /// Render-only semantic occurrence ownership aligned with `edges`.
     #[cfg(any(
         feature = "diagram-flowchart",
         feature = "diagram-swimlane",
@@ -927,7 +878,6 @@ pub struct StateDiagramLayout {
     pub edges: Vec<LayoutEdge>,
     pub clusters: Vec<LayoutCluster>,
     pub bounds: Option<Bounds>,
-    /// Registered ELK layout uses its own edge painting projection.
     #[serde(skip)]
     pub uses_elk_adapter_dom: bool,
     #[serde(skip)]
@@ -941,15 +891,10 @@ pub struct ClassDiagramLayout {
     pub edges: Vec<LayoutEdge>,
     pub clusters: Vec<LayoutCluster>,
     pub bounds: Option<Bounds>,
-    /// Whether SVG emission follows Mermaid's registered ELK renderer DOM structure.
     #[serde(skip)]
     pub uses_elk_adapter_dom: bool,
     #[serde(skip)]
     pub class_label_plans_by_id: FixedMap<String, Arc<ClassNodeLabelPlan>>,
-    /// DOM ownership produced by the same recursive Dagre preparation that owns layout.
-    ///
-    /// Compatibility layout JSON remains flat, while SVG rendering consumes this typed tree so it
-    /// never has to reconstruct extracted namespace roots from the semantic model.
     #[serde(skip)]
     pub render_tree: ClassRenderTree,
 }
@@ -996,18 +941,11 @@ pub enum ClassRenderItem {
 pub struct ErDiagramLayout {
     pub nodes: Vec<LayoutNode>,
     pub edges: Vec<LayoutEdge>,
-    /// SVG-facing edge projection.
-    ///
-    /// Dagre needs self-loop helper nodes and three internal edge segments to produce stable
-    /// ranks. Mermaid's common painter merges those segments back into one visible edge. Keep
-    /// that projection beside the canonical layout without serializing it into layout artifacts.
     #[serde(default, skip)]
     pub(crate) render_edges: Vec<LayoutEdge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clusters: Vec<LayoutCluster>,
     pub bounds: Option<Bounds>,
-    /// Renderer-owned labels prepared by the layout pass and reused by theme evidence and SVG
-    /// emission. This is intentionally excluded from compatibility layout JSON.
     #[serde(skip)]
     pub(crate) prepared_labels: Arc<crate::er::ErPreparedLabels>,
 }
@@ -1017,8 +955,6 @@ pub struct ErDiagramLayout {
 pub struct SequenceBlockLayout {
     pub start_y: f64,
     pub stop_y: f64,
-    /// Mermaid expands every active sequence frame by its nesting depth.
-    /// These coordinates are captured during layout replay rather than inferred from SVG nodes.
     pub start_x: Option<f64>,
     pub stop_x: Option<f64>,
     pub section_ys_by_id: FixedMap<String, f64>,
@@ -1031,9 +967,6 @@ pub struct SequenceDiagramLayout {
     pub edges: Vec<LayoutEdge>,
     pub clusters: Vec<LayoutCluster>,
     pub bounds: Option<Bounds>,
-    /// Canonical vertical geometry captured while replaying Mermaid's sequence layout cursor.
-    ///
-    /// This remains outside compatibility layout JSON because it is renderer-owned phase data.
     #[serde(skip)]
     pub block_layouts_by_id: FixedMap<String, SequenceBlockLayout>,
 }
@@ -1125,13 +1058,10 @@ pub struct TimelineNodeLayout {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// Width used for wrapping (excluding padding).
     pub content_width: f64,
-    /// Padding used to compute `width` (Mermaid 11.12.2 uses 20).
     pub padding: f64,
     pub section_class: String,
     pub label: String,
-    /// Wrapped lines as rendered into `<tspan>` nodes.
     pub label_lines: Vec<String>,
     pub kind: String,
 }
@@ -1170,7 +1100,6 @@ pub struct TimelineDiagramLayout {
     pub left_margin: f64,
     pub base_x: f64,
     pub base_y: f64,
-    /// `svg.node().getBBox().width` computed *before* title/activity line are inserted.
     pub pre_title_box_width: f64,
     pub sections: Vec<TimelineSectionLayout>,
     #[serde(default)]
@@ -1846,21 +1775,14 @@ pub struct GanttDiagramLayout {
 #[derive(Debug, Clone)]
 #[cfg(feature = "diagram-c4")]
 pub(crate) struct C4TextRowLayout {
-    /// Source words emitted into one Mermaid `createText` outer tspan.
-    ///
-    /// Keeping the source words (rather than only a joined string) preserves the same
-    /// whitespace/token boundaries for layout and SVG emission.
     pub(crate) words: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 #[cfg(feature = "diagram-c4")]
 pub(crate) struct C4TextRenderPlan {
-    /// Wrapped source-word rows consumed by the C4 SVG emitter.
     pub(crate) rows: Vec<C4TextRowLayout>,
-    /// The section bbox x offset relative to the centered outer tspan anchor.
     pub(crate) bbox_x: f64,
-    /// The section bbox y offset produced by Mermaid's createText DOM shape.
     pub(crate) bbox_y: f64,
 }
 
@@ -1872,11 +1794,6 @@ pub struct C4TextBlockLayout {
     pub width: f64,
     pub height: f64,
     pub line_count: usize,
-    /// Unified C4 labels carry the exact wrapped rows used during measurement. Legacy C4
-    /// boundary and relationship labels leave this unset and continue using their historical
-    /// text path.
-    /// This is an in-memory render artifact; the public layout projection intentionally keeps
-    /// the stable historical C4 layout schema and does not expose tokenization details.
     #[serde(skip)]
     pub(crate) render_plan: Option<C4TextRenderPlan>,
 }

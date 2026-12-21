@@ -1,7 +1,7 @@
 use crate::outline::autohint::topo::{BlueProvenance, Dimension};
 use alloc::vec::Vec;
 
-/// Hinting action for a point.
+#[doc = " Hinting action for a point."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum PointAction {
   IpBefore,
@@ -10,7 +10,7 @@ pub enum PointAction {
   IpBetween,
 }
 
-/// Hinting action for an edge.
+#[doc = " Hinting action for an edge."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum EdgeAction {
   Blue,
@@ -26,7 +26,7 @@ pub enum EdgeAction {
   Bound,
 }
 
-/// Hinting information for a point.
+#[doc = " Hinting information for a point."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct PointHint {
   pub action: PointAction,
@@ -36,7 +36,7 @@ pub struct PointHint {
   pub edge2_index: Option<u16>,
 }
 
-/// Hinting information for an edge.
+#[doc = " Hinting information for an edge."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct EdgeHint {
   pub action: EdgeAction,
@@ -49,7 +49,7 @@ pub struct EdgeHint {
   pub blue: Option<BlueProvenance>,
 }
 
-/// Hinting action for a point or an edge.
+#[doc = " Hinting action for a point or an edge."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum HintAction {
   Point(PointHint),
@@ -61,87 +61,148 @@ pub struct HintsRecorder {
   pub actions: Vec<HintAction>,
 }
 
+pub(super) struct EdgeIndices {
+  pub(super) edge_ix: u64,
+  pub(super) edge2_ix: Option<u64>,
+  pub(super) edge3_ix: Option<u64>,
+  pub(super) lower_bound_ix: Option<u64>,
+  pub(super) upper_bound_ix: Option<u64>,
+}
+
 impl HintsRecorder {
-  pub fn record_ip_before(&mut self, dim: Dimension, point_ix: usize) {
+  pub fn record_ip_before(
+    &mut self,
+    dim: Dimension,
+    point_ix: u64,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.actions.push(HintAction::Point(PointHint {
       action: PointAction::IpBefore,
       dimension: dim,
-      point_index: narrow(point_ix),
+      point_index: ({
+        let Ok(explicit_value) = narrow(point_ix);
+        explicit_value
+      }),
       edge_index: None,
       edge2_index: None,
     }));
+
+    Ok(())
   }
 
-  pub fn record_ip_after(&mut self, dim: Dimension, point_ix: usize) {
+  pub fn record_ip_after(
+    &mut self,
+    dim: Dimension,
+    point_ix: u64,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.actions.push(HintAction::Point(PointHint {
       action: PointAction::IpAfter,
       dimension: dim,
-      point_index: narrow(point_ix),
+      point_index: ({
+        let Ok(explicit_value) = narrow(point_ix);
+        explicit_value
+      }),
       edge_index: None,
       edge2_index: None,
     }));
+
+    Ok(())
   }
 
-  pub fn record_ip_on(&mut self, dim: Dimension, point_ix: usize, edge_ix: usize) {
+  pub fn record_ip_on(
+    &mut self,
+    dim: Dimension,
+    crate::arguments::EdgeReference { point_ix, edge_ix }: crate::arguments::EdgeReference,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.actions.push(HintAction::Point(PointHint {
       action: PointAction::IpOn,
       dimension: dim,
-      point_index: narrow(point_ix),
-      edge_index: Some(narrow(edge_ix)),
+      point_index: ({
+        let Ok(explicit_value) = narrow(point_ix);
+        explicit_value
+      }),
+      edge_index: Some({
+        let Ok(explicit_value) = narrow(edge_ix);
+        explicit_value
+      }),
       edge2_index: None,
     }));
+
+    Ok(())
   }
 
   pub fn record_ip_between(
     &mut self,
     dim: Dimension,
-    point_ix: usize,
-    before_edge_ix: usize,
-    after_edge_ix: usize,
-  ) {
+    crate::arguments::EdgeInterval {
+      point_ix,
+      before_edge_ix,
+      after_edge_ix,
+    }: crate::arguments::EdgeInterval,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.actions.push(HintAction::Point(PointHint {
       action: PointAction::IpBetween,
       dimension: dim,
-      point_index: narrow(point_ix),
-      edge_index: Some(narrow(before_edge_ix)),
-      edge2_index: Some(narrow(after_edge_ix)),
+      point_index: ({
+        let Ok(explicit_value) = narrow(point_ix);
+        explicit_value
+      }),
+      edge_index: Some({
+        let Ok(explicit_value) = narrow(before_edge_ix);
+        explicit_value
+      }),
+      edge2_index: Some({
+        let Ok(explicit_value) = narrow(after_edge_ix);
+        explicit_value
+      }),
     }));
+
+    Ok(())
   }
 
-  #[allow(clippy::too_many_arguments)]
   pub fn record_edge(
     &mut self,
     dim: Dimension,
     action: EdgeAction,
-    edge_ix: usize,
-    edge2_ix: Option<usize>,
-    edge3_ix: Option<usize>,
-    lower_bound_ix: Option<usize>,
-    upper_bound_ix: Option<usize>,
+    EdgeIndices {
+      edge_ix,
+      edge2_ix,
+      edge3_ix,
+      lower_bound_ix,
+      upper_bound_ix,
+    }: EdgeIndices,
     blue: Option<BlueProvenance>,
-  ) {
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.actions.push(HintAction::Edge(EdgeHint {
       action,
       dimension: dim,
-      edge_index: narrow(edge_ix),
-      edge2_index: edge2_ix.map(narrow),
-      edge3_index: edge3_ix.map(narrow),
-      lower_bound_index: lower_bound_ix.map(narrow),
-      upper_bound_index: upper_bound_ix.map(narrow),
+      edge_index: ({
+        let Ok(explicit_value) = narrow(edge_ix);
+        explicit_value
+      }),
+      edge2_index: edge2_ix.map(|explicit_argument_0| {
+        let Ok(explicit_value) = narrow(explicit_argument_0);
+        explicit_value
+      }),
+      edge3_index: edge3_ix.map(|explicit_argument_0| {
+        let Ok(explicit_value) = narrow(explicit_argument_0);
+        explicit_value
+      }),
+      lower_bound_index: lower_bound_ix.map(|explicit_argument_0| {
+        let Ok(explicit_value) = narrow(explicit_argument_0);
+        explicit_value
+      }),
+      upper_bound_index: upper_bound_ix.map(|explicit_argument_0| {
+        let Ok(explicit_value) = narrow(explicit_argument_0);
+        explicit_value
+      }),
       blue,
     }));
+
+    Ok(())
   }
 }
 
-fn narrow(ix: usize) -> u16 {
-  debug_assert!(
-    ix <= ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u16::MAX);
-      migrated_value
-    })
-  );
-  ({
-    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ix);
-    migrated_value
-  })
+#[must_use]
+fn narrow(ix: u64) -> core::result::Result<u16, console_core_never::Never> {
+  console_core_number_conversion::fitted::<_, u16>(ix)
 }

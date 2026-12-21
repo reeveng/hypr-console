@@ -105,8 +105,6 @@ fn ordinary_html_labels_retain_measured_visual_boxes() {
     }
 }
 
-// The asset renderer emits a rectangular path for its complete layout box, separate from the
-// icon/image frame. Parse that exact path instead of estimating a curved frame's bounds.
 fn asset_box_size(group: roxmltree::Node<'_, '_>) -> (f64, f64) {
     let path = group
         .children()

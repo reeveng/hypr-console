@@ -1,7 +1,7 @@
 //! Support Layout Closure
 
-use console_core_integer_sets::{Membership, Overlap};
 use console_core_font_types::{BigEndian, GlyphId16, Offset16};
+use console_core_integer_sets::{Membership, Overlap};
 
 use super::{
   ArrayOfOffsets, ChainedClassSequenceRule, ChainedClassSequenceRuleSet, ChainedSequenceContext,
@@ -187,7 +187,7 @@ impl ScriptList<'_> {
             migrated_value
           });
 
-          let record = *match <[_]>::get(&*script_records, value_20) {
+          let record = *match <[_]>::get(script_records, value_20) {
             ::core::option::Option::Some(indexed_value) => indexed_value,
             ::core::option::Option::None => {
               return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -270,7 +270,7 @@ impl Script<'_> {
             migrated_value
           });
 
-          let record = *match <[_]>::get(&*lang_sys_records, value_35) {
+          let record = *match <[_]>::get(lang_sys_records, value_35) {
             ::core::option::Option::Some(indexed_value) => indexed_value,
             ::core::option::Option::None => {
               return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -643,13 +643,13 @@ impl<'a> LookupClosureCtx<'a> {
       console_core_integer_sets::Presence::Absent => {}
     }
 
-    match (1, &mut self.nesting_level_left) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+        (1, &mut self.nesting_level_left);
+      *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let position = u64::from(lookup_index);
@@ -665,13 +665,13 @@ impl<'a> LookupClosureCtx<'a> {
       }
     }
 
-    match (1, &mut self.nesting_level_left) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+        (1, &mut self.nesting_level_left);
+      *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Ok(())
@@ -939,7 +939,7 @@ impl ContextFormat1<'_> {
     }
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub(crate) fn rule_sets(
     &self,
   ) -> core::result::Result<
@@ -977,7 +977,7 @@ impl ContextFormat1<'_> {
 }
 
 impl Format1RuleSet<'_> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub(crate) fn rules(
     &self,
   ) -> core::result::Result<
@@ -1079,20 +1079,18 @@ impl Intersect for Format1Rule<'_> {
         Ok(
           intersects
             && {
-              let checked_value = ({
+              ({
                 let Ok(explicit_value) = table.input_sequence();
                 explicit_value
               })
-              .intersects(glyph_set)?;
-              checked_value
+              .intersects(glyph_set)?
             }
             && {
-              let checked_value_2 = ({
+              ({
                 let Ok(explicit_value) = table.lookahead_sequence();
                 explicit_value
               })
-              .intersects(glyph_set)?;
-              checked_value_2
+              .intersects(glyph_set)?
             },
         )
       }
@@ -1190,7 +1188,7 @@ impl ContextFormat2<'_> {
     }
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub(crate) fn rule_sets(
     &self,
   ) -> core::result::Result<
@@ -1228,7 +1226,7 @@ impl ContextFormat2<'_> {
 }
 
 impl Format2RuleSet<'_> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub(crate) fn rules(
     &self,
   ) -> core::result::Result<

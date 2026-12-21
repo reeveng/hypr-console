@@ -59,7 +59,6 @@ pub struct RequirementClass {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-/// Requirement declarations, relationships, and authored styles.
 pub struct RequirementDiagramModel {
     #[serde(default, rename = "accTitle")]
     pub acc_title: Option<String>,

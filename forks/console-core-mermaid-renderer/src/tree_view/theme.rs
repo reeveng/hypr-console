@@ -23,7 +23,6 @@ use super::config::DEFAULT_LINE_THICKNESS;
 mod css_binding;
 pub(crate) use css_binding::TreeViewCssBinding;
 
-/// Final Tree View theme shared by layout, terminal SVG emission, and family evidence.
 #[derive(Debug)]
 pub(crate) struct TreeViewThemePlan {
     css: TreeViewCssBinding,
@@ -1039,7 +1038,6 @@ fn tree_view_terminal_counts(root: &TreeViewNode) -> (usize, usize, usize) {
     (node_count, line_count, highlight_count)
 }
 
-/// Renderer-owned proof for Tree View's final CSS and terminal occurrence streams.
 #[derive(Debug)]
 pub(crate) struct TreeViewThemeReceipt {
     expected_highlight_fill: Option<Box<str>>,

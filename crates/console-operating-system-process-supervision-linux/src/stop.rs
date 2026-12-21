@@ -89,7 +89,7 @@ pub struct StopSocket {
 }
 
 impl StopSocket {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn bind<Dependency: StopControls>(path: &Path) -> impl Effect<Self, io::Error, Dependency> {
     move |controls: &mut Dependency| controls.bind(path)
   }
@@ -183,7 +183,7 @@ enum Request {
 }
 
 #[doc = "Request a stop and wait for the identified process to exit within the same budget."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stop_and_wait<Dependency: StopControls>(
   path: &Path,
   process: Pid,

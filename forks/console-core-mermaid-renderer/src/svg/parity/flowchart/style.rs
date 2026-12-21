@@ -504,8 +504,6 @@ impl FlowchartCompiledStyles {
             .checked_add(inline_bytes)
     }
 
-    /// Drops node-only compiled payload while preserving every path, marker, label, and evidence
-    /// input consumed by Flowchart edge rendering.
     #[must_use]
     pub(in crate::svg::parity::flowchart) fn into_edge_artifact(
         mut self,
@@ -530,8 +528,6 @@ impl FlowchartCompiledStyles {
         self
     }
 
-    /// Swimlane edge-label nodes consume label typography plus shape residuals, but never edge
-    /// path declarations or node shape facets.
     #[must_use]
     pub(in crate::svg::parity::flowchart) fn into_swimlane_edge_label_artifact(mut self) -> Self {
         self.edge_class_declarations = Vec::new();
@@ -651,9 +647,6 @@ impl FlowchartCompiledStyles {
             .and_then(admitted_flowchart_source_stroke_width)
     }
 
-    /// The path writer emits assigned-class declarations before inline declarations.
-    /// Its last important width outranks generated structural class CSS. Hand-drawn edge
-    /// artifacts already omit assigned-class transport from edge_class_shape_sources.
     #[must_use]
     pub(super) fn edge_important_stroke_width(
         &self,
@@ -696,8 +689,6 @@ impl FlowchartCompiledStyles {
         self.inline_stroke_dasharray_status
     }
 
-    /// Numeric source winners transported directly to rectangle inline styles.
-    /// Materialize each axis as geometry too: native SVG readers may ignore CSS rx/ry.
     #[must_use]
     pub(super) fn rectangle_source_radii(&self) -> [Option<f64>; 2] {
         let mut radii = [None; 2];
@@ -1126,7 +1117,7 @@ fn marker_source_value(declaration: &crate::diagram_theme::PreparedSourceStyleDe
     let value = declaration.value();
     source_value_2
         .find(value)
-        .map(|offset| &source_value_2[..offset + value.len()])
+        .map(|offset| &source_value_2[..(::core::num::Wrapping(offset) + ::core::num::Wrapping(value.len())).0])
         .unwrap_or(value)
 }
 
@@ -1508,7 +1499,8 @@ pub(super) fn sanitized_xhtml_typography_statuses(
             'inner_while_3: while !parser.is_exhausted() {
                 let start = parser.position();
                 let property = parser.parse_until_after(Delimiter::Semicolon, |declaration| {
-                    let property = declaration.expect_ident_cloned()?.to_ascii_lowercase();
+                    let expect_ident_cloned = declaration.expect_ident_cloned()?;
+                    let property = expect_ident_cloned.to_ascii_lowercase();
                     declaration.expect_colon()?;
 
                     while declaration.next_including_whitespace().is_ok() {}
@@ -1556,8 +1548,6 @@ pub(super) fn sanitized_xhtml_typography_statuses(
     (font_stack, font_size)
 }
 
-/// Generated selectors on the actual edge ancestors can override path filters or enlarge their
-/// source geometry. These declarations have no writer-owned geometry receipt yet.
 #[must_use]
 pub(super) fn edge_shadow_structural_styles_are_bounded(
     class_defs: &IndexMap<String, Vec<String>>,
@@ -1643,8 +1633,6 @@ pub(super) fn node_shadow_structural_styles_are_bounded(
         })
 }
 
-/// Generated class selectors can style descendants of the label shell without appearing in
-/// the sanitized fragment. Their inheritance is not represented by the label measurement plan.
 #[must_use]
 pub(super) fn html_label_structural_font_weight_is_unverified(
     class_defs: &IndexMap<String, Vec<String>>,
@@ -1665,8 +1653,6 @@ pub(super) fn html_label_structural_font_weight_is_unverified(
     })
 }
 
-/// Ancestor class rules are already folded into the outer label's measured style. A nested
-/// span can receive a new declaration from `.class span`, bypassing that inherited winner.
 #[must_use]
 pub(super) fn html_label_font_weight_status<'a>(
     class_defs: &IndexMap<String, Vec<String>>,
@@ -1692,7 +1678,6 @@ fn sanitized_xhtml_font_weight_status(
     inspect_xhtml_font_weight(sanitized_xhtml, false)
 }
 
-/// Inline weight changes and descendant selector winners are not represented in measurement.
 #[must_use]
 fn inspect_xhtml_font_weight(
     sanitized_xhtml: &str,
@@ -1933,7 +1918,7 @@ fn invalid_sanitized_xhtml_residual(
 
 #[must_use]
 fn synthetic_class_declaration(value: &str) -> String {
-    let mut raw = String::with_capacity("class:\"\"".len() + value.len());
+    let mut raw = String::with_capacity("class:\"\"".len().wrapping_add(value.len()));
     raw.push_str("class:\"");
 
     for ch in value.chars() {
@@ -2413,7 +2398,7 @@ fn valid_stroke_dasharray(value: &str) -> bool {
                     return false;
                 }
 
-                count += 1;
+                count = count.wrapping_add(1);
                 separator_seen = false;
                 comma_pending = false;
             }
@@ -2429,7 +2414,7 @@ fn valid_stroke_dasharray(value: &str) -> bool {
                     return false;
                 }
 
-                count += 1;
+                count = count.wrapping_add(1);
                 separator_seen = false;
                 comma_pending = false;
             }

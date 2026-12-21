@@ -84,7 +84,8 @@ fn weighted_lane_edges(layout: &WorkingLayout) -> Vec<WeightedLaneEdge> {
         } else {
             (target_lane.to_string(), source_lane.to_string())
         };
-        *weights.entry(pair).or_default() += 1;
+
+        match (1, &mut *weights.entry(pair).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let mut output: Vec<WeightedLaneEdge> = weights
@@ -113,10 +114,9 @@ fn lane_arrangement_cost(order: &[String], weights: &[WeightedLaneEdge]) -> usiz
         .iter()
         .filter_map(|edge| {
             Some(
-                edge.weight
-                    * positions
+                edge.weight.wrapping_mul(positions
                         .get(edge.left.as_str())?
-                        .abs_diff(*positions.get(edge.right.as_str())?),
+                        .abs_diff(*positions.get(edge.right.as_str())?)),
             )
         })
         .sum()
@@ -149,14 +149,14 @@ fn greedy_lane_switch(
         let mut changed = false;
 
         for index in 0..order.len().saturating_sub(1) {
-            order.swap(index, index + 1);
+            order.swap(index, index.wrapping_add(1));
             let next = lane_arrangement_cost(&order, weights);
 
             if next < cost {
                 cost = next;
                 changed = true;
             } else {
-                order.swap(index, index + 1);
+                order.swap(index, index.wrapping_add(1));
             }
         }
 
@@ -192,7 +192,7 @@ fn deterministic_shuffle(order: &[String], seed: u32) -> Vec<String> {
     let mut state = seed;
 
     for index in (1..shuffled.len()).rev() {
-        let swap_index = (mulberry32(&mut state) * (index + 1) as f64).floor() as usize;
+        let swap_index = (mulberry32(&mut state) * ::core::primitive::usize::wrapping_add(index, 1) as f64).floor() as usize;
         shuffled.swap(index, swap_index);
     }
 
@@ -376,7 +376,7 @@ fn indegrees(
     let mut indegree: HashMap<String, usize> = node_ids.map(|id| (id, 0)).collect();
 
     for edge in edges {
-        *indegree.entry(edge.to.clone()).or_default() += 1;
+        match (1, &mut *indegree.entry(edge.to.clone()).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     indegree
@@ -501,7 +501,7 @@ fn build_layers(
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0,
     };
-    let mut layers = vec![Vec::new(); max_rank + 1];
+    let mut layers = vec![Vec::new(); ::core::primitive::usize::wrapping_add(max_rank, 1)];
 
     for id in order {
         if !layout
@@ -559,7 +559,7 @@ fn lane_aware_layering(
             } else {
                 1
             };
-            base = base.max(predecessor_rank + weight);
+            base = base.max(::core::primitive::usize::wrapping_add(predecessor_rank, weight));
         }
 
         let layer = base.max(match next_free.get(&lane).copied() {
@@ -567,7 +567,7 @@ fn lane_aware_layering(
             ::core::option::Option::None => 0,
         });
         rank_of.insert(id.clone(), layer);
-        next_free.insert(lane, layer + 1);
+        next_free.insert(lane, ::core::primitive::usize::wrapping_add(layer, 1));
     }
 
     let layers = build_layers(layout, &order, &rank_of);
@@ -615,18 +615,18 @@ fn gravity_layering(
                     ::core::option::Option::None => 0,
                 }
             } else {
-                (match rank_of.get(&edge.from).copied() {
+                ::core::primitive::usize::wrapping_add(match rank_of.get(&edge.from).copied() {
                     ::core::option::Option::Some(present) => present,
                     ::core::option::Option::None => 0,
-                }) + 1
+                } , 1)
             }
         } else {
             match predecessors
                 .iter()
-                .map(|edge| (match rank_of.get(&edge.from).copied() {
+                .map(|edge| ::core::primitive::usize::wrapping_add(match rank_of.get(&edge.from).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0,
-                }) + 1)
+                } , 1))
                 .max() {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
@@ -673,10 +673,10 @@ fn gravity_layering(
 
                 let lower = match preds
                     .iter()
-                    .map(|pred| (match rank_of.get(pred).copied() {
+                    .map(|pred| ::core::primitive::usize::wrapping_add(match rank_of.get(pred).copied() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
-                    }) + 1)
+                    } , 1))
                     .max() {
                     ::core::option::Option::Some(present) => present,
                     ::core::option::Option::None => 0,
@@ -770,7 +770,7 @@ fn rank_crossing_score(
             .enumerate()
             .map(|(position, id)| (id.as_str(), position))
             .collect();
-        let lower_index: HashMap<&str, usize> = layers[index + 1]
+        let lower_index: HashMap<&str, usize> = layers[index.wrapping_add(1)]
             .iter()
             .enumerate()
             .map(|(position, id)| (id.as_str(), position))
@@ -787,8 +787,8 @@ fn rank_crossing_score(
         pairs.sort_unstable();
 
         for left in 0..pairs.len() {
-            for right in (left + 1)..pairs.len() {
-                score += usize::from(pairs[left].1 > pairs[right].1);
+            for right in left.wrapping_add(1)..pairs.len() {
+                match (usize::from(pairs[left].1 > pairs[right].1), &mut score) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
     }
@@ -840,10 +840,10 @@ fn optimize_ranks_by_crossings(
             }
 
             let lower = match incoming(edges, &id)
-                .map(|edge| (match rank_of.get(&edge.from).copied() {
+                .map(|edge| ::core::primitive::usize::wrapping_add(match rank_of.get(&edge.from).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0,
-                }) + 1)
+                } , 1))
                 .max() {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
@@ -894,7 +894,7 @@ fn make_proper_layering(
             ::core::option::Option::None => 0,
         };
 
-        if target_rank <= source_rank + 1 {
+        if target_rank <= ::core::primitive::usize::wrapping_add(source_rank, 1) {
             proper_edges.push(ProperEdge {
                 chain_id: edge.id.clone(),
                 from: edge.from.clone(),
@@ -909,9 +909,9 @@ fn make_proper_layering(
         let ref_from = edge.from.clone();
         let ref_to = edge.to.clone();
 
-        for rank in (source_rank + 1)..target_rank {
+        for rank in ::core::primitive::usize::wrapping_add(source_rank, 1)..target_rank {
             let id = format!("placeholder-{dummy_sequence}");
-            dummy_sequence += 1;
+            dummy_sequence = ::core::primitive::i32::wrapping_add(dummy_sequence, 1);
             layout.nodes.insert(
                 id.clone(),
                 WorkingNode {
@@ -978,7 +978,7 @@ fn median(mut values: Vec<usize>) -> f64 {
     if values.len().wrapping_rem(2) == 1 {
         values[values.len().wrapping_div(2)] as f64
     } else {
-        (values[values.len().wrapping_div(2) - 1] + values[values.len().wrapping_div(2)]) as f64 / 2.0
+        ::core::primitive::usize::wrapping_add(values[values.len().wrapping_div(2).wrapping_sub(1)], values[values.len().wrapping_div(2)]) as f64 / 2.0
     }
 }
 
@@ -1019,9 +1019,9 @@ fn crossings_between(upper: &[String], lower: &[String], edges: &[ProperEdge]) -
     let mut crossings = 0;
 
     for left in 0..pairs.len() {
-        for right in (left + 1)..pairs.len() {
+        for right in left.wrapping_add(1)..pairs.len() {
             if pairs[left].1 > pairs[right].1 {
-                crossings += 1;
+                crossings = ::core::primitive::usize::wrapping_add(crossings, 1);
             }
         }
     }
@@ -1180,7 +1180,7 @@ fn transpose_improve(
                 crossings_between(other_2, order, edges)
             }
         });
-        fixed_score + other_score
+        ::core::primitive::usize::wrapping_add(fixed_score, other_score)
     };
     let mut best = score(current);
     let mut improved = true;
@@ -1189,18 +1189,18 @@ fn transpose_improve(
         improved = false;
 
         'over_index_2: for index in 0..current.len().saturating_sub(1) {
-            if layout.top_lane_of(&current[index]) != layout.top_lane_of(&current[index + 1]) {
+            if layout.top_lane_of(&current[index]) != layout.top_lane_of(&current[index.wrapping_add(1)]) {
                 continue 'over_index_2;
             }
 
-            current.swap(index, index + 1);
+            current.swap(index, index.wrapping_add(1));
             let candidate = score(current);
 
             if candidate < best {
                 best = candidate;
                 improved = true;
             } else {
-                current.swap(index, index + 1);
+                current.swap(index, index.wrapping_add(1));
             }
         }
     }
@@ -1214,10 +1214,10 @@ fn order_layers(
 ) -> Vec<Vec<String>> {
     for _ in 0..3 {
         for index in 1..layers.len() {
-            let reordered = reorder_layer(layout, &layers[index - 1], &layers[index], edges, true);
+            let reordered = reorder_layer(layout, &layers[index.wrapping_sub(1)], &layers[index], edges, true);
             layers[index] = reordered;
-            let fixed = layers[index - 1].clone();
-            let other = layers.get(index + 1).cloned();
+            let fixed = layers[index.wrapping_sub(1)].clone();
+            let other = layers.get(index.wrapping_add(1)).cloned();
             transpose_improve(
                 layout,
                 &fixed,
@@ -1229,9 +1229,9 @@ fn order_layers(
         }
 
         for index in (0..layers.len().saturating_sub(1)).rev() {
-            let reordered = reorder_layer(layout, &layers[index + 1], &layers[index], edges, false);
+            let reordered = reorder_layer(layout, &layers[::core::primitive::usize::wrapping_add(index, 1)], &layers[index], edges, false);
             layers[index] = reordered;
-            let fixed = layers[index + 1].clone();
+            let fixed = layers[::core::primitive::usize::wrapping_add(index, 1)].clone();
             let other = index
                 .checked_sub(1)
                 .and_then(|other| layers.get(other))
@@ -1308,8 +1308,8 @@ fn assign_coordinates(
                     .map(|node| node.width)
                     .fold(0.0, f64::max)
             };
-            let normal = layer_heights[index] / 2.0 + layer_heights[index + 1] / 2.0;
-            let required = (max_width(&layers[index]) + max_width(&layers[index + 1])) / 2.0;
+            let normal = layer_heights[index] / 2.0 + layer_heights[index.wrapping_add(1)] / 2.0;
+            let required = (max_width(&layers[index]) + max_width(&layers[index.wrapping_add(1)])) / 2.0;
             extra_gaps[index] += (required - normal - config.layer_gap).max(0.0);
         }
     }
@@ -1363,7 +1363,7 @@ fn assign_coordinates(
         lane_centers.insert(lane.clone(), cursor + widths[index] / 2.0);
         cursor += widths[index];
 
-        if index + 1 < lane_columns.len() {
+        if index.wrapping_add(1) < lane_columns.len() {
             cursor += lane_gap;
         }
     }

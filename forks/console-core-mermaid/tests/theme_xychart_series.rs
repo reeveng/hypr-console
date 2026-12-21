@@ -407,8 +407,6 @@ fn public_cyberpunk_series_recipe_preserves_native_receipts_after_exchange() {
             }
         }
         let receipt = png.export_report().native_filter_receipt().unwrap();
-        // Four bars, two lines, two category labels and eleven numeric labels.
-        // Each terminal consumes one single-stage graph.
         let expected_filters = 4 + 2 + 2 + 11;
         assert_eq!(receipt.filter_count(), expected_filters);
         assert_eq!(receipt.drop_shadow_count(), expected_filters);

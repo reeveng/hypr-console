@@ -72,26 +72,26 @@ impl Datagrams for LocalDatagrams {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn pair<Dependency: Datagrams>(
   mode: PairMode,
 ) -> impl Effect<DatagramPair, io::Error, Dependency> {
   move |sockets: &mut Dependency| sockets.pair(mode)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn bind<Dependency: Datagrams>(
   at: &Path,
 ) -> impl Effect<UnixDatagram, io::Error, Dependency> {
   move |sockets: &mut Dependency| sockets.bind(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn unbound<Dependency: Datagrams>() -> impl Effect<UnixDatagram, io::Error, Dependency> {
   Dependency::unbound
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn unnamed<Dependency: Datagrams>() -> impl Effect<UnixDatagram, io::Error, Dependency> {
   Dependency::unnamed
 }
@@ -101,7 +101,7 @@ pub struct Timeouts {
   pub send: Duration,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn timeouts<'socket>(
   timeouts: Timeouts,
 ) -> impl Effect<(), io::Error, &'socket UnixDatagram> {
@@ -111,17 +111,17 @@ pub fn timeouts<'socket>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn nonblocking<'socket>() -> impl Effect<(), io::Error, &'socket UnixDatagram> {
   |socket: &mut &'socket UnixDatagram| socket.set_nonblocking(true)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect<'socket>(at: &Path) -> impl Effect<(), io::Error, &'socket UnixDatagram> {
   move |socket: &mut &'socket UnixDatagram| socket.connect(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send_to<'socket>(
   message: &[u8],
   at: impl AsRef<Path>,
@@ -129,12 +129,12 @@ pub fn send_to<'socket>(
   move |socket: &mut &'socket UnixDatagram| socket.send_to(message, at.as_ref()).map(drop)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send<'socket>(message: &[u8]) -> impl Effect<(), io::Error, &'socket UnixDatagram> {
   move |socket: &mut &'socket UnixDatagram| socket.send(message).map(drop)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
   allow(
@@ -148,7 +148,7 @@ pub fn receive<'socket>(
   move |socket: &mut &'socket UnixDatagram| socket.recv(buffer)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
   allow(
@@ -162,7 +162,7 @@ pub fn receive_from<'socket>(
   move |socket: &mut &'socket UnixDatagram| socket.recv_from(buffer)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send_to_address<'socket, 'message>(
   message: &'message [u8],
   to: &'message SocketAddr,

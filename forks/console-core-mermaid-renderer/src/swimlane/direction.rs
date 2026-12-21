@@ -260,13 +260,13 @@ fn transform_lr(layout: &mut WorkingLayout) {
                 content_top - vertical_margin
             },
             _ => {
-                (lane_bounds[index - 1].2 + content_top) / 2.0
+                (lane_bounds[index.wrapping_sub(1)].2 + content_top) / 2.0
             },
         };
-        let bottom = if index + 1 == lane_bounds.len() {
+        let bottom = if index.wrapping_add(1) == lane_bounds.len() {
             content_bottom + vertical_margin
         } else {
-            (content_bottom + lane_bounds[index + 1].1) / 2.0
+            (content_bottom + lane_bounds[index.wrapping_add(1)].1) / 2.0
         };
 
         {

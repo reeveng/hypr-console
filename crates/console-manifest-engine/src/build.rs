@@ -80,7 +80,7 @@ pub fn live(name: BuildName<'_>) -> Result<String, Never> {
   Ok(format!("{EXECUTABLE_DIRECTORY}/{text}"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn verify_prebuilt<'name, Dependency: filesystem::FileSystem>(
   root: &Path,
   names: impl IntoIterator<Item = BuildName<'name>>,
@@ -102,7 +102,7 @@ pub fn verify_prebuilt<'name, Dependency: filesystem::FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn state<Dependency: filesystem::FileSystem>(
   root: &Path,
   name: BuildName<'_>,

@@ -13,7 +13,6 @@ pub enum MyEnum1 {
     #[default]
     ItsAZero = 0,
     ItsAOne = 1,
-    #[doc(hidden)]
     Unknown,
 }
 
@@ -74,7 +73,6 @@ pub enum MyEnum2 {
     ItsATwo = 2,
     #[default]
     ItsAThree = 3,
-    #[doc(hidden)]
     Unknown,
 }
 

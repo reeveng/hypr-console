@@ -76,8 +76,6 @@ fn measure_emitted_svg_text(
     let mut width = 0.0_f64;
     let mut ink: Option<(f64, f64)> = None;
     let mut line_count = 0;
-    // createText.ts measures the emitted textContent, with each word's own face and row baseline.
-    // Generic wrapping would reinterpret literal entity/tag spelling and supply another DOM's ink.
     for row in text.children().filter(roxmltree::Node::is_element) {
         let baseline = baseline_em(row);
         let offset = (baseline - *first_baseline.get_or_insert(baseline)) * style.font_size;
@@ -142,7 +140,6 @@ fn render(source: &str, diagram_id: &str) -> (String, MindmapDiagramLayout) {
 
 #[test]
 fn mindmap_mermaid_12_2_svg_labels_center_every_shape_without_text_anchor() {
-    // mindmapDb.getData.test.ts issue #8387: SVG text must be offset by half its width.
     let (svg, layout) = render(
         r#"---
 config:
@@ -163,8 +160,6 @@ Root((Centered))
     let document = roxmltree::Document::parse(&svg).unwrap();
     assert!(!svg.contains("<foreignObject"));
     assert_eq!(layout.nodes.len(), 7);
-    // edges.js insertEdgeLabel moves createText's returned empty <text> into .label;
-    // createFormattedText's unused background group remains under .edgeLabels.
     let edge_labels = document
         .descendants()
         .find(|element| element.attribute("class") == Some("edgeLabels"))
@@ -327,8 +322,6 @@ fn mindmap_mermaid_12_2_circle_encloses_wrapped_labels_with_one_neo_padding_step
             let radius: f64 = circle.attribute("r").unwrap().parse().unwrap();
             assert!((radius - node.width / 2.0).abs() < 0.001);
             let label = label_translation(&document, "mindmap-12-2-circle-node_0");
-            // The 12.2 browser oracle preserves the label across looks. circle.ts adds full
-            // configured padding (7) for classic and exactly one 16px step for Neo: +9px radius.
             if look == "classic" {
                 classic_radius = Some(radius);
                 classic_label = Some(label);
@@ -342,9 +335,6 @@ fn mindmap_mermaid_12_2_circle_encloses_wrapped_labels_with_one_neo_padding_step
 
 #[test]
 fn mindmap_mermaid_12_2_rect_render_padding_preserves_other_shape_configuration() {
-    // mindmapRenderer.ts fixes rect padding at 10; squareRect.ts/drawRect.ts give an empty
-    // classic rect a 40x20 box and a Neo rect a 32x24 box, regardless of mindmap.padding.
-    // Hexagon retains its DB padding, and mindmapCircle forwards the configured full padding.
     for (look, empty_dimensions) in [("classic", (40.0, 20.0)), ("neo", (32.0, 24.0))] {
         let mut previous = None::<MindmapDiagramLayout>;
         for padding in [7, 31] {
@@ -393,8 +383,6 @@ fn mindmap_mermaid_12_2_rect_render_padding_preserves_other_shape_configuration(
 fn mindmap_svg_entity_spelling_matches_measured_create_text_content() {
     for (entity, visible) in [
         ("#9829;", "&#9829;"),
-        // encodeEntities also rewrites the hash in authored &#...;, keeping its leading ampersand.
-        // A 12.2 browser DOM probe therefore observes a doubled ampersand for this spelling.
         ("&#9829;", "&&#9829;"),
         ("#nbsp;", "&nbsp;"),
         ("&nbsp;", "&nbsp;"),
@@ -419,8 +407,6 @@ fn mindmap_svg_entity_spelling_matches_measured_create_text_content() {
         assert_eq!(label_text, visible, "{entity}: {svg}");
         assert!(!svg.contains('ﬂ') && !svg.contains('¶'), "{entity}: {svg}");
 
-        // Compare with the rendered DOM's literal text in the same measurement profile.
-        // This detects measuring a Unicode entity expansion while emitting its spelling.
         let measured = measure_emitted_svg_text(&source, &document, "mindmap-12-2-entity-node_0");
         assert_eq!(measured.line_count, 1, "{entity}");
         let (x, y) = label_translation(&document, "mindmap-12-2-entity-node_0");
@@ -506,8 +492,6 @@ fn mindmap_svg_family_local_fixture_preserves_browser_words_styles_and_font_prio
             .flat_map(|node| {
                 let bold = node.attribute("font-weight") == Some("bold");
                 let italic = node.attribute("font-style") == Some("italic");
-                // Browser and deterministic profiles split words into different rows. Compare
-                // the authored characters and emphasis independently of those wrap separators.
                 node.text()
                     .unwrap_or_default()
                     .chars()
@@ -568,7 +552,6 @@ fn mindmap_svg_family_local_fixture_preserves_browser_words_styles_and_font_prio
 
 #[test]
 fn mindmap_mermaid_12_2_neo_html_labels_follow_theme_palette_colors() {
-    // styles.ts gives Neo text and HTML spans the same fill/color for every section.
     for (theme, root_color, child_color) in [
         ("default", "#123456", "#234567"),
         ("neutral", "#234567", "#234567"),

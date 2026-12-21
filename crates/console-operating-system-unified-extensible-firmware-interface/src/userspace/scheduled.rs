@@ -29,7 +29,7 @@ use console_kernel::interprocess_communication::{
 use console_kernel::interrupts::scheduled::{InvalidReturn, TaskTrap, classify};
 use console_kernel::interrupts::{Address, Vector};
 use console_kernel::scheduling::{RoundRobin, RunSlot, RunnableSlots};
-use console_kernel_handles::{
+use console_kernel::handles::{
   Boot, Budget, ByteCount, ChannelHandle, CreatedProcess, HandleError, HandleValue, Kernel,
   ProcessId, Right, Rights, Share,
 };
@@ -446,7 +446,7 @@ impl<'space> Runtime<'space> {
       let role = Role::from_slot(slot)?;
       let Ok(task) = self.task(role);
 
-      match task.context.resume(task.root, stack).run(controls) {
+      match task.context.restore(task.root, stack).run(controls) {
         Ok(trap) => self.handle_trap(role, trap)?,
         Err(reason) => {
           self.end_task(role)?;
@@ -529,7 +529,7 @@ impl<'space> Runtime<'space> {
         Role::Server => self.restart_storage(trap),
         Role::Client | Role::Worker => self.contain_fault(role, Vector(trap.reason), trap.value),
       },
-      TaskTrap::Fault(vector) => self.contain_fault(role, vector, trap.value),
+      TaskTrap::Exception(vector) => self.contain_fault(role, vector, trap.value),
     }
   }
 
@@ -900,7 +900,7 @@ impl<'space> Runtime<'space> {
     }
 
     match (self.client.status, slot) {
-      (Status::WaitingForReply(identifier), Slot::Settled(receipt)) => {
+      (Status::WaitingForReply(identifier), Slot::Ready(receipt)) => {
         match Equality::from(identifier == receipt.packet.identifier) {
           Equality::Equal => self.take(identifier)?,
           Equality::Unequal => {}
@@ -927,7 +927,7 @@ impl<'space> Runtime<'space> {
       Some(
         interprocess_communication::Effect::Reserved
         | interprocess_communication::Effect::Received
-        | interprocess_communication::Effect::Taken(_),
+        | interprocess_communication::Effect::Claimed(_),
       ) => Err(Error::Accounting),
     }
   }
@@ -1199,7 +1199,7 @@ impl Runtime<'_> {
 fn received_request(slot: Slot, identifier: RequestIdentifier) -> Result<Option<Packet>, Never> {
   Ok(match slot {
     Slot::Received(packet) => (packet.identifier == identifier).then_some(packet),
-    Slot::Free | Slot::Queued(_) | Slot::Settled(_) => None,
+    Slot::Free | Slot::Queued(_) | Slot::Ready(_) => None,
   })
 }
 

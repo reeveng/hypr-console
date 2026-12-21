@@ -84,12 +84,14 @@ impl SequenceNotePaintPlan {
                     .work_meter()
                     .charge(effect_2.stages().len().saturating_mul(3))?;
 
-                if let Some(materialized) = effect_2.materialize_rect(
+                let materialize_rect = effect_2.materialize_rect(
                     &options.theme_resource_policy(),
                     node.width,
                     node.height,
                     width,
-                )? {
+                )?;
+
+                if let Some(materialized) = materialize_rect {
                     let region = materialized.region();
                     let [x, y, w, h] = region.as_array().map(f64::from);
 
@@ -323,7 +325,7 @@ fn render_sequence_note_lines<'a>(
 
 
         let paintless = ctx.text_shadow.is_paintless(text);
-        let shadow = (!paintless)
+        let transpose = (!paintless)
             .then_some(ctx)
             .map(|ctx_2| {
                 ctx_2.text_shadow.write_definition(
@@ -340,7 +342,8 @@ fn render_sequence_note_lines<'a>(
                     ctx_2.measurer,
                 )
             })
-            .transpose()?
+            .transpose()?;
+        let shadow = transpose
             .flatten();
         let filter = match shadow
             .as_ref()

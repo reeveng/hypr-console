@@ -70,6 +70,10 @@ use super::place;
 use crate::unix_stream::receive_line;
 use console_events_wire::Message;
 
+#[doc = "Uses no services."]
+mod lifecycle;
+use lifecycle::{Connection, Request, State, Work};
+
 pub struct Subscriber {
   subscriptions: Subscriptions,
   receiver: Receiver<Received>,
@@ -83,7 +87,9 @@ pub struct Subscriber {
   )
 )]
 pub struct Subscriptions {
+  #[doc = "Drop the shared writer first so closing the socket wakes a blocked reader. The reader can temporarily own Wanted, but must never own its own join handle."]
   desired: Arc<Mutex<Wanted>>,
+  worker: std::sync::OnceLock<Fiber<SyncSender<()>, (), Never>>,
   at: Option<PathBuf>,
 }
 
@@ -94,9 +100,7 @@ pub enum Received {
 }
 
 struct Wanted {
-  event_groups: BTreeSet<EventGroup>,
-  connection: Connection,
-  worker: Option<Fiber<SyncSender<()>, (), Never>>,
+  state: State<UnixStream>,
   destination: Option<Destination>,
 }
 
@@ -105,11 +109,36 @@ enum Destination {
   Callback(Box<dyn Fn(Received) -> Delivery + Send + Sync>),
 }
 
-enum Connection {
-  Dormant,
-  Reconnecting,
-  Established(UnixStream),
-  Closed,
+impl Wanted {
+  fn change(&mut self, request: Request<UnixStream>) -> Result<Option<Work<UnixStream>>, Never> {
+    let Ok(effect) = self.state.update(request);
+
+    match effect {
+      Some(Work::Send(message)) => {
+        let Ok(spelled) = console_events_wire::encoded(&message);
+        let stream = match &mut self.state.connection {
+          Connection::Established(stream) => stream,
+          Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(None),
+        };
+
+        match writeln!(stream, "{spelled}") {
+          Ok(()) => {}
+          Err(fault) => {
+            console_core_logging::debug!("console-events: updating a subscription: {fault}");
+            let Ok(shutdown) = self.state.update(Request::Lost);
+            let Ok(()) = close_connection(shutdown);
+          }
+        }
+
+        Ok(None)
+      }
+      shutdown @ Some(Work::Shutdown(_)) => {
+        let Ok(()) = close_connection(shutdown);
+        Ok(None)
+      }
+      other @ (Some(Work::Start | Work::Replay) | None) => Ok(other),
+    }
+  }
 }
 
 #[cfg_attr(
@@ -157,7 +186,7 @@ impl Subscriptions {
   pub fn desired(&self) -> Result<Desired, Never> {
     let Ok(wanted) = lock(&self.desired);
 
-    Ok(match wanted.event_groups.len() {
+    Ok(match wanted.state.groups.len() {
       0 => Desired::None,
       1.. => Desired::Some,
     })
@@ -166,19 +195,9 @@ impl Subscriptions {
   pub fn subscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
     let Ok(mut wanted) = lock(&self.desired);
 
-    match wanted
-      .event_groups
-      .insert(event_group.clone())
-      .then(|| Message::Subscribe(event_group.clone()))
-    {
-      Some(message) => {
-        let Ok(()) = send(&mut wanted, &message);
-      }
-      None => {}
-    }
-
-    let at = match (&self.at, &wanted.connection) {
-      (Some(at), Connection::Dormant) => at,
+    let Ok(work) = wanted.change(Request::Subscribe(event_group.clone()));
+    let at = match (&self.at, work) {
+      (Some(at), Some(Work::Start)) => at,
       _ => return Ok(()),
     };
 
@@ -222,8 +241,8 @@ impl Subscriptions {
     })) {
       Ok(worker) => match to_worker.try_send(destination) {
         Ok(()) => {
-          wanted.connection = Connection::Reconnecting;
-          wanted.worker = Some(worker);
+          let Ok(_) = wanted.change(Request::Started);
+          let _running = self.worker.get_or_init(|| worker);
         }
         Err(TrySendError::Full(recovered) | TrySendError::Disconnected(recovered)) => {
           wanted.destination = Some(recovered);
@@ -244,23 +263,15 @@ impl Subscriptions {
   pub fn unsubscribe(&self, event_group: &EventGroup) -> Result<(), Never> {
     let Ok(mut wanted) = lock(&self.desired);
 
-    match wanted.event_groups.take(event_group) {
-      Some(group) => send(&mut wanted, &Message::Unsubscribe(group)),
-      None => Ok(()),
-    }
+    let Ok(_) = wanted.change(Request::Unsubscribe(event_group.clone()));
+    Ok(())
   }
 }
 
-impl Drop for Subscriptions {
+impl Drop for Wanted {
   fn drop(&mut self) {
-    let (connection, worker) = {
-      let Ok(mut wanted) = lock(&self.desired);
-      let connection = std::mem::replace(&mut wanted.connection, Connection::Closed);
-
-      (connection, wanted.worker.take())
-    };
+    let Ok(connection) = self.state.update(Request::Stop);
     let Ok(()) = close_connection(connection);
-    drop(worker);
   }
 }
 
@@ -325,7 +336,7 @@ impl CallbackService for LocalSubscriptions {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect<ServiceProvider: Service>(
   event_groups: &[EventGroup],
 ) -> impl Effect<Subscriber, Never, ServiceProvider> {
@@ -346,7 +357,7 @@ fn socket(endpoint: Endpoint<'_>) -> Result<Option<PathBuf>, Never> {
 }
 
 #[doc = "Deliver directly on the subscription worker. The receiver must return without blocking."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect_with<'a, ServiceProvider: CallbackService>(
   endpoint: Endpoint<'a>,
   event_groups: &'a [EventGroup],
@@ -355,7 +366,7 @@ pub fn connect_with<'a, ServiceProvider: CallbackService>(
   move |service: &mut ServiceProvider| service.connect_with(endpoint, event_groups, receive)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect_at<ServiceProvider: Service>(
   socket: &Path,
   event_groups: &[EventGroup],
@@ -377,11 +388,10 @@ fn started(
   )]
   let subscriptions = Subscriptions {
     desired: Arc::new(Mutex::new(Wanted {
-      event_groups: BTreeSet::new(),
-      connection: Connection::Dormant,
-      worker: None,
+      state: State::default(),
       destination: Some(destination),
     })),
+    worker: std::sync::OnceLock::new(),
     at,
   };
 
@@ -411,7 +421,7 @@ fn interest(desired: &Reconnect) -> Result<Interest, Never> {
   };
   let Ok(wanted) = lock(&owner);
 
-  Ok(match wanted.connection {
+  Ok(match wanted.state.connection {
     Connection::Closed => Interest::Gone,
     Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {
       Interest::Active
@@ -583,13 +593,10 @@ fn disconnected(desired: &Reconnect) -> Result<Round, Never> {
   };
   let Ok(mut wanted) = lock(&owner);
 
-  Ok(match wanted.connection {
+  let Ok(_) = wanted.change(Request::Lost);
+  Ok(match wanted.state.connection {
     Connection::Closed => Round::Finished,
-    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {
-      wanted.connection = Connection::Reconnecting;
-
-      Round::Another
-    }
+    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => Round::Another,
   })
 }
 
@@ -601,7 +608,8 @@ fn retired(desired: &Reconnect) -> Result<Round, Never> {
   let ended = {
     let Ok(mut wanted) = lock(&owner);
 
-    std::mem::replace(&mut wanted.connection, Connection::Closed)
+    let Ok(work) = wanted.state.update(Request::Stop);
+    work
   };
   let Ok(()) = close_connection(ended);
 
@@ -621,12 +629,16 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
   };
   let Ok(mut wanted) = lock(&owner);
 
-  match wanted.connection {
-    Connection::Closed => return Ok(SubscribeResult::Closed),
-    Connection::Dormant | Connection::Reconnecting | Connection::Established(_) => {}
+  let Ok(work) = wanted.change(Request::Connected);
+
+  match work {
+    Some(Work::Replay) => {}
+    None | Some(Work::Start | Work::Send(_) | Work::Shutdown(_)) => {
+      return Ok(SubscribeResult::Closed);
+    }
   }
 
-  for event_group in &wanted.event_groups {
+  for event_group in &wanted.state.groups {
     let Ok(spelled) = console_events_wire::encoded(&Message::Subscribe(event_group.clone()));
 
     match writeln!(stream, "{spelled}") {
@@ -639,41 +651,20 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
     }
   }
 
-  wanted.connection = Connection::Established(stream);
+  let Ok(_) = wanted.change(Request::Replayed(stream));
 
   Ok(SubscribeResult::Subscribed)
 }
 
-fn send(wanted: &mut Wanted, message: &Message) -> Result<(), Never> {
-  let Ok(spelled) = console_events_wire::encoded(message);
-
-  let sent = match &mut wanted.connection {
-    Connection::Established(stream) => writeln!(stream, "{spelled}"),
-    Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(()),
-  };
-
-  match sent {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::debug!("console-events: updating a subscription: {fault}");
-
-      let broken = std::mem::replace(&mut wanted.connection, Connection::Reconnecting);
-      let Ok(()) = close_connection(broken);
-    }
-  }
-
-  Ok(())
-}
-
-fn close_connection(connection: Connection) -> Result<(), Never> {
-  match connection {
-    Connection::Established(stream) => match stream.shutdown(Shutdown::Both) {
+fn close_connection(work: Option<Work<UnixStream>>) -> Result<(), Never> {
+  match work {
+    Some(Work::Shutdown(stream)) => match stream.shutdown(Shutdown::Both) {
       Ok(()) => {}
       Err(fault) => {
         console_core_logging::trace!("console-events: closing a subscription: {fault}")
       }
     },
-    Connection::Dormant | Connection::Reconnecting | Connection::Closed => {}
+    None | Some(Work::Start | Work::Send(_) | Work::Replay) => {}
   }
 
   Ok(())

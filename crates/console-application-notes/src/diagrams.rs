@@ -114,6 +114,51 @@ pub fn drawn(source: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   rasterized(svg.svg(), within)
 }
 
+pub fn embedded(url: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
+  let (header, encoded) = url.split_once(',').ok_or(DiagramError::NoPixels)?;
+
+  match header {
+    "data:image/svg+xml;base64" => {
+      let Ok(size) = fitted::<_, u32>(encoded.len());
+
+      match size {
+        1..=16_777_216 => {}
+        _ => return Err(DiagramError::NoPixels),
+      }
+
+      let bytes = console_core_bytes::base64::decode_to_vec(encoded.as_bytes())
+        .map_err(|_fault| DiagramError::NoPixels)?;
+      let svg = std::str::from_utf8(&bytes).map_err(|_fault| DiagramError::NoPixels)?;
+      return rasterized(svg, within);
+    }
+    "data:image/png;base64"
+    | "data:image/jpeg;base64"
+    | "data:image/gif;base64"
+    | "data:image/webp;base64" => {}
+    _ => return Err(DiagramError::NoPixels),
+  }
+
+  let invalid = encoded
+    .bytes()
+    .find(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b'+' | b'='));
+
+  match (invalid, encoded) {
+    (Some(_), _) | (None, "") => return Err(DiagramError::NoPixels),
+    (None, _) => {}
+  }
+
+  let width = within.width.clamp(1, 1024);
+  let height = within.height.clamp(1, 1024);
+  let svg = format!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}"><image width="{width}" height="{height}" preserveAspectRatio="none" xlink:href="{url}"/></svg>"#
+  );
+  rendered(
+    &svg,
+    within,
+    console_core_scalable_vector_graphics::Options::default(),
+  )
+}
+
 fn rasterized(svg: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let mut options = console_core_scalable_vector_graphics::Options::default();
 
@@ -121,6 +166,14 @@ fn rasterized(svg: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
     console_core_scalable_vector_graphics::console_core_font_database::LocalFontSources::run(
       options.fontdb_mut().load_system_fonts(),
     );
+  rendered(svg, within, options)
+}
+
+fn rendered(
+  svg: &str,
+  within: Size<u32>,
+  mut options: console_core_scalable_vector_graphics::Options<'_>,
+) -> Result<Pixels, DiagramError> {
   options.image_href_resolver.resolve_string = Box::new(|_, _| None);
 
   let tree = console_core_scalable_vector_graphics::Tree::from_str(svg, &options)

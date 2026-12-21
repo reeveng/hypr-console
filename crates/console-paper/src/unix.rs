@@ -161,7 +161,7 @@ fn address(places: &mut impl Locations) -> io::Result<PathBuf> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask<Dependency: WallpaperServices>(
   request: &Request,
 ) -> impl Effect<String, io::Error, Dependency> {
@@ -284,7 +284,7 @@ fn replace_stale(
 
 impl Socket {
   #[doc = "Hold the server socket and its lock until the supplied server finishes."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn scoped<Transport: WallpaperServices, Context>(
     run: impl FnOnce(&mut Transport, &mut Context, &Self) -> io::Result<()>,
   ) -> impl Effect<(), io::Error, (Transport, Context)> {
@@ -336,7 +336,7 @@ impl Socket {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive<'socket>() -> impl Effect<Option<(SocketAddr, Request)>, io::Error, &'socket Self>
   {
     |socket: &mut &'socket Self| socket.read_request()
@@ -360,7 +360,7 @@ impl Socket {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn reply<'socket, 'message>(
     peer: &'message SocketAddr,
     result: Result<&'message str, &'message str>,

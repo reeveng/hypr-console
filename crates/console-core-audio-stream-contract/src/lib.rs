@@ -1,17 +1,28 @@
 //! PCM streams and the effect for starting an independent audio recording.
 
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+pub mod microphone;
+
+#[cfg(feature = "std")]
 use std::io;
+#[cfg(feature = "std")]
 use std::path::Path;
 
+#[cfg(feature = "std")]
 use console_core_state_machine::portable::Effect;
 
+#[cfg(feature = "std")]
 pub trait AudioRecorder {
   type Recording;
 
   fn record_wav(&mut self, format: Pcm, output: &Path) -> io::Result<Self::Recording>;
 }
 
-#[must_use]
+#[cfg(feature = "std")]
+#[must_use = "this effect does nothing until it is run"]
 pub fn record_wav<Recorder: AudioRecorder>(
   format: Pcm,
   output: &Path,

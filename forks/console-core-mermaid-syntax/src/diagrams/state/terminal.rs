@@ -131,7 +131,6 @@ mod tests {
         assert_eq!(view.complexity(), model.model_complexity());
         let complexity = view.complexity();
         let json_complexity = ModelComplexity::from_json(&value);
-        // Typed complexity excludes fixed schema keys that arbitrary JSON counts as data.
         assert!(complexity.text_bytes <= json_complexity.text_bytes);
         assert_eq!(complexity.nesting_depth, json_complexity.nesting_depth);
         assert!(complexity.items <= json_complexity.items);
@@ -190,7 +189,6 @@ mod tests {
         );
         let complexity = view.complexity();
         let json_complexity = ModelComplexity::from_json(&value);
-        // Typed complexity excludes fixed schema keys that arbitrary JSON counts as data.
         assert!(complexity.text_bytes <= json_complexity.text_bytes);
         assert_eq!(complexity.nesting_depth, json_complexity.nesting_depth);
         assert!(complexity.items <= json_complexity.items);

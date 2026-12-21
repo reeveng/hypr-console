@@ -87,7 +87,6 @@ fn model() -> FlowchartModel {
 fn context(model: &FlowchartModel) -> FlowchartRenderContext {
     let mut labels = FlowchartRenderLabelSources::default();
     labels.insert_node("A".to_owned(), "&nbsp;A".to_owned());
-    // Edge identity belongs to its semantic ordinal even when its public ID repeats.
     labels.insert_edge(1, "second &lt; owner".to_owned());
     labels.insert_edge(0, "first &amp; owner".to_owned());
     labels.insert_subgraph("H".to_owned(), 1, Some("&nbsp;H".to_owned()));
@@ -221,7 +220,6 @@ fn css_validation_checks_only_the_retained_same_id_source_and_its_exact_ordinal(
         ["later"]
     );
 
-    // The latest insertion can select an earlier canonical slot; it is not max(ordinal).
     styles.insert("G".to_owned(), 0, FlowSubgraphVertexStyle::default());
     assert_eq!(
         styles
@@ -317,7 +315,6 @@ fn context_also_validates_the_canonical_css_sidecar() {
 #[test]
 fn collapse_validation_checks_endpoints_without_reconstructing_hidden_ancestry() {
     let mut model = model();
-    // Agentflow's projection can omit hidden parent assignments while retaining their identities.
     for subgraph in &mut model.subgraphs {
         subgraph.nodes.clear();
     }

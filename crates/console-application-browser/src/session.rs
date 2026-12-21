@@ -53,12 +53,13 @@ fn tab_from(value: &Value) -> core::result::Result<Option<Tab>, console_core_nev
     Some(explicit_value) => explicit_value,
     None => return Ok(None),
   };
-  let engine = match {
-    let Ok(explicit_value) = renderer(saved_engine);
-    explicit_value
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+  let engine = {
+    let Ok(parsed) = renderer(saved_engine);
+
+    match parsed {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    }
   };
   let location = match fields.get("address").and_then(Value::as_str) {
     Some(explicit_value) => explicit_value,
@@ -123,12 +124,13 @@ impl Window {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    let default_engine = match {
-      let Ok(explicit_value) = renderer(saved_default);
-      explicit_value
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    let default_engine = {
+      let Ok(parsed) = renderer(saved_default);
+
+      match parsed {
+        Some(explicit_value) => explicit_value,
+        None => return Ok(None),
+      }
     };
 
     Ok(Some(Self {

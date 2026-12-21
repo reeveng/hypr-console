@@ -25,12 +25,16 @@ use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
+use console_core_state_machine::Machine;
 use console_music_service::bus::{
   LocalPlayer, Modified, PlaybackRequest, PlayerState, changed, handle_message, moved,
 };
 use console_music_service::sounding::{Completion, LocalPlayback, Progress, Sounding};
 use console_operating_system_linux::{run_shared, unix_datagram};
-use std::cmp::Ordering;
+#[path = "music-player/checkpoints.rs"]
+#[doc = "Uses no services."]
+mod checkpoints;
+use checkpoints::{Checkpoints, Work};
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixDatagram;
@@ -99,32 +103,22 @@ impl Answering {
 
     let Ok(completed) = self.player.sounding.completed();
 
-    match (completed, signal) {
-      (Completion::Ended, _) => {
-        self.since_checkpoint = 0;
-        let Ok(()) = self
+    let Ok(turn) = Checkpoints::transition(self.since_checkpoint, (completed, signal));
+    self.since_checkpoint = turn.state;
+
+    for effect in turn.effects {
+      let Ok(()) = match effect {
+        Work::Advance => self
           .player
           .apply(PlaybackRequest::Ended)
-          .run(&mut self.services);
-        let Ok(()) = run_shared(changed(&self.player), &self.saying);
-      }
-      (Completion::Pending, [SECOND]) => {
-        self.since_checkpoint = self.since_checkpoint.saturating_add(1);
-
-        match self.since_checkpoint.cmp(&CHECKPOINT_SECONDS) {
-          Ordering::Greater | Ordering::Equal => {
-            let Ok(()) = self
-              .player
-              .apply(PlaybackRequest::SavePosition)
-              .run(&mut self.services);
-            self.since_checkpoint = 0;
-          }
-          Ordering::Less => {}
-        }
-
-        let Ok(()) = run_shared(moved(), &self.saying);
-      }
-      (Completion::Pending, _) => {}
+          .run(&mut self.services),
+        Work::Save => self
+          .player
+          .apply(PlaybackRequest::SavePosition)
+          .run(&mut self.services),
+        Work::NotifyChange => run_shared(changed(&self.player), &self.saying),
+        Work::Moved => run_shared(moved(), &self.saying),
+      };
     }
 
     Ok(())
@@ -162,7 +156,9 @@ fn wake(socket: &UnixDatagram, progress: Progress) -> Result<(), Never> {
 
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
-  let Ok(code) = console_core_arguments::run_main(&COMMAND, &words, starting, answering);
+  let Ok(code) = console_core_arguments::run_main(&COMMAND, &words, starting, |asked| {
+    answering(asked).run(&mut LocalBus)
+  });
 
   code
 }
@@ -252,15 +248,8 @@ fn starting(words: &[String]) -> Result<Starting, ValidationError> {
 
   Ok(Starting {
     ordered,
-    folder: {
-      let checked_value = uri_path(FOLDER_URI)?;
-      checked_value
-    }
-    .or_else(|| named.first().map(PathBuf::from)),
-    song: {
-      let checked_value_2 = uri_path(OPEN_URI)?;
-      checked_value_2
-    },
+    folder: { uri_path(FOLDER_URI)? }.or_else(|| named.first().map(PathBuf::from)),
+    song: { uri_path(OPEN_URI)? },
   })
 }
 
@@ -297,43 +286,20 @@ fn tell_existing(bus: &mut Bus, request: OpenRequest<'_>) -> Result<(), Connecti
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-  use std::os::unix::ffi::OsStrExt;
-
-  #[test]
-  fn only_the_uri_option_decodes_an_encoded_folder() {
-    let literal = "file://a%FF".to_owned();
-    let decoded = PathBuf::from(std::ffi::OsStr::from_bytes(b"a\xff"));
-
-    assert_eq!(
-      starting(std::slice::from_ref(&literal)),
-      Ok(Starting {
-        folder: Some(PathBuf::from(&literal)),
-        song: None,
-        ordered: None,
-      })
-    );
-    assert_eq!(
-      starting(&[FOLDER_URI.spelling.to_owned(), literal]),
-      Ok(Starting {
-        folder: Some(decoded),
-        song: None,
-        ordered: None,
-      })
-    );
-  }
+#[must_use = "this effect does nothing until it is run"]
+fn answering(asked: Starting) -> impl Effect<(), ConnectionError, LocalBus> {
+  move |bus: &mut LocalBus| answer_with(asked, bus)
 }
 
-fn answering(
+fn answer_with(
   Starting {
     folder,
     song,
     ordered,
   }: Starting,
+  provider: &mut LocalBus,
 ) -> Result<(), ConnectionError> {
-  let mut bus = Bus::session().run(&mut LocalBus)?;
+  let mut bus = Bus::session().run(provider)?;
   let got = Bus::request_name(answers::NAME).run(&mut bus)?;
 
   match got {
@@ -393,7 +359,11 @@ fn answering(
   let heard = console_core_iteration::iterate(owned, |mut answering| {
     Ok(match answering.turn() {
       Ok(()) => Step::Again(answering),
-      Err(fault) => Step::Halt(Err(fault)),
+      Err(fault) => {
+        let Ok(()) = LocalPlayback::run(answering.player.sounding.close());
+
+        Step::Halt(Err(fault))
+      }
     })
   });
 
@@ -404,5 +374,34 @@ fn answering(
 
       Ok(())
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::os::unix::ffi::OsStrExt;
+
+  #[test]
+  fn only_the_uri_option_decodes_an_encoded_folder() {
+    let literal = "file://a%FF".to_owned();
+    let decoded = PathBuf::from(std::ffi::OsStr::from_bytes(b"a\xff"));
+
+    assert_eq!(
+      starting(std::slice::from_ref(&literal)),
+      Ok(Starting {
+        folder: Some(PathBuf::from(&literal)),
+        song: None,
+        ordered: None,
+      })
+    );
+    assert_eq!(
+      starting(&[FOLDER_URI.spelling.to_owned(), literal]),
+      Ok(Starting {
+        folder: Some(decoded),
+        song: None,
+        ordered: None,
+      })
+    );
   }
 }

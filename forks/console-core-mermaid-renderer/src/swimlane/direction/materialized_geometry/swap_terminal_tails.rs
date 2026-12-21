@@ -20,7 +20,7 @@ fn terminal_tail_for(edges: &[WorkingEdge], edge_index: usize) -> Option<Termina
         return None;
     }
 
-    let tail_start = &points[points.len() - 2];
+    let tail_start = &points[points.len().wrapping_sub(2)];
     let terminal = points.last()?;
     (is_horizontal_segment(tail_start, terminal, EPSILON)
         || is_vertical_segment(tail_start, terminal, EPSILON))
@@ -146,7 +146,7 @@ pub(in crate::swimlane::direction) fn swap_destination_terminal_tails_to_reduce_
 
         for destination_edges in edges_by_destination.values() {
             for (first_position, destination_edges_element) in <[_]>::iter(destination_edges).enumerate() {
-                'over_second_position_4: for second_position in first_position + 1..destination_edges.len() {
+                'over_second_position_4: for second_position in first_position.wrapping_add(1)..destination_edges.len() {
                     work_budget.charge(1)?;
                     let first_index = *destination_edges_element;
                     let second_index = destination_edges[second_position];

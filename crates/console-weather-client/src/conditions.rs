@@ -199,7 +199,7 @@ pub enum Notified {
   Already,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn now<ServiceProvider: Service>(
   at: Coordinates,
   told: Notified,
@@ -261,7 +261,7 @@ pub trait Service {
   fn answer(&mut self, address: &str) -> Result<String, FetchError>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn answer<ServiceProvider: Service>(
   address: &str,
 ) -> impl Effect<String, FetchError, ServiceProvider> {

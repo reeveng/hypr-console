@@ -60,7 +60,7 @@ impl ChargeLimits for LocalBattery {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn first_system_battery() -> impl Effect<Option<PathBuf>, Never, LocalBattery> {
   |_: &mut LocalBattery| {
     let Ok(batteries) = power::system_batteries_at(Path::new(SUPPLIES), &mut LocalFiles);

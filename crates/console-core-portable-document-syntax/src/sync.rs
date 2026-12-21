@@ -1,13 +1,13 @@
 //! Cache guards for threaded reads and single-threaded document readers.
 
 use console_core_never::Never;
-use core::ops::{Deref, DerefMut};
-#[cfg(not(feature = "std"))]
-use core::cell::{Ref, RefCell, RefMut};
 #[cfg(feature = "std")]
 use console_core_synchronization::nonpoison::{
   Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
 };
+#[cfg(not(feature = "std"))]
+use core::cell::{Ref, RefCell, RefMut};
+use core::ops::{Deref, DerefMut};
 
 pub(crate) trait MutexExt<T> {
   type Guard<'guard>: DerefMut<Target = T>
@@ -19,7 +19,10 @@ pub(crate) trait MutexExt<T> {
 
 #[cfg(feature = "std")]
 impl<T> MutexExt<T> for Mutex<T> {
-  type Guard<'guard> = MutexGuard<'guard, T> where Self: 'guard;
+  type Guard<'guard>
+    = MutexGuard<'guard, T>
+  where
+    Self: 'guard;
 
   fn get(&self) -> Result<Option<Self::Guard<'_>>, Never> {
     Ok(Some(self.lock()))
@@ -28,7 +31,10 @@ impl<T> MutexExt<T> for Mutex<T> {
 
 #[cfg(not(feature = "std"))]
 impl<T> MutexExt<T> for RefCell<T> {
-  type Guard<'guard> = RefMut<'guard, T> where Self: 'guard;
+  type Guard<'guard>
+    = RefMut<'guard, T>
+  where
+    Self: 'guard;
 
   fn get(&self) -> Result<Option<Self::Guard<'_>>, Never> {
     Ok(match self.try_borrow_mut() {
@@ -56,8 +62,14 @@ pub(crate) trait RwLockExt<T> {
 
 #[cfg(feature = "std")]
 impl<T> RwLockExt<T> for RwLock<T> {
-  type ReadGuard<'guard> = RwLockReadGuard<'guard, T> where Self: 'guard;
-  type WriteGuard<'guard> = RwLockWriteGuard<'guard, T> where Self: 'guard;
+  type ReadGuard<'guard>
+    = RwLockReadGuard<'guard, T>
+  where
+    Self: 'guard;
+  type WriteGuard<'guard>
+    = RwLockWriteGuard<'guard, T>
+  where
+    Self: 'guard;
 
   fn get(&self) -> Option<Self::ReadGuard<'_>> {
     Some(self.read())
@@ -74,8 +86,14 @@ impl<T> RwLockExt<T> for RwLock<T> {
 
 #[cfg(not(feature = "std"))]
 impl<T> RwLockExt<T> for RefCell<T> {
-  type ReadGuard<'guard> = Ref<'guard, T> where Self: 'guard;
-  type WriteGuard<'guard> = RefMut<'guard, T> where Self: 'guard;
+  type ReadGuard<'guard>
+    = Ref<'guard, T>
+  where
+    Self: 'guard;
+  type WriteGuard<'guard>
+    = RefMut<'guard, T>
+  where
+    Self: 'guard;
 
   fn get(&self) -> Option<Self::ReadGuard<'_>> {
     self.try_get()

@@ -34,7 +34,6 @@ fn resource_free_cyberpunk_renders_through_the_public_facade() {
 
 #[test]
 fn complete_spec_font_data_can_be_read_and_forwarded_without_decoding() {
-    // Exchange preserves the payload; compilation owns font admission and decoding.
     let input = serde_json::json!({
         "schema_version": 1,
         "kind": "complete_spec",
@@ -212,7 +211,6 @@ fn all_render_families_preserve_logical_font_css_after_xml_decoding() {
                             );
                         }
                     }
-                    // The frozen Safe control has no family font consumer in these fixtures.
                     "zenuml_medium" => {}
                     _ => assert!(
                         css.replace(", ", ",")

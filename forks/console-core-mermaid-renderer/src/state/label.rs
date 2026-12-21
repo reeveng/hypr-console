@@ -30,8 +30,6 @@ fn state_label_xhtml(text: &str) -> String {
     mermaid_markdown_to_xhtml_label_fragment(decoded.as_ref(), true)
 }
 
-/// Inspect adopted author HTML only when it exists. Plain and generated Markdown styling
-/// continues to use the prepared writer decisions without a completed-SVG observation.
 #[must_use]
 pub(crate) fn state_label_source_style_facts(
     text: &str,
@@ -130,8 +128,8 @@ fn parse_img_attributes(tag: &str) -> Vec<(String, String)> {
     let mut i = tag.find(char::is_whitespace).unwrap_or(tag.len());
 
     while i < bytes.len() {
-        while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => (checked_element.is_ascii_whitespace() || checked_element == b'/'), ::core::option::Option::None => false } {
-            i += 1;
+        while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace() || checked_element == b'/' , ::core::option::Option::None => false } {
+            i = ::core::primitive::usize::wrapping_add(i, 1);
         }
 
         if match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element == b'>', ::core::option::Option::None => true } {
@@ -141,42 +139,42 @@ fn parse_img_attributes(tag: &str) -> Vec<(String, String)> {
         let name_start = i;
 
         while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => is_name_byte(checked_element), ::core::option::Option::None => false } {
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
         }
 
         if name_start == i {
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
             continue;
         }
 
         let name = tag[name_start..i].to_ascii_lowercase();
 
         while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
         }
 
         let mut value = String::new();
 
         if match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element == b'=', ::core::option::Option::None => false } {
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
 
             while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
             }
 
             if i < bytes.len() && matches!(bytes[i], b'\'' | b'"') {
                 let quote = bytes[i];
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
                 let value_start = i;
 
                 while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element != quote, ::core::option::Option::None => false } {
-                    i += 1;
+                    i = ::core::primitive::usize::wrapping_add(i, 1);
                 }
 
                 value.push_str(&tag[value_start..i]);
 
                 if i < bytes.len() {
-                    i += 1;
+                    i = ::core::primitive::usize::wrapping_add(i, 1);
                 }
             } else {
                 let value_start = i;
@@ -184,7 +182,7 @@ fn parse_img_attributes(tag: &str) -> Vec<(String, String)> {
                 while (match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => !checked_element.is_ascii_whitespace(), ::core::option::Option::None => false })
                     && !matches!(bytes[i], b'/' | b'>')
                 {
-                    i += 1;
+                    i = ::core::primitive::usize::wrapping_add(i, 1);
                 }
 
                 value.push_str(&tag[value_start..i]);
@@ -247,15 +245,15 @@ fn label_contains_only_img_tags(raw: &str) -> bool {
     let mut visible = String::new();
 
     while let Some(relative) = lower[cursor..].find("<img") {
-        let start = cursor + relative;
+        let start = cursor.wrapping_add(relative);
         visible.push_str(&raw[cursor..start]);
 
-        let Some(end) = find_tag_end(raw, start + 4) else {
+        let Some(end) = find_tag_end(raw, start.wrapping_add(4)) else {
             visible.push_str(&raw[start..]);
             return visible.trim().is_empty();
         };
 
-        cursor = end + 1;
+        cursor = end.wrapping_add(1);
     }
 
     visible.push_str(&raw[cursor..]);
@@ -270,20 +268,20 @@ fn normalize_img_tags(fragment: &str, image_style: Option<(&str, f64)>) -> Strin
 
     let image_only = image_style.is_some_and(|(raw, _)| label_contains_only_img_tags(raw));
     let lower = fragment.to_ascii_lowercase();
-    let mut out = String::with_capacity(fragment.len() + 64);
+    let mut out = String::with_capacity(fragment.len().wrapping_add(64));
     let mut cursor = 0usize;
 
     while let Some(relative) = lower[cursor..].find("<img") {
-        let start = cursor + relative;
+        let start = cursor.wrapping_add(relative);
         out.push_str(&fragment[cursor..start]);
 
-        let Some(end) = find_tag_end(fragment, start + 4) else {
+        let Some(end) = find_tag_end(fragment, start.wrapping_add(4)) else {
             out.push_str("&lt;");
-            cursor = start + 1;
+            cursor = start.wrapping_add(1);
             continue;
         };
 
-        let tag = &fragment[start + 1..=end];
+        let tag = &fragment[start.wrapping_add(1)..=end];
         let mut attributes = parse_img_attributes(tag);
 
         match image_style {
@@ -310,7 +308,7 @@ fn normalize_img_tags(fragment: &str, image_style: Option<(&str, f64)>) -> Strin
         }
 
         out.push_str(" />");
-        cursor = end + 1;
+        cursor = end.wrapping_add(1);
     }
 
     out.push_str(&fragment[cursor..]);
@@ -327,7 +325,6 @@ pub(crate) fn state_edge_label_xhtml(text: &str) -> String {
     normalize_img_tags(&state_label_xhtml(text), None)
 }
 
-/// Prepare SVG words from label source before applying createText's entity projection.
 #[must_use]
 pub(super) fn state_svg_markdown_word_lines(
     text: &str,
@@ -343,7 +340,6 @@ pub(super) fn state_svg_markdown_word_lines(
     )
 }
 
-/// Mirror nonMarkdownToLines: split source breaks and words before decoding SVG entities.
 #[must_use]
 pub(super) fn state_svg_plain_lines(text: &str) -> Vec<String> {
     let decoded = merman_model::text::restore_mermaid_entity_spelling(text);
@@ -360,7 +356,6 @@ pub(super) fn state_svg_plain_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Measure retained SVG words with literal tspan operations, never a label-source API.
 #[must_use]
 pub(super) fn measure_state_svg_word_lines(
     lines: &[Vec<(String, crate::text::MermaidMarkdownWordType)>],

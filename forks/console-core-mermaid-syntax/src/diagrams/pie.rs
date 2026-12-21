@@ -290,7 +290,8 @@ fn construct_pie_semantic_source_controlled(
                     push_langium_common_editor_fact(facts, &parsed.fact, "pie");
                 }
                 common.push(parsed.fact);
-                offset += parsed.consumed;
+
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
             PieStatement::Section {
                 section,
@@ -475,16 +476,16 @@ fn parse_pie_statement(code: &str, offset: usize) -> PieStatement {
 #[must_use]
 fn parse_pie_section(line: &str, line_start: usize) -> Option<PieParsedSection> {
     let visible = strip_inline_comment(line);
-    let leading = visible.len() - visible.trim_start().len();
+    let leading = visible.len().wrapping_sub(visible.trim_start().len());
     let input = &visible[leading..];
-    let parsed_label = parse_quoted_string(input, line_start + leading)?;
+    let parsed_label = parse_quoted_string(input, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0)?;
 
     let (rest, rest_start) = trim_start_with_offset(parsed_label.rest, parsed_label.rest_start);
     let rest = rest.strip_prefix(':')?;
-    let (number_and_trailing, number_start) = trim_start_with_offset(rest, rest_start + 1);
+    let (number_and_trailing, number_start) = trim_start_with_offset(rest, ::core::primitive::usize::wrapping_add(rest_start, 1));
     let number = number_and_trailing.trim_end();
     let value = parse_number_pie(number)?;
-    let value_span = SourceSpan::new(number_start, number_start + number.len());
+    let value_span = SourceSpan::new(number_start, (::core::num::Wrapping(number_start) + ::core::num::Wrapping(number.len())).0);
 
     Some(PieParsedSection {
         label: parsed_label.value,
@@ -538,14 +539,14 @@ fn parse_quoted_string(input: &str, input_start: usize) -> Option<ParsedQuotedSt
         #[cfg(feature = "editor-facts")]
         value_span: parsed.value_span,
         rest: &input[parsed.consumed..],
-        rest_start: input_start + parsed.consumed,
+        rest_start: (::core::num::Wrapping(input_start) + ::core::num::Wrapping(parsed.consumed)).0,
     })
 }
 
 #[must_use]
 fn trim_start_with_offset(input: &str, input_start: usize) -> (&str, usize) {
     let trimmed = input.trim_start();
-    (trimmed, input_start + input.len() - trimmed.len())
+    (trimmed, (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0) - ::core::num::Wrapping(trimmed.len())).0)
 }
 
 #[cfg(feature = "editor-facts")]
@@ -603,29 +604,29 @@ fn pie_body_start_controlled(
         }
 
         let Some(header_len) = keyword_token_len(trimmed, "pie") else {
-            let start = offset + visible.len() - trimmed.len();
+            let start = offset.wrapping_add(visible.len()).wrapping_sub(trimmed.len());
             let token_length = trimmed
                 .char_indices()
                 .find_map(|(index, ch)| ch.is_whitespace().then_some(index))
                 .unwrap_or(trimmed.len());
             return Ok(PieHeader::ExpectedPie(SourceSpan::new(
                 start,
-                start + token_length,
+                start.wrapping_add(token_length),
             )));
         };
 
-        let leading = visible.len() - trimmed.len();
-        let header_start = offset + leading;
-        let after_header = header_start + header_len;
+        let leading = visible.len().wrapping_sub(trimmed.len());
+        let header_start = offset.wrapping_add(leading);
+        let after_header = header_start.wrapping_add(header_len);
         let horizontal = code[after_header..]
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
             .sum::<usize>();
-        let show_data_start = after_header + horizontal;
+        let show_data_start = after_header.wrapping_add(horizontal);
         let show_data_span = keyword_token_len(&code[show_data_start..], "showData").map(|len| {
             debug_assert_eq!(len, "showData".len());
-            SourceSpan::new(show_data_start, show_data_start + len)
+            SourceSpan::new(show_data_start, show_data_start.wrapping_add(len))
         });
         let body_start = show_data_span.map_or(after_header, |span| span.end);
         return Ok(PieHeader::Body(PieBodyStart {
@@ -654,7 +655,7 @@ fn physical_line(source: &str, offset: usize) -> (&str, usize) {
         let line = rest[..newline]
             .strip_suffix('\r')
             .unwrap_or(&rest[..newline]);
-        (line, offset + newline + 1)
+        (line, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(newline)).0, 1))
     } else {
         (rest, source.len())
     }

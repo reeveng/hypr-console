@@ -408,16 +408,13 @@ fn assert_sequence_probe_message_trace(requests: &[RecordedSequenceMeasurement])
         })
         .collect::<Vec<_>>();
     let expected_probe_pairs = [
-        // Actor-spacing scan.
         "probe-loop-message",
         "probe-alt-message",
         "probe-opt-message",
         "probe-rect-message",
-        // Layout-time control-block bounds.
         "probe-loop-message",
         "probe-alt-message",
         "probe-opt-message",
-        // Main message horizontal and vertical geometry.
         "probe-loop-message",
         "probe-loop-message",
         "probe-alt-message",
@@ -426,7 +423,6 @@ fn assert_sequence_probe_message_trace(requests: &[RecordedSequenceMeasurement])
         "probe-opt-message",
         "probe-rect-message",
         "probe-rect-message",
-        // SVG control-block width reconstruction.
         "probe-loop-message",
         "probe-alt-message",
         "probe-opt-message",
@@ -1619,7 +1615,6 @@ end
     let first_prepared = first_prepared_rx.recv();
     let second_prepared = second_prepared_rx.recv();
 
-    // Release both waiters even when either prepare path unwound and disconnected its channel.
     let _ = first_release_tx.send(());
     let _ = second_release_tx.send(());
 
@@ -1734,7 +1729,6 @@ fn sequence_layout_nested_activation_bounds_include_full_stack_with_neo_marker_s
 
     let nested_call = c_to_a_edges[1];
     let outer_call = c_to_a_edges[2];
-    // Mermaid 12 applies Neo spacing before shortening the line for its arrowhead.
     let activation_half_width = 5.0;
     let neo_marker_spacing = 3.0;
     let arrowhead_shortening = 3.0;
@@ -1869,7 +1863,6 @@ fn sequence_control_labels_follow_look_height_margin_and_font() {
         Bob-->>Alice: Retry
     end
 "#;
-    // Mermaid 12 drawLoop adds Neo height before applying the zero-height fallback.
     for (look, configured_height, margin, expected_height) in [
         ("neo", 20.0, 5.0, 35.0),
         ("classic", 20.0, 5.0, 20.0),
@@ -2389,7 +2382,6 @@ fn sequence_classic_block_root_width_replays_upstream_bounds_insert_lifecycle() 
                 .join(fixture),
         )
         .expect("fixture");
-        // Keep this bounds-insertion regression independent of Neo marker spacing.
         let engine = MermaidEngine::new().with_site_config(
             merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
                 "sequence": { "look": "classic" }
@@ -2524,7 +2516,6 @@ fn sequence_config_hide_unused_participants_shares_layout_and_svg_actor_set() {
         let hidden_source = source(true, body);
         let layout = layout_sequence_from_text(&hidden_source);
         let unfiltered = layout_sequence_from_text(&source(false, body));
-        // Hiding retains source measurements; it does not delete declarations before layout.
         for node in layout
             .nodes
             .iter()
@@ -3137,8 +3128,6 @@ fn sequence_classic_nested_opt_wraps_from_source_block_width() {
             .join(fixture),
     )
     .expect("fixture");
-    // Classic retains the source block width used by this deterministic wrapping oracle.
-    // Neo shortens message bounds before calculateLoopBounds derives that width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "sequence": { "look": "classic" }
@@ -3446,7 +3435,6 @@ B-->A: Headless dotted left"#,
             (coordinate("x1"), coordinate("x2"))
         };
 
-        // buildMessageModel exempts only SOLID_OPEN from the Neo target offset.
         for (solid_id, dotted_id, target_offset) in
             [("i0", "i1", -dotted_offset), ("i2", "i3", dotted_offset)]
         {
@@ -4544,8 +4532,6 @@ end"#;
                 }
                 _ => panic!("unexpected Sequence terminal target: {target:?}"),
             };
-            // Independent constants from the pinned Mermaid theme updateColors functions
-            // (khroma 2.1.0); do not derive expectations from the parsed effective config.
             let derived_expected = if !mermaid_owns_terminal || partially_owned_terminal {
                 None
             } else {
@@ -6119,9 +6105,6 @@ fn sequence_note_width_expands_for_literal_br_backslash_t_with_fallback_profile(
         .find(|n| n.id == "note-7")
         .expect("expected note-7 layout node");
 
-    // Mermaid's text-dimension probe treats the escaped `<br \t/>` as literal single-run text,
-    // then adds the normal note padding. The reusable fallback profile must preserve that semantic
-    // expansion without encoding the fixture's browser-specific width.
     assert!(
         note.width > 150.0 && note.width.is_finite(),
         "expected literal escaped <br> note to expand beyond the default width, got {}",
@@ -6644,8 +6627,6 @@ fn sequence_central_connection_rtl_layout_uses_neo_marker_spacing() {
         .expect("expected first central-connection edge");
     assert_eq!(edge.points.len(), 2);
     assert_eq!(edge.points[0].x, 442.0);
-    // The central-connection target boundary is 5px from the actor center; Neo spacing and
-    // arrowhead shortening add another 3px each for this right-to-left signal.
     assert_eq!(
         edge.points[1].x,
         actor_center("actor-top-Alice") + 5.0 + 3.0 + 3.0
@@ -6760,7 +6741,6 @@ fn sequence_docs_math_fixture_renders_supported_ratex_formulas() {
     );
 }
 
-// Isolate typed effects and geometry from Mermaid's built-in Neo shadow and palette.
 fn classic_sequence_engine() -> MermaidEngine {
     MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
@@ -7498,7 +7478,6 @@ fn sequence_actor_geometry_keeps_unsupported_siblings_and_ordinals_visible() {
             .with_stroke_width(3.0)
             .unwrap();
         patch.geometry.radius = Specified::Value(10.0);
-        // Padding has no Sequence Actor consumer; a supported sibling must not hide it.
         patch.spacing.padding = Specified::Value(InsetsPx::all(2.0));
         let mut rule = ThemeRule::new(ThemeTarget::Actor, patch);
         if let Some(ordinal) = ordinal {
@@ -8153,8 +8132,6 @@ fn sequence_message_width_preserves_clear_and_unsupported_selector_outcomes() {
     assert_eq!(evidence.applied_count(), 1);
     assert_eq!(evidence.not_applicable_count(), 1);
 
-    // Message ordinal and non-default variant routes remain conservatively unsupported,
-    // including unmatched selectors; this increment only consumes static default width.
     let mut mixed = ThemeStylePatch::default().with_stroke_width(12.0).unwrap();
     mixed.geometry.radius = Specified::Value(4.0);
     for (case, (source, rule, accepted)) in [
@@ -8242,8 +8219,6 @@ fn sequence_message_width_contains_actual_paths_and_markers_without_layout_margi
                     let value = |key| message.attribute(key).unwrap().parse::<f64>().unwrap();
                     ((value("x1"), value("y1")), (value("x2"), value("y2")))
                 } else {
-                    // The generated self paths contain only M/C or M/H/V/H. Read their
-                    // terminal coordinates and sample the actual curve, not a padding formula.
                     let numbers: Vec<f64> = message
                         .attribute("d")
                         .unwrap()
@@ -9832,8 +9807,6 @@ fn sequence_control_keyword_shadow_covers_the_actual_narrow_polygon() {
         .find(|n| n.has_tag_name("filter"))
         .unwrap();
     let left: f64 = filter.attribute("x").unwrap().parse().unwrap();
-    // Shared lowering retains four sigma (32px); the 1px polygon stroke needs its
-    // default miter envelope of 2px. Omitting the x3 vertex cannot satisfy this bound.
     assert!(
         left <= min_x - 2.0 - 9.0 - 32.0,
         "left={left}, actual polygon minimum={min_x}"
@@ -11065,9 +11038,6 @@ fn sequence_family_fonts_match_measurement_and_svg_with_falsy_or_string_global_s
 
 #[test]
 fn sequence_message_font_size_override_matches_mermaid_cli_baselines() {
-    // Mermaid CLI (mmdc) currently does not reflect `sequence.messageFontSize` overrides in the
-    // emitted SVG; it sticks to the global `fontSize` defaults. Keep our Stage B output aligned
-    // with the upstream baselines under `fixtures/upstream-svgs/sequence`.
     let svg = render_sequence_svg_from_fixture(
         "upstream_cypress_sequencediagram_spec_should_render_different_message_fonts_when_configured_011.mmd",
     );
@@ -11083,7 +11053,6 @@ fn sequence_message_font_size_override_matches_mermaid_cli_baselines() {
 
 #[test]
 fn sequence_entities_emit_one_layer_without_creating_markup_or_extra_rows() {
-    // Both pinned Mermaid 12.1/12.2 packages produce these final textContent values.
     for (encoded, visible) in [
         ("#128512;", "😀"),
         ("#38;#35;128512#59;", "&#128512;"),

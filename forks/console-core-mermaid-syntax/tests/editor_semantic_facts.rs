@@ -65,7 +65,6 @@ fn engine_for_fixture(base: &MermaidEngine, path: &Path) -> MermaidEngine {
 
 #[cfg(feature = "editor-facts")]
 fn list_formal_fixture_mmd_files(root: &Path) -> Vec<PathBuf> {
-    // Generated reference SVGs and temporary/private trees are not authored source fixtures.
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -433,8 +432,6 @@ fn flowchart_percent_spans_survive_unicode_frontmatter_directives_comments_and_c
         "flowchart TD\r\n",
     );
     let engine = MermaidEngine::new();
-    // Both complete sources were observed through the pinned Mermaid public oracle. The same
-    // original-byte boundaries apply to successful symbols and to the retained failure facts.
     for (body, should_parse, names) in [
         ("雪%-->B%%tail", true, ["雪%", "B%%tail"]),
         ("雪%-->B %% comment", false, ["雪%", "B"]),

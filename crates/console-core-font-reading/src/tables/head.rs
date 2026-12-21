@@ -2,9 +2,11 @@
 
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{Emptiness, FontData, FontRead, Overlap, Presence, ReadError};
+use console_core_font_types::{
+  BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag,
+};
 use console_core_never::Never;
 use core::ops::Range;
-use console_core_font_types::{BigEndian, Fixed, FixedSize, LongDateTime, MajorMinor, Scalar, Tag};
 
 fn format_flags(
   output: &mut core::fmt::Formatter<'_>,

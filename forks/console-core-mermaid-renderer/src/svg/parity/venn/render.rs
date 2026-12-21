@@ -129,10 +129,10 @@ fn rough_intersection_fill_path(
         .map_err(|error| invalid_rough_options("intersection", error))?;
     options.stroke = None;
 
-    let distance = (1.0 + <f64 as ::core::convert::From<::core::primitive::f32>>::from((match options.roughness {
+    let distance = (1.0 + <f64 as ::core::convert::From<::core::primitive::f32>>::from(match options.roughness {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 1.0,
-    }))) / 2.0;
+    } )) / 2.0;
 
 
     let fill_path =
@@ -378,7 +378,7 @@ pub(crate) fn render_venn_diagram_svg_model_with_title_theme(
             );
             out.push_str("</g>");
             out.checkpoint()?;
-            circle_index += 1;
+            circle_index = circle_index.wrapping_add(1);
         } else if let crate::venn::VennAreaPaintBinding::Intersection {
             fill,
             text,

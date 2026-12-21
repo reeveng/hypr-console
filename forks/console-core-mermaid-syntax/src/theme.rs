@@ -463,10 +463,6 @@ const THEME_VARIABLE_DEPENDENCIES: &[ThemeVariableDependency] = &[
     ),
 ];
 
-/// Pure-Rust execution contract for one pinned Mermaid theme class.
-///
-/// The generated artifact owns exact release snapshots; this descriptor owns the operations and
-/// input dependencies still used by theme programs that have not entered staged execution.
 #[derive(Debug, Clone, Copy)]
 struct ThemeProgram {
     id: MermaidThemeId,
@@ -862,7 +858,9 @@ fn apply_theme_variable_dependencies(
             ThemeVariableDependencyTransform::Copy => source.clone(),
             ThemeVariableDependencyTransform::Invert => {
                 let source_2 = required_color(calculated, dependency.source)?;
-                Value::String(theme_color::invert(&source_2)?)
+                let invert = theme_color::invert(&source_2)?;
+
+                Value::String(invert)
             }
             ThemeVariableDependencyTransform::AdjustHsl {
                 hue,
@@ -870,18 +868,24 @@ fn apply_theme_variable_dependencies(
                 lightness,
             } => {
                 let source_3 = required_color(calculated, dependency.source)?;
-                Value::String(theme_color::adjust(
+                let adjust = theme_color::adjust(
                     &source_3,
                     ColorAdjustment::hsl(hue, saturation, lightness),
-                )?)
+                )?;
+
+                Value::String(adjust)
             }
             ThemeVariableDependencyTransform::Darken(amount) => {
                 let source_4 = required_color(calculated, dependency.source)?;
-                Value::String(theme_color::darken(&source_4, amount)?)
+                let darken = theme_color::darken(&source_4, amount)?;
+
+                Value::String(darken)
             }
             ThemeVariableDependencyTransform::Lighten(amount) => {
                 let source_5 = required_color(calculated, dependency.source)?;
-                Value::String(theme_color::lighten(&source_5, amount)?)
+                let lighten = theme_color::lighten(&source_5, amount)?;
+
+                Value::String(lighten)
             }
             ThemeVariableDependencyTransform::MkBorder => {
                 let source_6 = required_color(calculated, dependency.source)?;
@@ -894,7 +898,9 @@ fn apply_theme_variable_dependencies(
                 let source_7 = required_color(calculated, dependency.source)?;
 
                 if calculated.get("darkMode").is_some_and(is_js_truthy) {
-                    Value::String(theme_color::darken(&source_7, amount)?)
+                    let darken = theme_color::darken(&source_7, amount)?;
+
+                    Value::String(darken)
                 } else {
                     Value::String(source_7)
                 }
@@ -1200,9 +1206,6 @@ impl ThemeStageSnapshot {
     }
 }
 
-/// Ordered theme resolution shared by every family renderer.
-/// Tests retain intermediate snapshots and value origins to audit the same calculation;
-/// production carries only the variables needed by the next stage.
 #[derive(Debug, Clone)]
 struct ThemeResolution {
     #[cfg(test)]
@@ -1476,7 +1479,8 @@ fn apply_quadrant_theme_defaults(
 
 
     let quadrant1_fill = required_color(tv, "quadrant1Fill")?;
-    let point_fill = if theme_color::is_dark(&quadrant1_fill)? {
+    let is_dark = theme_color::is_dark(&quadrant1_fill)?;
+    let point_fill = if is_dark {
         theme_color::lighten(&quadrant1_fill, f64::NAN)?
     } else {
         theme_color::darken(&quadrant1_fill, f64::NAN)?
@@ -1725,11 +1729,12 @@ fn apply_default_theme_dependencies(
     tv: &mut Map<String, Value>,
 ) -> Result<(), ColorError> {
     let primary = required_color(tv, "primaryColor")?;
+    let lighten = theme_color::lighten(&primary, 75.0)?;
     set_derived_string_unless_explicit(
         tv,
         explicit,
         "rowOdd",
-        theme_color::lighten(&primary, 75.0)?,
+        lighten,
     );
     set_derived_string_unless_explicit(
         tv,
@@ -1808,7 +1813,8 @@ fn apply_darkened_scale_dependencies(
             tv.insert(scale_key.to_string(), Value::String(scale.clone()));
         }
 
-        set_derived_string_unless_explicit(tv, explicit, inverse_key, theme_color::invert(&scale)?);
+        let invert = theme_color::invert(&scale)?;
+        set_derived_string_unless_explicit(tv, explicit, inverse_key, invert);
         let peer = if dark_mode {
             theme_color::lighten(&scale, 10.0)?
         } else {
@@ -2115,7 +2121,8 @@ fn apply_extended_theme_visible_derivations(
         && !explicit.contains_key("rectBkgColor")
     {
         let background = required_color(tv, "background")?;
-        let band = if theme_color::is_dark(&background)? {
+        let is_dark = theme_color::is_dark(&background)?;
+        let band = if is_dark {
             theme_color::lighten(&background, 4.0)?
         } else {
             theme_color::darken(&background, 4.0)?
@@ -2290,10 +2297,11 @@ fn calculate_default_theme_variables(
         "secondaryTextColor",
         Value::String("#000021".to_string()),
     );
+    let invert = theme_color::invert(&default_tertiary)?;
     set_if_missing(
         &mut tv,
         "tertiaryTextColor",
-        Value::String(theme_color::invert(&default_tertiary)?),
+        Value::String(invert),
     );
 
     set_if_missing(
@@ -2604,17 +2612,19 @@ fn calculate_default_theme_variables(
     let mut c_scales = Vec::with_capacity(c_scale_bases.len());
 
     for base in c_scale_bases {
-        c_scales.push(theme_color::darken(&base, 10.0)?);
+        let darken = theme_color::darken(&base, 10.0)?;
+        c_scales.push(darken);
     }
 
     for (key, v) in THEME_SCALE_KEYS.iter().copied().zip(&c_scales) {
         set_if_missing(&mut tv, key, Value::String(v.clone()));
     }
 
+    let darken = theme_color::darken(&secondary_color, 45.0)?;
     set_if_missing(
         &mut tv,
         "cScalePeer1",
-        Value::String(theme_color::darken(&secondary_color, 45.0)?),
+        Value::String(darken),
     );
     set_if_missing(
         &mut tv,
@@ -2631,13 +2641,14 @@ fn calculate_default_theme_variables(
             THEME_SCALE_PEER_KEYS[index],
             Value::String(theme_color::darken(&color, 25.0)?),
         );
+        let adjust = theme_color::adjust(
+            &color,
+            ColorAdjustment::hsl(180.0, 0.0, 0.0),
+        )?;
         set_if_missing(
             &mut tv,
             THEME_SCALE_INVERSE_KEYS[index],
-            Value::String(theme_color::adjust(
-                &color,
-                ColorAdjustment::hsl(180.0, 0.0, 0.0),
-            )?),
+            Value::String(adjust),
         );
 
         if index == 0 || index == 3 {

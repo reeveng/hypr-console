@@ -4,9 +4,9 @@ use crate::{
   Emptiness, FontData, FontReadWithArgs, Offset, ReadArgs, ReadError, ResolveNullableOffset,
   ResolveOffset,
 };
+use console_core_font_types::{BigEndian, Nullable, Offset16, Scalar};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_font_types::{BigEndian, Nullable, Offset16, Scalar};
 
 #[derive(Clone)]
 pub struct ArrayOfOffsets<'a, T: ReadArgs, O: Scalar = Offset16> {
@@ -42,6 +42,10 @@ where
   T: ReadArgs + FontReadWithArgs<'a>,
   T::Arguments: Copy + 'static,
 {
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> Result<u64, Never> {
     fitted(self.offsets.len())
   }
@@ -110,6 +114,10 @@ where
   T: ReadArgs + FontReadWithArgs<'a>,
   T::Arguments: Copy + 'static,
 {
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> Result<u64, Never> {
     fitted(self.offsets.len())
   }

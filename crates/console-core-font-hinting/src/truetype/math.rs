@@ -2,10 +2,10 @@
 //! Vector normalization performs at most 32 refinement steps and uses the last approximation.
 
 use console_core_computer_concepts::Equality;
+use console_core_font_reading::types::{Fixed, Point};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use core::num::Wrapping;
-use console_core_font_reading::types::{Fixed, Point};
 
 pub struct Padding {
   pub value: i32,

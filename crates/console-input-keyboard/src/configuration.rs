@@ -341,7 +341,7 @@ fn parse_color(value: &str) -> Result<Color, Error> {
   Ok(color)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn from_environment<Dependency: Locations>(
   arguments: &[String],
 ) -> impl Effect<Configuration, Error, Dependency> {

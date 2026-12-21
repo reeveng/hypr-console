@@ -230,7 +230,7 @@ pub fn shown(monitors: &[console_compositor::Monitor]) -> Result<Option<Screen>,
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: Connection>() -> impl Effect<Option<Screen>, HyprctlError, Dependency> {
   |compositor: &mut Dependency| {
     let found = driving_here().run(compositor)?;
@@ -238,7 +238,7 @@ pub fn here<Dependency: Connection>() -> impl Effect<Option<Screen>, HyprctlErro
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn driving_here<Dependency: Connection>()
 -> impl Effect<Option<(String, Screen)>, HyprctlError, Dependency> {
   |compositor: &mut Dependency| {

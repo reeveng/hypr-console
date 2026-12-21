@@ -178,10 +178,10 @@ pub(super) fn parse_node_spec(
         }
     };
 
-    let rest_start = input.len() - rest.len();
+    let rest_start = input.len().wrapping_sub(rest.len());
     let (inner, tail, _) = extract_delimited(rest, start, end)
         .map_err(|failure| node_spec_error(failure.message(), failure.continuation()))?;
-    let parsed_text = parse_node_text(inner, rest_start + start.len());
+    let parsed_text = parse_node_text(inner, rest_start.wrapping_add(start.len()));
     let selection = SourceSpan::new(0, input[..rest_start].trim_end().len());
     #[cfg(feature = "editor-facts")]
     let trace = matches!(editor_demand, EditorFactsDemand::Capture).then_some(NodeSpecTrace {
@@ -326,7 +326,7 @@ fn extract_delimited<'a>(
     let mut it = input[start_len..].char_indices().peekable();
 
     while let Some((off, ch)) = it.next() {
-        let idx = start_len + off;
+        let idx = start_len.wrapping_add(off);
 
         match text_state {
             NodeTextScanState::QuotedMarkdown => {
@@ -358,7 +358,7 @@ fn extract_delimited<'a>(
 
                 if input[idx..].starts_with(end) {
                     let inner = &input[start_len..idx];
-                    let tail = &input[idx + end.len()..];
+                    let tail = &input[idx.wrapping_add(end.len())..];
                     return Ok((inner, tail, idx));
                 }
 
@@ -386,7 +386,7 @@ fn extract_delimited<'a>(
 
         if input[idx..].starts_with(end) {
             let inner = &input[start_len..idx];
-            let tail = &input[idx + end.len()..];
+            let tail = &input[idx.wrapping_add(end.len())..];
             return Ok((inner, tail, idx));
         }
     }
@@ -409,7 +409,7 @@ fn parse_node_text(raw: &str, raw_start: usize) -> ParsedNodeText {
         Some(inner) => {
             return ParsedNodeText {
                 value: inner.to_string(),
-                content: SourceSpan::new(raw_start + 2, raw_start + raw.len() - 2),
+                content: SourceSpan::new((::core::num::Wrapping(raw_start) + ::core::num::Wrapping(2)).0, ::core::primitive::usize::wrapping_sub((::core::num::Wrapping(raw_start) + ::core::num::Wrapping(raw.len())).0, 2)),
                 is_markdown: true,
             };
         },
@@ -420,7 +420,7 @@ fn parse_node_text(raw: &str, raw_start: usize) -> ParsedNodeText {
         Some(inner) => {
             return ParsedNodeText {
                 value: inner.to_string(),
-                content: SourceSpan::new(raw_start + 1, raw_start + raw.len() - 1),
+                content: SourceSpan::new((::core::num::Wrapping(raw_start) + ::core::num::Wrapping(1)).0, ::core::primitive::usize::wrapping_sub((::core::num::Wrapping(raw_start) + ::core::num::Wrapping(raw.len())).0, 1)),
                 is_markdown: false,
             };
         },
@@ -429,7 +429,7 @@ fn parse_node_text(raw: &str, raw_start: usize) -> ParsedNodeText {
 
     ParsedNodeText {
         value: raw.to_string(),
-        content: SourceSpan::new(raw_start, raw_start + raw.len()),
+        content: SourceSpan::new(raw_start, (::core::num::Wrapping(raw_start) + ::core::num::Wrapping(raw.len())).0),
         is_markdown: false,
     }
 }

@@ -702,7 +702,8 @@ fn render_state_root(
     details: &mut StateRenderDetails,
     effect_outsets: &mut crate::diagram_theme::EffectOutsets,
 ) -> Result<()> {
-    details.root_calls += 1;
+    match (1, &mut details.root_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     options.checkpoint_emit()?;
     let (parent_origin_x, parent_origin_y) = parent_origin;
 

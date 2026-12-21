@@ -30,7 +30,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask_together<
   FirstQuestion: Question,
   SecondQuestion: Question,

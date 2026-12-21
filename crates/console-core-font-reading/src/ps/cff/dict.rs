@@ -181,7 +181,7 @@ where
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(
@@ -227,12 +227,12 @@ fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
         30 => {
           let components = BcdComponents::parse(cursor)?;
           Token::Operand(
-            <crate::ps::cff::stack::Number as ::core::convert::From<::console_core_font_types::Fixed>>::from(
-              {
-                let Ok(explicit_value) = components.value(false);
-                explicit_value
-              },
-            ),
+            <crate::ps::cff::stack::Number as ::core::convert::From<
+              ::console_core_font_types::Fixed,
+            >>::from({
+              let Ok(explicit_value) = components.value(false);
+              explicit_value
+            }),
             Some(components),
           )
         }
@@ -312,7 +312,7 @@ pub enum Entry {
   InitialRandomSeed(i32),
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(
@@ -874,12 +874,10 @@ mod tests {
       FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
       "fixture value",
     )?;
-    let top_dict_data = {
-      let cff_table = crate::test_support::fixture_value(fixture_value.cff(), "fixture value")?;
-      cff_table
-    }
-    .top_dicts()
-    .get(0)?;
+    let top_dict_data =
+      { crate::test_support::fixture_value(fixture_value.cff(), "fixture value")? }
+        .top_dicts()
+        .get(0)?;
     let entries: Vec<_> = entries(top_dict_data, None).collect::<Result<_, _>>()?;
     let expected = &[
       Version(Sid::new(391)),
@@ -903,7 +901,8 @@ mod tests {
   #[test]
   fn private_dict_range_avoid_overflow() {
     let private_dict =
-      console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (29u8), (-1i32), (18u8) }.to_vec();
+      console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (29u8), (-1i32), (18u8) }
+        .to_vec();
 
     let _ = entries(&private_dict, None).count();
   }
@@ -973,9 +972,9 @@ mod tests {
         | crate::ps::cff::dict::Entry::StemSnapV(..)
         | crate::ps::cff::dict::Entry::ForceBold(..)
         | crate::ps::cff::dict::Entry::InitialRandomSeed(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "This was totally a font matrix"
-          )));
+          return Err(crate::test_support::Failure::from(
+            "This was totally a font matrix",
+          ));
         }
       }
     };

@@ -3,7 +3,7 @@
 include!("../../../../generated/console-core-font-reading/generated_ltag.rs");
 
 impl<'a> Ltag<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(

@@ -1,9 +1,12 @@
 //! A bounded FIFO serviced by a fixed set of owned workers.
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{TrySendError, sync_channel};
+
+use super::inbox::Inbox;
+use super::lifecycle::{Lifecycle, Running};
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
@@ -20,55 +23,26 @@ use crate::Effect;
   )
 )]
 pub struct WorkQueue<Job> {
-  submit: Option<SyncSender<Job>>,
-  workers: Vec<Worker>,
+  lifecycle: Lifecycle<Job, Vec<Worker>>,
   shared: Arc<Shared<Job>>,
 }
 
 struct Shared<Job> {
-  receive: Mutex<Receiver<Job>>,
+  receive: Inbox<Job>,
   perform: Box<dyn Fn(Job) + Send + Sync>,
-  state: AtomicU8,
+  discard: AtomicBool,
 }
 
-enum QueueState {
-  Running,
-  Draining,
-  Discarding,
+enum Disposition {
+  Perform,
+  Discard,
 }
 
-impl QueueState {
-  const RUNNING: u8 = 0;
-  const DRAINING: u8 = 1;
-  const DISCARDING: u8 = 2;
-
-  fn load(state: &AtomicU8) -> Result<Self, Never> {
-    Ok(match state.load(Ordering::SeqCst) {
-      Self::RUNNING => Self::Running,
-      Self::DRAINING => Self::Draining,
-      _ => Self::Discarding,
-    })
-  }
-
-  fn store(self, state: &AtomicU8) -> Result<(), Never> {
-    let value = match self {
-      Self::Running => Self::RUNNING,
-      Self::Draining => Self::DRAINING,
-      Self::Discarding => Self::DISCARDING,
-    };
-    state.store(value, Ordering::SeqCst);
-
-    Ok(())
-  }
-}
-
-impl<Job> Shared<Job> {
-  fn begin_draining(&self) -> Result<(), Never> {
-    let Ok(state) = QueueState::load(&self.state);
-
-    match state {
-      QueueState::Running => QueueState::Draining.store(&self.state),
-      QueueState::Draining | QueueState::Discarding => Ok(()),
+impl From<bool> for Disposition {
+  fn from(discard: bool) -> Self {
+    match discard {
+      true => Self::Discard,
+      false => Self::Perform,
     }
   }
 }
@@ -81,7 +55,7 @@ impl<Job: Send + 'static> WorkQueue<Job> {
       reason = "the inbox is shared by the fixed worker set and closed by its sole submitting owner"
     )
   )]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Dependency: Workers>(
     name: &'static str,
     width: NonZeroU32,
@@ -91,106 +65,81 @@ impl<Job: Send + 'static> WorkQueue<Job> {
     move |host: &mut Dependency| {
       let Ok(slots) = index(capacity.get());
       let (submit, receive) = sync_channel(slots);
-      let mut queue = Self {
-        submit: Some(submit),
-        workers: Vec::new(),
-        shared: Arc::new(Shared {
-          receive: Mutex::new(receive),
-          perform: Box::new(perform),
-          state: AtomicU8::new(QueueState::RUNNING),
-        }),
-      };
-
-      for number in 0..width.get() {
-        let inbox = Arc::clone(&queue.shared);
-        let worker = host.start(format!("{name}-{number}"), move || match inbox.serve() {
+      let shared = Arc::new(Shared {
+        receive: Inbox::new(receive),
+        perform: Box::new(perform),
+        discard: AtomicBool::new(false),
+      });
+      let pool = Running::acquire(host, submit, name, width.get(), || {
+        let inbox = Arc::clone(&shared);
+        move || match inbox.serve() {
           Ok(()) => {}
           Err(Endless) => drop(inbox),
-        })?;
-        queue.workers.push(worker);
-      }
-
-      Ok(queue)
+        }
+      })?;
+      Ok(Self {
+        lifecycle: Lifecycle::Running(pool),
+        shared,
+      })
     }
   }
 
   pub fn try_submit(&self, job: Job) -> Result<(), TrySendError<Job>> {
-    match &self.submit {
-      Some(queue) => queue.try_send(job),
-      None => Err(TrySendError::Disconnected(job)),
-    }
+    self.lifecycle.submit(job)
   }
 }
 
 impl<Job> WorkQueue<Job> {
   #[doc = "Discard queued jobs and release active workers to finish without waiting."]
   pub fn stop_in_background(mut self) -> Result<(), Never> {
-    let Ok(()) = QueueState::Discarding.store(&self.shared.state);
-    drop(self.submit.take());
-    self.workers.clear();
+    self.shared.discard.store(true, Ordering::SeqCst);
+    let Ok(detached) = self.lifecycle.stop();
+    drop(detached);
 
     Ok(())
   }
 
-  pub fn close(mut self) -> Result<(), Failed> {
-    self.join()
+  #[doc = "Stop accepting work and join every worker through the supplied executor, even after a failed join."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn drain<Executor: Workers>(mut self) -> impl Effect<(), Failed, Executor> {
+    move |host: &mut Executor| self.lifecycle.drain(host)
   }
 
-  fn join(&mut self) -> Result<(), Failed> {
-    let Ok(()) = self.shared.begin_draining();
-    drop(self.submit.take());
-    let mut result = Ok(());
-
-    for worker in self.workers.drain(..) {
-      match worker.join() {
-        Ok(()) => {}
-        Err(fault) => result = Err(fault),
-      }
-    }
-
-    result
+  pub fn close(self) -> Result<(), Failed> {
+    super::HostWorkers::run(self.drain())
   }
 }
 
 impl<Job> Shared<Job> {
   fn serve(&self) -> Result<(), Endless> {
     iterate((), |()| {
-      let job = match self.next() {
+      let job = match self.receive.next() {
         Ok(job) => job,
-        Err(RecvError) => return Ok(Step::Halt(())),
+        Err(std::sync::mpsc::RecvError) => return Ok(Step::Halt(())),
       };
 
-      let Ok(state) = QueueState::load(&self.state);
-
-      match state {
-        QueueState::Discarding => drop(job),
-        QueueState::Running | QueueState::Draining => (self.perform)(job),
+      match Disposition::from(self.discard.load(Ordering::SeqCst)) {
+        Disposition::Discard => drop(job),
+        Disposition::Perform => (self.perform)(job),
       }
 
       Ok(Step::Again(()))
     })
   }
-
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the single submitting owner closes the channel on shutdown, releasing the reader and then every other worker; no job holds the receive lock while running"
-    )
-  )]
-  fn next(&self) -> Result<Job, RecvError> {
-    let waiting = match self.receive.lock() {
-      Ok(waiting) => waiting,
-      Err(poisoned) => poisoned.into_inner(),
-    };
-
-    waiting.recv()
-  }
 }
 
 impl<Job> Drop for WorkQueue<Job> {
   fn drop(&mut self) {
-    let _closed = self.join();
+    match self.lifecycle {
+      Lifecycle::Closed => return,
+      Lifecycle::Running(_) => {}
+    }
+
+    let _closed = console_core_state_machine::portable::run_on_drop(
+      |queue: &mut Self| queue.lifecycle.drain(&super::HostWorkers),
+      self,
+      "a queue dropped without close still owns the accepted jobs and must drain and reap its workers",
+    );
   }
 }
 
@@ -199,13 +148,74 @@ mod tests {
   use super::*;
   use crate::HostWorkers;
   use console_core_time::Duration;
-  use std::sync::mpsc::Receiver;
+  use std::sync::mpsc::{Receiver, SyncSender};
+
+  #[test]
+  fn drain_and_failed_startup_join_all_workers_even_when_the_first_join_fails()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use std::cell::Cell;
+    use std::io;
+
+    #[derive(Default)]
+    struct Executor {
+      joins: Cell<u32>,
+      fail_at: Option<String>,
+    }
+
+    impl Workers for Executor {
+      type StartError = io::Error;
+
+      fn parallelism(&self) -> Result<NonZeroU32, Never> {
+        Ok(NonZeroU32::MIN.saturating_add(1))
+      }
+
+      fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+        match self.fail_at.as_ref().filter(|at| **at == name) {
+          Some(failed) => Err(io::Error::other(failed.clone())),
+          None => HostWorkers.start(name, work),
+        }
+      }
+
+      fn join(&self, worker: Worker) -> Result<(), Failed> {
+        worker.join()?;
+        self.joins.set(self.joins.get().saturating_add(1));
+
+        match self.joins.get() {
+          1 => Err(Failed),
+          _ => Ok(()),
+        }
+      }
+    }
+
+    let mut executor = Executor::default();
+    let Ok(width) = executor.parallelism();
+    let pool = WorkQueue::start("drain", width, NonZeroU32::MIN, |()| {}).run(&mut executor)?;
+    let shutdown = pool.drain();
+    assert_eq!(executor.joins.get(), 0);
+    assert_eq!(shutdown.run(&mut executor), Err(Failed));
+    assert_eq!(executor.joins.get(), 2);
+
+    let mut partial = Executor {
+      joins: Cell::new(0),
+      fail_at: Some(String::from("partial-2")),
+    };
+    let start = WorkQueue::start("partial", width.saturating_add(1), NonZeroU32::MIN, |()| {});
+
+    match start.run(&mut partial) {
+      Err(fault) => assert_eq!(fault.to_string(), "partial-2"),
+      Ok(_pool) => return Err(Box::<dyn std::error::Error>::from("partial pool accepted")),
+    }
+
+    assert_eq!(partial.joins.get(), 2);
+
+    Ok(())
+  }
 
   #[test]
   fn stopping_in_background_discards_queued_work_after_the_active_job()
   -> Result<(), Box<dyn std::error::Error>> {
     #[derive(Debug)]
-    enum Job {
+    enum Task {
       Hold(Receiver<()>),
       Report(SyncSender<()>),
     }
@@ -219,19 +229,19 @@ mod tests {
       NonZeroU32::MIN,
       NonZeroU32::MIN,
       move |job| match job {
-        Job::Hold(wait) => {
+        Task::Hold(wait) => {
           let _reported = report.send(());
           let _released = wait.recv_timeout(timeout);
         }
-        Job::Report(ran) => {
+        Task::Report(ran) => {
           let _reported = ran.send(());
         }
       },
     ))?;
 
-    queue.try_submit(Job::Hold(blocked))?;
+    queue.try_submit(Task::Hold(blocked))?;
     active.recv_timeout(timeout)?;
-    queue.try_submit(Job::Report(work_ran))?;
+    queue.try_submit(Task::Report(work_ran))?;
     let Ok(()) = queue.stop_in_background();
     release.send(())?;
     assert_eq!(
@@ -273,7 +283,7 @@ mod tests {
     release.send(())?;
     let second = completed.recv_timeout(Duration::from_secs(2))?;
     assert_eq!(second, 2);
-    assert_eq!(queue.close(), Ok(()));
+    assert_eq!(HostWorkers::run(queue.drain()), Ok(()));
 
     Ok(())
   }

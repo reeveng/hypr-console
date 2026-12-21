@@ -6,7 +6,6 @@ const DEFAULT_DONUT_HOLE: f64 = 0.0;
 const DEFAULT_LEGEND_POSITION: &str = "right";
 const DEFAULT_USE_MAX_WIDTH: bool = true;
 
-/// Resolve stylesheet sizes whose geometry does not depend on the host document.
 #[must_use]
 pub(super) fn pie_font_size_px(css: &str, inherited_px: f64) -> f64 {
     match pie_font_size(css, inherited_px)
@@ -16,7 +15,6 @@ pub(super) fn pie_font_size_px(css: &str, inherited_px: f64) -> f64 {
     }
 }
 
-/// Retain whether the emitted role size actually consumes the root font size.
 #[must_use]
 pub(super) fn pie_font_size(css: &str, inherited_px: f64) -> Option<(f64, bool)> {
     let mut parser = cssparser::Parser::new(css);

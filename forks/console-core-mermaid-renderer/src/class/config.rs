@@ -272,7 +272,6 @@ impl<'a> ClassConfigView<'a> {
     }
 }
 
-/// Operation-owned configuration shared by layout and terminal SVG emission.
 #[derive(Debug)]
 pub(crate) struct ClassRenderConfig {
     layout: ClassLayoutSettings,

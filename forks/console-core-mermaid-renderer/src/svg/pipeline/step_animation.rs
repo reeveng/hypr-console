@@ -196,7 +196,7 @@ pub(super) fn validate(
         {
             match node.attribute("id") {
                 Some(id) => {
-                    *ids.entry(id).or_insert(0usize) += 1;
+                    match (1, &mut *ids.entry(id).or_insert(0usize)) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {},
             };
@@ -294,7 +294,7 @@ pub(super) fn validate(
                 && children(motion)?.is_empty()
                 && attribute(motion, "fill")? == "remove",
         )?;
-        let prefix = &motion_id[..motion_id.rfind('-').map_or(0, |index| index + 1)];
+        let prefix = &motion_id[..motion_id.rfind('-').map_or(0, |index| ::core::primitive::usize::wrapping_add(index, 1))];
         let edge_id = attribute(edge, "id")?;
         let original_edge = edge_id.strip_prefix(prefix).ok_or_else(reject)?;
         require(

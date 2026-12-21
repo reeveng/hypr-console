@@ -79,9 +79,6 @@ fn valid_property(name: &str, value: &str) -> bool {
     }
 }
 
-/// Canonical declarations for a backend primitive, also used by maintenance admission.
-///
-/// Values come from validated presentation attributes, never from an input style declaration.
 pub(crate) fn primitive_paint_style(element: &BytesStart<'_>) -> Option<String> {
     let name = element.name();
     let is_text = name.as_ref() == "text";
@@ -111,7 +108,6 @@ pub(crate) fn primitive_paint_style(element: &BytesStart<'_>) -> Option<String> 
             continue;
         }
         let value = values.get(property).map_or(default, String::as_str);
-        // Shape classDefs use !important. Formula paint has already resolved its own foreground.
         if !style.is_empty() {
             style.push(';');
         }
@@ -147,10 +143,6 @@ pub(super) fn render(
         display_list.width.max(0.0),
         display_list.total_height().max(0.0),
     );
-    // Upstream visual bounds look up the original codepoint without mapping mathematical
-    // Unicode to its KaTeX slot. Recover those missing extents from exact mapped metrics,
-    // keeping ordinary KaTeX ink and structural paths on the upstream bounds policy.
-    // Only glyphs without even mapped metrics need actual fallback outline/bitmap bounds.
     let candidates = ratex_types::DisplayList {
         items: display_list
             .items
@@ -201,12 +193,6 @@ pub(super) fn render(
     )
 }
 
-/// Reconcile the logical box with the actual self-contained glyphs emitted by RaTeX.
-///
-/// The backend resolves fallback outlines and PNG strikes after layout. Vertical ink
-/// belongs to the formula viewport, just as in RaTeX's display-list bounds recovery.
-/// Nonzero horizontal advances retain intentional nested lap clipping; only a
-/// near-zero root advance is recovered, following ratex-layout's to_display_list.
 #[cfg(feature = "math")]
 fn fit_resolved_ink(
     svg: &str,
@@ -218,8 +204,6 @@ fn fit_resolved_ink(
     let document = crate::xml_dom::Document::parse(ink_svg.unwrap_or("<svg/>")).ok()?;
     let root = document.root_element();
     const UNITS_PER_EM: f64 = 1_000_000.0;
-    // Quantize metric bounds like the upstream serializer, then retain integer micro-units.
-    // Reapplying ceil after an f64 division can spuriously add a unit (e.g. 0.125008em).
     let mut bounds = kurbo::Rect::new(
         (logical_bounds.x0 * UNITS_PER_EM).round(),
         (logical_bounds.y0 * UNITS_PER_EM).round(),
@@ -246,8 +230,6 @@ fn fit_resolved_ink(
                 let y = number("y", 0.0)?;
                 kurbo::Rect::new(x, y, x + number("width", 0.0)?, y + number("height", 0.0)?)
             }
-            // Unresolved text uses the host font. It has no renderer-owned outline to
-            // measure here; do not invent a second font resolver or synthetic bbox.
             "text" => continue,
             _ => return None,
         };
@@ -340,8 +322,6 @@ mod tests {
     fn assert_same_metric_viewport(latex: &str, katex: &str) -> RenderedFormula {
         let rendered = render_formula(latex);
         let expected = render_formula(katex);
-        // Independent upstream recovery can round the extent and origin separately.
-        // Allow one serialized micro-em when comparing their resulting dimensions.
         let precision = 0.000001 + f64::EPSILON;
         assert!(
             (rendered.width_em - expected.width_em).abs() <= precision
@@ -636,8 +616,6 @@ mod tests {
             let svg = rendered.svg;
             let document = roxmltree::Document::parse(&svg).unwrap();
             let root = document.root_element();
-            // Font availability belongs to the platform; the synthetic bounds test below
-            // remains unconditional when this backend cannot resolve a system glyph.
             if !root
                 .children()
                 .any(|node| matches!(node.tag_name().name(), "path" | "image"))

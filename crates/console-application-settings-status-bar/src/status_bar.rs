@@ -1,7 +1,8 @@
 use console_core_computer_concepts::Equality;
-use console_core_places::LocalPlaces;
+
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use console_application_settings_controls::rows::choices;
 use console_core_controls::Switch;
@@ -13,12 +14,16 @@ use console_panel_user_interface::page::{Aside, Handler, NOW, Picture, Row, Show
 use console_status_bar::applets;
 use console_status_bar::arrangement::{Movement, Section, Widget};
 use console_status_bar::preferences::{
-  self, BatteryDisplay, Item, Placement, Preferences, Resource, Thickness, Visibility,
+  BatteryDisplay, Item, Placement, Preferences, Resource, Thickness, Visibility,
 };
 use console_status_bar::settings::SettingsTab;
 
 pub fn rows() -> Result<Vec<Row>, Never> {
-  let Ok(at) = preferences::path();
+  rows_with::<console_application_settings_controls::Linux>()
+}
+
+pub(crate) fn rows_with<P: crate::StatusBar>() -> Result<Vec<Row>, Never> {
+  let Ok(at) = P::location();
 
   let path = match at {
     Some(path) => path,
@@ -28,14 +33,21 @@ pub fn rows() -> Result<Vec<Row>, Never> {
     }
   };
 
-  let Ok(folders) = applets::folders();
-  let Ok(applications) = LocalPlaces::run(console_core_places::applications());
-
-  rows_at(&path, &folders, &applications)
+  let Ok(applets) = P::catalog();
+  controls::<P>(&path, &applets)
 }
 
+#[cfg(test)]
 fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<Vec<Row>, Never> {
-  let preferences = match Preferences::load(at) {
+  let Ok(applets) = applets::discover(folders, applications);
+  controls::<console_application_settings_controls::Linux>(at, &applets)
+}
+
+fn controls<P: crate::StatusBar>(
+  at: &Path,
+  applets: &[applets::Applet],
+) -> Result<Vec<Row>, Never> {
+  let preferences = match P::preferences(at) {
     Ok(preferences) => preferences,
     Err(error) => {
       let Ok(row) = Row::text(
@@ -49,11 +61,11 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
   let mut rows = vec![position];
 
   for placement in Placement::EVERY {
-    let Ok(row) = position_row(at, preferences.placement, placement);
+    let Ok(row) = position_row::<P>(at, preferences.placement, placement);
     rows.push(row);
   }
 
-  let Ok(size) = choice_row(
+  let Ok(size) = choice_row::<P, _>(
     at,
     "Thickness",
     preferences.thickness,
@@ -61,7 +73,7 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
     Thickness::name,
     |saved, thickness| saved.thickness = thickness,
   );
-  let Ok(battery) = choice_row(
+  let Ok(battery) = choice_row::<P, _>(
     at,
     "Battery display",
     preferences.battery_display,
@@ -71,18 +83,17 @@ fn rows_at(at: &Path, folders: &[PathBuf], applications: &[PathBuf]) -> Result<V
   );
   rows.extend([size, battery]);
 
-  let Ok(resources) = resource_rows(at, &preferences);
+  let Ok(resources) = resource_rows::<P>(at, &preferences);
   rows.extend(resources);
-  let Ok(applets) = applets::discover(folders, applications);
-  let Ok(visibility) = visibility_rows(at, &preferences, &applets);
+  let Ok(visibility) = visibility_rows::<P>(at, &preferences, applets);
   rows.extend(visibility);
-  let Ok(arrangement) = arrangement_rows(at, &preferences, &applets);
+  let Ok(arrangement) = arrangement_rows::<P>(at, &preferences, applets);
   rows.extend(arrangement);
 
   Ok(rows)
 }
 
-fn choice_row<T: Copy + Eq + Send + Sync + 'static>(
+fn choice_row<P: crate::StatusBar, T: Copy + Eq + Send + Sync + 'static>(
   at: &Path,
   title: &str,
   selected: T,
@@ -109,7 +120,7 @@ fn choice_row<T: Copy + Eq + Send + Sync + 'static>(
 
     match values.get(offset) {
       Some(value) => {
-        let Ok(()) = save(&path, showing, |preferences| change(preferences, *value));
+        let Ok(()) = save::<P>(&path, showing, |preferences| change(preferences, *value));
       }
       None => {}
     }
@@ -118,14 +129,17 @@ fn choice_row<T: Copy + Eq + Send + Sync + 'static>(
   Row::picking(title, control)
 }
 
-fn resource_rows(at: &Path, preferences: &Preferences) -> Result<Vec<Row>, Never> {
+fn resource_rows<P: crate::StatusBar>(
+  at: &Path,
+  preferences: &Preferences,
+) -> Result<Vec<Row>, Never> {
   let Ok(heading) = Row::naming("Live resource usage", Aside(""));
   let mut rows = vec![heading];
 
   for resource in Resource::EVERY {
     let Ok(title) = resource.name();
     let Ok(shown) = preferences.widget_visibility(&Widget::Resource(resource));
-    let Ok(row) = visibility(at, title, Icon::Display, shown, move |saved| {
+    let Ok(row) = visibility::<P>(at, title, Icon::Display, shown, move |saved| {
       let Ok(()) = saved.toggle_resource(resource);
     });
     rows.push(row);
@@ -134,7 +148,7 @@ fn resource_rows(at: &Path, preferences: &Preferences) -> Result<Vec<Row>, Never
   Ok(rows)
 }
 
-fn visibility_rows(
+fn visibility_rows<P: crate::StatusBar>(
   at: &Path,
   preferences: &Preferences,
   applets: &[applets::Applet],
@@ -146,7 +160,7 @@ fn visibility_rows(
     let Ok(title) = item.name();
     let Ok(icon) = item.icon();
     let Ok(shown) = preferences.visibility(item);
-    let Ok(row) = visibility(at, title, icon, shown, move |preferences_2| {
+    let Ok(row) = visibility::<P>(at, title, icon, shown, move |preferences_2| {
       let Ok(()) = preferences_2.toggle(item);
     });
     rows.push(row);
@@ -159,7 +173,7 @@ fn visibility_rows(
     let Ok(title) = tab.title();
     let Ok(icon) = tab.icon();
     let Ok(shown) = preferences.settings_visibility(tab);
-    let Ok(row) = visibility(at, &title, icon, shown, move |preferences_3| {
+    let Ok(row) = visibility::<P>(at, &title, icon, shown, move |preferences_3| {
       let Ok(()) = preferences_3.toggle_settings(tab);
     });
     rows.push(row);
@@ -179,7 +193,7 @@ fn visibility_rows(
   for applet in applets {
     let Ok(enabled) = preferences.applet_visibility(&applet.id);
     let id = applet.id.clone();
-    let Ok(row) = visibility(
+    let Ok(row) = visibility::<P>(
       at,
       &applet.name,
       applet.settings_icon,
@@ -242,7 +256,7 @@ fn known_widgets(applets: &[applets::Applet]) -> Result<Vec<NamedWidget>, Never>
   )
 }
 
-fn arrangement_rows(
+fn arrangement_rows<P: crate::StatusBar>(
   at: &Path,
   preferences: &Preferences,
   applets: &[applets::Applet],
@@ -276,7 +290,7 @@ fn arrangement_rows(
       let earlier = (position > 0).then_some(("Earlier", Movement::Earlier));
       let later = (position < last).then_some(("Later", Movement::Later));
       let moves = targets.chain(earlier).chain(later).collect();
-      let Ok(row) = arrangement_row(at, location, named, moves, available.clone());
+      let Ok(row) = arrangement_row::<P>(at, location, named, moves, available.clone());
       rows.push(row);
     }
   }
@@ -284,7 +298,7 @@ fn arrangement_rows(
   Ok(rows)
 }
 
-fn arrangement_row(
+fn arrangement_row<P: crate::StatusBar>(
   at: &Path,
   location: &str,
   named: NamedWidget,
@@ -309,7 +323,7 @@ fn arrangement_row(
 
         match offered.get(offset) {
           Some(movement) => {
-            let Ok(()) = save(&requested_path, confirmed, |preferences| {
+            let Ok(()) = save::<P>(&requested_path, confirmed, |preferences| {
               let Ok(()) = preferences.move_widget(&requested_widget, *movement, &catalog);
             });
           }
@@ -322,6 +336,69 @@ fn arrangement_row(
   let Ok(pictured) = row.picturing(Picture::Named(icon));
 
   pictured.opening()
+}
+
+fn position_row<P: crate::StatusBar>(
+  at: &Path,
+  current: Placement,
+  placement: Placement,
+) -> Result<Row, Never> {
+  let at_2 = at.to_path_buf();
+  let aside = match Equality::from(current == placement) {
+    Equality::Equal => NOW,
+    Equality::Unequal => "",
+  };
+  let Ok(name) = placement.name();
+  let Ok(icon) = placement.icon();
+  let Ok(choose) = Handler::and_stay(move |showing| {
+    let Ok(()) = save::<P>(&at_2, showing, |preferences| {
+      preferences.placement = placement
+    });
+  });
+
+  let Ok(row) = Row::new(name, Aside(aside), choose);
+
+  row.picturing(Picture::Named(icon))
+}
+
+fn visibility<P: crate::StatusBar>(
+  at: &Path,
+  name: &str,
+  icon: Icon,
+  visible: Visibility,
+  change: impl Fn(&mut Preferences) + Send + Sync + 'static,
+) -> Result<Row, Never> {
+  let at_2 = PathBuf::from(at);
+  let Ok(handler) = Handler::and_stay(move |showing| {
+    let Ok(()) = save::<P>(&at_2, showing, &change);
+  });
+  let Ok(row) = Row::new(name, Aside(""), handler);
+  let Ok(pictured) = row.picturing(Picture::Named(icon));
+  let state = match visible {
+    Visibility::Shown => Switch::On,
+    Visibility::Hidden => Switch::Off,
+  };
+
+  pictured.switched(state)
+}
+
+fn save<P: crate::StatusBar>(
+  at: &Path,
+  showing: &dyn Showing,
+  change: impl FnOnce(&mut Preferences),
+) -> Result<(), Never> {
+  match P::update(at, change) {
+    Ok(()) => showing.refresh(),
+    Err(error) => {
+      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
+        console_notifications::Application("Settings"),
+        "Could not save status bar settings",
+        Some(&error.to_string()),
+      ));
+    }
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -530,63 +607,4 @@ mod tests {
 
     Ok(())
   }
-}
-
-fn position_row(at: &Path, current: Placement, placement: Placement) -> Result<Row, Never> {
-  let at_2 = at.to_path_buf();
-  let aside = match Equality::from(current == placement) {
-    Equality::Equal => NOW,
-    Equality::Unequal => "",
-  };
-  let Ok(name) = placement.name();
-  let Ok(icon) = placement.icon();
-  let Ok(choose) = Handler::and_stay(move |showing| {
-    let Ok(()) = save(&at_2, showing, |preferences| {
-      preferences.placement = placement
-    });
-  });
-
-  let Ok(row) = Row::new(name, Aside(aside), choose);
-
-  row.picturing(Picture::Named(icon))
-}
-
-fn visibility(
-  at: &Path,
-  name: &str,
-  icon: Icon,
-  visible: Visibility,
-  change: impl Fn(&mut Preferences) + Send + Sync + 'static,
-) -> Result<Row, Never> {
-  let at_2 = PathBuf::from(at);
-  let Ok(handler) = Handler::and_stay(move |showing| {
-    let Ok(()) = save(&at_2, showing, &change);
-  });
-  let Ok(row) = Row::new(name, Aside(""), handler);
-  let Ok(pictured) = row.picturing(Picture::Named(icon));
-  let state = match visible {
-    Visibility::Shown => Switch::On,
-    Visibility::Hidden => Switch::Off,
-  };
-
-  pictured.switched(state)
-}
-
-fn save(
-  at: &Path,
-  showing: &dyn Showing,
-  change: impl FnOnce(&mut Preferences),
-) -> Result<(), Never> {
-  match Preferences::update(at, change) {
-    Ok(()) => showing.refresh(),
-    Err(error) => {
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        "Could not save status bar settings",
-        Some(&error.to_string()),
-      ));
-    }
-  }
-
-  Ok(())
 }

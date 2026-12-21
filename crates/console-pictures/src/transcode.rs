@@ -33,7 +33,7 @@ use crate::{Bitmap, Effect, PictureError, PictureSources, decoded};
 pub use console_core_raster_image_decoding::{Encoding, Quality};
 
 #[doc = "Load a fitted picture into tightly packed RGBA8 rows."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: PictureSources>(
   cores: Cores,
   source: &Path,
@@ -61,7 +61,7 @@ pub fn load<Dependency: PictureSources>(
 }
 
 #[doc = "Pipe a picture through a grayscale conversion. Alpha is preserved."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn grayscale<Dependency: ?Sized, Fault>(
   photo: impl crate::Effect<Bitmap, Fault, Dependency>,
 ) -> impl crate::Effect<Bitmap, Fault, Dependency> {
@@ -73,7 +73,7 @@ pub fn grayscale<Dependency: ?Sized, Fault>(
 }
 
 #[doc = "Pipe a picture into the requested raster encoder."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn encode<Dependency: ?Sized>(
   photo: impl crate::Effect<Bitmap, Error, Dependency>,
   encoding: Encoding,
@@ -237,7 +237,7 @@ impl<Source: Clone> SingleEffectMachine for Transcode<Source> {
 }
 
 impl<Source: AsRef<Path>> Work<Source> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn perform<Dependency: PictureSources>(
     self,
   ) -> impl crate::Effect<Reply, Never, Dependency> {
@@ -260,7 +260,7 @@ impl<Source: AsRef<Path>> Work<Source> {
 }
 
 impl<Source: AsRef<Path> + Clone> Transcode<Source> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn effect<Dependency: PictureSources>(
     self,
   ) -> impl crate::Effect<Vec<u8>, Error, Dependency> {

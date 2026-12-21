@@ -68,18 +68,26 @@ impl SingleEffectMachine for Submission {
   type Request = Request;
   type Effect = FenceAction;
 
-  fn initialize(_: &(), previous: Option<Self>) -> Result<SingleTransition<Self, FenceAction>, Never> {
+  fn initialize(
+    _: &(),
+    previous: Option<Self>,
+  ) -> Result<SingleTransition<Self, FenceAction>, Never> {
     let state = match previous {
       Some(state) => state,
       None => Self::Idle,
     };
 
-    Ok(SingleTransition { state, effect: None })
+    Ok(SingleTransition {
+      state,
+      effect: None,
+    })
   }
 
   fn handle(state: Self, request: Request) -> Result<SingleTransition<Self, FenceAction>, Never> {
     let (next, effect) = match (state, request) {
-      (Self::Idle, Request::Queued(completion)) => (Self::InFlight, Some(FenceAction::Wait(completion))),
+      (Self::Idle, Request::Queued(completion)) => {
+        (Self::InFlight, Some(FenceAction::Wait(completion)))
+      }
       (Self::InFlight, Request::Check) => (Self::InFlight, Some(FenceAction::Probe)),
       (Self::InFlight, Request::Drain) => (Self::InFlight, Some(FenceAction::Drain)),
       (Self::InFlight, Request::Observed(Observation::Complete)) => (Self::Idle, None),
@@ -90,7 +98,10 @@ impl SingleEffectMachine for Submission {
       | (unchanged @ (Self::InFlight | Self::Lost), Request::Queued(_)) => (unchanged, None),
     };
 
-    Ok(SingleTransition { state: next, effect })
+    Ok(SingleTransition {
+      state: next,
+      effect,
+    })
   }
 }
 

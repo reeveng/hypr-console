@@ -86,14 +86,14 @@ impl Snapshot {
 #[derive(PartialEq, Eq)]
 enum SceneChange {
   Same,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for SceneChange {
   fn from(selected: bool) -> Self {
     match selected {
       true => Self::Same,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }
@@ -116,14 +116,14 @@ fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Nev
   Ok(SceneChange::from(same))
 }
 
-struct Job {
+struct Task {
   generation: u64,
   scene: Box<Snapshot>,
   device: Size<u32>,
 }
 
 struct Preparation {
-  job: Job,
+  job: Task,
   fonts: Option<FontCatalog>,
 }
 
@@ -135,18 +135,18 @@ struct Answer {
 enum State {
   BeforeFirstPreparation,
   Idle,
-  Preparing { current: u64, pending: Option<Job> },
+  Preparing { current: u64, pending: Option<Task> },
   Stopped,
 }
 
 enum Request {
-  Invalidate(Job),
+  Invalidate(Task),
   Finished(Answer),
   Stopped,
 }
 
 enum Effect {
-  Prepare { job: Job, fonts: WorkerFonts },
+  Prepare { job: Task, fonts: WorkerFonts },
   Install(Answer),
 }
 
@@ -227,7 +227,7 @@ impl SingleEffectMachine for State {
   }
 }
 
-fn starting(job: Job, fonts: WorkerFonts) -> Result<(State, Option<Effect>), Never> {
+fn starting(job: Task, fonts: WorkerFonts) -> Result<(State, Option<Effect>), Never> {
   let state = State::Preparing {
     current: job.generation,
     pending: None,
@@ -278,7 +278,7 @@ impl Last {
     };
 
     match (feedback, unchanged, tiles, self.volume, volume) {
-      (None, Some(()), _, _, _) => self.resume(surface)?,
+      (None, Some(()), _, _, _) => self.restart(surface)?,
       (Some(RepaintHover), Some(()), _, _, _) => match self.hover_frame.as_ref() {
         Some(frame) => {
           let visible = surface.perform(Surface::draw_retained(|retained, _| {
@@ -321,7 +321,7 @@ impl Last {
     Ok(())
   }
 
-  fn resume(&mut self, surface: &mut Surface) -> Result<(), SurfaceError> {
+  fn restart(&mut self, surface: &mut Surface) -> Result<(), SurfaceError> {
     match self.path {
       Presentation::Tile | Presentation::Frame => {}
       Presentation::WaitingForFrame => {
@@ -508,7 +508,7 @@ impl Painter {
         let Ok(change) = last.scene.compare(scene, scale);
         change
       }
-      None => SceneChange::Changed,
+      None => SceneChange::Modified,
     };
 
     match change {
@@ -520,7 +520,7 @@ impl Painter {
           None => {}
         }
       }
-      SceneChange::Changed => {}
+      SceneChange::Modified => {}
     }
 
     self.rebuild(surface, scene, scale, volume, services)
@@ -550,7 +550,7 @@ impl Painter {
     let Ok(snapshot) = Snapshot::of(scene, scale);
     self.generation = self.generation.wrapping_add(1);
     let generation = self.generation;
-    let job = Job {
+    let job = Task {
       generation,
       scene: Box::new(snapshot.clone()),
       device,
@@ -613,7 +613,7 @@ impl Painter {
 
   fn schedule(
     &mut self,
-    job: Job,
+    job: Task,
     font_request: WorkerFonts,
     services: &mut impl WorkerServices,
   ) -> Result<(), Never> {

@@ -1,11 +1,11 @@
 //! Find and read MPEG audio headers from the decoder's byte stream.
 
 use console_core_audio_decoding_interfaces::errors::{Error, Result};
-use console_core_byte_streams::ReadBytes;
-use console_core_iteration::{Step, iterate};
-use console_core_moving_picture_experts_group_audio_frames::header::{
+use console_core_audio_decoding_moving_picture_experts_group_audio_frames::header::{
   FrameHeader, parse_frame_header, synced,
 };
+use console_core_byte_streams::ReadBytes;
+use console_core_iteration::{Step, iterate};
 
 use crate::common::finished;
 

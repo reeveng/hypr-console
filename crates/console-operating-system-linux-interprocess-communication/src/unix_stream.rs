@@ -79,21 +79,21 @@ impl Listeners for LocalSocket {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn bind<Dependency: Listeners>(
   at: impl AsRef<Path>,
 ) -> impl Effect<UnixListener, io::Error, Dependency> {
   move |listeners: &mut Dependency| listeners.bind(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn bind_address<Dependency: Listeners>(
   at: &SocketAddr,
 ) -> impl Effect<UnixListener, io::Error, Dependency> {
   move |listeners: &mut Dependency| listeners.bind_address(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn listener_mode<Dependency: Listeners>(
   listener: &UnixListener,
   mode: Mode,
@@ -101,27 +101,27 @@ pub fn listener_mode<Dependency: Listeners>(
   move |listeners: &mut Dependency| listeners.listener_mode(listener, mode)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn accept<Dependency: Listeners>(
   listener: &UnixListener,
 ) -> impl Effect<(UnixStream, SocketAddr), io::Error, Dependency> {
   move |listeners: &mut Dependency| listeners.accept(listener)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stream_mode<'socket>(mode: Mode) -> impl Effect<(), io::Error, &'socket UnixStream> {
   move |socket: &mut &'socket UnixStream| {
     socket.set_nonblocking(matches!(mode, Mode::Nonblocking))
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn duplicate<'socket>() -> impl Effect<UnixStream, io::Error, &'socket UnixStream> {
   |socket: &mut &'socket UnixStream| socket.try_clone()
 }
 
 #[doc = "Read once without waiting. An empty result for a nonempty buffer means the peer closed its write end."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_available<'buffer, 'socket>(
   buffer: &'buffer mut [u8],
 ) -> impl Effect<&'buffer [u8], io::Error, &'socket UnixStream> {
@@ -143,13 +143,13 @@ pub fn read_available<'buffer, 'socket>(
 }
 
 #[doc = "Write to a stream configured as nonblocking. Backpressure returns `WouldBlock`."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write_available<'socket>(bytes: &[u8]) -> impl Effect<(), io::Error, &'socket UnixStream> {
   move |socket: &mut &'socket UnixStream| socket.write_all(bytes)
 }
 
 #[doc = "Write one batch to a nonblocking stream and return the bytes accepted."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[cfg_attr(
   dylint_lib = "explicit051_no_machine_width",
   expect(
@@ -163,8 +163,10 @@ pub fn write_vectored_available<'socket>(
   move |socket: &mut &'socket UnixStream| socket.write_vectored(bytes)
 }
 
-#[must_use]
-pub fn shutdown<'socket>(how: Shutdown) -> impl Effect<(), io::Error, &'socket UnixStream> {
+#[must_use = "this effect does nothing until it is run"]
+pub fn close_direction<'socket>(
+  how: Shutdown,
+) -> impl Effect<(), io::Error, &'socket UnixStream> {
   move |socket: &mut &'socket UnixStream| socket.shutdown(how)
 }
 
@@ -185,7 +187,7 @@ impl Connector for LocalSocket {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect<ConnectorService: Connector>(
   at: &Path,
 ) -> impl Effect<UnixStream, io::Error, ConnectorService> {
@@ -193,14 +195,14 @@ pub fn connect<ConnectorService: Connector>(
 }
 
 #[doc = "Connect a local Unix socket without waiting for room in the listener backlog."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect_nonblocking<ConnectorService: Connector>(
   at: &Path,
 ) -> impl Effect<UnixStream, io::Error, ConnectorService> {
   move |connector: &mut ConnectorService| connector.connect(Address::Path(at), Mode::Nonblocking)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect_abstract<ConnectorService: Connector>(
   name: &[u8],
 ) -> impl Effect<UnixStream, io::Error, ConnectorService> {
@@ -226,7 +228,7 @@ pub struct Within<'a> {
 }
 
 impl<'a> Within<'a> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<'clock, TimeSource>(
     stream: &'a UnixStream,
     budget: Duration,
@@ -302,7 +304,7 @@ pub enum Transfer<T> {
   Interrupted,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write_until<'dependency>(
   bytes: &[u8],
   deadline: Instant,
@@ -332,7 +334,7 @@ fn wait_for_io(
   loop {
     let remaining = deadline.map(time_left).transpose()?;
     let timeout = remaining
-      .map(|span| Timespec::try_from(span))
+      .map(Timespec::try_from)
       .transpose()
       .map_err(io::Error::other)?;
 

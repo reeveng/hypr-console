@@ -272,7 +272,7 @@ impl<S: Subcommand> Reading<'_, S> {
         "--help" | "-h" => Err(Reason::HelpRequest),
         _flag_or_operand => match PrefixMatch::from(word.starts_with(LONG)) {
           PrefixMatch::Found => self.flag(read, word),
-          PrefixMatch::Missing => self.subcommand_or_operand(read, word),
+          PrefixMatch::NotFound => self.subcommand_or_operand(read, word),
         },
       },
     }
@@ -707,14 +707,14 @@ mod tests;
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

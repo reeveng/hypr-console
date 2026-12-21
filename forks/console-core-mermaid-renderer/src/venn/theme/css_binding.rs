@@ -344,7 +344,7 @@ impl VennCssBinding {
                 let fill_config_role = palette
                     .get(circle_index.wrapping_rem(palette.len().max(1)))
                     .map(|(index, _)| *index);
-                circle_index += 1;
+                circle_index = circle_index.wrapping_add(1);
                 Ok(VennAreaPaintBinding::Circle(VennCirclePaintBinding {
                     source_fill_owned: value("fill").is_some(),
                     source_stroke_owned: value("stroke").is_some(),

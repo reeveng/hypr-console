@@ -95,7 +95,7 @@ impl<T> List<T> {
 fn detach<T>(node: &Rc<RefCell<Node<T>>>) {
     let list = node.borrow().list.as_ref().and_then(|w| w.upgrade());
 
-    let Some(list) = list else {
+    let Some(list_2) = list else {
         let mut n = node.borrow_mut();
         n.prev = None;
         n.next = None;
@@ -109,20 +109,20 @@ fn detach<T>(node: &Rc<RefCell<Node<T>>>) {
     };
 
     {
-        let mut list = list.borrow_mut();
+        let mut list_3 = list_2.borrow_mut();
 
-        if let Some(prev) = prev.as_ref().and_then(|w| w.upgrade()) {
-            prev.borrow_mut().next = next.clone();
+        if let Some(prev_2) = prev.as_ref().and_then(|w| w.upgrade()) {
+            prev_2.borrow_mut().next = next.clone();
         } else {
-            list.head = next.clone();
+            list_3.head = next.clone();
         }
 
         match next.as_ref() {
-            Some(next) => {
-                next.borrow_mut().prev = prev.clone();
+            Some(next_2) => {
+                next_2.borrow_mut().prev = prev.clone();
             },
             ::core::option::Option::None => {
-                list.tail = prev.and_then(|w| w.upgrade());
+                list_3.tail = prev.and_then(|w| w.upgrade());
             },
         }
     }

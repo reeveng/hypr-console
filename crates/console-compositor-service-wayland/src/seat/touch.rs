@@ -50,7 +50,7 @@ pub(super) struct Touches {
 }
 
 impl Touches {
-  pub(super) fn down(
+  pub(super) fn touch_down(
     &mut self,
     contact: TouchId,
     surface: &WlSurface,
@@ -152,6 +152,10 @@ impl Touches {
   }
 
   pub(super) fn frame(&mut self) -> Result<(), Never> {
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "each touch resource receives exactly one frame after its own events"
+    )]
     for wire in self.frame.drain() {
       wire.frame();
     }
@@ -175,6 +179,10 @@ impl Touches {
       !contact.resources.is_empty()
     });
 
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "cancellation is independent for each distinct touch resource"
+    )]
     for wire in cancelled {
       let _pending = self.frame.remove(&wire);
       wire.cancel();
@@ -216,7 +224,7 @@ impl Seat {
     let serial = stamp.serial;
     let Ok(sent) = self
       .touches
-      .down(id, &target.surface, target.root.id(), at, stamp);
+      .touch_down(id, &target.surface, target.root.id(), at, stamp);
 
     match sent {
       Some(surface) => {

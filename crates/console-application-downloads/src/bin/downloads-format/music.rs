@@ -98,7 +98,7 @@ enum State {
   Converting(Converted),
   Refreshing(Converted),
   Notifying,
-  Done,
+  Finished,
 }
 
 enum Request {
@@ -173,7 +173,7 @@ impl SingleEffectMachine for Conversion {
         effect: Some(Effect::Notify(converted)),
       },
       (State::Notifying, Request::Notified) => Turn {
-        state: State::Done,
+        state: State::Finished,
         effect: None,
       },
       (unchanged, _) => Turn {
@@ -194,7 +194,8 @@ fn drive(folder: &Path) -> io::Result<()> {
   let Ok(turn) = Conversion::initialize(&(), None);
   let Ok(batch_size) = console_core_number_conversion::index(BATCH_SIZE);
   let Ok(cores) = Cores::one();
-  let driven = iterate(
+
+  iterate(
     (turn, entries),
     |(Turn { state, effect }, mut pending_entries)| {
       let request = match effect {
@@ -224,9 +225,7 @@ fn drive(folder: &Path) -> io::Result<()> {
       Ok(Step::Again((next, pending_entries)))
     },
   )
-  .map_err(io::Error::other)?;
-
-  driven
+  .map_err(io::Error::other)?
 }
 
 fn track(entry: &Entry) -> Result<Option<Made>, Never> {
@@ -284,7 +283,7 @@ mod tests {
     assert!(matches!(
       done,
       Turn {
-        state: State::Done,
+        state: State::Finished,
         effect: None
       }
     ));

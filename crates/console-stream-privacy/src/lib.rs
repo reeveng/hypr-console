@@ -14,7 +14,7 @@ const POLL: Timer = Timer {
 pub enum Output {
   Closed,
   Idle,
-  Unreadable,
+  Invalid,
   Active,
 }
 
@@ -36,8 +36,8 @@ impl Obs {
     recording: Output::Closed,
   };
   pub const UNREADABLE: Self = Self {
-    streaming: Output::Unreadable,
-    recording: Output::Unreadable,
+    streaming: Output::Invalid,
+    recording: Output::Invalid,
   };
 }
 
@@ -60,7 +60,7 @@ impl Capture {
 
         Self::Active
       }
-      (Output::Unreadable, _) | (_, Output::Unreadable) => self,
+      (Output::Invalid, _) | (_, Output::Invalid) => self,
       (Output::Closed | Output::Idle, Output::Closed | Output::Idle) => Self::Idle,
     })
   }
@@ -130,7 +130,7 @@ impl Machine for StreamPrivacy {
           Output::Closed | Output::Idle => {
             let Ok(()) = effects.offer(Effect::Custom(DesktopEffect::Release));
           }
-          Output::Unreadable => {}
+          Output::Invalid => {}
         }
 
         let Ok(next) = capture.observe(obs, effects);
@@ -158,7 +158,7 @@ impl Machine for StreamPrivacy {
 mod tests {
   use super::*;
   use DesktopEffect::{HoldNotifications, HoldScreen, Publish, Release, SwitchBrowser};
-  use Output::{Active, Closed, Idle, Unreadable};
+  use Output::{Active, Closed, Idle, Invalid};
 
   #[test]
   fn the_browser_switches_once_until_both_outputs_stop() {
@@ -183,12 +183,7 @@ mod tests {
         vec![HoldNotifications, HoldScreen, Publish(Active)],
       ),
       (Idle, Active, Capture::Active, vec![Release, Publish(Idle)]),
-      (
-        Unreadable,
-        Unreadable,
-        Capture::Active,
-        vec![Publish(Unreadable)],
-      ),
+      (Invalid, Invalid, Capture::Active, vec![Publish(Invalid)]),
       (Idle, Active, Capture::Active, vec![Release, Publish(Idle)]),
       (Idle, Idle, Capture::Idle, vec![Release, Publish(Idle)]),
       (

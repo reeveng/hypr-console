@@ -28,7 +28,6 @@ pub(crate) fn install_parse_compatibility(
     engine.with_theme_plan(&plan)
 }
 
-/// Exercises source-owned mutation while preserving the imported frozen declarations exactly.
 pub(crate) fn set_config_value(
     config: PresentationConfig,
     path: &str,

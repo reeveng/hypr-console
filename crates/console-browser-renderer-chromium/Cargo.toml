@@ -10,6 +10,7 @@ name = "console-browser-renderer-chromium"
 path = "src/main.rs"
 
 [dependencies]
+console-program-contract.workspace = true
 console-waiting.workspace = true
 console-core-processes.workspace = true
 console-operating-system-process-supervision-local.workspace = true

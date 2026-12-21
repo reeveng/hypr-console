@@ -63,7 +63,7 @@ impl CachedLocation {
     Ok(CachedLocation(None))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn here<Settings: Store, Files: FileSystem + Reader>(
     &mut self,
     now: Instant,
@@ -105,7 +105,7 @@ impl LocalTimezone {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Store>() -> impl Effect<Option<String>, Never, Dependency> {
   |settings: &mut Dependency| {
     let told = console_defaults::setting(CHOSEN).run(settings)?;
@@ -113,7 +113,7 @@ pub fn current<Dependency: Store>() -> impl Effect<Option<String>, Never, Depend
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(zone: Option<Zone<'_>>) -> impl Effect<(), Never, Dependency> {
   let value = match zone {
     Some(zone_2) => zone_2.0,
@@ -129,7 +129,7 @@ pub struct LocationChoices {
   pub zones: Vec<String>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choices<Settings: Store, Files: FileSystem + Reader>()
 -> impl Effect<LocationChoices, Never, (Settings, Files)> {
   |(settings, files): &mut (Settings, Files)| {
@@ -145,7 +145,7 @@ pub fn choices<Settings: Store, Files: FileSystem + Reader>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn place<Settings: Store, Files: FileSystem>()
 -> impl Effect<Option<String>, Never, (Settings, Files)> {
   |(settings, files): &mut (Settings, Files)| {
@@ -169,7 +169,7 @@ pub fn zones(table: &str) -> Result<Vec<String>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn every_zone<Dependency: Reader>() -> impl Effect<Vec<String>, Never, Dependency> {
   |files: &mut Dependency| listed_zones(files)
 }
@@ -201,7 +201,7 @@ fn listed_zones(files: &mut impl Reader) -> Result<Vec<String>, Never> {
   Ok(every)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn locate<Settings: Store, Files: FileSystem + Reader>()
 -> impl Effect<Coordinates, Never, (Settings, Files)> {
   |services: &mut (Settings, Files)| {
@@ -213,7 +213,7 @@ pub fn locate<Settings: Store, Files: FileSystem + Reader>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn known_location<Settings: Store, Files: FileSystem + Reader>()
 -> impl Effect<Option<Coordinates>, Never, (Settings, Files)> {
   |services: &mut (Settings, Files)| read_location(services)
@@ -253,7 +253,7 @@ fn read_location(
   Ok(None)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn zone<Dependency: FileSystem>() -> impl Effect<Option<String>, Never, Dependency> {
   |files: &mut Dependency| read_zone(files)
 }

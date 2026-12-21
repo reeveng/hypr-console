@@ -246,7 +246,7 @@ fn mindmap_db_from_events(
                 let selection = node.selection;
 
                 {
-                    match db.add_node_controlled(
+                    let add_node_controlled = db.add_node_controlled(
                             super::db::MindmapNodeInput {
                                 indent_level: node.indent as i32,
                                 id_raw: &node.id_raw,
@@ -257,7 +257,9 @@ fn mindmap_db_from_events(
                             },
                             config,
                             control,
-                        )? {
+                        )?;
+
+                    match add_node_controlled {
                         Err(error) => {
                             return Ok(Err(error.with_exact_span_if_missing(selection)));
                         },
@@ -413,7 +415,7 @@ fn mindmap_editor_facts_from_parsed(
 
 #[must_use]
 fn absolute_mindmap_span(base: usize, span: SourceSpan) -> SourceSpan {
-    SourceSpan::new(base + span.start, base + span.end)
+    SourceSpan::new((::core::num::Wrapping(base) + ::core::num::Wrapping(span.start)).0, (::core::num::Wrapping(base) + ::core::num::Wrapping(span.end)).0)
 }
 
 #[cfg(feature = "editor-facts")]
@@ -500,8 +502,8 @@ fn handle_mindmap_line(
         return MindmapLineOutcome::Done;
     }
 
-    let statement_start = line_start + rest_offset;
-    let statement_span = SourceSpan::new(statement_start, statement_start + rest.len());
+    let statement_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(rest_offset)).0;
+    let statement_span = SourceSpan::new(statement_start, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest.len())).0);
 
     if starts_with_case_insensitive(rest, "::icon(") {
         let after = &rest["::icon(".len()..];
@@ -600,7 +602,7 @@ fn handle_mindmap_line(
         return MindmapLineOutcome::Done;
     }
 
-    let statement_span = SourceSpan::new(statement_start, statement_start + rest.len());
+    let statement_span = SourceSpan::new(statement_start, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest.len())).0);
     #[cfg(feature = "editor-facts")]
     let editor_demand = if parsed.capture_editor {
         EditorFactsDemand::Capture
@@ -789,7 +791,9 @@ fn parse_mindmap_lines(
     for segment in lines.by_ref() {
         control.checkpoint()?;
         let line_start = offset;
-        offset += segment.len();
+
+        match (segment.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let line = segment.strip_suffix('\n').unwrap_or(segment);
         let statement = strip_inline_comment(line);
         let trimmed = statement.trim();
@@ -798,8 +802,8 @@ fn parse_mindmap_lines(
             continue;
         }
 
-        let leading = statement.len() - statement.trim_start().len();
-        let keyword_start = line_start + leading;
+        let leading = statement.len().wrapping_sub(statement.trim_start().len());
+        let keyword_start = line_start.wrapping_add(leading);
         let is_header = trimmed.eq_ignore_ascii_case("mindmap");
         let has_tail = starts_with_case_insensitive(trimmed, "mindmap")
             && trimmed.len() > "mindmap".len()
@@ -812,8 +816,8 @@ fn parse_mindmap_lines(
             found_header = true;
 
             if has_tail {
-                let tail_start = leading + "mindmap".len();
-                header_tail = Some((&line[tail_start..], line_start + tail_start));
+                let tail_start = leading.wrapping_add("mindmap".len());
+                header_tail = Some((&line[tail_start..], line_start.wrapping_add(tail_start)));
             }
 
             break;
@@ -823,7 +827,7 @@ fn parse_mindmap_lines(
             &mut first_error,
             diagram_type,
             "expected mindmap header",
-            SourceSpan::new(keyword_start, keyword_start + trimmed.len()),
+            SourceSpan::new(keyword_start, keyword_start.wrapping_add(trimmed.len())),
         );
         break;
     }
@@ -865,7 +869,9 @@ fn parse_mindmap_lines(
     for segment in lines {
         control.checkpoint()?;
         let line_start = offset;
-        offset += segment.len();
+
+        match (segment.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let line = segment.strip_suffix('\n').unwrap_or(segment);
         process_mindmap_physical_line(
             line,

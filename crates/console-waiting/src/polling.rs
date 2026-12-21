@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use console_core_iteration::{Endless, Step, iterate};
-use console_core_schedules::{Decision, Driver, Elapsed, Lasting, Schedule};
+use console_core_schedules::{Attempt, RetryDelay, GapPolicy, Recovery, Schedule};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
@@ -11,22 +11,16 @@ use console_core_time::Duration;
 
 use crate::clock::Clock;
 
-struct Pending {
-  began: Duration,
-  lasting: Lasting,
-  schedule: Driver,
-}
-
 enum State<Value, Failure> {
-  Probing { pending: Pending, started: Duration },
-  Pausing(Pending),
+  Probing(Attempt),
+  Pausing(RetryDelay),
   Finished(Result<Option<Value>, Failure>),
 }
 
 enum Observation<Value, Failure> {
   Found(Value),
   Failed(Failure),
-  Missing(Duration),
+  Absent(Duration),
   Paused(Duration),
 }
 
@@ -53,18 +47,9 @@ impl<Value, Failure> SingleEffectMachine for Polling<Value, Failure> {
     &(schedule, began): &Self::Input,
     _previous: Option<Self::State>,
   ) -> Result<SingleTransition<Self::State, PollEffect>, Never> {
-    let Ok(driver) = schedule.driver();
-    let pending = Pending {
-      began,
-      lasting: schedule.lasting,
-      schedule: driver,
-    };
-
+    let Ok(attempt) = schedule.start(began);
     Ok(SingleTransition {
-      state: State::Probing {
-        pending,
-        started: began,
-      },
+      state: State::Probing(attempt),
       effect: Some(PollEffect::Probe),
     })
   }
@@ -74,42 +59,26 @@ impl<Value, Failure> SingleEffectMachine for Polling<Value, Failure> {
     observation: Self::Request,
   ) -> Result<SingleTransition<Self::State, PollEffect>, Never> {
     let (next, effect) = match (state, observation) {
-      (State::Probing { .. }, Observation::Found(value)) => {
-        (State::Finished(Ok(Some(value))), None)
-      }
-      (State::Probing { .. }, Observation::Failed(error)) => (State::Finished(Err(error)), None),
-      (
-        State::Probing {
-          mut pending,
-          started,
-        },
-        Observation::Missing(now),
-      ) => {
-        let total = now.saturating_sub(pending.began);
-        let Ok(decision) = pending.schedule.next(Elapsed {
-          total,
-          this_try: now.saturating_sub(started),
-        });
+      (State::Probing(_), Observation::Found(value)) => (State::Finished(Ok(Some(value))), None),
+      (State::Probing(_), Observation::Failed(error)) => (State::Finished(Err(error)), None),
+      (State::Probing(attempt), Observation::Absent(now)) => {
+        let Ok(recovery) = attempt.retry(now, GapPolicy::UntilDeadline);
 
-        match decision {
-          Decision::Finished => (State::Finished(Ok(None)), None),
-          Decision::Continue(gap) => {
-            let bounded = match pending.lasting {
-              Lasting::Forever => gap,
-              Lasting::UpTo(until) => gap.min(until.saturating_sub(total)),
-            };
-
-            (State::Pausing(pending), Some(PollEffect::Pause(bounded)))
+        match recovery {
+          Recovery::Exhausted => (State::Finished(Ok(None)), None),
+          Recovery::Pause { gap, backoff } => {
+            (State::Pausing(backoff), Some(PollEffect::Pause(gap)))
           }
         }
       }
-      (State::Pausing(pending), Observation::Paused(started)) => {
-        (State::Probing { pending, started }, Some(PollEffect::Probe))
+      (State::Pausing(backoff), Observation::Paused(now)) => {
+        let Ok(attempt) = backoff.begin_attempt(now);
+        (State::Probing(attempt), Some(PollEffect::Probe))
       }
-      (unchanged @ State::Probing { .. }, Observation::Paused(_))
+      (unchanged @ State::Probing(_), Observation::Paused(_))
       | (
         unchanged @ State::Pausing(_),
-        Observation::Found(_) | Observation::Failed(_) | Observation::Missing(_),
+        Observation::Found(_) | Observation::Failed(_) | Observation::Absent(_),
       )
       | (unchanged @ State::Finished(_), _) => (unchanged, None),
     };
@@ -136,7 +105,7 @@ pub(super) fn wait<C: Clock, Subject, Value, Failure>(
         Err(error) => Observation::Failed(error),
         Ok(None) => {
           let Ok(now) = timer.elapsed();
-          Observation::Missing(now)
+          Observation::Absent(now)
         }
       },
       Some(PollEffect::Pause(gap)) => {
@@ -153,6 +122,6 @@ pub(super) fn wait<C: Clock, Subject, Value, Failure>(
 
   match ended {
     Ok(State::Finished(result)) => result,
-    Ok(State::Probing { .. } | State::Pausing(_)) | Err(Endless) => Ok(None),
+    Ok(State::Probing(_) | State::Pausing(_)) | Err(Endless) => Ok(None),
   }
 }

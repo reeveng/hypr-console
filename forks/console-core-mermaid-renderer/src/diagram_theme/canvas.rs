@@ -10,7 +10,6 @@ const MIN_GRADIENT_GEOMETRY_PX: f32 = 1.0;
 const MAX_GRADIENT_PERIOD_PX: f32 = 65_536.0;
 const MAX_GRADIENT_TILE_EDGE_PX: f32 = 4_096.0;
 
-/// A parsed, canonical color owned by a typed diagram theme.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeColorValue(ThemeColor);
 
@@ -84,7 +83,8 @@ impl ThemeColorValue {
 
 #[must_use]
 fn native_functional_color_css(value: &str, format: ColorSourceFormat) -> Option<String> {
-    let body = value.split_once('(')?.1.strip_suffix(')')?;
+    let split_once = value.split_once('(')?;
+    let body = split_once.1.strip_suffix(')')?;
     let mut parser = cssparser::Parser::new(body);
     let first = native_color_component(&mut parser)?;
     let _ = parser.try_parse(cssparser::Parser::expect_comma);
@@ -157,7 +157,8 @@ fn native_functional_color_css(value: &str, format: ColorSourceFormat) -> Option
 
 fn native_color_component<'i>(parser: &mut cssparser::Parser<'i>) -> Option<(f64, &'i str)> {
     let start = parser.position();
-    let unit_length = match parser.next().ok()? {
+    let next = parser.next().ok()?;
+    let unit_length = match next {
         cssparser::Token::Number { .. } => 0,
         cssparser::Token::Percentage { .. } => 1,
         cssparser::Token::Dimension { unit, .. } => unit.len(),
@@ -180,7 +181,6 @@ impl TryFrom<&str> for ThemeColorValue {
     }
 }
 
-/// A bounded length used by theme geometry and canvas placement.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ThemeLength {
     Px(f32),
@@ -215,8 +215,6 @@ impl ThemeLength {
     }
 }
 
-/// Four-sided content or paint inset. Unlike a single edge-label padding scalar, this type keeps
-/// layout content padding distinct from route and mask clearance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InsetsPx {
     pub top: f32,
@@ -337,7 +335,6 @@ impl LinearGradient {
         })
     }
 
-    /// Repeats the gradient along its authored angle using a 1..=65,536px user-space period.
     pub fn with_repeating_period_px(
         mut self,
         period_px: f32,
@@ -349,7 +346,6 @@ impl LinearGradient {
         Ok(self)
     }
 
-    /// Repeats one complete gradient tile with bounded 1..=4,096px edges.
     pub fn with_tile_px(
         mut self,
         width_px: f32,
@@ -421,10 +417,6 @@ impl RadialGradient {
         })
     }
 
-    /// Repeats the radial stops using the authored radius as the period.
-    ///
-    /// Pixel radii are bounded immediately. Percentage radii are resolved against terminal paint
-    /// bounds and receive portable evidence only when the resulting period is 1..=65,536px.
     pub fn with_repeating(mut self) -> Result<Self, ThemeCompileValidationError> {
         match self.radius {
             ThemeLength::Px(radius_px) => {
@@ -446,7 +438,6 @@ impl RadialGradient {
         Ok(self)
     }
 
-    /// Repeats one complete radial-gradient tile with bounded 1..=4,096px edges.
     pub fn with_tile_px(
         mut self,
         width_px: f32,
@@ -621,7 +612,9 @@ pub enum CanvasPaint {
 
 impl CanvasPaint {
     pub fn solid(value: impl AsRef<str>) -> Result<Self, ThemeCompileValidationError> {
-        Ok(Self::Solid(ThemeColorValue::parse(value.as_ref())?))
+        let parse = ThemeColorValue::parse(value.as_ref())?;
+
+        Ok(Self::Solid(parse))
     }
 
     #[must_use]
@@ -774,11 +767,6 @@ impl CanvasSpec {
         &self.base
     }
 
-    /// Returns whether the recipe explicitly selected a base paint.
-    ///
-    /// A default canvas remains unspecified so Mermaid's historical root background can be kept;
-    /// `CanvasSpec::transparent()` and `with_base(CanvasPaint::Transparent)` are explicit clear
-    /// requests.
     #[must_use]
     pub const fn has_explicit_base(&self) -> bool {
         self.base_explicit

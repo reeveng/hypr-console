@@ -212,7 +212,7 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn answering<Session, Palette, Display, Executor, System>(
   open: impl Fn(Origin) + Send + Sync + 'static,
 ) -> impl Effect<(), Cannot, Services<Session, Palette, Display, Executor, System>>
@@ -261,14 +261,22 @@ where
       activation: &activation,
     };
 
-    run(&mut surface, &asked, &mut services.desktop)
+    let outcome = run(&mut surface, &asked, &mut services.desktop);
+    let drained = activation.drain().run(&mut services.workers);
+
+    match drained {
+      Ok(()) => {}
+      Err(Failed) => console_core_logging::warn!("The notification activation worker panicked"),
+    }
+
+    outcome
   }
 }
 
 const QUEUE_CAPACITY: u32 = 256;
 const ACTIVATION_CAPACITY: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn open_origin<Session: Connector, Compositor: Connection>(
   origin: &Origin,
 ) -> impl Effect<(), Never, (Session, Compositor)> {
@@ -296,7 +304,7 @@ impl Drop for Queue {
   fn drop(&mut self) {
     drop(self.heard.take());
 
-    match run_shared(unix_stream::shutdown(Shutdown::Both), &self.stop) {
+    match run_shared(unix_stream::close_direction(Shutdown::Both), &self.stop) {
       Ok(()) => {}
       Err(fault) => console_core_logging::debug!("Stopping the notification listener: {fault}"),
     }

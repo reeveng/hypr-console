@@ -111,27 +111,27 @@ impl TemporaryDirectories for LocalTemporaryDirectories {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn configured_root<DirectoryService: TemporaryDirectories>()
 -> impl Effect<Option<PathBuf>, Never, DirectoryService> {
   DirectoryService::configured_root
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn fresh<DirectoryService: TemporaryDirectories>(
   named: &str,
 ) -> impl Effect<PathBuf, Unmade, DirectoryService> {
   move |directories: &mut DirectoryService| directories.fresh(named)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn private<DirectoryService: TemporaryDirectories>(
   named: &str,
 ) -> impl Effect<PathBuf, Unmade, DirectoryService> {
   move |directories: &mut DirectoryService| directories.private(named)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn private_under<DirectoryService: TemporaryDirectories>(
   root: &Path,
   named: &str,
@@ -139,7 +139,7 @@ pub fn private_under<DirectoryService: TemporaryDirectories>(
   move |directories: &mut DirectoryService| directories.private_under(root, named)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_private(at: &Path) -> impl Effect<(), std::io::Error, LocalTemporaryDirectories> {
   move |_: &mut LocalTemporaryDirectories| {
     let Ok(builder) = console_operating_system_files::private_directory_builder();

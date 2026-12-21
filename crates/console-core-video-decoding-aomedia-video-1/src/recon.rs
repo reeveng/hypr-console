@@ -112,6 +112,10 @@ use std::ptr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockTrace {
+  #[expect(
+    dead_code,
+    reason = "trace selectors are compiled off in normal decoder builds"
+  )]
   Enabled,
   Disabled,
 }
@@ -3333,15 +3337,13 @@ fn obmc<BD: BitDepth>(
         BlendAxis::Horizontal => neighbor_width,
         BlendAxis::Vertical => neighbor_height,
       };
-      let step = span.max(2).min(16);
+      let step = span.clamp(2, 16);
       let [reference, _] = block.r#ref.r#ref;
 
-      match {
-        ::core::cmp::Ord::cmp(
-          &::core::convert::identity(reference),
-          &::core::convert::identity(0),
-        )
-      } {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(reference),
+        &::core::convert::identity(0),
+      ) {
         ::core::cmp::Ordering::Greater => {
           let reference_code =
             u8::try_from(reference.wrapping_sub(1)).map_err(|_invalid_reference| ())?;
@@ -3837,7 +3839,7 @@ fn paint_luma_palette<BD: BitDepth>(
     0 => &scratch.pal_idx_y,
     _ => {
       let Ok(p) = console_core_number_conversion::wrapped_index(t.frame_thread.pass & 1);
-      let frame_thread = &*match <[_]>::get(&ts.frame_thread, p) {
+      let frame_thread = match <[_]>::get(&ts.frame_thread, p) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
@@ -3877,20 +3879,18 @@ fn paint_luma_palette<BD: BitDepth>(
       &*frame_palette
     }
   };
-  ({
-    f.dsp.ipred.pal_pred.call::<BD>(
-      &mut y_dst,
-      {
-        let [_explicit_part, ..] = &*pal;
-        _explicit_part
-      },
-      pal_idx,
-      Size {
-        width: i32::wrapping_mul(bw4, 4),
-        height: i32::wrapping_mul(bh4, 4),
-      },
-    )?
-  });
+  f.dsp.ipred.pal_pred.call::<BD>(
+    &mut y_dst,
+    {
+      let [_explicit_part, ..] = pal;
+      _explicit_part
+    },
+    pal_idx,
+    Size {
+      width: i32::wrapping_mul(bw4, 4),
+      height: i32::wrapping_mul(bh4, 4),
+    },
+  )?;
 
   match (
     {
@@ -4217,49 +4217,47 @@ fn reconstruct_luma_site<BD: BitDepth>(
           bd,
         )?
       };
-      ({
-        (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
-          numeric_value
-        }) {
-          ::core::option::Option::Some(indexed_value) => indexed_value,
-          ::core::option::Option::None => {
-            return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
-          }
-        })
-        .call(
-          &mut y_dst,
-          edge_array,
-          IntraPrediction {
-            mode: u64::from(m),
-            edge_center: INTRA_EDGE_CENTER,
-            size: Size {
-              width: i32::wrapping_mul(
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(t_dim.w);
-                  numeric_value
-                },
-                4,
-              ),
-              height: i32::wrapping_mul(
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(t_dim.h);
-                  numeric_value
-                },
-                4,
-              ),
-            },
-            reach: Size {
-              width: i32::wrapping_sub(i32::wrapping_mul(4, f.bw), i32::wrapping_mul(4, t.b.x)),
-              height: i32::wrapping_sub(i32::wrapping_mul(4, f.bh), i32::wrapping_mul(4, t.b.y)),
-            },
-            angle: angle | intra_flags,
+      (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
+        let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
+        numeric_value
+      }) {
+        ::core::option::Option::Some(indexed_value) => indexed_value,
+        ::core::option::Option::None => {
+          return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
+        }
+      })
+      .call(
+        &mut y_dst,
+        edge_array,
+        IntraPrediction {
+          mode: u64::from(m),
+          edge_center: INTRA_EDGE_CENTER,
+          size: Size {
+            width: i32::wrapping_mul(
+              {
+                let Ok(numeric_value) =
+                  console_core_number_conversion::wrapped::<_, i32>(t_dim.w);
+                numeric_value
+              },
+              4,
+            ),
+            height: i32::wrapping_mul(
+              {
+                let Ok(numeric_value) =
+                  console_core_number_conversion::wrapped::<_, i32>(t_dim.h);
+                numeric_value
+              },
+              4,
+            ),
           },
-          bd,
-        )?
-      });
+          reach: Size {
+            width: i32::wrapping_sub(i32::wrapping_mul(4, f.bw), i32::wrapping_mul(4, t.b.x)),
+            height: i32::wrapping_sub(i32::wrapping_mul(4, f.bh), i32::wrapping_mul(4, t.b.y)),
+          },
+          angle: angle | intra_flags,
+        },
+        bd,
+      )?;
 
       match (block_trace, PIXEL_TRACE) {
         (BlockTrace::Enabled, BlockTrace::Enabled) => {
@@ -4982,69 +4980,65 @@ fn reconstruct_chroma_site<BD: BitDepth>(
         )?
       };
       angle |= intra_edge_filter_flag;
-      ({
-        (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
-          numeric_value
-        }) {
-          ::core::option::Option::Some(indexed_value) => indexed_value,
-          ::core::option::Option::None => {
-            return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
-          }
-        })
-        .call(
-          &mut uv_dst,
-          edge_array,
-          IntraPrediction {
-            mode: u64::from(m),
-            edge_center: INTRA_EDGE_CENTER,
-            size: Size {
-              width: i32::wrapping_mul(
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.w);
-                  numeric_value
-                },
-                4,
-              ),
-              height: i32::wrapping_mul(
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.h);
-                  numeric_value
-                },
-                4,
-              ),
-            },
-            reach: Size {
-              width: i32::wrapping_shr(
-                i32::wrapping_sub(
-                  i32::wrapping_add(i32::wrapping_mul(4, f.bw), ss_hor),
-                  i32::wrapping_mul(4, t.b.x & !ss_hor),
-                ),
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, u32>(ss_hor);
-                  numeric_value
-                },
-              ),
-              height: i32::wrapping_shr(
-                i32::wrapping_sub(
-                  i32::wrapping_add(i32::wrapping_mul(4, f.bh), ss_ver),
-                  i32::wrapping_mul(4, t.b.y & !ss_ver),
-                ),
-                {
-                  let Ok(numeric_value) =
-                    console_core_number_conversion::wrapped::<_, u32>(ss_ver);
-                  numeric_value
-                },
-              ),
-            },
-            angle: angle | sm_uv_fl,
+      (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
+        let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
+        numeric_value
+      }) {
+        ::core::option::Option::Some(indexed_value) => indexed_value,
+        ::core::option::Option::None => {
+          return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);
+        }
+      })
+      .call(
+        &mut uv_dst,
+        edge_array,
+        IntraPrediction {
+          mode: u64::from(m),
+          edge_center: INTRA_EDGE_CENTER,
+          size: Size {
+            width: i32::wrapping_mul(
+              {
+                let Ok(numeric_value) =
+                  console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.w);
+                numeric_value
+              },
+              4,
+            ),
+            height: i32::wrapping_mul(
+              {
+                let Ok(numeric_value) =
+                  console_core_number_conversion::wrapped::<_, i32>(uv_t_dim.h);
+                numeric_value
+              },
+              4,
+            ),
           },
-          bd,
-        )?
-      });
+          reach: Size {
+            width: i32::wrapping_shr(
+              i32::wrapping_sub(
+                i32::wrapping_add(i32::wrapping_mul(4, f.bw), ss_hor),
+                i32::wrapping_mul(4, t.b.x & !ss_hor),
+              ),
+              {
+                let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(ss_hor);
+                numeric_value
+              },
+            ),
+            height: i32::wrapping_shr(
+              i32::wrapping_sub(
+                i32::wrapping_add(i32::wrapping_mul(4, f.bh), ss_ver),
+                i32::wrapping_mul(4, t.b.y & !ss_ver),
+              ),
+              {
+                let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(ss_ver);
+                numeric_value
+              },
+            ),
+          },
+          angle: angle | sm_uv_fl,
+        },
+        bd,
+      )?;
 
       match (block_trace, PIXEL_TRACE) {
         (BlockTrace::Enabled, BlockTrace::Enabled) => {
@@ -6165,37 +6159,35 @@ fn predict_single<BD: BitDepth>(
           }))
         .0,
       );
-      ({
-        (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
-          numeric_value
-        }) {
-          ::core::option::Option::Some(indexed_value) => indexed_value,
-          ::core::option::Option::None => return ::core::result::Result::Err(()),
-        })
-        .call(
-          &mut crate::src::owned_recon::ReconDst::Pic(PicOffset {
-            data: &tmp_component,
-            offset: 0,
-          }),
-          tl_edge_array,
-          IntraPrediction {
-            mode: u64::from(m),
-            edge_center: INTER_INTRA_EDGE_CENTER,
-            size: Size {
-              width: i32::wrapping_mul(bw4, 4),
-              height: i32::wrapping_mul(bh4, 4),
-            },
-            reach: Size {
-              width: 0,
-              height: 0,
-            },
-            angle: 0,
+      (*match <[_]>::get(&f.dsp.ipred.intra_pred, {
+        let Ok(numeric_value) = console_core_number_conversion::wrapped_index(m);
+        numeric_value
+      }) {
+        ::core::option::Option::Some(indexed_value) => indexed_value,
+        ::core::option::Option::None => return ::core::result::Result::Err(()),
+      })
+      .call(
+        &mut crate::src::owned_recon::ReconDst::Pic(PicOffset {
+          data: &tmp_component,
+          offset: 0,
+        }),
+        tl_edge_array,
+        IntraPrediction {
+          mode: u64::from(m),
+          edge_center: INTER_INTRA_EDGE_CENTER,
+          size: Size {
+            width: i32::wrapping_mul(bw4, 4),
+            height: i32::wrapping_mul(bh4, 4),
           },
-          bd,
-        )
-        .map_err(|_| ())?
-      });
+          reach: Size {
+            width: 0,
+            height: 0,
+          },
+          angle: 0,
+        },
+        bd,
+      )
+      .map_err(|_| ())?;
       #[cfg(not(feature = "c-ffi"))]
       tmp_component.copy_pixels_to::<BD>(tmp);
       let ii_mask = interintra_mask(bs, 0, inter, interintra_type)?;
@@ -6223,14 +6215,18 @@ fn predict_single<BD: BitDepth>(
         height: bh4,
       };
 
-      match {
-        let checked_value_28 = f
-          .chroma_motion_neighbors(t, extent)
-          .map_err(|_invalid_neighbor| ())?;
-        checked_value_28
-      } {
-        Some(neighbors) => predict_neighbor_chroma::<BD>(view, t, neighbors)?,
-        None => predict_chroma_reference::<BD>(view, t, frame_hdr, refp)?,
+      {
+        let match_value = {
+          let checked_value_28 = f
+            .chroma_motion_neighbors(t, extent)
+            .map_err(|_invalid_neighbor| ())?;
+          checked_value_28
+        };
+
+        match match_value {
+          Some(neighbors) => predict_neighbor_chroma::<BD>(view, t, neighbors)?,
+          None => predict_chroma_reference::<BD>(view, t, frame_hdr, refp)?,
+        }
       }
     }
     BlockPlanes::LumaOnly => {}
@@ -6941,22 +6937,23 @@ fn add_inter_chroma_cell<BD: BitDepth>(
         explicit_value
       };
 
-      match {
+      {
         let Ok(active_trace) = debug_block_info(f, t.b);
-        active_trace
-      } {
-        BlockTrace::Enabled => {
-          let entropy = ts_c.as_deref().ok_or(())?;
-          console_core_logging::trace!(
-            "Post-uv-cf-blk[pl={},tx={:?},txtp={},eob={}]: r={}",
-            pl,
-            b.uvtx,
-            txtp,
-            eob,
-            entropy.msac.rng,
-          );
+
+        match active_trace {
+          BlockTrace::Enabled => {
+            let entropy = ts_c.as_deref().ok_or(())?;
+            console_core_logging::trace!(
+              "Post-uv-cf-blk[pl={},tx={:?},txtp={},eob={}]: r={}",
+              pl,
+              b.uvtx,
+              txtp,
+              eob,
+              entropy.msac.rng,
+            );
+          }
+          BlockTrace::Disabled => {}
         }
-        BlockTrace::Disabled => {}
       }
 
       case_set_al! {
@@ -7092,12 +7089,10 @@ pub(crate) fn rav1d_filter_sbrow_deblock_cols<BD: BitDepth>(
 
   let frame_hdr = f.frame_hdr.as_ref().ok_or(EINVAL)?;
 
-  match {
-    ::core::cmp::Ord::cmp(
-      &::core::convert::identity(frame_hdr.loopfilter.level_y),
-      &::core::convert::identity([0; 2]),
-    )
-  } {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(frame_hdr.loopfilter.level_y),
+    &::core::convert::identity([0; 2]),
+  ) {
     ::core::cmp::Ordering::Equal => {
       return Ok(());
     }
@@ -7747,19 +7742,20 @@ fn rav1d_read_pal_plane<BD: BitDepth>(
     let Ok(()) = decode_palette_deltas::<BD>(&mut ts_c.msac, new_colors, format);
     palette_cache::merge_decoded(pal, selected_colors)?;
 
-    match {
+    {
       let Ok(active_trace) = debug_block_info(f, t.b);
-      active_trace
-    } {
-      BlockTrace::Enabled => console_core_logging::trace!(
-        "Post-pal[pl={plane_code},sz={palette_size},cache_size={},used_cache={}]: r={}, cache={}, pal={}",
-        neighbors.len(),
-        selected_colors.len(),
-        ts_c.msac.rng,
-        PaletteTrace(neighbors),
-        PaletteTrace(pal),
-      ),
-      BlockTrace::Disabled => {}
+
+      match active_trace {
+        BlockTrace::Enabled => console_core_logging::trace!(
+          "Post-pal[pl={plane_code},sz={palette_size},cache_size={},used_cache={}]: r={}, cache={}, pal={}",
+          neighbors.len(),
+          selected_colors.len(),
+          ts_c.msac.rng,
+          PaletteTrace(neighbors),
+          PaletteTrace(pal),
+        ),
+        BlockTrace::Disabled => {}
+      }
     }
 
     palette_size

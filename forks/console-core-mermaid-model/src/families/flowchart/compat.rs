@@ -11,11 +11,13 @@ pub fn project(
 ) -> Result<Value, CompatProjectionError> {
     let step_count = model.step_count();
     let flowchart_config = meta.config.as_value().get("flowchart");
-    let step_duration = flowchart_config
+    let step_duration = match flowchart_config
         .and_then(|config| config.get("stepDuration"))
         .and_then(Value::as_f64)
-        .filter(|duration| duration.is_finite() && *duration > 0.0)
-        .unwrap_or(1.0);
+        .filter(|duration| duration.is_finite() && *duration > 0.0) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 1.0,
+    };
     let show_step_number = flowchart_config
         .and_then(|config| config.get("stepNumbers"))
         .and_then(Value::as_bool)
@@ -33,29 +35,29 @@ pub fn project(
         Some(edges) => {
             for edge in edges {
                 match edge.as_object_mut() {
-                    Some(edge) => {
-                        edge.remove("startMarker");
-                        edge.remove("endMarker");
-                        edge.remove("strokeKind");
-                        edge.remove("visibility");
+                    Some(edge_2) => {
+                        edge_2.remove("startMarker");
+                        edge_2.remove("endMarker");
+                        edge_2.remove("strokeKind");
+                        edge_2.remove("visibility");
 
-                        if let Some(step) = edge
+                        if let Some(step) = edge_2
                             .get("step")
                             .and_then(Value::as_f64)
                             .filter(|step| FlowEdge::is_valid_step(*step))
                         {
-                            edge.insert("step".to_string(), positive_number(step));
-                            edge.insert("stepCount".to_string(), positive_number(step_count));
-                            edge.insert("stepDuration".to_string(), positive_number(step_duration));
+                            edge_2.insert("step".to_string(), positive_number(step));
+                            edge_2.insert("stepCount".to_string(), positive_number(step_count));
+                            edge_2.insert("stepDuration".to_string(), positive_number(step_duration));
 
                             match ::core::primitive::bool::then_some(show_step_number, ()) {
                                 ::core::option::Option::Some(()) => {
-                                    edge.insert("showStepNumber".to_string(), Value::Bool(true));
+                                    edge_2.insert("showStepNumber".to_string(), Value::Bool(true));
                                 },
                                 ::core::option::Option::None => {},
                             }
                         } else {
-                            edge.remove("step");
+                            edge_2.remove("step");
                         }
                     },
                     ::core::option::Option::None => {},
@@ -79,8 +81,8 @@ pub fn project(
         Some(nodes) => {
             for node in nodes {
                 match node.as_object_mut() {
-                    Some(node) => {
-                        node.remove("provenance");
+                    Some(node_2) => {
+                        node_2.remove("provenance");
                     },
                     ::core::option::Option::None => {},
                 }
@@ -124,7 +126,7 @@ pub fn project(
 #[must_use]
 fn positive_number(value: f64) -> Value {
     match {
-        ::core::primitive::bool::then_some(value.fract() == 0.0 && value < u64::MAX as f64, ())
+        ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(value.fract()), ::core::num::FpCategory::Zero) && value < u64::MAX as f64, ())
     } {
         ::core::option::Option::Some(()) => {
             json!(value as u64)

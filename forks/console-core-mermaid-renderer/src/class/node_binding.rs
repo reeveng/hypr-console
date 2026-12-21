@@ -1,7 +1,6 @@
 use merman_model::families::class::{ClassDiagram, ClassInterface, ClassNode};
 use console_core_perfect_hash::collections::FixedMap;
 
-/// Immutable terminal styles for every semantic node, including the baseline path.
 #[derive(Debug)]
 pub(crate) struct ClassNodeVisualPlan {
     indices: FixedMap<String, ClassNodeVisualIndices>,
@@ -30,7 +29,7 @@ impl ClassNodeVisualPlan {
             work.checkpoint(merman_model::OperationPhase::Layout)?;
             let binding = ClassNodeVisualBinding::lower(
                 node.node,
-                relation.node_paint(nodes.len() + 1),
+                relation.node_paint(nodes.len().wrapping_add(1)),
                 typography,
                 diagram_use_html_labels,
             )?;
@@ -50,7 +49,7 @@ impl ClassNodeVisualPlan {
             work.checkpoint(merman_model::OperationPhase::Layout)?;
             let binding = ClassInterfaceVisualBinding::lower(
                 interface.interface,
-                relation.node_paint(model.classes().len() + ordinal + 1),
+                relation.node_paint(model.classes().len().wrapping_add(ordinal).wrapping_add(1)),
             );
             let index = indices
                 .entry(interface.id.to_string())
@@ -154,7 +153,6 @@ impl ClassInterfaceVisualBinding {
     }
 }
 
-/// Paint selections and declarations resolved once before any Class node is emitted.
 #[derive(Debug)]
 pub(crate) struct ClassNodeVisualBinding {
 
@@ -205,8 +203,10 @@ impl ClassNodeVisualBinding {
     ) -> crate::Result<Self> {
         let source = class_apply_inline_styles(node);
         let facts = if typography.requires_node_style_facts() {
+            let require_node_style_facts = typography.require_node_style_facts(&node.id)?;
+
             crate::class::ClassTextTerminalFacts::from_node_style_facts(
-                typography.require_node_style_facts(&node.id)?,
+                require_node_style_facts,
             )
         } else {
             crate::class::ClassTextTerminalFacts::default()

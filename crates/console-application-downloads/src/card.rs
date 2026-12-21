@@ -16,9 +16,7 @@
 //!
 //! Nothing slow happens here. Looking is `downloads-find` and fetching is
 //! `downloads-get`. The card owns search lifetimes and draws accepted replies.
-//! Fetches use the panel's tasks, so a thing being fetched says so on its own row
-//! for as long as `downloads-get` runs, so a second press of it is a press on a
-//! row with nothing to press rather than a second download of the same file.
+//! Durable fetches have the same controls on their result and in Background Jobs.
 //!
 //! What is here is the machine: the folders, the pictures on the disk, and
 //! whether a thing has already arrived. Where each tab is standing and what a
@@ -33,20 +31,21 @@ use std::path::Path;
 
 use crate::getting;
 use crate::looking::{self, Found, Looked};
-use crate::rows::{self, DOWNLOADING};
+use crate::rows;
 use crate::searches::Searches;
 use crate::standing::{
-  Closes, Destination, Downloads, DownloadsEffect, DownloadsEvent, Standing, Tab, closes,
-  fetched_by,
+  Closes, Destination, Downloads, DownloadsEffect, DownloadsEvent, Standing, Tab, closes, media,
 };
 use crate::store::{self, Kind};
 use console_actor::Actor;
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
+use console_panel_user_interface::background_job::{self, Submission};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing,
 };
+use console_program_contract::background_job::Work;
 use console_program_contract::{Effect, Event};
 
 type Panel = Actor<Downloads>;
@@ -118,13 +117,16 @@ fn carry(effect: &Effect<DownloadsEffect>, showing: &dyn Showing) -> Result<(), 
       | DownloadsEffect::Retain(_),
     ) => {}
 
-    Effect::Run(runs) => {
-      let Ok(task) = console_panel_user_interface::tasks::Task::of(runs.clone());
-
-      showing.run(task);
+    Effect::Custom(DownloadsEffect::Background(action)) => {
+      let Ok(()) = showing.submit_background_job(Submission {
+        action: action.clone(),
+        application: console_notifications::Application("Downloads"),
+        failure: "Could not start download",
+      });
     }
 
-    Effect::Stream(_)
+    Effect::Run(_)
+    | Effect::Stream(_)
     | Effect::Fork(_)
     | Effect::Interrupt(_)
     | Effect::Prompt(_)
@@ -200,13 +202,24 @@ fn rows_of(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Ve
       let Ok(into) = download_folder(kind);
       let Ok(looking_for) = looking_for(held, tab, kind, searches);
 
+      let Ok(jobs) =
+        console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
+      let Ok(wanted) = media(kind);
       let Ok(rows) = rows::rows(
         &typed,
         asking.as_ref().map(|query| query.word.as_str()),
         &looked,
         looking_for,
         &|at, found| {
-          let Ok(thing) = thing(held, tab, kind, Line(at), found, &cache_3, &into);
+          let active = jobs.iter().find(|entry| {
+            matches!(&entry.work,
+              Work::Download { media, url, .. } if *media == wanted && *url == found.url
+            )
+          });
+          let Ok(thing) = match active {
+            Some(entry) => background_job::job_row(entry),
+            None => thing(held, tab, kind, Line(at), found, &cache_3, &into),
+          };
 
           thing
         },
@@ -235,13 +248,10 @@ fn thing(
   let Ok(picture) = picture(cache, found);
   let Ok(offers) = offers(held, tab, found, at);
 
-  let Ok(fetching) = fetched_by(kind, found);
-
   let Ok(row) = Row::stacked_action(picture, &found.title, Aside(&aside), chose);
   let Ok(keyed) = row.selectable(&found.id);
-  let Ok(progress) = keyed.while_running(&fetching, &format!("{DOWNLOADING} {}", found.title));
 
-  progress.offering(offers)
+  keyed.offering(offers)
 }
 
 fn chose(held: &Panel, tab: u32, kind: Kind, found: &Found) -> Result<Handler, Never> {
@@ -401,7 +411,8 @@ fn looking_for(
           let Ok(()) = searches_2.cancel(tab_3, id);
         }
         effect_2 @ (Effect::Custom(
-          DownloadsEffect::Replace(_)
+          DownloadsEffect::Background(_)
+          | DownloadsEffect::Replace(_)
           | DownloadsEffect::Refresh
           | DownloadsEffect::Notify(_)
           | DownloadsEffect::ForgetTyping
@@ -427,18 +438,22 @@ fn looking_for(
 }
 
 fn pages(held: &Panel, searches: &Searches) -> Result<Vec<Page>, Never> {
-  Ok(
-    Kind::ALL
-      .iter()
-      .enumerate()
-      .map(|(tab, kind)| {
-        let Ok(tab_2) = console_core_number_conversion::fitted::<_, u32>(tab);
-        let Ok(page) = page(held, tab_2, *kind, searches);
+  let mut pages = Vec::new();
 
-        page
-      })
-      .collect(),
-  )
+  for (index, kind) in Kind::ALL.iter().enumerate() {
+    let Ok(tab) = console_core_number_conversion::fitted::<_, u32>(index);
+    let Ok(page) = page(held, tab, *kind, searches);
+    let Ok(watching) =
+      console_panel_user_interface::background_job::LocalJobs::run(background_job::watch(page));
+
+    pages.push(watching);
+  }
+
+  let Ok(jobs) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::page());
+  pages.push(jobs);
+
+  Ok(pages)
 }
 
 const DOWNLOAD: &str = "Download";
@@ -505,7 +520,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
   let done = card.done;
   let card_2 = Card {
     done: Box::new(move || {
-      let Ok(()) = owner.close();
+      let Ok(()) = console_concurrency::HostWorkers::run(owner.close());
       done()
     }),
     ..card

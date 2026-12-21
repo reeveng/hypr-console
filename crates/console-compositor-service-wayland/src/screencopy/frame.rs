@@ -1,4 +1,4 @@
-use super::{Spec, Timing};
+use super::{Configuration, Timing};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_state_machine::{
@@ -11,7 +11,7 @@ pub(super) struct Frame;
 
 #[derive(Default)]
 pub(super) enum State {
-  Offered(Spec),
+  Offered(Configuration),
   Admitting,
   Pending,
   Ready,
@@ -32,7 +32,7 @@ pub(super) enum AdmissionFault {
 
 #[derive(Debug)]
 pub(super) enum OutputFault {
-  Missing,
+  NotFound,
   GeometryChanged,
 }
 
@@ -50,7 +50,7 @@ pub(super) struct Presentation {
 
 pub(super) struct Work {
   pub(super) buffer: WlBuffer,
-  pub(super) spec: Spec,
+  pub(super) spec: Configuration,
   pub(super) timing: Timing,
 }
 

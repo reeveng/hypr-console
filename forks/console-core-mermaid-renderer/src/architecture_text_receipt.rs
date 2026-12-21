@@ -2,12 +2,6 @@
 
 use console_core_checksums::sha256::Sha256;
 
-/// Renderer-owned visual facts for one terminal covered by an Architecture Text receipt.
-///
-/// This workspace-private projection deliberately carries the final writer value and measured
-/// target rectangle outside the SVG DOM. The non-published acceptance harness can consume these
-/// facts without reconstructing Architecture layout geometry or introducing `data-*` proof
-/// attributes into stable SVG output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ArchitectureTextRole {
     Service,
@@ -90,7 +84,6 @@ impl ArchitectureTextTerminal {
     }
 }
 
-/// Opaque production receipt for finalized Architecture text terminal observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchitectureTextReceipt {
     terminals: Box<[ArchitectureTextTerminal]>,
@@ -103,7 +96,6 @@ impl ArchitectureTextReceipt {
             return None;
         }
         let mut hasher = Sha256::default();
-        // Preserve the established domain so moving the observation owner does not change receipts.
         update_len_prefixed(&mut hasher, b"merman.architecture-text-cutover-receipt.v1");
         update_len(&mut hasher, terminals.len());
         for terminal in &terminals {

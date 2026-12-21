@@ -1,15 +1,9 @@
 use std::fmt;
 use std::str::FromStr;
 
-// Source: Mermaid 12.2.0 `packages/mermaid/src/themes/index.js`.
+
 macro_rules! define_mermaid_theme_ids {
     ($(($variant:ident, $name:literal)),+ $(,)?) => {
-        /// A theme identifier from the pinned Mermaid theme catalog.
-        ///
-        /// This type is deliberately separate from Merman's compiled theme presets. It models
-        /// only the upstream `MermaidConfig.theme` contract and is therefore also the source of
-        /// truth for bindings, CLI discovery, and compatibility projection. Mermaid's `"null"`
-        /// configuration sentinel is not a registered theme and is deliberately excluded.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[non_exhaustive]
         pub enum MermaidThemeId {
@@ -17,32 +11,24 @@ macro_rules! define_mermaid_theme_ids {
         }
 
         impl MermaidThemeId {
-            /// All theme identifiers supported by the pinned Mermaid baseline, in catalog order.
             pub const ALL: &'static [Self] = &[
                 $(Self::$variant,)+
             ];
 
-            /// The exact upstream spellings in the same order as [`Self::ALL`].
             pub const NAMES: &'static [&'static str] = &[
                 $($name,)+
             ];
 
-            /// Returns the exact upstream spelling used in Mermaid configuration and mmdc files.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)+
                 }
             }
 
-            /// Parses an upstream theme identifier without applying a fallback.
             pub fn parse(value: &str) -> Result<Self, MermaidThemeIdParseError> {
                 value.parse()
             }
 
-            /// Returns whether the selected upstream theme uses a dark visual palette.
-            ///
-            /// This classification does not set or imply Mermaid's independent
-            /// `themeVariables.darkMode` compatibility value.
             pub const fn is_dark(self) -> bool {
                 matches!(
                     self,
@@ -91,7 +77,6 @@ define_mermaid_theme_ids![
     (ReduxDarkColor, "redux-dark-color"),
 ];
 
-/// Error returned when a string is not one of the pinned Mermaid theme identifiers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MermaidThemeIdParseError {
     input: String,
@@ -105,7 +90,6 @@ impl MermaidThemeIdParseError {
         }
     }
 
-    /// Returns the unsupported identifier supplied to the parser.
     #[must_use]
     pub fn input(&self) -> &str {
         &self.input

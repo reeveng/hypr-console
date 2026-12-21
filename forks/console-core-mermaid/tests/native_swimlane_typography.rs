@@ -87,7 +87,6 @@ fn native_swimlane_title_admission_uses_local_html_labels() {
             r#"{"htmlLabels":true,"flowchart":{"htmlLabels":"false"}}"#,
             ExpectedAdmission::Accepted,
         ),
-        // Config merging ignores null overrides, retaining the default HTML title mode.
         (
             r#"{"htmlLabels":true,"flowchart":{"htmlLabels":null}}"#,
             ExpectedAdmission::Rejected,

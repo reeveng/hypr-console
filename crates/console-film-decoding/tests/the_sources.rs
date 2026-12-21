@@ -14,13 +14,13 @@ impl ByteSource for Unmeasured {
 
 #[test]
 fn a_source_that_cannot_be_measured_is_an_io_fault_in_both_containers() {
-  let mp4 = console_core_video_decoding_base_media_container::open(Unmeasured);
-  let mkv = console_core_video_decoding_matroska_container::open(Unmeasured);
+  let mp4 = console_core_video_decoding::base_media::open(Unmeasured);
+  let mkv = console_core_video_decoding::matroska::open(Unmeasured);
 
   assert!(
-    matches!(mp4, Err(console_core_video_decoding_base_media_container::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
+    matches!(mp4, Err(console_core_video_decoding::base_media::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
   );
   assert!(
-    matches!(mkv, Err(console_core_video_decoding_matroska_container::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
+    matches!(mkv, Err(console_core_video_decoding::matroska::Error::Io(fault)) if fault.kind() == Ok(SourceErrorKind::PermissionDenied))
   );
 }

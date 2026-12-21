@@ -27,25 +27,24 @@ fn segment_runs_along_rect_border(segment: &OrthogonalSegment, rect: RectBounds)
     false
 }
 
-#[must_use]
-fn endpoint_rects_for(layout: &WorkingLayout, edge: &WorkingEdge) -> Vec<RectBounds> {
-    [&edge.from, &edge.to]
+fn endpoint_rects_for(layout: &WorkingLayout, edge: &WorkingEdge) -> ::core::result::Result<Vec<RectBounds>, ::core::convert::Infallible> {
+    ::core::result::Result::Ok([&edge.from, &edge.to]
         .into_iter()
         .filter_map(|id| layout.nodes.get(id))
         .filter_map(rect_of_node_bounds)
-        .collect()
+        .collect())
 }
 
 #[must_use]
 fn shortcut_candidates_at(points: &[LayoutPoint], index: usize) -> Vec<Vec<LayoutPoint>> {
-    if index + 3 >= points.len() {
+    if (::core::num::Wrapping(index) + ::core::num::Wrapping(3)).0 >= points.len() {
         return Vec::new();
     }
 
     let p0 = &points[index];
-    let p1 = &points[index + 1];
-    let p2 = &points[index + 2];
-    let p3 = &points[index + 3];
+    let p1 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0];
+    let p2 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(2)).0];
+    let p3 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(3)).0];
     let horizontal_vertical_horizontal = is_horizontal_segment(p0, p1, EPSILON)
         && is_vertical_segment(p1, p2, EPSILON)
         && is_horizontal_segment(p2, p3, EPSILON);
@@ -69,7 +68,7 @@ fn shortcut_candidates_at(points: &[LayoutPoint], index: usize) -> Vec<Vec<Layou
 
     let raw_candidates = if same_x(p0, p3, EPSILON) || same_y(p0, p3, EPSILON) {
         let mut candidate = points[..=index].to_vec();
-        candidate.extend_from_slice(&points[index + 3..]);
+        candidate.extend_from_slice(&points[(::core::num::Wrapping(index) + ::core::num::Wrapping(3)).0..]);
         vec![candidate]
     } else {
         [
@@ -80,7 +79,7 @@ fn shortcut_candidates_at(points: &[LayoutPoint], index: usize) -> Vec<Vec<Layou
         .map(|corner| {
             let mut candidate = points[..=index].to_vec();
             candidate.push(corner);
-            candidate.extend_from_slice(&points[index + 3..]);
+            candidate.extend_from_slice(&points[(::core::num::Wrapping(index) + ::core::num::Wrapping(3)).0..]);
             candidate
         })
         .collect()
@@ -108,7 +107,7 @@ fn candidate_is_safe(
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<bool> {
     let edge = &layout.original_edges[edge_index];
-    let endpoint_rects = endpoint_rects_for(layout, edge);
+    let ::core::result::Result::Ok(endpoint_rects) = endpoint_rects_for(layout, edge);
     let candidate_segments = segments_for(candidate);
     let excluded = endpoint_id_slices(edge);
     work_budget.charge(
@@ -182,7 +181,7 @@ pub(in crate::swimlane::direction) fn shortcut_redundant_orthogonal_jogs(
                 continue 'inner_for_2;
             }
 
-            for index in 0..=current_points.len() - 4 {
+            for index in 0..=current_points.len().wrapping_sub(4) {
                 'over_candidate_4: for candidate in shortcut_candidates_at(&current_points, index) {
                     work_budget.charge(1)?;
                     let candidate_bends = count_orthogonal_bends(&candidate, EPSILON);

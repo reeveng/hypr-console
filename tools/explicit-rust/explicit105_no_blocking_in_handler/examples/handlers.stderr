@@ -81,5 +81,37 @@ LL |         wait(WAIT);
    |
    = help: offer a timer effect and resume on its reply. Programs can schedule `Subscription::Once` and resume on `Event::Tick`. When the machine needs a reply, record the pending work in its state and decide how to handle failure, cancellation, and stale replies
 
-warning: 9 warnings emitted
+warning: blocking call in an event handler
+  --> $DIR/handlers.rs:108:14
+   |
+LL |         drop(lock.lock());
+   |              ^^^^^^^^^^^
+   |
+   = help: offer an effect for the driver to perform and handle its outcome as another request. When the machine needs a reply, record the pending work in its state and decide how to handle failure, cancellation, and stale replies
+
+warning: blocking call in an event handler
+  --> $DIR/handlers.rs:110:17
+   |
+LL |         let _ = worker.join();
+   |                 ^^^^^^^^^^^^^
+   |
+   = help: offer an effect for the driver to perform and handle its outcome as another request. When the machine needs a reply, record the pending work in its state and decide how to handle failure, cancellation, and stale replies
+
+warning: blocking call in an event handler
+  --> $DIR/handlers.rs:111:17
+   |
+LL |         let _ = LocalFiles::run(|_: &mut LocalFiles| Ok::<(), ()>(()));
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: offer an effect for the driver to perform and handle its outcome as another request. When the machine needs a reply, record the pending work in its state and decide how to handle failure, cancellation, and stale replies
+
+warning: blocking call in an event handler
+  --> $DIR/handlers.rs:112:17
+   |
+LL |         let _ = std::fs::OpenOptions::new().read(true).open("settings");
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: offer an effect for the driver to perform and handle its outcome as another request. When the machine needs a reply, record the pending work in its state and decide how to handle failure, cancellation, and stale replies
+
+warning: 13 warnings emitted
 

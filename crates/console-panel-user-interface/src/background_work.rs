@@ -8,15 +8,16 @@ use std::sync::mpsc::TrySendError;
 use std::sync::{Mutex, TryLockError};
 
 use console_concurrency::{HostWorkers, WorkQueue};
+use console_core_state_machine::portable::Effect;
 use console_program_lifetime::Defect;
 use console_waiting::{Schedule, clock::LiveClock, until_some};
 
 type Work = Box<dyn FnOnce() + Send>;
 
 pub(crate) struct ProcessJobs {
-  pub(crate) background: Jobs,
-  pub(crate) commands: Jobs,
-  pub(crate) tasks: Jobs,
+  pub(crate) background: BackgroundTasks,
+  pub(crate) commands: BackgroundTasks,
+  pub(crate) tasks: BackgroundTasks,
 }
 
 #[cfg_attr(
@@ -34,35 +35,61 @@ pub(crate) struct ProcessJobs {
   )
 )]
 pub(crate) static PROCESS_JOBS: ProcessJobs = ProcessJobs {
-  background: Jobs {
+  background: BackgroundTasks {
     name: "panel background job",
     queue: Mutex::new(None),
   },
-  commands: Jobs {
+  commands: BackgroundTasks {
     name: "panel command",
     queue: Mutex::new(None),
   },
-  tasks: Jobs {
+  tasks: BackgroundTasks {
     name: "panel task",
     queue: Mutex::new(None),
   },
 };
 
-pub(crate) struct Jobs {
+pub(crate) struct BackgroundTasks {
   name: &'static str,
   queue: Mutex<Option<WorkQueue<Work>>>,
 }
 
-impl Jobs {
-  pub(crate) fn submit(&self, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+pub(crate) struct Pool {
+  clock: LiveClock,
+  workers: HostWorkers,
+}
+
+impl Pool {
+  pub(crate) fn run<Value, Fault>(
+    effect: impl Effect<Value, Fault, Self>,
+  ) -> Result<Value, Fault> {
+    let Ok(clock) = LiveClock::started();
+    effect.run(&mut Self {
+      clock,
+      workers: HostWorkers,
+    })
+  }
+}
+
+impl BackgroundTasks {
+  #[must_use = "this effect does nothing until it is run"]
+  pub(crate) fn submit(
+    &self,
+    work: impl FnOnce() + Send + 'static,
+  ) -> impl Effect<(), io::Error, Pool> {
+    move |pool: &mut Pool| self.enqueue(Box::new(work), pool)
+  }
+
+  fn enqueue(&self, work: Work, host: &mut Pool) -> io::Result<()> {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(2), Duration::from_millis(10));
-    let Ok(acquired) = LiveClock::run(until_some(patience, || {
+    let Ok(acquired) = until_some(patience, || {
       Ok(match self.queue.try_lock() {
         Ok(guard) => Some(Ok(guard)),
         Err(TryLockError::Poisoned(_state)) => Some(Err(io::ErrorKind::BrokenPipe)),
         Err(TryLockError::WouldBlock) => None,
       })
-    }));
+    })
+    .run(&mut host.clock);
     let available = acquired.ok_or(io::ErrorKind::WouldBlock)?;
     let mut queue = available?;
 
@@ -79,23 +106,33 @@ impl Jobs {
           ::core::option::Option::None => NonZeroU32::MIN,
         };
         let started =
-          HostWorkers::run(WorkQueue::start(name, width, capacity, move |job: Work| {
+          WorkQueue::start(name, width, capacity, move |job: Work| {
             match catch_unwind(AssertUnwindSafe(job)) {
               Ok(()) => {}
               Err(panic) => {
                 console_core_logging::error!("{name}: background work {}", Defect::Panic(panic))
               }
             }
-          }))?;
+          })
+          .run(&mut host.workers)?;
         empty.insert(started)
       }
     };
 
-    match workers.try_submit(Box::new(work)) {
+    match workers.try_submit(work) {
       Ok(()) => Ok(()),
       Err(TrySendError::Full(_)) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
       Err(TrySendError::Disconnected(_)) => {
-        *queue = None;
+        let disconnected = queue.take();
+        drop(queue);
+
+        match disconnected {
+          Some(pool) => {
+            let _disconnected = pool.drain().run(&mut host.workers);
+          }
+          None => {}
+        }
+
         Err(io::Error::from(io::ErrorKind::BrokenPipe))
       }
     }

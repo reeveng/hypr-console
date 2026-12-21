@@ -1,7 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Lines.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::ops::{Add, Mul, Range, Sub};
 
@@ -17,27 +17,25 @@ use crate::{
     Rect, Shape, Vec2,
 };
 
-/// A single line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Line {
-    /// The line's start point.
     pub p0: Point,
-    /// The line's end point.
     pub p1: Point,
 }
 
 impl Line {
-    /// Create a new line.
     #[inline(always)]
+    #[must_use]
     pub fn new(p0: impl Into<Point>, p1: impl Into<Point>) -> Line {
         Line {
-            p0: p0.into(),
-            p1: p1.into(),
+            p0: <_ as ::core::convert::Into<crate::point::Point>>::into(p0),
+            p1: <_ as ::core::convert::Into<crate::point::Point>>::into(p1),
         }
     }
 
+    #[must_use]
     const fn segment(&self) -> LineSegment<f64> {
         LineSegment {
             start: self.p0.coordinates(),
@@ -45,6 +43,7 @@ impl Line {
         }
     }
 
+    #[must_use]
     const fn from_segment(segment: LineSegment<f64>) -> Self {
         Self {
             p0: Point::from_coordinates(segment.start),
@@ -52,8 +51,6 @@ impl Line {
         }
     }
 
-    /// Returns a copy of this `Line` with the end points swapped so that it
-    /// points in the opposite direction.
     #[must_use]
     #[inline(always)]
     pub const fn reversed(&self) -> Line {
@@ -61,17 +58,13 @@ impl Line {
         Self::from_segment(reversed)
     }
 
-    /// The length of the line.
     #[inline]
+    #[must_use]
     pub fn length(self) -> f64 {
         let Ok(length_squared) = self.segment().length_squared();
         length_squared.sqrt()
     }
 
-    /// The midpoint of the line.
-    ///
-    /// This is the same as calling [`Point::midpoint`] with
-    /// the endpoints of this line.
     #[must_use]
     #[inline]
     pub fn midpoint(&self) -> Point {
@@ -79,26 +72,22 @@ impl Line {
         Point::from(point)
     }
 
-    /// Computes the point where two lines, if extended to infinity, would cross.
+    #[must_use]
     pub fn crossing_point(self, other: Line) -> Option<Point> {
-        let other = other.segment();
-        let Ok(crossing) = self.segment().crossing(other);
-        let Ok(point) = other.point_at(crossing?.second_fraction);
+        let other_2 = other.segment();
+        let Ok(crossing) = self.segment().crossing(other_2);
+        let Ok(point) = other_2.point_at(crossing?.second_fraction);
         Some(Point::from(point))
     }
 
-    /// Is this line `finite`?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(self) -> bool {
         self.p0.is_finite() && self.p1.is_finite()
     }
 
-    /// Is this line `NaN`?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(self) -> bool {
         self.p0.is_nan() || self.p1.is_nan()
     }
@@ -209,25 +198,20 @@ impl ParamCurveExtrema for Line {
     }
 }
 
-/// A trivial "curve" that is just a constant.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ConstPoint(Point);
 
 impl ConstPoint {
-    /// Is this point [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(self) -> bool {
         self.0.is_finite()
     }
 
-    /// Is this point [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(self) -> bool {
         self.0.is_nan()
     }
@@ -296,7 +280,6 @@ impl Sub<Vec2> for Line {
     }
 }
 
-/// An iterator yielding the path for a single line.
 #[doc(hidden)]
 pub struct LinePathIter {
     line: Line,
@@ -311,10 +294,6 @@ impl Shape for Line {
         LinePathIter { line: *self, ix: 0 }
     }
 
-    /// Returning zero here is consistent with the contract (area is
-    /// only meaningful for closed shapes), but an argument can be made
-    /// that the contract should be tightened to include the Green's
-    /// theorem contribution.
     #[inline(always)]
     fn area(&self) -> f64 {
         0.0
@@ -325,7 +304,6 @@ impl Shape for Line {
         self.length()
     }
 
-    /// Same consideration as `area`.
     #[inline(always)]
     fn winding(&self, _pt: Point) -> i32 {
         0
@@ -347,7 +325,8 @@ impl Iterator for LinePathIter {
     type Item = PathEl;
 
     fn next(&mut self) -> Option<PathEl> {
-        self.ix += 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         match self.ix {
             1 => Some(PathEl::MoveTo(self.line.p0)),
             2 => Some(PathEl::LineTo(self.line.p1)),
@@ -368,7 +347,7 @@ mod tests {
         assert_eq!(l.p0, f.p1);
         assert_eq!(l.p1, f.p0);
 
-        // Reversing it again should result in the original line
+
         assert_eq!(l, f.reversed());
     }
 
@@ -424,29 +403,29 @@ mod tests {
 
         let line = Line::new((-4., 0.), (2., 1.));
 
-        // Projects onto the line segment end point.
+
         let point = Point::new(4., 0.);
         let nearest = line.nearest(point, 0.);
         assert_eq!(nearest.t, 1.);
         assert!((nearest.distance_sq - line.p1.distance_squared(point)).abs() < EPSILON);
 
-        // Projects onto the line segment start point.
+
         let point = Point::new(0., -50.);
         let nearest = line.nearest(point, 0.);
         assert_eq!(nearest.t, 0.);
         assert!((nearest.distance_sq - line.p0.distance_squared(point)).abs() < EPSILON);
 
-        // Projects onto the line segment proper (not just onto one of its extrema).
+
         let point = Point::new(-1., 0.5);
         let nearest = line.nearest(point, 0.);
         assert!(nearest.t > 0. && nearest.t < 1.);
-        // Ensure evaluating and calculating distance manually has the same result.
+
         assert!(
             (line.eval(nearest.t).distance_squared(point) - nearest.distance_sq).abs() < EPSILON
         );
 
-        // Test minimality while avoiding reimplementing projection in this test by checking that
-        // moving to a slightly different point on the segment increases the distance.
+
+
         assert!(line.eval(nearest.t * 0.95).distance_squared(point) > nearest.distance_sq);
         assert!(line.eval(nearest.t * 1.05).distance_squared(point) > nearest.distance_sq);
     }

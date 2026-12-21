@@ -4,9 +4,13 @@
 #![forbid(unsafe_code)]
 
 use std::io::{self, Seek, Write};
+use std::os::unix::fs::MetadataExt;
 use std::process::Stdio;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::Program;
+use console_core_never::Never;
+use console_core_places::{LocalPlaces, Locations};
 use console_core_processes::commands::{CaptureBudget, capture_command};
 use console_core_state_machine::portable::Effect;
 use console_core_time::Duration;
@@ -37,11 +41,63 @@ pub trait Service {
 
 pub struct Local;
 
+#[doc = "A local minute is reusable only while the system time zone file is unchanged."]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Minute {
+  minute: i64,
+  zone: (u64, u64, i64, i64),
+}
+
+impl Minute {
+  #[doc = "A custom TZ may have second-level offsets, so always ask date in that case."]
+  fn cache_key() -> Result<Option<Self>, Never> {
+    let Ok(custom) = LocalPlaces.variable("TZ");
+
+    match custom {
+      Some(_zone) => Ok(None),
+      None => Ok(match Self::current() {
+        Ok(minute) => Some(minute),
+        Err(_unavailable_zone_metadata) => None,
+      }),
+    }
+  }
+
+  fn current() -> io::Result<Self> {
+    use rustix::time::{ClockId, clock_gettime};
+
+    let zone = LocalFiles::run(filesystem::metadata("/etc/localtime"))?;
+    let now = clock_gettime(ClockId::Realtime);
+    Ok(Self {
+      minute: now.tv_sec.div_euclid(60),
+      zone: (zone.dev(), zone.ino(), zone.ctime(), zone.ctime_nsec()),
+    })
+  }
+}
+
+thread_local! {
+  static CURRENT: std::cell::Cell<Option<(Minute, Date)>> = const { std::cell::Cell::new(None) };
+}
+
 impl Calendar for Local {
   type Error = io::Error;
 
   fn today(&self) -> io::Result<Date> {
-    today().run(&mut Self)
+    let Ok(when) = Minute::cache_key();
+    let cached = CURRENT.get().filter(|(minute, _)| Some(*minute) == when);
+
+    match cached {
+      Some((_, date)) => return Ok(date),
+      None => {}
+    }
+
+    let day = today().run(&mut Self)?;
+    let stable = when.filter(|before| match Minute::current() {
+      Ok(after) => *before == after,
+      Err(_unavailable_zone_metadata) => false,
+    });
+    CURRENT.set(stable.map(|minute| (minute, day)));
+
+    Ok(day)
   }
 
   fn grid(&self, at: Month) -> io::Result<Grid> {
@@ -58,7 +114,7 @@ impl Calendar for Local {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn today<ServiceProvider: Service>() -> impl Effect<Date, io::Error, ServiceProvider> {
   |service: &mut ServiceProvider| {
     let spoken = formatted("%Y %m %d").run(service)?;
@@ -73,14 +129,14 @@ pub fn today<ServiceProvider: Service>() -> impl Effect<Date, io::Error, Service
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn formatted<ServiceProvider: Service>(
   format: &str,
 ) -> impl Effect<String, io::Error, ServiceProvider> {
   move |service: &mut ServiceProvider| service.formatted(format)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn format_dates<ServiceProvider: Service>(
   dates: impl IntoIterator<Item = String>,
   format: &str,
@@ -88,7 +144,7 @@ pub fn format_dates<ServiceProvider: Service>(
   move |service: &mut ServiceProvider| service.format_dates(dates, format)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn month<ServiceProvider: Service>(
   at: Month,
 ) -> impl Effect<String, io::Error, ServiceProvider> {

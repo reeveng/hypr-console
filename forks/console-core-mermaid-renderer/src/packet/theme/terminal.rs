@@ -151,8 +151,6 @@ const fn target_index(target: ThemeTarget) -> Option<usize> {
     }
 }
 
-/// Actual text decisions accumulated by the requested-theme SVG writer.
-/// Ordinal rules resolve immediately in writer order; no terminal inventory is retained.
 pub(crate) struct PacketTextOutput<'a> {
     selection: &'a PacketThemeSelection,
     occurrences: [usize; 3],
@@ -202,8 +200,8 @@ impl<'a> PacketTextOutput<'a> {
         let target = role.target();
         let index = target_index(target).expect("Packet text role has a text target");
         self.occurrences[index] = self.occurrences[index].saturating_add(1);
-        let first_role = self.emitted_roles & (1 << role as u8) == 0;
-        self.emitted_roles |= 1 << role as u8;
+        let first_role = self.emitted_roles & ::core::primitive::u8::wrapping_shl(1, ::core::primitive::u32::from(role as u8)) == 0;
+        self.emitted_roles |= ::core::primitive::u8::wrapping_shl(1, ::core::primitive::u32::from(role as u8));
         let visible = self.visible_font_sizes[index];
         let fill_owned = self.selection.text_color_ownership.owns(role);
 
@@ -265,7 +263,7 @@ impl<'a> PacketTextOutput<'a> {
         target_index(target).is_some_and(|index| {
             self.visible_font_sizes[index]
                 && PacketTextRole::for_target(target).iter().any(|role| {
-                    self.emitted_roles & (1 << *role as u8) != 0
+                    self.emitted_roles & ::core::primitive::u8::wrapping_shl(1, ::core::primitive::u32::from(*role as u8)) != 0
                         && !self.selection.text_color_ownership.owns(*role)
                 })
         })

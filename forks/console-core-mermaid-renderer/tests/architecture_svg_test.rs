@@ -29,8 +29,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-// Full architecture SVG rendering includes the public family pipeline; keep its platform
-// headroom separate from the focused lower-level small-stack traversal tests.
 #[cfg(windows)]
 const DEEP_ARCHITECTURE_RENDER_STACK_SIZE: usize = 512 * 1024;
 #[cfg(not(windows))]
@@ -369,7 +367,6 @@ fn architecture_group_clear_restores_baseline_with_complete_evidence() {
                 )
                 .unwrap();
 
-            // Reproduction: Clear emits no inline style, but a real group still seals it.
             let rendered = try_render_architecture_with_theme(source, &theme)
                 .expect("a checkpointed group must complete a winning Clear in strict mode");
             assert_eq!(rendered.svg(), baseline.svg());
@@ -429,7 +426,6 @@ fn architecture_edge_nonmatching_variants_are_not_applicable() {
             .compile(DiagramThemeSpec::new().with_styles(ThemeRuleSet::default().with_rule(rule)))
             .unwrap();
 
-        // Reproduction: Primary has no Architecture edge terminal, even at a real ordinal.
         let rendered = try_render_architecture_with_theme(source, &theme)
             .expect("a nonmatching variant must not create a strict-mode paint residual");
         assert_eq!(rendered.svg(), baseline.svg());
@@ -474,7 +470,6 @@ fn architecture_edge_overridden_default_variant_is_not_applicable() {
         )
         .unwrap();
 
-    // Reproduction: matching Default must also win its property to produce a residual.
     let rendered = try_render_architecture_with_theme(source, &theme)
         .expect("a superseded Default request must not reject the supported winner");
     assert_eq!(rendered.svg(), baseline.svg());
@@ -506,7 +501,6 @@ fn architecture_edge_winning_default_variant_retains_unsupported_residual() {
             .compile(DiagramThemeSpec::new().with_styles(ThemeRuleSet::default().with_rule(rule)))
             .unwrap();
 
-        // Guard: matching, winning Default selectors retain the existing unsupported contract.
         let error = try_render_architecture_with_theme(source, &theme)
             .err()
             .expect("an unsupported Default winner must remain rejected in strict mode");
@@ -1284,7 +1278,6 @@ fn architecture_near_integer_font_size_uses_one_canonical_css_value() {
     let theme = architecture_typography_theme(
         ThemeTextStyle::default()
             .with_font_stack(font_stack)
-            // This is the largest f32 below 16.0. CSS emission canonicalizes it to 16px.
             .with_font_size_px(f32::from_bits(0x417f_ffff))
             .expect("valid Architecture font size"),
     );

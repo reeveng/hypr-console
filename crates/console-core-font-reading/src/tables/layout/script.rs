@@ -610,14 +610,9 @@ mod tests {
     let script_list = crate::test_support::fixture_value(gsub.script_list(), "fixture value")?;
     let feature_list = crate::test_support::fixture_value(gsub.feature_list(), "fixture value")?;
     let fixture_value = crate::test_support::fixture_value(script_list.get(1), "fixture value")?;
-    let lang_sys = crate::test_support::fixture_value(
-      {
-        let default_language_system =
-          crate::test_support::fixture_value(fixture_value.default_lang_sys(), "fixture value")?;
-        default_language_system
-      },
-      "fixture value",
-    )?;
+    let entry =
+      crate::test_support::fixture_value(fixture_value.default_lang_sys(), "fixture value")?;
+    let lang_sys = crate::test_support::fixture_value(entry, "fixture value")?;
     assert_eq!(
       lang_sys.feature_index_for_tag(&feature_list, {
         let Ok(explicit_value) = Tag::new(b"rclt");

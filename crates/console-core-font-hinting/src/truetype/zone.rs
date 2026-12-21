@@ -1,12 +1,12 @@
 //! Glyph zones.
 
 use console_core_computer_concepts::Equality;
-use console_core_never::Never;
-use core::cmp::Ordering;
 use console_core_font_reading::{
   tables::glyf::{PointFlags, PointMarker},
   types::{F26Dot6, Point},
 };
+use console_core_never::Never;
+use core::cmp::Ordering;
 
 use super::{
   error::HintErrorKind,

@@ -24,7 +24,8 @@ pub mod __interfaces {
 }
 
 use self::__interfaces::{
-  HYPRLAND_TOPLEVEL_MAPPING_MANAGER_V1_INTERFACE, HYPRLAND_TOPLEVEL_WINDOW_MAPPING_HANDLE_V1_INTERFACE,
+  HYPRLAND_TOPLEVEL_MAPPING_MANAGER_V1_INTERFACE,
+  HYPRLAND_TOPLEVEL_WINDOW_MAPPING_HANDLE_V1_INTERFACE,
 };
 
 wayland_scanner::generate_client_code!("protocols/hyprland-toplevel-mapping-v1.xml");

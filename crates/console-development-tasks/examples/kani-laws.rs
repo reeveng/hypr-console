@@ -15,14 +15,14 @@ type Failure = Box<dyn std::error::Error>;
 
 enum Proof {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl From<bool> for Proof {
   fn from(found: bool) -> Self {
     match found {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }
@@ -62,11 +62,11 @@ fn find_proof(directory: &Path) -> io::Result<Proof> {
 
     match Proof::from(found) {
       Proof::Found => return Ok(Proof::Found),
-      Proof::Missing => {}
+      Proof::NotFound => {}
     }
   }
 
-  Ok(Proof::Missing)
+  Ok(Proof::NotFound)
 }
 
 enum ProofTarget<'a> {
@@ -103,12 +103,12 @@ fn proof_packages(metadata: &Metadata) -> Result<Vec<(&Package, ProofTarget<'_>)
     let in_source = find_proof(directory.join("src").as_std_path())?;
     let found = match in_source {
       Proof::Found => Proof::Found,
-      Proof::Missing => find_proof(directory.join("proofs").as_std_path())?,
+      Proof::NotFound => find_proof(directory.join("proofs").as_std_path())?,
     };
 
     match found {
       Proof::Found => packages.push((package, target)),
-      Proof::Missing => {}
+      Proof::NotFound => {}
     }
   }
 

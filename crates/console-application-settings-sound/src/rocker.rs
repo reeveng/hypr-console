@@ -85,7 +85,7 @@ pub fn asks(press: ButtonPress, device: &str, current: i32) -> Result<Vec<Vec<St
   Ok(requests)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sound_server<Dependency: Programs>(
   arguments: &[impl AsRef<OsStr>],
 ) -> impl Effect<String, io::Error, Dependency> {
@@ -104,7 +104,7 @@ pub fn sound_server<Dependency: Programs>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn preview<Dependency: PreviewServices>(
   sink: &str,
   muted: Muted,
@@ -163,7 +163,7 @@ pub fn level(said: &str) -> Result<Option<&str>, Never> {
 pub fn muted(said: &str) -> Result<Muted, Never> {
   match SuffixMatch::from(said.trim().ends_with("yes")) {
     SuffixMatch::Found => Ok(Muted::Yes),
-    SuffixMatch::Missing => Ok(Muted::No),
+    SuffixMatch::NotFound => Ok(Muted::No),
   }
 }
 
@@ -179,6 +179,20 @@ pub fn value(level: Option<&str>) -> Result<Option<i64>, Never> {
   };
 
   Ok(Some(value))
+}
+
+enum SuffixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -302,19 +316,5 @@ mod tests {
     assert_eq!(muted("Mute: yes"), Ok(Muted::Yes));
     assert_eq!(muted("Mute: no"), Ok(Muted::No));
     assert_eq!(muted(""), Ok(Muted::No));
-  }
-}
-
-enum SuffixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

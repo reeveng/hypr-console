@@ -53,12 +53,15 @@ console-core-effect = { workspace = true, features = ["host"] }
 console-core-external-programs.workspace = true
 console-core-geometry.workspace = true
 console-core-internal-programs.workspace = true
+console-core-interprocess-communication = { workspace = true, features = ["std"] }
+console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
 console-core-iteration.workspace = true
 console-core-synchronization.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-places.workspace = true
+console-core-randomness.workspace = true
 console-core-processes.workspace = true
 console-core-pixel-buffers = { workspace = true, optional = true }
 console-core-portable-pixmap-files = { workspace = true, features = ["stream"], optional = true }

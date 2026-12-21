@@ -32,7 +32,7 @@ impl Kind {
     Ok(support)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn set_default<Settings: Store, ProgramService: Programs>(
     &self,
     desktop: &str,
@@ -163,51 +163,40 @@ pub fn defaults_rows(
   now: &dyn Fn(&Kind) -> Result<String, Never>,
   open: impl Fn(u32) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
-  Ok(
-    KINDS
-      .iter()
-      .enumerate()
-      .map(|(at, kind)| {
-        let Ok(opening) = now(kind);
-        let Ok(said) = in_effect(applications, &opening);
-        let Ok(at_2) = console_core_number_conversion::fitted(at);
-        let Ok(opens) = open(at_2);
-        let Ok(row) = Row::new(kind.says, Aside(&said), opens);
-        let Ok(opens_2) = row.opening();
+  kind_rows(
+    |kind| {
+      let Ok(opening) = now(kind);
+      let found = applications.iter().find(|app| app.id == opening);
 
-        opens_2
+      Ok(match found {
+        Some(app) => app.says.as_str(),
+        None => "",
       })
-      .collect(),
+    },
+    open,
   )
 }
 
 pub fn meanwhile_rows(open: impl Fn(u32) -> Result<Handler, Never>) -> Result<Vec<Row>, Never> {
-  Ok(
-    KINDS
-      .iter()
-      .enumerate()
-      .map(|(at, kind)| {
-        let Ok(at_2) = console_core_number_conversion::fitted(at);
-        let Ok(opens) = open(at_2);
-        let Ok(row) = Row::new(kind.says, Aside(YET), opens);
-        let Ok(opens_2) = row.opening();
-
-        opens_2
-      })
-      .collect(),
-  )
+  kind_rows(|_| Ok(YET), open)
 }
 
-fn in_effect(applications: &[Application], id: &str) -> Result<String, Never> {
-  let found = applications
+fn kind_rows<'a>(
+  caption: impl Fn(&Kind) -> Result<&'a str, Never>,
+  open: impl Fn(u32) -> Result<Handler, Never>,
+) -> Result<Vec<Row>, Never> {
+  KINDS
     .iter()
-    .find(|application| application.id == id)
-    .map(|one| one.says.clone());
+    .enumerate()
+    .map(|(index, kind)| {
+      let Ok(said) = caption(kind);
+      let Ok(at) = console_core_number_conversion::fitted(index);
+      let Ok(opens) = open(at);
+      let Ok(row) = Row::new(kind.says, Aside(said), opens);
 
-  Ok(match found {
-    Some(says) => says,
-    None => String::new(),
-  })
+      row.opening()
+    })
+    .collect()
 }
 
 pub fn choice_rows(

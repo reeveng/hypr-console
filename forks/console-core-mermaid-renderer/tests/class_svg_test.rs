@@ -1474,9 +1474,6 @@ fn class_layout_handles_deep_namespace_chain() {
     let source = deep_class_namespace_text(DEPTH);
     let handle = std::thread::Builder::new()
         .name("class-deep-namespace-layout".to_string())
-        // This regression verifies that depth-128 namespace layout terminates without recursive
-        // stack growth. The full debug Dagre pipeline has substantial fixed phase frames, so the
-        // test does not claim that production rendering supports a 128 KiB thread stack.
         .stack_size(256 * 1024)
         .spawn(move || {
             let parsed = MermaidEngine::new()
@@ -3569,8 +3566,6 @@ fn class_svg_elk_paints_straightened_terminal_channels_without_moving_ports() {
         DeterministicTextMeasurer, TextMeasurer, TextMetrics, TextStyle, WrapMode,
     };
 
-    // Keep this routing fixture independent of displayed-font and XHTML measurement changes.
-    // Its single-letter titles use 16px text metrics, snapped like the original Markdown path.
     struct RoutingMeasurer;
     impl TextMeasurer for RoutingMeasurer {
         fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
@@ -3594,7 +3589,6 @@ fn class_svg_elk_paints_straightened_terminal_channels_without_moving_ports() {
                 wrap_mode,
             );
             if matches!(text, "A" | "B" | "C" | "D" | "E") {
-                // 0.6em at 16px, rounded to the 1/64px Markdown measurement lattice.
                 metrics.width = 9.59375;
             }
             metrics
@@ -3646,8 +3640,6 @@ fn class_svg_elk_paints_straightened_terminal_channels_without_moving_ports() {
         points.into_iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
     };
 
-    // Mermaid 12 moves the whole terminal channel onto the port row. Both source and
-    // target staircases occur in this graph; the endpoint coordinates must stay fixed.
     for (edge_id, source_terminal) in [("id_B_D_4", true), ("id_A_C_2", false)] {
         let mut before = edge_points(&original, edge_id);
         let mut after = edge_points(&straight, edge_id);
@@ -4165,8 +4157,6 @@ fn class_svg_handles_deep_namespace_subgraph_chain() {
     let session = RenderEnvironment::deterministic().begin_session().unwrap();
     let handle = std::thread::Builder::new()
         .name("class-deep-namespace-svg".to_string())
-        // Keep the SVG path under a constrained stack while leaving room for its fixed debug
-        // render frames; depth remains the recursion-safety signal exercised by this test.
         .stack_size(256 * 1024)
         .spawn(move || {
             render_class_svg_from_text_with_session(
@@ -4645,7 +4635,6 @@ fn class_background_accounts_for_visible_empty_shadowed_and_source_owned_rules()
         assert_eq!(evidence.not_applicable_count(), 1);
         assert_eq!(evidence.theme_residual_count(), 0);
     }
-    // Source ownership of fill must not erase a winning sibling stroke facet.
     let mixed = compile(vec![
         ThemeRule::new(
             ThemeTarget::EdgeLabelBackground,
@@ -5162,7 +5151,6 @@ fn class_extracted_namespace_receipts_follow_source_relations() {
         assert_eq!(evidence.applied_count(), 1);
         assert_eq!(evidence.theme_residual_count(), 0);
 
-        // Direct label backgrounds still reconcile against all visible source relations.
         for (ordinal, residual) in [(1, 1), (2, 1), (3, 0)] {
             let background = class_edge_rules_theme_with_theme(
                 [ThemeRule::new(
@@ -5824,7 +5812,6 @@ fn class_node_label_generic_text_ordinal_blocks_only_its_occurrence() {
         let evidence =
             merman_render::__private::family_evidence(rendered.into_completion().report());
         assert_eq!(evidence.applied_count(), 1);
-        // Generic Text ordinal is not yet covered by the Class terminal ledger.
         assert_eq!(evidence.required_count(), 2);
         assert_eq!(evidence.accounted_count(), 1);
         assert_eq!(
@@ -6142,7 +6129,6 @@ fn class_generic_text_shadowing_preserves_winning_sibling_facets() {
         .unwrap();
         let evidence =
             merman_render::__private::family_evidence(rendered.into_completion().report());
-        // A winning Text stroke remains unsupported, whichever rule owns it.
         assert_eq!(evidence.required_count(), 2);
         assert_eq!(evidence.accounted_count(), 1);
         assert_eq!(evidence.not_applicable_count(), usize::from(replace_stroke));
@@ -6416,8 +6402,6 @@ fn class_elk_line_hops_only_change_crossing_paths() {
         if base.attribute("d") != arc.attribute("d") {
             rewritten += 1;
             assert_ne!(base.attribute("d"), gap.attribute("d"));
-            // Crossings still trigger source path normalization when every hop is clamped.
-            // Require a separate surviving hop to prove that arc and gap modes both render.
             if arc.attribute("d") != gap.attribute("d") {
                 visible_hops += 1;
                 assert!(arc.attribute("d").unwrap().contains('A'));
@@ -7462,8 +7446,6 @@ mod class_svg_terminal_contracts {
     #[test]
     fn class_svg_terminal_title_retains_conditional_literal_fallback_and_entity_depth() {
         let slashes = [1, 2, 3, 4].map(|count| "\\".repeat(count));
-        // shapeUtil strips one leading slash, and createText omits Marked escape tokens.
-        // Three source slashes leave no words, so addText restores two as direct outer text.
         for (source, expected, fallback) in [
             (slashes[0].as_str(), "", true),
             (slashes[1].as_str(), "\\", false),

@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use console_core_external_programs::Program;
-use console_core_internal_programs::{InternalProgram, UpdateAuthentication};
+use console_core_internal_programs::{
+  InternalProgram, SYSTEM_UPGRADE_ARGUMENT, SYSTEM_UPGRADE_HELPER, UpdateAuthentication,
+};
 use console_core_never::Never;
 use console_core_processes::pipe::LocalPipes;
 use console_core_state_machine::SingleEffectMachine;
@@ -47,6 +49,8 @@ mod notices;
 mod release_metadata;
 #[path = "console-update/release_switch.rs"]
 mod release_switch;
+#[path = "console-update/system_upgrade.rs"]
+mod system_upgrade;
 
 use notices::Delivery;
 use release_switch::{
@@ -162,6 +166,12 @@ fn parse_request(arguments: &[OsString]) -> Result<Request, UpdateError> {
       Some("--approval-status") => Ok(Request::ApprovalStatus),
       Some("--install-with-pattern") => Ok(Request::DesktopApproval(approval::Input::Pattern)),
       Some("--install-with-approval") => Ok(Request::DesktopApproval(approval::Input::Selected)),
+      Some(SYSTEM_UPGRADE_ARGUMENT) => {
+        Ok(Request::DesktopApproval(approval::Input::SystemUpgrade))
+      }
+      Some("--verify-system-upgrade") => {
+        Ok(Request::VerifyApproval(approval::Input::SystemUpgrade))
+      }
       Some("--verify-pattern-request") => Ok(Request::VerifyApproval(approval::Input::Pattern)),
       Some("--verify-approval-request") => Ok(Request::VerifyApproval(approval::Input::Selected)),
       Some(tag) => match version(tag) {
@@ -224,7 +234,7 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
 
   require_root()?;
 
-  let order = match request {
+  let submitted = match request {
     Request::DesktopApproval(input) => return from_desktop(caller, input),
     Request::VerifyApproval(format) => {
       let input = std::io::stdin().as_fd().try_clone_to_owned()?;
@@ -298,17 +308,19 @@ fn run(caller: Option<&OsStr>) -> Result<(), UpdateError> {
     | Request::VerifyApproval(_) => {}
   }
 
-  match &order {
+  let order = match submitted {
     Some(requested) => {
-      approval::verify(releases, requested).run(&mut &SystemWallClock)?;
-
       match &requested.action {
+        approval::Action::SystemUpgrade => return system_upgrade::run(releases, requested),
         approval::Action::Install(_) => {}
         approval::Action::Undo(target) => request = Request::Undo(target.clone()),
       }
+
+      approval::verify(releases, &requested).run(&mut &SystemWallClock)?;
+      Some(requested)
     }
-    None => {}
-  }
+    None => None,
+  };
 
   let pending = optional(&releases.join(PENDING))?;
 
@@ -368,12 +380,19 @@ fn from_desktop(caller: Option<&OsStr>, input: approval::Input) -> Result<(), Up
     Some(_) | None => return Err(denied()),
   }
 
-  let Ok(updater) = InternalProgram::Update.path();
+  let updater = match input {
+    approval::Input::SystemUpgrade => SYSTEM_UPGRADE_HELPER,
+    approval::Input::Pattern | approval::Input::Selected => {
+      let Ok(path) = InternalProgram::Update.path();
+      path
+    }
+  };
   let Ok(mut command) = console_core_external_programs::command_for(updater);
   command
     .arg(match input {
       approval::Input::Pattern => "--verify-pattern-request",
       approval::Input::Selected => "--verify-approval-request",
+      approval::Input::SystemUpgrade => "--verify-system-upgrade",
     })
     .env_clear()
     .env("PATH", "/usr/local/sbin:/usr/local/bin:/usr/bin")
@@ -409,25 +428,40 @@ fn prepare_release_directory(releases: &Path) -> Result<(), UpdateError> {
   }
 }
 
+fn resumable_tag(
+  live: &Path,
+  releases: &Path,
+  change: &Switch,
+) -> Result<Option<String>, UpdateError> {
+  match change.direction {
+    Direction::Restore => return Ok(None),
+    Direction::Apply => {}
+  }
+
+  let head = checkout_revision(live)?;
+  let target = match Equality::from(head.as_deref() == Some(change.after.as_str())) {
+    Equality::Equal => live.to_owned(),
+    Equality::Unequal => slot_path(releases, &change.slot)?,
+  };
+  let release = marker(&target)?;
+  Ok(
+    release
+      .filter(|(_, revision)| *revision == change.after)
+      .map(|(tag, _)| tag),
+  )
+}
+
 fn authenticate_resume(
   live: &Path,
   releases: &Path,
   change: &Switch,
   order: &approval::Order,
 ) -> Result<(), UpdateError> {
-  let head = checkout_revision(live)?;
-  let target = match Equality::from(head.as_deref() == Some(change.after.as_str())) {
-    Equality::Equal => live.to_owned(),
-    Equality::Unequal => slot_path(releases, &change.slot)?,
-  };
-  let state = match change.direction {
-    Direction::Apply => marker(&target)?,
-    Direction::Restore => None,
-  };
-
+  let state = resumable_tag(live, releases, change)?;
   let matches_order = match (&order.action, state) {
-    (approval::Action::Install(requested), Some((tag, _))) => *requested == tag,
-    (approval::Action::Install(_), None) | (approval::Action::Undo(_), _) => false,
+    (approval::Action::Install(requested), Some(tag)) => *requested == tag,
+    (approval::Action::Install(_), None)
+    | (approval::Action::Undo(_) | approval::Action::SystemUpgrade, _) => false,
   };
 
   match Validation::from(matches_order) {
@@ -509,7 +543,7 @@ fn request_release(
   install_release(live, releases, &slot, &release)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn release_time<'clock, Dependency: WallClock>()
 -> impl Effect<Duration, UpdateError, &'clock Dependency> {
   |clock: &mut &'clock Dependency| {
@@ -551,7 +585,7 @@ fn validate_order(
 
   let matches_order = match &order.action {
     approval::Action::Install(tag) => *tag == release.tag,
-    approval::Action::Undo(_) => false,
+    approval::Action::Undo(_) | approval::Action::SystemUpgrade => false,
   };
 
   match Validation::from(matches_order) {
@@ -849,7 +883,9 @@ fn fetch_release(tag: Option<&str>) -> Result<release_metadata::GitHubRelease, U
     ExitStatus::Failure(_) | ExitStatus::Interrupt => {
       let Ok(detail) = release_metadata::curl_diagnostic(&response.error_output);
 
-      Err(UpdateError::from(format!("GitHub release metadata: {detail}")))
+      Err(UpdateError::from(format!(
+        "GitHub release metadata: {detail}"
+      )))
     }
   }
 }
@@ -1440,9 +1476,17 @@ fn report_previous(
   releases: &Path,
   pending: Option<&str>,
 ) -> Result<(), UpdateError> {
-  match Presence::from(pending.is_some()) {
-    Presence::Present => println!("pending"),
-    Presence::Absent => {
+  match pending {
+    Some(record) => {
+      let change = Switch::read(record)?;
+      let resumable = resumable_tag(live, releases, &change)?;
+
+      match resumable {
+        Some(tag) => println!("resume\n{tag}"),
+        None => println!("pending"),
+      }
+    }
+    None => {
       let previous = previous_release(live, releases)?;
 
       match previous {
@@ -1462,7 +1506,7 @@ fn undo(live: &Path, releases: &Path, expected: &str) -> Result<(), UpdateError>
   let saved = previous.ok_or(UndoFault::Absent)?;
 
   match Equality::from(expected == saved.target) {
-    Equality::Unequal => return Err(UpdateError::from(UndoFault::Changed)),
+    Equality::Unequal => return Err(UpdateError::from(UndoFault::Modified)),
     Equality::Equal => {}
   }
 
@@ -1624,9 +1668,9 @@ fn switch_effect(
     ))),
     SwitchEffect::Verify => {
       let Ok(console) = InternalProgram::Console.path();
-      Ok(Report::Verified(desktop_command().and_then(|mut command| {
-        check_desktop_health(command.args([console, "health"]))
-      })))
+      Ok(Report::Verified(desktop_command().and_then(
+        |mut command| check_desktop_health(command.args([console, "health"])),
+      )))
     }
     SwitchEffect::ReadLiveRevision => {
       let current = checkout_revision(live)?;
@@ -1674,7 +1718,10 @@ fn switch_effect(
 }
 
 fn check_desktop_health(command: &mut Command) -> Result<(), UpdateError> {
-  command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+  command
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
   let child = console_operating_system_linux::Effect::run(forked(), command)?;
   let health = finished(child, None)?;
 
@@ -1694,7 +1741,9 @@ fn check_desktop_health(command: &mut Command) -> Result<(), UpdateError> {
         (report, error) => format!("{report}\n{error}"),
       };
 
-      Err(UpdateError::from(format!("The desktop health check failed.\n{detail}")))
+      Err(UpdateError::from(format!(
+        "The desktop health check failed.\n{detail}"
+      )))
     }
   }
 }
@@ -1768,14 +1817,15 @@ fn retire_release(releases: &Path, slot: &str) -> Result<(), UpdateError> {
 }
 
 fn remember_held(live: &Path, releases: &Path) -> Result<(), UpdateError> {
-  match {
-    let checked_value_5 = marker(live)?;
-    checked_value_5
-  } {
-    Some((tag, _)) => {
-      write(&releases.join(HELD), &tag)?;
+  {
+    let match_value = { marker(live)? };
+
+    match match_value {
+      Some((tag, _)) => {
+        write(&releases.join(HELD), &tag)?;
+      }
+      ::core::option::Option::None => {}
     }
-    ::core::option::Option::None => {}
   }
 
   Ok(())
@@ -1939,6 +1989,20 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String, UpdateError> {
   ))
 }
 
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1964,6 +2028,40 @@ mod tests {
   fn parse_response(response: &[u8], requested: Option<&str>) -> Result<Release, UpdateError> {
     let published = release_metadata::decode(response)?;
     parse_release(published, requested)
+  }
+
+  #[test]
+  fn resume_only_offers_the_pending_install_revision() -> Result<(), UpdateError> {
+    let releases = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("console-resume"),
+    )?;
+    let live = releases.join("live");
+    let revision = "a".repeat(40);
+    let change = Switch::read(&format!("release-1-2\n-\n{revision}\napply\n"))?;
+    let staged = slot_path(&releases, &change.slot)?;
+    LocalFiles::run(filesystem::create_directory(releases.join("release-1-2")))?;
+    LocalFiles::run(filesystem::create_directory(&staged))?;
+    LocalFiles::run(filesystem::create_directory(staged.join(".git")))?;
+    let record = staged.join(MARK);
+    write(&record, &format!("{TAG}\n{revision}\n"))?;
+    let offered = resumable_tag(&live, &releases, &change)?;
+    assert_eq!(offered.as_deref(), Some(TAG));
+    let restore = Switch {
+      direction: Direction::Restore,
+      ..change
+    };
+    assert!(matches!(
+      resumable_tag(&live, &releases, &restore),
+      Ok(None)
+    ));
+    let apply = Switch {
+      direction: Direction::Apply,
+      ..restore
+    };
+    write(&record, &format!("{TAG}\n{}\n", "b".repeat(40)))?;
+    assert!(matches!(resumable_tag(&live, &releases, &apply), Ok(None)));
+    LocalFiles::run(filesystem::remove_folder_tree(releases))?;
+    Ok(())
   }
 
   #[test]
@@ -2200,14 +2298,17 @@ mod tests {
   }
 
   #[test]
-  fn release_members_are_only_the_revision_and_regular_binary_names() {
-    assert!(matches!(BundleMember::parse("revision"), Ok(_)));
-    assert!(matches!(BundleMember::parse("bin/console"), Ok(_)));
+  fn release_members_are_only_the_revision_and_regular_binary_names()
+  -> Result<(), super::UpdateError> {
+    let _ = BundleMember::parse("revision")?;
+    let _ = BundleMember::parse("bin/console")?;
 
     for path in ["bin/../revision", "/bin/console", "bin/nested/console"] {
       let rejected = format!("unexpected bundle member {path:?}");
       assert!(matches!(BundleMember::parse(path), Err(fault) if fault.to_string() == rejected));
     }
+
+    Ok(())
   }
 
   #[test]
@@ -2284,19 +2385,5 @@ mod tests {
       console_core_atomic_writes::filesystem::remove_folder_tree(releases),
     )?;
     Ok(())
-  }
-}
-
-enum DirectoryKind {
-  Directory,
-  Other,
-}
-
-impl ::core::convert::From<bool> for DirectoryKind {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::Other,
-    }
   }
 }

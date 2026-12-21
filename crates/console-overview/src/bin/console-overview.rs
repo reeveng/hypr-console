@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_compositor::workspace_snapshot::{self, QueryPlan, Snapshot};
-use console_compositor::{DispatchResult, Script};
+use console_compositor::{DispatchResult, Script, socket::Connection};
 use console_core_arguments::{Operands, Presence, read};
 use console_core_atomic_writes::filesystem;
 use console_core_color::palette::Wearing;
@@ -23,20 +23,26 @@ use console_core_pointer::{EDGE_SWIPE, Swipe, swipe};
 use console_core_shapes::Pixels;
 use console_draw_painting::Frame;
 use console_draw_surface::{
-  Activation, Anchor, Closed, Keyboard, KeyboardEvent, Keysym, Margin, PointerEvent, Room,
-  Surface, SurfaceError, Under, Wanted,
+  Activation, Activity, Anchor, CachedFrame, Closed, Keyboard, KeyboardEvent, Keysym, Margin,
+  PointerEvent, Room, Surface, SurfaceError, Under, Wanted,
 };
 use console_events::ipc::{Client, ConnectionService, Reply, Request, Trace, Workspace};
 use console_onscreen::{OVERVIEW, OVERVIEW_EDGE};
 use console_overview::{
-  Choosing, Chose, Dragged, EDGE, Hit, HorizontalPixels, Key, Measure, Overview, PlaceId, Scene,
-  Stroke, Wandered, activate, carried, chose, chosen_window, dropped, held_by_the_pad, hit,
-  overview, places, render, resized,
+  Choosing, Chose, Divider, Dragged, EDGE, Hit, Key, Measure, Overview, Painting, PlaceId, Scene,
+  Stroke, Wandered, activate, carried, chose, chosen_window, compose, dropped, held_by_the_pad,
+  hit, overview, places, resized,
 };
 use console_response_times::{Wait, Waiting};
 
 #[path = "console-overview/host.rs"]
 mod host;
+#[path = "console-overview/motion.rs"]
+mod motion;
+#[path = "console-overview/previews.rs"]
+mod previews;
+#[path = "console-overview/workspaces.rs"]
+mod workspaces;
 
 use host::{LocalHost, Services};
 
@@ -53,18 +59,26 @@ enum Showing {
   },
 }
 
-const PICTURE_WIDEST: u32 = 480;
+type Opening = CachedFrame<(Overview, Option<PlaceId>)>;
+
+struct Session {
+  told: Option<UnixDatagram>,
+  previews: Option<previews::Previews>,
+  workspaces: Option<workspaces::Workspaces>,
+  opening: Option<Opening>,
+  motion: Option<motion::Motion>,
+}
 
 enum Touch {
   Lifted,
   Pressed { stroke: Stroke, on: Hit },
-  Dragging(Dragged, PlaceId),
-  Resizing { left: String, last: Point<f64> },
+  Dragging(Dragged),
+  Resizing { divider: Divider, stroke: Stroke },
 }
 
 enum Next {
   Stay,
-  Open,
+  Open(Keyboard),
   PutAway,
   Redraw,
   Ask(Script),
@@ -95,7 +109,7 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn launch<Dependency: Services>(words: &[String]) -> impl Effect<ExitCode, Never, Dependency> {
   move |services: &mut Dependency| launch_with(words, services)
 }
@@ -302,16 +316,43 @@ fn run(
 ) -> Result<(), SurfaceError> {
   let Ok(told) = listen(services);
   let showing = edge(surface)?;
+  let previews = match previews::Previews::start(*wearing) {
+    Ok(worker) => Some(worker),
+    Err(fault) => {
+      console_core_logging::warn!("starting overview previews: {fault}");
+      None
+    }
+  };
+  let Ok(native) = services.compositor().native_control();
+  let workspaces = match native {
+    Some(control) => match workspaces::Workspaces::start(&control) {
+      Ok(watch) => Some(watch),
+      Err(fault) => {
+        console_core_logging::debug!("overview workspace subscription: {fault}");
+        None
+      }
+    },
+    None => None,
+  };
+  let mut session = Session {
+    workspaces,
+    told,
+    previews,
+    opening: None,
+    motion: None,
+  };
 
-  let ran =
-    console_core_iteration::iterate((surface, showing, services), |(board, current, host)| {
-      let Ok(next) = turned(board, wearing, told.as_ref(), current, host);
+  let ran = console_core_iteration::iterate(
+    (surface, showing, services, &mut session),
+    |(board, current, host, state)| {
+      let Ok(next) = turned(board, wearing, state, current, host);
 
       Ok(match next {
-        Step::Again(after) => Step::Again((board, after, host)),
+        Step::Again(after) => Step::Again((board, after, host, state)),
         Step::Halt(result) => Step::Halt(result),
       })
-    });
+    },
+  );
 
   match ran {
     Ok(ended) => ended,
@@ -321,30 +362,56 @@ fn run(
 
 type Turned = Step<Showing, Result<(), SurfaceError>>;
 
+fn wait(
+  surface: &mut Surface,
+  signals: [Option<BorrowedFd<'_>>; 3],
+) -> Result<Activity, SurfaceError> {
+  match signals {
+    [Some(a), Some(b), Some(c)] => surface.perform(Surface::wait_with_activity(&[a, b, c], None)),
+    [Some(a), Some(b), None] | [Some(a), None, Some(b)] | [None, Some(a), Some(b)] => {
+      surface.perform(Surface::wait_with_activity(&[a, b], None))
+    }
+    [Some(one), None, None] | [None, Some(one), None] | [None, None, Some(one)] => {
+      surface.perform(Surface::wait_with_activity(&[one], None))
+    }
+    [None, None, None] => surface.perform(Surface::wait_with_activity(&[], None)),
+  }
+}
+
 fn turned(
   surface: &mut Surface,
   wearing: &Wearing,
-  told: Option<&UnixDatagram>,
+  session: &mut Session,
   mut showing: Showing,
   services: &mut impl Services,
 ) -> Result<Turned, Never> {
-  let waiting: Vec<BorrowedFd<'_>> = told.iter().map(|told_2| told_2.as_fd()).collect();
-
-  match surface.perform(Surface::wait(&waiting, None)) {
-    Ok(()) => {}
+  let subscription = match &showing {
+    Showing::Edge { .. } => session
+      .workspaces
+      .as_ref()
+      .map(|watch| watch.changes.as_fd()),
+    Showing::Open { .. } => None,
+  };
+  let signals = session.told.as_ref().map(AsFd::as_fd);
+  let previews = session.previews.as_ref().map(|worker| worker.wake.as_fd());
+  let activity = match wait(surface, [signals, subscription, previews]) {
+    Ok(wake) => wake,
     Err(fault) => return Ok(Step::Halt(Err(fault))),
-  }
+  };
 
   match surface.closed() {
     Ok(Closed::Yes) => return Ok(Step::Halt(Err(SurfaceError::Hung))),
     Ok(Closed::No) => {}
   }
 
-  let Ok(asked) = heard(told);
+  let Ok(asked) = match activity {
+    Activity::Host => Ok(Command::None),
+    Activity::Descriptor(_) | Activity::General => heard(session.told.as_ref()),
+  };
   let Ok(pointer) = surface.pointer_events();
   let Ok(keys) = surface.keyboard_events();
   let shown = match (asked, &showing) {
-    (Command::Show, Showing::Edge { .. }) => Some(Next::Open),
+    (Command::Show, Showing::Edge { .. }) => Some(Next::Open(Keyboard::Takes)),
     (Command::Show, Showing::Open { .. }) | (Command::None, _) => None,
   };
   let pressed = keys.into_iter().filter_map(|KeyboardEvent::Down { key }| {
@@ -353,16 +420,66 @@ fn turned(
     pressed
   });
 
-  let Ok(nexts) = stepped(&mut showing, shown, pointer, pressed);
+  let Ok(mut nexts) = stepped(&mut showing, shown, pointer, pressed);
+
+  let preview = match activity {
+    Activity::Host => None,
+    Activity::Descriptor(_) | Activity::General => {
+      match (&showing, nexts.as_slice(), &mut session.workspaces) {
+        (Showing::Edge { .. }, [], Some(watch)) => match watch.update() {
+          Ok(()) => {}
+          Err(fault) => {
+            console_core_logging::debug!("overview workspace subscription ended: {fault}");
+            session.workspaces = None;
+          }
+        },
+        (Showing::Open { .. }, _, _) | (_, [_, ..], _) | (_, _, None) => {}
+      }
+
+      let Ok(frame) = session.receive(&mut showing, surface);
+      frame
+    }
+  };
+
+  match (nexts.as_slice(), preview) {
+    ([], Some(frame)) => match surface.perform(Surface::present_prepared(&frame)) {
+      Ok(console_draw_surface::Visible::Yes) => {}
+      Ok(console_draw_surface::Visible::NotYet) => nexts.push(Next::Redraw),
+      Err(fault) => return Ok(Step::Halt(Err(fault))),
+    },
+    ([_, ..], _) | (_, None) => {}
+  }
 
   for next in nexts {
-    showing = match carry_out(surface, wearing, showing, next, services) {
+    showing = match carry_out(surface, wearing, showing, next, session, services) {
       Ok(after) => after,
       Err(fault) => return Ok(Step::Halt(Err(fault))),
     };
   }
 
   Ok(Step::Again(showing))
+}
+
+impl Session {
+  fn receive(
+    &mut self,
+    showing: &mut Showing,
+    surface: &Surface,
+  ) -> Result<Option<console_draw_surface::standing::PreparedFrame>, Never> {
+    let worker = match &mut self.previews {
+      Some(worker) => worker,
+      None => return Ok(None),
+    };
+
+    match worker.receive(showing, surface) {
+      Ok(ready) => Ok(ready),
+      Err(console_concurrency::WorkerStopped) => {
+        self.previews = None;
+        console_core_logging::warn!("overview preview worker stopped");
+        Ok(None)
+      }
+    }
+  }
 }
 
 fn stepped(
@@ -372,29 +489,39 @@ fn stepped(
   pressed: impl Iterator<Item = Key>,
 ) -> Result<Vec<Next>, Never> {
   let mut nexts: Vec<Next> = shown.into_iter().collect();
+  let mut repaint = None;
 
   for event in pointer {
     let Ok(next) = step(showing, event);
-
-    nexts.push(next);
+    let Ok(()) = queue(next, &mut nexts, &mut repaint);
   }
 
   for key in pressed {
     let Ok(next) = step_key(showing, key);
-
-    nexts.push(next);
+    let Ok(()) = queue(next, &mut nexts, &mut repaint);
   }
 
-  let (redraws, mut once): (Vec<Next>, Vec<Next>) = nexts
-    .into_iter()
-    .partition(|next| matches!(next, Next::Redraw));
-
-  match redraws.len() {
-    0 => {}
-    1.. => once.push(Next::Redraw),
+  match nexts.as_slice() {
+    [] => nexts.extend(repaint),
+    [_, ..] => {}
   }
 
-  Ok(once)
+  Ok(nexts)
+}
+
+#[doc = "Opening, closing and applying a command already paint the final state."]
+fn queue(next: Next, commands: &mut Vec<Next>, repaint: &mut Option<Next>) -> Result<(), Never> {
+  match next {
+    Next::Stay => {}
+    Next::Redraw => *repaint = Some(Next::Redraw),
+    Next::Open(_) => match commands.as_slice() {
+      [] => commands.push(next),
+      [_, ..] => {}
+    },
+    Next::Ask(_) | Next::AskAndPutAway(_) | Next::PutAway => commands.push(next),
+  }
+
+  Ok(())
 }
 
 fn step_key(showing: &mut Showing, key: Key) -> Result<Next, Never> {
@@ -420,21 +547,46 @@ fn carry_out(
   wearing: &Wearing,
   showing: Showing,
   next: Next,
+  session: &mut Session,
   services: &mut impl Services,
 ) -> Result<Showing, SurfaceError> {
+  match &next {
+    Next::Stay | Next::Redraw => {}
+    Next::Ask(_) | Next::PutAway | Next::Open(_) | Next::AskAndPutAway(_) => {
+      session.motion = None;
+    }
+  }
+
   match next {
     Next::Stay => Ok(showing),
-    Next::Open => open(surface, wearing, services),
+    Next::Open(keyboard) => {
+      let mut opened = open(surface, wearing, services, keyboard, session)?;
+
+      match &mut session.previews {
+        Some(worker) => {
+          let Ok(()) = worker.opened(&mut opened, surface);
+        }
+        None => {}
+      }
+
+      Ok(opened)
+    }
     Next::PutAway => edge(surface),
     Next::Redraw => {
-      draw(surface, wearing, &showing, services.text())?;
+      draw(
+        surface,
+        wearing,
+        &showing,
+        services.text(),
+        &mut session.motion,
+      )?;
 
       Ok(showing)
     }
     Next::Ask(lua) => {
       let Ok(()) = ask(&lua, services.compositor());
 
-      refreshed(surface, wearing, showing, services)
+      refreshed(surface, wearing, showing, services, session)
     }
     Next::AskAndPutAway(lua) => {
       let put_away = edge(surface)?;
@@ -450,15 +602,16 @@ fn refreshed(
   wearing: &Wearing,
   showing: Showing,
   services: &mut impl Services,
+  session: &mut Session,
 ) -> Result<Showing, SurfaceError> {
   let room = match surface.logical() {
     Ok(Some(room)) => room,
     Ok(None) => return Ok(showing),
   };
 
-  let Ok(again) = looked(room, Observation::Read, services);
+  let Ok(again) = looked(room, snapshot(Observation::Read, services));
 
-  let showing_2 = match (showing, again) {
+  let mut showing_2 = match (showing, again) {
     (
       Showing::Open {
         touch,
@@ -478,7 +631,24 @@ fn refreshed(
     (edge @ Showing::Edge { .. }, Some(_) | None) => edge,
   };
 
-  draw(surface, wearing, &showing_2, services.text())?;
+  draw(
+    surface,
+    wearing,
+    &showing_2,
+    services.text(),
+    &mut session.motion,
+  )?;
+  let missing = match &showing_2 {
+    Showing::Open { pictures, .. } => pictures.is_empty(),
+    Showing::Edge { .. } => false,
+  };
+
+  match session.previews.as_mut().filter(|_| missing) {
+    Some(worker) => {
+      let Ok(()) = worker.opened(&mut showing_2, surface);
+    }
+    None => {}
+  }
 
   Ok(showing_2)
 }
@@ -490,6 +660,7 @@ fn step(showing: &mut Showing, event: PointerEvent) -> Result<Next, Never> {
   }
 }
 
+#[doc = "An edge swipe requests the keyboard on demand so a drop can focus another tile."]
 fn step_edge(from: &mut Option<Point<f64>>, event: PointerEvent) -> Result<Next, Never> {
   Ok(match (&from, event) {
     (_, PointerEvent::Down { at }) => {
@@ -504,7 +675,7 @@ fn step_edge(from: &mut Option<Point<f64>>, event: PointerEvent) -> Result<Next,
         Some(Swipe::Up) => {
           *from = None;
 
-          Next::Open
+          Next::Open(Keyboard::OnDemand)
         }
         Some(Swipe::Down | Swipe::Left | Swipe::Right) | None => Next::Stay,
       }
@@ -539,7 +710,7 @@ fn step_open(laid: &Overview, touch: &mut Touch, event: PointerEvent) -> Result<
       )
     }
     (Touch::Pressed { stroke, on }, PointerEvent::Moved { at }) => {
-      let Ok(moved) = pressed_moved(laid, stroke, on, Point { x: at.0, y: at.1 });
+      let Ok(moved) = pressed_moved(stroke, on, Point { x: at.0, y: at.1 });
 
       moved
     }
@@ -548,26 +719,37 @@ fn step_open(laid: &Overview, touch: &mut Touch, event: PointerEvent) -> Result<
 
       (Touch::Lifted, went)
     }
-    (Touch::Dragging(mut held, from), PointerEvent::Moved { at }) => {
+    (Touch::Dragging(mut held), PointerEvent::Moved { at }) => {
       held.stroke.at = Point { x: at.0, y: at.1 };
 
-      (Touch::Dragging(held, from), Next::Redraw)
+      (Touch::Dragging(held), Next::Redraw)
     }
-    (Touch::Dragging(held, from), PointerEvent::Up | PointerEvent::Left) => {
-      let Ok(landed) = dropped(laid, from, held.stroke.at);
+    (Touch::Dragging(held), PointerEvent::Up | PointerEvent::Left) => {
+      let Ok(landed) = dropped(laid, &held.address, held.stroke.at);
       let Ok(asked) = carried(&held.address, landed);
 
       (Touch::Lifted, asked.map_or(Next::Redraw, Next::Ask))
     }
     (Touch::Dragging(..), PointerEvent::Cancelled) => (Touch::Lifted, Next::Redraw),
-    (Touch::Resizing { left, last }, PointerEvent::Moved { at }) => {
-      let at_3 = Point { x: at.0, y: at.1 };
-      let Ok(lua) = resized(laid, &left, HorizontalPixels(at_3.x - last.x));
-
-      (Touch::Resizing { left, last: at_3 }, Next::Ask(lua))
+    (
+      Touch::Resizing {
+        divider,
+        mut stroke,
+      },
+      PointerEvent::Moved { at },
+    ) => {
+      stroke.at = Point { x: at.0, y: at.1 };
+      (Touch::Resizing { divider, stroke }, Next::Redraw)
+    }
+    (Touch::Resizing { divider, stroke }, PointerEvent::Up) => {
+      let Ok(script) = resized(laid, &divider, stroke);
+      (Touch::Lifted, Next::Ask(script))
+    }
+    (Touch::Resizing { .. }, PointerEvent::Cancelled | PointerEvent::Left) => {
+      (Touch::Lifted, Next::Redraw)
     }
     (
-      Touch::Lifted | Touch::Pressed { .. } | Touch::Resizing { .. },
+      Touch::Lifted | Touch::Pressed { .. },
       PointerEvent::Up | PointerEvent::Cancelled | PointerEvent::Left,
     ) => (Touch::Lifted, Next::Stay),
     (
@@ -584,12 +766,7 @@ fn step_open(laid: &Overview, touch: &mut Touch, event: PointerEvent) -> Result<
   Ok(next)
 }
 
-fn pressed_moved(
-  laid: &Overview,
-  stroke: Stroke,
-  on: Hit,
-  at: Point<f64>,
-) -> Result<(Touch, Next), Never> {
+fn pressed_moved(stroke: Stroke, on: Hit, at: Point<f64>) -> Result<(Touch, Next), Never> {
   let stroke_2 = Stroke {
     from: stroke.from,
     at,
@@ -605,29 +782,21 @@ fn pressed_moved(
       },
       Next::Stay,
     ),
-    (
-      Wandered::Yes,
-      Hit::Tile {
+    (Wandered::Yes, Hit::Tile { address, frame, .. }) => (
+      Touch::Dragging(Dragged {
         address,
-        from,
         frame,
-      },
-    ) => (
-      Touch::Dragging(
-        Dragged {
-          address,
-          frame,
-          stroke: stroke_2,
-        },
-        from,
-      ),
+        stroke: stroke_2,
+      }),
       Next::Redraw,
     ),
-    (Wandered::Yes, Hit::Divider { left }) => {
-      let Ok(lua) = resized(laid, &left, HorizontalPixels(at.x - stroke_2.from.x));
-
-      (Touch::Resizing { left, last: at }, Next::Ask(lua))
-    }
+    (Wandered::Yes, Hit::Divider(divider)) => (
+      Touch::Resizing {
+        divider,
+        stroke: stroke_2,
+      },
+      Next::Redraw,
+    ),
     (Wandered::Yes, Hit::Card(_) | Hit::Close | Hit::None) => match swipe {
       Some(Swipe::Down) => (Touch::Lifted, Next::PutAway),
       Some(Swipe::Up | Swipe::Left | Swipe::Right) | None => (Touch::Lifted, Next::Stay),
@@ -652,7 +821,7 @@ enum Observation {
 }
 
 fn recent_snapshot(relay: &mut impl ConnectionService) -> Result<Option<Snapshot>, Never> {
-  let mut client = match Client::session(Trace::Quiet).run(relay) {
+  let mut client = match Client::session(Trace::Disabled).run(relay) {
     Ok(client) => client,
     Err(_relay_unavailable) => return Ok(None),
   };
@@ -661,19 +830,20 @@ fn recent_snapshot(relay: &mut impl ConnectionService) -> Result<Option<Snapshot
   Ok(
     match Client::call(request, Duration::from_millis(35)).run(&mut client) {
       Ok(Reply::Workspace(Workspace::Fresh { snapshot, .. })) => Some(snapshot),
-      Ok(Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Fault(_)) => None,
+      Ok(Reply::Workspace(Workspace::Stale) | Reply::Pong | Reply::Failure(_)) => None,
       Err(_no_snapshot_before_the_deadline) => None,
     },
   )
 }
 
-fn looked(
-  room: Size<u32>,
+fn snapshot(
   observation: Observation,
   services: &mut impl Services,
-) -> Result<Option<(Overview, Option<PlaceId>)>, Never> {
-  let snapshot = match observation {
-    Observation::Recent => {
+) -> Result<Snapshot, workspace_snapshot::Error> {
+  let Ok(native) = services.compositor().native_control();
+
+  match (observation, native) {
+    (Observation::Recent, None) => {
       let Ok(recent) = recent_snapshot(services.relay());
 
       match recent {
@@ -681,8 +851,16 @@ fn looked(
         None => direct_snapshot(services.compositor()),
       }
     }
-    Observation::Read => direct_snapshot(services.compositor()),
-  };
+    (Observation::Read, _) | (Observation::Recent, Some(_)) => {
+      direct_snapshot(services.compositor())
+    }
+  }
+}
+
+fn looked(
+  room: Size<u32>,
+  snapshot: Result<Snapshot, workspace_snapshot::Error>,
+) -> Result<Option<(Overview, Option<PlaceId>)>, Never> {
   let Snapshot {
     clients,
     monitors,
@@ -738,23 +916,27 @@ fn ask(
   Ok(())
 }
 
-fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
-  let Ok(()) = surface.perform(Surface::hide());
-
-  surface.perform(Surface::show(&Wanted {
-    namespace: OVERVIEW_EDGE.to_string(),
-    anchor: Anchor::Bottom,
+fn overlay(keyboard: Keyboard) -> Result<Wanted, Never> {
+  Ok(Wanted {
+    namespace: OVERVIEW.to_string(),
+    anchor: Anchor::Whole,
     size: Size {
       width: 0,
-      height: EDGE,
+      height: 0,
     },
     margin: Margin::default(),
-    keyboard: Keyboard::Declines,
+    keyboard,
     room: Room::Over,
-    under: Under::Anything,
-  }))?;
+    under: Under::None,
+  })
+}
 
-  paint(surface, &[])?;
+fn edge(surface: &mut Surface) -> Result<Showing, SurfaceError> {
+  let Ok(wanted) = Wanted::edge(OVERVIEW_EDGE, Anchor::Bottom, EDGE, Under::Anything);
+  let Ok(panel) = overlay(Keyboard::OnDemand);
+  surface.perform(Surface::show_edge(&wanted, panel))?;
+
+  paint(surface, &Painting::default())?;
 
   Ok(Showing::Edge { from: None })
 }
@@ -763,27 +945,30 @@ fn open(
   surface: &mut Surface,
   wearing: &Wearing,
   services: &mut impl Services,
+  keyboard: Keyboard,
+  session: &mut Session,
 ) -> Result<Showing, SurfaceError> {
   let Ok(mut waiting) = Waiting::here(Wait {
     who: OVERVIEW,
     what: "opening",
   })
   .run(services.timing());
-  let Ok(()) = surface.perform(Surface::hide());
+  let cached = match &mut session.workspaces {
+    Some(watch) => {
+      let Ok(observed) = watch.take();
+      observed
+    }
+    None => None,
+  };
+  let Ok(wanted) = overlay(keyboard);
+  surface.perform(Surface::request_replacement(&wanted))?;
 
-  surface.perform(Surface::show(&Wanted {
-    namespace: OVERVIEW.to_string(),
-    anchor: Anchor::Whole,
-    size: Size {
-      width: 0,
-      height: 0,
-    },
-    margin: Margin::default(),
-    keyboard: Keyboard::Takes,
-    room: Room::Over,
-    under: Under::None,
-  }))?;
-
+  let observed = match cached {
+    Some(observed) => Ok(observed),
+    None => snapshot(Observation::Recent, services),
+  };
+  let Ok(()) = waiting.mark("compositor").run(services.timing());
+  surface.perform(Surface::configured())?;
   let Ok(()) = waiting.mark("surface").run(services.timing());
 
   let room = match surface.logical() {
@@ -791,55 +976,56 @@ fn open(
     Ok(None) => return edge(surface),
   };
 
-  let Ok(seen) = looked(room, Observation::Recent, services);
+  let Ok(seen) = looked(room, observed);
 
   let (laid, front) = match seen {
     Some(seen_2) => seen_2,
     None => return edge(surface),
   };
-  let Ok(()) = waiting.mark("compositor").run(services.timing());
+  let Ok(()) = waiting.mark("layout").run(services.timing());
   let windows = laid
     .cards
     .iter()
     .flat_map(|card| card.tiles.iter())
     .fold(0_u64, |many, _| many.saturating_add(1));
   let Ok(()) = waiting.counted("windows", windows);
-  let mut showing = Showing::Open {
+  let key = (laid.clone(), front);
+  let pictures = BTreeMap::new();
+  let scene = Scene {
+    overview: &laid,
+    front,
+    pictures: &pictures,
+    wearing,
+    held: None,
+    landing: None,
+    resizing: None,
+    chosen: None,
+  };
+
+  surface.perform(CachedFrame::draw(
+    &mut session.opening,
+    key,
+    |pixels, device, points| {
+      let Ok(shapes) = compose(&scene, services.text());
+
+      match shapes.paint(pixels, Frame { device, points }, Point::default()) {
+        Ok(()) => {}
+        Err(fault) => console_core_logging::warn!("console-overview: {fault}"),
+      }
+
+      Ok(())
+    },
+  ))?;
+  let Ok(()) = waiting.mark("drawn").run(services.timing());
+  let Ok(()) = waiting.finish().run(services.timing());
+
+  let showing = Showing::Open {
     laid: Box::new(laid),
     front,
     touch: Touch::Lifted,
     choosing: Box::new(Choosing::Untouched),
-    pictures: BTreeMap::new(),
+    pictures,
   };
-
-  draw(surface, wearing, &showing, services.text())?;
-
-  let Ok(()) = waiting.mark("drawn").run(services.timing());
-
-  let taken = match console_overview::pictures::capture(PICTURE_WIDEST).run(services.wayland()) {
-    Ok(taken) => taken,
-    Err(why) => {
-      eprintln!("console-overview: {why}");
-
-      let Ok(()) = waiting.finish().run(services.timing());
-
-      return Ok(showing);
-    }
-  };
-
-  let Ok(()) = waiting.mark("pictures").run(services.timing());
-
-  match &mut showing {
-    Showing::Open { pictures, .. } => {
-      pictures.extend(taken.into_iter().map(|one| (one.address, one.pixels)))
-    }
-    Showing::Edge { .. } => {}
-  }
-
-  draw(surface, wearing, &showing, services.text())?;
-
-  let Ok(()) = waiting.mark("pictured").run(services.timing());
-  let Ok(()) = waiting.finish().run(services.timing());
 
   Ok(showing)
 }
@@ -849,57 +1035,67 @@ fn draw(
   wearing: &Wearing,
   showing: &Showing,
   measure: &impl Measure,
+  motion: &mut Option<motion::Motion>,
 ) -> Result<(), SurfaceError> {
-  let shapes = match showing {
-    Showing::Edge { .. } => Vec::new(),
+  let (laid, front, pictures, touch, choosing) = match showing {
     Showing::Open {
       laid,
-      front,
       touch,
-      choosing,
+      front,
       pictures,
-    } => {
-      let Ok(by_the_pad) = held_by_the_pad(laid, choosing);
-      let Ok(chosen) = chosen_window(laid, choosing);
-      let (held, landing) = match touch {
-        Touch::Dragging(held, _) => {
-          let Ok(landing) = console_overview::landing(laid, held);
-
-          (Some(held), landing)
-        }
-        Touch::Lifted | Touch::Pressed { .. } | Touch::Resizing { .. } => {
-          (by_the_pad.as_ref(), None)
-        }
-      };
-      let drawn = Scene {
-        overview: laid,
-        front: *front,
-        held,
-        landing,
-        chosen: chosen.as_deref(),
-        pictures,
-        wearing,
-      };
-      let Ok(shapes) = render(&drawn, measure);
-
-      shapes
+      choosing,
+    } => (laid, *front, pictures, touch, choosing),
+    Showing::Edge { .. } => {
+      *motion = None;
+      return paint(surface, &Painting::default());
     }
   };
+  let Ok(by_the_pad) = held_by_the_pad(laid, choosing);
+  let Ok(chosen) = chosen_window(laid, choosing);
+  let (held, landing, resizing) = match touch {
+    Touch::Dragging(held) => {
+      let Ok(target) = console_overview::landing(laid, held);
+      (Some(held), target, None)
+    }
+    Touch::Resizing { divider, stroke } => (None, None, Some((divider, *stroke))),
+    Touch::Lifted | Touch::Pressed { .. } => (by_the_pad.as_ref(), None, None),
+  };
+  let scene = Scene {
+    overview: laid,
+    front,
+    pictures,
+    wearing,
+    chosen: chosen.as_deref(),
+    resizing,
+    held,
+    landing,
+  };
 
+  match touch {
+    Touch::Dragging(_) | Touch::Resizing { .. } => {
+      let shown = motion::draw(surface, motion, &scene, measure)?;
+
+      match shown {
+        console_draw_surface::Visible::Yes => return Ok(()),
+        console_draw_surface::Visible::NotYet => {}
+      }
+    }
+    Touch::Lifted | Touch::Pressed { .. } => {}
+  }
+
+  *motion = None;
+  let Ok(shapes) = compose(&scene, measure);
   paint(surface, &shapes)
 }
 
-fn paint(
-  surface: &mut Surface,
-  shapes: &[console_core_shapes::Shape],
-) -> Result<(), SurfaceError> {
+fn paint(surface: &mut Surface, shapes: &Painting<'_>) -> Result<(), SurfaceError> {
   let points = match surface.logical() {
     Ok(Some(points)) => points,
     Ok(None) => return Ok(()),
   };
 
-  surface.perform(Surface::redraw(|pixels, device, _scale| {
-    match console_draw_painting::onto(pixels, Frame { device, points }, shapes) {
+  surface.perform(Surface::replace_without_layer(|pixels, device, _scale| {
+    match shapes.paint(pixels, Frame { device, points }, Point::default()) {
       Ok(()) => {}
       Err(why) => eprintln!("console-overview: {why}"),
     }
@@ -924,7 +1120,7 @@ mod tests {
     let Ok(nexts) = stepped(&mut showing, None, pointer, std::iter::empty());
     let opened: Vec<&str> = nexts
       .iter()
-      .filter(|next| matches!(next, Next::Open))
+      .filter(|next| matches!(next, Next::Open(Keyboard::OnDemand)))
       .map(|_| "open")
       .collect();
 
@@ -933,6 +1129,46 @@ mod tests {
       ["open"],
       "every open hides the overview and shows it again, so a second one is a flicker"
     );
+  }
+
+  #[test]
+  fn dragging_a_divider_only_commits_on_release() {
+    let Ok(laid) = overview(
+      &[],
+      Size {
+        width: 1280,
+        height: 800,
+      },
+    );
+    let divider = Divider {
+      window: "first".to_string(),
+      axis: console_overview::Axis::Height,
+      band: laid.close,
+    };
+    let start = || Touch::Pressed {
+      on: Hit::Divider(divider.clone()),
+      stroke: Stroke {
+        from: Point { x: 50.0, y: 50.0 },
+        at: Point { x: 50.0, y: 50.0 },
+      },
+    };
+    let mut touch = start();
+
+    for at in [(52.0, 80.0), (54.0, 90.0)] {
+      let Ok(motion) = step_open(&laid, &mut touch, PointerEvent::Moved { at });
+      assert!(matches!(motion, Next::Redraw));
+    }
+
+    let Ok(cancelled) = step_open(&laid, &mut touch, PointerEvent::Cancelled);
+    assert!(matches!(cancelled, Next::Redraw));
+    assert!(matches!(touch, Touch::Lifted));
+
+    let mut again = start();
+    let Ok(motion) = step_open(&laid, &mut again, PointerEvent::Moved { at: (54.0, 90.0) });
+    assert!(matches!(motion, Next::Redraw));
+    let Ok(released) = step_open(&laid, &mut again, PointerEvent::Up);
+    assert!(matches!(released, Next::Ask(_)));
+    assert!(matches!(again, Touch::Lifted));
   }
 
   #[test]

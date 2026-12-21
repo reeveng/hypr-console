@@ -214,7 +214,7 @@ pub struct Scope {
 }
 
 impl Scope {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn close<Dependency: Workers>(self) -> impl Effect<(), Never, Dependency> {
     move |workers: &mut Dependency| {
       let Scope { end, worker } = self;
@@ -238,7 +238,7 @@ pub struct Booted<M: Machine> {
   pub effects: Vec<M::Effect>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn boot<M, Dependency>(input: M::Input) -> impl Effect<Booted<M>, BootError, Dependency>
 where
   M: Machine<
@@ -252,7 +252,7 @@ where
   move |workers: &mut Dependency| start::<M, Forgets>(input, Forgets, 0, workers)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn boot_buffered<M, Dependency>(
   input: M::Input,
   mailbox_capacity: NonZeroU16,
@@ -272,7 +272,7 @@ where
 }
 
 #[doc = "The actor clones the file service, restores its snapshot, and moves that service to its worker for subsequent saves."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn boot_serializable<M, Dependency, Files>(
   input: M::Input,
   store: KeyValueStore,

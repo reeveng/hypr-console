@@ -18,6 +18,7 @@ name = "notifications-panel"
 path = "src/bin/notifications-panel.rs"
 
 [dependencies]
+console-core-state-machine.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true

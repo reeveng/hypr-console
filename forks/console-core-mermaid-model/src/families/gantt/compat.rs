@@ -87,7 +87,7 @@ fn strings_to_json_controlled(
 
     for (index, value) in strings.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -109,7 +109,7 @@ fn serialize_gantt_tasks_controlled(
 
     for (index, task) in tasks.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -142,7 +142,7 @@ fn string_map_to_json_controlled(
 
     for (index, (key, value)) in values.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -164,7 +164,7 @@ fn serialize_map_to_json_controlled<T: serde::Serialize>(
 
     for (index, (key, value)) in values.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;

@@ -775,7 +775,9 @@ fn render_class_node_id<O: SvgOutput>(
         )?;
         detail.notes_sanitize += stats.notes_sanitize;
         detail.path_bounds += stats.path_bounds;
-        detail.path_bounds_calls += stats.path_bounds_calls;
+
+        match (stats.path_bounds_calls, &mut detail.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         return Ok(ClassNodeRenderOutcome {
             theme_emission: None,
             typography: stats.typography,
@@ -869,7 +871,8 @@ fn render_class_node_id<O: SvgOutput>(
         },
     );
     detail.path_bounds += basic_container.stats.path_bounds;
-    detail.path_bounds_calls += basic_container.stats.path_bounds_calls;
+
+    match (basic_container.stats.path_bounds_calls, &mut detail.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     let use_html_labels =
         settings.diagram_use_html_labels || crate::class::class_node_requires_math(node.node);
@@ -906,7 +909,8 @@ fn render_class_node_id<O: SvgOutput>(
             },
         );
         detail.path_bounds += html_stats.path_bounds;
-        detail.path_bounds_calls += html_stats.path_bounds_calls;
+
+        match (html_stats.path_bounds_calls, &mut detail.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     } else {
         let Some(prepared_title) = ctx.prepared_svg_titles.get(n.id.as_str()) else {
             return Err(crate::Error::InvalidModel {
@@ -942,7 +946,8 @@ fn render_class_node_id<O: SvgOutput>(
             },
         );
         detail.path_bounds += svg_stats.path_bounds;
-        detail.path_bounds_calls += svg_stats.path_bounds_calls;
+
+        match (svg_stats.path_bounds_calls, &mut detail.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out.push_str("</g>");

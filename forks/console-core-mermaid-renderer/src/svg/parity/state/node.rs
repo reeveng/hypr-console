@@ -194,7 +194,8 @@ pub(super) fn render_state_node_svg(
                 let rough_start = timing.start();
 
                 if timing.is_enabled() {
-                    details.leaf_roughjs_calls += 1;
+                    match (1, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     details.leaf_roughjs_unique.insert(key);
                 }
 
@@ -275,7 +276,8 @@ pub(super) fn render_state_node_svg(
             let rough_start = timing.start();
 
             if timing.is_enabled() {
-                details.leaf_roughjs_calls += 2;
+                match (2, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 details.leaf_roughjs_unique.insert(StateRoughCacheKey {
                     tag: 1,
                     a: 14.0f64.to_bits(),
@@ -413,7 +415,8 @@ pub(super) fn render_state_node_svg(
             };
 
             if timing.is_enabled() {
-                details.leaf_roughjs_calls += 1;
+                match (1, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 details.leaf_roughjs_unique.insert(key);
             }
 
@@ -485,7 +488,8 @@ pub(super) fn render_state_node_svg(
             };
 
             if timing.is_enabled() {
-                details.leaf_roughjs_calls += 1;
+                match (1, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 details.leaf_roughjs_unique.insert(key);
             }
 
@@ -587,7 +591,8 @@ pub(super) fn render_state_node_svg(
             let key = note_rough_cache_key(w, h, note_radius, ctx.hand_drawn_seed.seed());
 
             if timing.is_enabled() {
-                details.leaf_roughjs_calls += 1;
+                match (1, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 details.leaf_roughjs_unique.insert(key);
             }
 
@@ -1064,13 +1069,15 @@ pub(super) fn render_state_node_svg(
                 let effect_filter = if let Some(binding) =
                     node_style.and_then(crate::state::StateNodeStylePlan::effect)
                 {
+                    let materialize_classic_rect = ctx.style_plan.effect_plan().materialize_classic_rect(
+                        binding.effect_id(),
+                        w,
+                        h,
+                        classic_stroke_paint_width,
+                    )?;
+
                     if let Some((effect, materialized)) =
-                        ctx.style_plan.effect_plan().materialize_classic_rect(
-                            binding.effect_id(),
-                            w,
-                            h,
-                            classic_stroke_paint_width,
-                        )?
+                        materialize_classic_rect
                     {
                         effect_outsets.include(materialized.outsets());
                         let region = materialized.region();
@@ -1178,7 +1185,8 @@ pub(super) fn render_state_node_svg(
             let key = rounded_rect_rough_cache_key(w, h, rect_radius, ctx.hand_drawn_seed.seed());
 
             if timing.is_enabled() {
-                details.leaf_roughjs_calls += 1;
+                match (1, &mut details.leaf_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 details.leaf_roughjs_unique.insert(key);
             }
 

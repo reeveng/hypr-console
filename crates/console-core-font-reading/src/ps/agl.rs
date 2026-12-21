@@ -51,7 +51,7 @@ pub fn name_to_char(name: &str) -> Option<char> {
   })
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(
@@ -62,27 +62,27 @@ pub fn name_to_char(name: &str) -> Option<char> {
 pub fn name_to_chars(name: &str) -> impl Iterator<Item = char> + '_ {
   let Ok(name_2) = trim_variant(name);
   name_2.split('_').flat_map(|name_3| {
-    match {
-      let Ok(explicit_value) = lookup_multi_char(name_3);
-      explicit_value
-    } {
+    let Ok(explicit_value) = lookup_multi_char(name_3);
+
+    match explicit_value {
       Some(multi) => CharIter::Multi(multi, 0),
       None => match ({
-        let Ok(explicit_value) = lookup_char(name_3);
-        explicit_value
+        let Ok(explicit_value_2) = lookup_char(name_3);
+        explicit_value_2
       })
       .or_else(|| {
-        let Ok(explicit_value) = u_to_unicode(name_3);
-        explicit_value
+        let Ok(explicit_value_3) = u_to_unicode(name_3);
+        explicit_value_3
       }) {
         Some(single) => CharIter::Single(single),
-        None => match {
-          let Ok(explicit_value) = uni_to_unicode(name_3, u64::MAX);
-          explicit_value
-        } {
-          Some(iter) => iter,
-          None => CharIter::None,
-        },
+        None => {
+          let Ok(explicit_value_4) = uni_to_unicode(name_3, u64::MAX);
+
+          match explicit_value_4 {
+            Some(iter) => iter,
+            None => CharIter::None,
+          }
+        }
       },
     }
   })
@@ -427,13 +427,12 @@ impl Iterator for CharIter<'_> {
           migrated_value
         };
 
-        match (1, &mut *idx) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
+        {
+          let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut *idx);
+          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+            *explicit_arithmetic_place,
+            explicit_arithmetic_amount,
+          )
         };
 
         char::from_u32(cp)
@@ -456,13 +455,12 @@ impl Iterator for CharIter<'_> {
           ::core::cmp::Ordering::Less => {}
         }
 
-        match (1, &mut *cur) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
+        {
+          let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut *cur);
+          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+            *explicit_arithmetic_place,
+            explicit_arithmetic_amount,
+          )
         };
 
         let checked_value_3 = src.get({
@@ -607,7 +605,7 @@ impl<'a> Node<'a> {
     )
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   fn name_chars(
     &self,
   ) -> core::result::Result<impl Iterator<Item = u8> + 'a + use<'a>, console_core_never::Never>
@@ -829,9 +827,7 @@ mod tests {
       assert_eq!(name_to_chars(name).count(), 1);
       assert_eq!(
         <u32 as ::core::convert::From<::core::primitive::char>>::from({
-          let glyph_character =
-            crate::test_support::fixture_value(name_to_chars(name).next(), "fixture value")?;
-          glyph_character
+          crate::test_support::fixture_value(name_to_chars(name).next(), "fixture value")?
         }),
         expected_codepoint
       );

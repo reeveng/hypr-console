@@ -7,10 +7,6 @@ use serde_json::Value;
 
 use crate::diagram_theme::{ThemeTarget, ThemeTypographyProperty};
 
-/// Concrete State terminal whose Mermaid compatibility value can outrank typed paint.
-///
-/// These are writer surfaces rather than authoring targets. Native and HTML transition-label
-/// backgrounds, for example, deliberately remain distinct because their terminal owners differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateTerminalSurface {
     StateClassic,
@@ -437,10 +433,6 @@ fn state_js_truthy(value: &Value) -> bool {
     }
 }
 
-/// State's single compatibility decision for both the typed adapter and terminal SVG writer.
-///
-/// Each fallback is resolved once. The same selected value supplies emitted compatibility CSS,
-/// while its surviving source ownership decides whether typed paint must yield.
 #[derive(Debug, Clone)]
 pub(crate) struct StateCompatibilityPlan {
     pub(crate) redux_palette: Vec<(String, Option<String>)>,
@@ -775,7 +767,7 @@ impl StateCompatibilityPlan {
             ),
         ] {
             if owned {
-                terminal_source_owned |= 1 << source as u32;
+                terminal_source_owned |= ::core::primitive::u32::wrapping_shl(1, source as u32);
             }
         }
 
@@ -930,7 +922,7 @@ impl StateCompatibilityPlan {
         use StateTerminalPaintSource as Source;
         use StateTerminalSurface::*;
 
-        let owned = |source: Source| self.terminal_source_owned & (1 << source as u32) != 0;
+        let owned = |source: Source| self.terminal_source_owned & ::core::primitive::u32::wrapping_shl(1, source as u32) != 0;
         let css = |value, source| StateTerminalPaintRef::Css(value, owned(source));
         Some(match (surface, property) {
             (StateClassic | StateNeo, Fill) => css(&self.state_bkg, Source::StateBkg),

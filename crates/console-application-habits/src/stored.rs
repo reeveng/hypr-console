@@ -27,7 +27,7 @@ impl<'de, const LIMIT: u32> Deserialize<'de> for Text<LIMIT> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read<Value: de::DeserializeOwned, Dependency: FileSystem>(
   path: &Path,
   limit: u32,

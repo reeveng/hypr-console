@@ -60,7 +60,7 @@ impl SubscriptionService for LocalEvents {
 }
 
 impl Watch {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn session<Service: SubscriptionService>(
     waking: File,
     trace: Trace,
@@ -71,7 +71,7 @@ impl Watch {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn session_with_clock<Service: SubscriptionService>(
     waking: File,
     trace: Trace,
@@ -85,7 +85,7 @@ impl Watch {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn at<Service: SubscriptionService>(
     at: &Path,
     waking: File,
@@ -101,7 +101,7 @@ impl Watch {
   }
 
   #[doc = "Start a workspace subscription using the supplied effect runtime."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn at_with_runtime<Service: SubscriptionService>(
     at: &Path,
     waking: File,
@@ -298,7 +298,7 @@ impl<Open: Fn() -> Result<UnixStream, Error>> Feed<Open> {
 
     match reply {
       Reply::Workspace(workspace) => Ok(workspace),
-      Reply::Pong | Reply::Fault(_) => Err(Cause::Fail(Error::InvalidReply)),
+      Reply::Pong | Reply::Failure(_) => Err(Cause::Fail(Error::InvalidReply)),
     }
   }
 

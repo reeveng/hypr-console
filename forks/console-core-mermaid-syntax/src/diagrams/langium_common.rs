@@ -46,7 +46,6 @@ pub(crate) fn is_ecmascript_line_terminator(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
-/// Parses the shared Langium `STRING` terminal and applies `DefaultValueConverter` unescaping.
 #[must_use]
 pub(crate) fn parse_langium_string(input: &str, input_start: usize) -> Option<LangiumString> {
     let mut chars = input.char_indices();
@@ -79,11 +78,11 @@ pub(crate) fn parse_langium_string(input: &str, input_start: usize) -> Option<La
         }
 
         if ch == quote {
-            let consumed = index + ch.len_utf8();
+            let consumed = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
             return Some(LangiumString {
                 value,
-                raw_span: SourceSpan::new(input_start, input_start + consumed),
-                value_span: SourceSpan::new(input_start + quote.len_utf8(), input_start + index),
+                raw_span: SourceSpan::new(input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(consumed)).0),
+                value_span: SourceSpan::new((::core::num::Wrapping(input_start) + ::core::num::Wrapping(quote.len_utf8())).0, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(index)).0),
                 consumed,
             });
         }
@@ -94,7 +93,6 @@ pub(crate) fn parse_langium_string(input: &str, input_start: usize) -> Option<La
     None
 }
 
-/// Returns the visible prefix before a Langium `SINGLE_LINE_COMMENT` outside a STRING token.
 #[must_use]
 pub(crate) fn strip_langium_inline_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
@@ -152,9 +150,7 @@ impl LangiumCommonField {
 pub(crate) struct LangiumCommonFact {
     pub(crate) field: LangiumCommonField,
     pub(crate) value: String,
-    /// Span of the complete common terminal, including its leading horizontal whitespace.
     pub(crate) raw_span: SourceSpan,
-    /// Span of the unnormalized payload after trimming its outer whitespace.
     pub(crate) value_span: SourceSpan,
 }
 
@@ -167,9 +163,7 @@ pub(crate) struct LangiumCommonDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LangiumCommonParse {
     pub(crate) fact: LangiumCommonFact,
-    /// Bytes consumed from the supplied offset, including the required EOL or EOF.
     pub(crate) consumed: usize,
-    /// Last whitespace-only physical line consumed as trailing EOL trivia, if any.
     pub(crate) trailing_whitespace_span: Option<SourceSpan>,
     pub(crate) diagnostic: Option<LangiumCommonDiagnostic>,
 }
@@ -237,16 +231,11 @@ pub(crate) fn push_langium_common_recovery(
     facts.mark_recovered_from_parse_error(&diagnostic.message, Some(diagnostic.span));
 }
 
-/// Parses one `TitleAndAccessibilities` terminal at `offset` in the complete parser input.
-///
-/// A successful result consumes the terminal and its required `EOL` (`NEWLINE+ | EOF`). An
-/// unterminated block `accDescr` is returned as a recovered fact so editor projections can retain
-/// its prefix and partial payload; strict family parsers must reject results with a diagnostic.
 #[must_use]
 pub(crate) fn parse_langium_common(source: &str, offset: usize) -> Option<LangiumCommonParse> {
     let input = source.get(offset..)?;
     let leading = horizontal_whitespace_len(input);
-    let token_start = offset + leading;
+    let token_start = (::core::num::Wrapping(offset) + ::core::num::Wrapping(leading)).0;
     let token = source.get(token_start..)?;
 
     if token.starts_with("accDescr") {
@@ -266,7 +255,7 @@ pub(crate) fn parse_langium_common(source: &str, offset: usize) -> Option<Langiu
 
 #[must_use]
 fn parse_title(source: &str, offset: usize, token_start: usize) -> Option<LangiumCommonParse> {
-    let keyword_end = token_start + "title".len();
+    let keyword_end = (::core::num::Wrapping(token_start) + ::core::num::Wrapping("title".len())).0;
     let checked_value = source.get(keyword_end..)?;
     let next = checked_value.chars().next();
     let capture_start = keyword_end;
@@ -286,15 +275,15 @@ fn parse_title(source: &str, offset: usize, token_start: usize) -> Option<Langiu
 
 #[must_use]
 fn parse_acc_title(source: &str, offset: usize, token_start: usize) -> Option<LangiumCommonParse> {
-    let keyword_end = token_start + "accTitle".len();
+    let keyword_end = (::core::num::Wrapping(token_start) + ::core::num::Wrapping("accTitle".len())).0;
     let checked_value = source.get(keyword_end..)?;
-    let colon = keyword_end + horizontal_whitespace_len(checked_value);
+    let colon = (::core::num::Wrapping(keyword_end) + ::core::num::Wrapping(horizontal_whitespace_len(checked_value))).0;
 
     if source.as_bytes().get(colon) != Some(&b':') {
         return None;
     }
 
-    let capture_start = colon + 1;
+    let capture_start = colon.wrapping_add(1);
     let raw_end = inline_terminal_end(source, capture_start);
     parsed_inline(
         source,
@@ -307,12 +296,12 @@ fn parse_acc_title(source: &str, offset: usize, token_start: usize) -> Option<La
 
 #[must_use]
 fn parse_acc_descr(source: &str, offset: usize, token_start: usize) -> Option<LangiumCommonParse> {
-    let keyword_end = token_start + "accDescr".len();
+    let keyword_end = (::core::num::Wrapping(token_start) + ::core::num::Wrapping("accDescr".len())).0;
     let checked_value = source.get(keyword_end..)?;
-    let horizontal_end = keyword_end + horizontal_whitespace_len(checked_value);
+    let horizontal_end = (::core::num::Wrapping(keyword_end) + ::core::num::Wrapping(horizontal_whitespace_len(checked_value))).0;
 
     if source.as_bytes().get(horizontal_end) == Some(&b':') {
-        let capture_start = horizontal_end + 1;
+        let capture_start = horizontal_end.wrapping_add(1);
         let raw_end = inline_terminal_end(source, capture_start);
         return parsed_inline(
             source,
@@ -329,7 +318,7 @@ fn parse_acc_descr(source: &str, offset: usize, token_start: usize) -> Option<La
         return None;
     }
 
-    let content_start = opening + 1;
+    let content_start = opening.wrapping_add(1);
 
     let Some(relative_close) = { let checked_value_2 = source.get(content_start..)?; checked_value_2 }.find('}') else {
         let raw_end = source.len();
@@ -341,7 +330,7 @@ fn parse_acc_descr(source: &str, offset: usize, token_start: usize) -> Option<La
                 raw_span: SourceSpan::new(offset, raw_end),
                 value_span,
             },
-            consumed: raw_end - offset,
+            consumed: (::core::num::Wrapping(raw_end) - ::core::num::Wrapping(offset)).0,
             trailing_whitespace_span: None,
             diagnostic: Some(LangiumCommonDiagnostic {
                 message: "unterminated accDescr block; expected `}`".to_string(),
@@ -350,8 +339,8 @@ fn parse_acc_descr(source: &str, offset: usize, token_start: usize) -> Option<La
         });
     };
 
-    let close = content_start + relative_close;
-    let raw_end = close + 1;
+    let close = content_start.wrapping_add(relative_close);
+    let raw_end = close.wrapping_add(1);
     let eol = consume_required_eol(source, raw_end)?;
     let (value, value_span) = normalized_block_value(source, content_start, close);
     Some(LangiumCommonParse {
@@ -361,7 +350,7 @@ fn parse_acc_descr(source: &str, offset: usize, token_start: usize) -> Option<La
             raw_span: SourceSpan::new(offset, raw_end),
             value_span,
         },
-        consumed: eol.end - offset,
+        consumed: (::core::num::Wrapping(eol.end) - ::core::num::Wrapping(offset)).0,
         trailing_whitespace_span: eol.trailing_whitespace_span,
         diagnostic: None,
     })
@@ -378,9 +367,9 @@ fn parsed_inline(
     let eol = consume_required_eol(source, raw_end)?;
     let capture = source.get(capture_start..raw_end)?;
     let trimmed = capture.trim();
-    let leading = capture.len() - capture.trim_start().len();
-    let value_start = capture_start + leading;
-    let value_span = SourceSpan::new(value_start, value_start + trimmed.len());
+    let leading = capture.len().wrapping_sub(capture.trim_start().len());
+    let value_start = (::core::num::Wrapping(capture_start) + ::core::num::Wrapping(leading)).0;
+    let value_span = SourceSpan::new(value_start, (::core::num::Wrapping(value_start) + ::core::num::Wrapping(trimmed.len())).0);
     Some(LangiumCommonParse {
         fact: LangiumCommonFact {
             field,
@@ -388,7 +377,7 @@ fn parsed_inline(
             raw_span: SourceSpan::new(offset, raw_end),
             value_span,
         },
-        consumed: eol.end - offset,
+        consumed: (::core::num::Wrapping(eol.end) - ::core::num::Wrapping(offset)).0,
         trailing_whitespace_span: eol.trailing_whitespace_span,
         diagnostic: None,
     })
@@ -400,7 +389,7 @@ fn inline_terminal_end(source: &str, start: usize) -> usize {
     let mut cursor = start;
 
     for _ in (::core::ops::Range { start: cursor, end: bytes.len() }) {
-        if matches!(bytes[cursor], b'\n' | b'\r') || bytes.get(cursor..cursor + 2) == Some(b"%%") {
+        if matches!(bytes[cursor], b'\n' | b'\r') || bytes.get(cursor..cursor.wrapping_add(2)) == Some(b"%%") {
             break;
         }
 
@@ -418,11 +407,11 @@ struct ConsumedEol {
 #[must_use]
 fn consume_required_eol(source: &str, raw_end: usize) -> Option<ConsumedEol> {
     let checked_value = source.get(raw_end..)?;
-    let mut cursor = raw_end + horizontal_whitespace_len(checked_value);
+    let mut cursor = (::core::num::Wrapping(raw_end) + ::core::num::Wrapping(horizontal_whitespace_len(checked_value))).0;
     let checked_value_2 = source.get(cursor..)?;
 
     if checked_value_2.starts_with("%%") {
-        cursor = inline_terminal_end(source, cursor + 2);
+        cursor = inline_terminal_end(source, ::core::primitive::usize::wrapping_add(cursor, 2));
     }
 
     if cursor == source.len() {
@@ -437,12 +426,12 @@ fn consume_required_eol(source: &str, raw_end: usize) -> Option<ConsumedEol> {
 
     loop {
         let trivia_start = cursor;
-        let mut next = cursor + horizontal_whitespace_len({ let checked_value_3 = source.get(cursor..)?; checked_value_3 });
+        let mut next = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(horizontal_whitespace_len({ let checked_value_3 = source.get(cursor..)?; checked_value_3 }))).0;
         let checked_value_4 = source.get(next..)?;
         let comment = checked_value_4.starts_with("%%");
 
         if comment {
-            next = inline_terminal_end(source, next + 2);
+            next = inline_terminal_end(source, next.wrapping_add(2));
         } else if next > trivia_start
             && (next == source.len() || consume_newline(source, next).is_some())
         {
@@ -476,10 +465,10 @@ fn consume_newline(source: &str, offset: usize) -> Option<usize> {
     let checked_value = source.get(offset..)?;
 
     if checked_value.starts_with("\r\n") {
-        return Some(offset + 2);
+        return Some((::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0);
     }
 
-    (source.as_bytes().get(offset) == Some(&b'\n')).then_some(offset + 1)
+    (source.as_bytes().get(offset) == Some(&b'\n')).then_some((::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0)
 }
 
 #[must_use]
@@ -514,7 +503,7 @@ fn skip_javascript_whitespace(source: &str, start: usize) -> usize {
             break;
         }
 
-        cursor += ch.len_utf8();
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     cursor
@@ -528,10 +517,10 @@ fn is_javascript_whitespace(ch: char) -> bool {
 #[must_use]
 fn normalized_block_value(source: &str, start: usize, end: usize) -> (String, SourceSpan) {
     let raw = &source[start..end];
-    let leading = raw.len() - raw.trim_start().len();
+    let leading = raw.len().wrapping_sub(raw.trim_start().len());
     let trimmed = raw.trim();
-    let value_start = start + leading;
-    let value_span = SourceSpan::new(value_start, value_start + trimmed.len());
+    let value_start = (::core::num::Wrapping(start) + ::core::num::Wrapping(leading)).0;
+    let value_span = SourceSpan::new(value_start, (::core::num::Wrapping(value_start) + ::core::num::Wrapping(trimmed.len())).0);
     let value = raw
         .lines()
         .map(str::trim)

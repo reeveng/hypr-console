@@ -18,33 +18,33 @@ pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_poin
     for axis in 0..2 {
         let mut i = 0usize;
 
-        'inner_while_2: while i + 1 < len {
+        'inner_while_2: while i.wrapping_add(1) < len {
             let base = match axis {
                 0 => { points[i].x },
                 _ => { points[i].y },
             };
 
             if ((if axis == 0 {
-                points[i + 1].x
+                points[i.wrapping_add(1)].x
             } else {
-                points[i + 1].y
+                points[i.wrapping_add(1)].y
             }) - base)
                 .abs()
                 > EPS
             {
-                i += 1;
+                i = i.wrapping_add(1);
                 continue 'inner_while_2;
             }
 
             let start = i;
 
-            'inner_while_3: while i + 1 < len {
+            'inner_while_3: while i.wrapping_add(1) < len {
                 let v = match axis {
                     0 => {
-                        points[i + 1].x
+                        points[i.wrapping_add(1)].x
                     },
                     _ => {
-                        points[i + 1].y
+                        points[i.wrapping_add(1)].y
                     },
                 };
 
@@ -52,19 +52,19 @@ pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_poin
                     break 'inner_while_3;
                 }
 
-                i += 1;
+                i = i.wrapping_add(1);
             }
 
             let end = i;
 
-            if end + 1 - start >= 6 {
+            if end.wrapping_add(1).wrapping_sub(start) >= 6 {
                 best_run = match best_run {
-                    Some((bs, be)) if (be + 1 - bs) >= (end + 1 - start) => Some((bs, be)),
+                    Some((bs, be)) if ::core::primitive::usize::wrapping_add(be, 1).wrapping_sub(bs) >= end.wrapping_add(1).wrapping_sub(start) => Some((bs, be)),
                     ::core::option::Option::None | ::core::option::Option::Some(_) => Some((start, end)),
                 };
             }
 
-            i += 1;
+            i = i.wrapping_add(1);
         }
     }
 
@@ -72,7 +72,7 @@ pub(in crate::svg::parity::flowchart) fn maybe_remove_redundant_cluster_run_poin
         Some((start, end)) => {
             let idx = end.saturating_sub(1);
 
-            if idx > start && idx > 0 && idx + 1 < len {
+            if idx > start && idx > 0 && idx.wrapping_add(1) < len {
                 points.remove(idx);
             }
         },

@@ -41,7 +41,7 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn watch_network<Connection: Connector>() -> impl Effect<(), ConnectionError, Connection> {
   |connections: &mut Connection| watch(connections)
 }
@@ -107,7 +107,7 @@ fn reachable(state: &[Value]) -> Result<Network, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn start_upload<Connection: Connector>() -> impl Effect<(), ConnectionError, Connection> {
   |connections: &mut Connection| {
     let mut bus = Bus::session().run(connections)?;
@@ -130,7 +130,7 @@ fn start_upload<Connection: Connector>() -> impl Effect<(), ConnectionError, Con
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn upload() -> impl Effect<(), Never, Upload> {
   |deliver: &mut Upload| {
     match deliver() {

@@ -289,10 +289,8 @@ fn split_tiles<'a>(
   for row in 0..rows {
     for (column, strip) in (0u64..).zip(&mut strips) {
       let length = TileLength::from(row == last_row && column == last_column);
-      strip.tiles.push({
-        let checked_value = payload.tile(length)?;
-        checked_value
-      });
+      let tile = payload.tile(length)?;
+      strip.tiles.push(tile);
     }
   }
 
@@ -1084,13 +1082,16 @@ impl Decoder {
   }
 }
 
-impl Drop for Decoder {
-  fn drop(&mut self) {
-    let Ok(()) = self.join_jobs();
+#[doc = "Closing the FIFO drains all post jobs and joins the workers. Only flush needs per-picture waits because it keeps the pool running."]
+impl Decoder {
+  pub fn close(mut self) -> std::result::Result<(), Never> {
+    self.stop_workers()
+  }
 
+  fn stop_workers(&mut self) -> std::result::Result<(), Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     match self.post_workers.take() {
-      Some(workers) => match workers.close() {
+      Some(workers) => match console_concurrency::HostWorkers::run(workers.drain()) {
         Ok(()) => {}
         Err(console_concurrency::Failed) => {
           console_core_logging::error!("a VP9 post worker failed before it could be joined");
@@ -1098,6 +1099,14 @@ impl Drop for Decoder {
       },
       None => {}
     }
+
+    Ok(())
+  }
+}
+
+impl Drop for Decoder {
+  fn drop(&mut self) {
+    let Ok(()) = self.stop_workers();
   }
 }
 

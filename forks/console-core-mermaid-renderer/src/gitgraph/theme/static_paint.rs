@@ -283,7 +283,7 @@ impl GitGraphStaticPaintPlan {
             values[5].unwrap_or(&binding.tag_label_border)
         };
         let commit_label = text_colors
-            .and_then(|colors| colors[2])
+            .and_then(|colors| *match &colors { [_, _, element, ..] => element })
             .unwrap_or(&binding.commit_label_color);
         let gradient = binding.sources.use_gradient.then(|| {
             let start = binding.gradient_start(match values { [_, _, _, _explicit_element, ..] => _explicit_element });
@@ -297,14 +297,14 @@ impl GitGraphStaticPaintPlan {
         let styles = GitGraphTerminalStyles {
             text_colors_requested: text_colors.is_some(),
             text_color: text_colors
-                .and_then(|colors| colors[0])
+                .and_then(|colors| *match &colors { [element, ..] => element })
                 .unwrap_or(binding.common.text_color())
                 .to_owned(),
             common_node_border_override: values[4].map(str::to_owned),
             node_border: node_border.to_owned(),
             main_bkg: main_bkg.to_owned(),
             tag_label_color: text_colors
-                .and_then(|colors| colors[1])
+                .and_then(|colors| *match &colors { [_, element, ..] => element })
                 .unwrap_or(&binding.tag_label_color)
                 .to_owned(),
             commit_label_fill: if color_gen { node_border } else { commit_label }.to_owned(),

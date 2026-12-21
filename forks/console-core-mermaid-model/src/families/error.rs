@@ -3,7 +3,6 @@ pub mod compat;
 
 use serde::{Deserialize, Serialize};
 
-/// Typed semantic model for Merman's built-in suppressed-error diagram.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorDiagramModel {
     #[serde(rename = "type")]
@@ -20,7 +19,7 @@ impl ErrorDiagramModel {
     #[must_use]
     pub fn new(diagram_type: impl Into<String>) -> Self {
         Self {
-            diagram_type: diagram_type.into(),
+            diagram_type: <_ as ::core::convert::Into<::std::string::String>>::into(diagram_type),
             error_message: None,
         }
     }

@@ -81,7 +81,6 @@ impl ClassComplexity {
         Self::from_view(&model.topology_view())
     }
 
-    /// Counts the same effective Class projection without requiring a visual carrier.
     #[must_use]
     pub fn from_view(model: &ClassTopologyView<'_>) -> Self {
         let class_label_bytes = model
@@ -93,8 +92,14 @@ impl ClassComplexity {
                     .saturating_add(node.text.len())
                     .saturating_add(node.type_param.len())
                     .saturating_add(node.css_classes.len())
-                    .saturating_add(node.tooltip.as_deref().map(str::len).unwrap_or(0))
-                    .saturating_add(node.link.as_deref().map(str::len).unwrap_or(0))
+                    .saturating_add(match node.tooltip.as_deref().map(str::len) {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0,
+                    })
+                    .saturating_add(match node.link.as_deref().map(str::len) {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0,
+                    })
                     .saturating_add(
                         node.members
                             .iter()
@@ -131,7 +136,10 @@ impl ClassComplexity {
                 note.id
                     .len()
                     .saturating_add(note.text.len())
-                    .saturating_add(note.class_id.as_deref().map(str::len).unwrap_or(0))
+                    .saturating_add(match note.class_id.as_deref().map(str::len) {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0,
+                    })
             })
             .sum::<usize>();
         let interface_label_bytes = model
@@ -151,7 +159,10 @@ impl ClassComplexity {
                     .id
                     .len()
                     .saturating_add(namespace.label.len())
-                    .saturating_add(namespace.parent.as_deref().map(str::len).unwrap_or(0))
+                    .saturating_add(match namespace.parent.as_deref().map(str::len) {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0,
+                    })
             })
             .sum::<usize>();
 
@@ -166,13 +177,11 @@ impl ClassComplexity {
     }
 
     #[cfg(feature = "presentation-data")]
-    /// Counts the topology of a full Class model.
     #[must_use]
     pub fn topology_from_model(model: &ClassDiagram) -> Self {
         Self::topology_from_view(&model.topology_view())
     }
 
-    /// Counts topology only, excluding retained authored and visual text.
     #[must_use]
     pub fn topology_from_view(model: &ClassTopologyView<'_>) -> Self {
         let mut complexity = Self::topology_without_depth(model);
@@ -565,8 +574,8 @@ pub(super) fn flowchart_subgraph_depth_with_control(
     control: Option<&crate::OperationControl>,
 ) -> crate::OperationControlResult<usize> {
     match control {
-        Some(control) => {
-            control.checkpoint()?;
+        Some(control_2) => {
+            control_2.checkpoint()?;
         },
         ::core::option::Option::None => {},
     }
@@ -584,8 +593,8 @@ pub(super) fn flowchart_subgraph_depth_with_control(
 
     for (index, subgraph) in model.subgraphs.iter().enumerate() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_3) => {
+                control_3.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
@@ -596,16 +605,21 @@ pub(super) fn flowchart_subgraph_depth_with_control(
     let mut incoming = vec![0usize; model.subgraphs.len()];
 
     for subgraph in &model.subgraphs {
-        for member in &subgraph.nodes {
+        'over_member_2: for member in &subgraph.nodes {
             match control {
-                Some(control) => {
-                    control.checkpoint()?;
+                Some(control_4) => {
+                    control_4.checkpoint()?;
                 },
                 ::core::option::Option::None => {},
             }
 
-            let Some(&child) = indices.get(member.as_str()) else {
-                continue;
+            let child = {
+                let optional_child = indices.get(member.as_str());
+
+                match optional_child {
+                    Some(&matched_child) => matched_child,
+                    ::core::option::Option::None => continue 'over_member_2,
+                }
             };
 
             incoming[child] = incoming[child].saturating_add(1);
@@ -615,16 +629,16 @@ pub(super) fn flowchart_subgraph_depth_with_control(
     let mut queue = std::collections::VecDeque::new();
     let mut depths = vec![1usize; model.subgraphs.len()];
 
-    for (index, incoming) in incoming.iter().enumerate() {
+    for (index, incoming_2) in incoming.iter().enumerate() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_5) => {
+                control_5.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
 
         match {
-            ::core::primitive::bool::then_some(*incoming == 0, ())
+            ::core::primitive::bool::then_some(*incoming_2 == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 queue.push_back(index);
@@ -634,17 +648,22 @@ pub(super) fn flowchart_subgraph_depth_with_control(
     }
 
     while let Some(parent) = queue.pop_front() {
-        // Traverse existing members instead of copying an adjacency table into scratch.
-        for member in &model.subgraphs[parent].nodes {
+
+        'over_member_2: for member in &model.subgraphs[parent].nodes {
             match control {
-                Some(control) => {
-                    control.checkpoint()?;
+                Some(control_6) => {
+                    control_6.checkpoint()?;
                 },
                 ::core::option::Option::None => {},
             }
 
-            let Some(&child) = indices.get(member.as_str()) else {
-                continue;
+            let child = {
+                let optional_child = indices.get(member.as_str());
+
+                match optional_child {
+                    Some(&matched_child) => matched_child,
+                    ::core::option::Option::None => continue 'over_member_2,
+                }
             };
 
             depths[child] = depths[child].max(depths[parent].saturating_add(1));
@@ -661,11 +680,13 @@ pub(super) fn flowchart_subgraph_depth_with_control(
         }
     }
 
-    Ok(depths.into_iter().max().unwrap_or(0))
+    Ok(match depths.into_iter().max() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 0,
+    })
 }
 
 #[cfg(feature = "diagram-class")]
-/// Counts retained namespace parent depth without recursive traversal.
 #[must_use]
 pub fn class_namespace_depth(
     namespaces: &indexmap::IndexMap<String, crate::families::class::Namespace>,
@@ -679,8 +700,8 @@ pub(super) fn class_namespace_depth_with_control(
     control: Option<&crate::OperationControl>,
 ) -> crate::OperationControlResult<usize> {
     match control {
-        Some(control) => {
-            control.checkpoint()?;
+        Some(control_2) => {
+            control_2.checkpoint()?;
         },
         ::core::option::Option::None => {},
     }
@@ -698,8 +719,8 @@ pub(super) fn class_namespace_depth_with_control(
 
     for (index, id) in namespaces.keys().enumerate() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_3) => {
+                control_3.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
@@ -711,8 +732,8 @@ pub(super) fn class_namespace_depth_with_control(
 
     for namespace in namespaces.values() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_4) => {
+                control_4.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
@@ -730,8 +751,8 @@ pub(super) fn class_namespace_depth_with_control(
 
     for start in 0..parents.len() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_5) => {
+                control_5.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
@@ -749,10 +770,10 @@ pub(super) fn class_namespace_depth_with_control(
         let mut positions = std::collections::HashMap::new();
         let mut cursor = Some(start);
 
-        while let Some(index) = cursor {
+        'inner_while_2: while let Some(index) = cursor {
             match control {
-                Some(control) => {
-                    control.checkpoint()?;
+                Some(control_6) => {
+                    control_6.checkpoint()?;
                 },
                 ::core::option::Option::None => {},
             }
@@ -761,7 +782,7 @@ pub(super) fn class_namespace_depth_with_control(
                 ::core::primitive::bool::then_some(completed[index] || positions.contains_key(&index), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    break;
+                    break 'inner_while_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -771,15 +792,17 @@ pub(super) fn class_namespace_depth_with_control(
             cursor = parents[index];
         }
 
-        let mut depth = cursor
+        let mut depth = match cursor
             .filter(|index| completed[*index])
-            .map(|index| depths[index])
-            .unwrap_or(0);
+            .map(|index| depths[index]) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => 0,
+        };
 
         for index in path.into_iter().rev() {
             match control {
-                Some(control) => {
-                    control.checkpoint()?;
+                Some(control_7) => {
+                    control_7.checkpoint()?;
                 },
                 ::core::option::Option::None => {},
             }
@@ -790,7 +813,10 @@ pub(super) fn class_namespace_depth_with_control(
         }
     }
 
-    Ok(depths.into_iter().max().unwrap_or(0))
+    Ok(match depths.into_iter().max() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 0,
+    })
 }
 
 #[cfg(feature = "diagram-mindmap")]
@@ -825,14 +851,16 @@ impl MindmapComplexity {
                 ]
                 .into_iter()
                 .flatten()
-                .fold(count, |count, text| count.saturating_add(text.len()))
+                .fold(count, |count_2, text| count_2.saturating_add(text.len()))
             }),
-            nesting_depth: model
+            nesting_depth: match model
                 .nodes
                 .iter()
                 .filter_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
-                .max()
-                .unwrap_or(0),
+                .max() {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => 0,
+            },
         }
     }
 
@@ -850,13 +878,13 @@ impl MindmapComplexity {
                 node.look.as_str(),
                 node.node_id.as_str(),
             ];
-            let total = strings.into_iter().fold(total, |subtotal, value| {
+            let total_2 = strings.into_iter().fold(total, |subtotal, value| {
                 subtotal.saturating_add(value.len())
             });
-            let total = node.css_styles.iter().fold(total, |subtotal, value| {
+            let total_3 = node.css_styles.iter().fold(total_2, |subtotal, value| {
                 subtotal.saturating_add(value.len())
             });
-            total.saturating_add(node.icon.as_deref().map_or(0, str::len))
+            total_3.saturating_add(node.icon.as_deref().map_or(0, str::len))
         });
         let edge_label_bytes = model.edges.iter().fold(0usize, |total, edge| {
             [
@@ -879,12 +907,14 @@ impl MindmapComplexity {
             nodes: model.nodes.len(),
             edges: model.edges.len(),
             label_bytes: node_label_bytes.saturating_add(edge_label_bytes),
-            nesting_depth: model
+            nesting_depth: match model
                 .nodes
                 .iter()
                 .filter_map(|node| match usize::try_from(node.level) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None })
-                .max()
-                .unwrap_or(0),
+                .max() {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => 0,
+            },
         }
     }
 

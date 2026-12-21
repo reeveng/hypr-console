@@ -56,6 +56,11 @@
 //! the bar if it lands before the mask is up -- all to say what the file
 //! changing already says, to a bar that was reading the file anyway.
 //!
+//! A panel press sends a nonblocking request before repainting the bar.
+//! The host draws concurrently. The bar watches the latest socket per panel,
+//! so an older completion cannot settle a new toggle. A failed handoff
+//! leaves the process start for after the bar has painted its feedback.
+//!
 //! **Everything a tap starts is reaped, and a child ending wakes the loop.**
 //! Only the last program a tap started used to be held, for the lit icon's
 //! sake, and every one before it was dropped without anyone waiting on it. A
@@ -74,18 +79,17 @@ use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use console_core_color::palette::{PaletteError, ThemeSettings, WearingError};
-use console_core_effect::{Cause, Clock, Context, Exit, LiveClock};
+use console_core_effect::{Cause, Clock, Context, Exit, LiveClock, portable};
 use console_core_geometry::{Point, Size};
-use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
-use console_core_state_machine::Service;
+use console_core_state_machine::{Service, SingleEffectMachine, SingleTransition};
 use console_draw_surface::layer_focus::Selection;
 use console_draw_surface::standing::{Anchor, Closed, Keyboard, Margin, Room, Under, Wanted};
 use console_draw_surface::{KeyboardEvent, PointerEvent, Surface, SurfaceError};
@@ -94,7 +98,7 @@ use console_onscreen::focus;
 use console_operating_system_file_watching::{changed, refresh};
 use console_operating_system_file_watching_local::Directories;
 use console_operating_system_linux::latch;
-use console_operating_system_linux::{Effect, run_shared};
+use console_operating_system_linux::{Effect, run_shared, unix_stream};
 use console_program_contract::EventGroup;
 use console_program_lifetime::{Detached, Still};
 use console_status_bar::applets::Applet;
@@ -108,6 +112,7 @@ use console_status_bar::state::{self, BarState, PressEffect};
 use console_status_bar::watch;
 use console_status_bar::{clock, preferences};
 use rustix::process::Pid;
+use std::collections::BTreeMap;
 
 use host::{LocalHost, Services};
 
@@ -118,6 +123,21 @@ mod host;
 mod paint;
 #[path = "console-bar/readings.rs"]
 mod readings;
+
+#[cfg(test)]
+fn wait_for_worker(fd: std::os::fd::BorrowedFd<'_>, failure: &'static str) -> Result<(), Box<dyn std::error::Error>> {
+  use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+  let mut watched = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
+  let timeout = Timespec { tv_sec: 2, tv_nsec: 0 };
+
+  match poll(&mut watched, Some(&timeout)) {
+    Ok(1) => Ok(()),
+    Ok(_) => Err(Box::from(failure)),
+    Err(fault) => Err(Box::from(fault)),
+  }
+}
+
 #[path = "console-bar/surfaces.rs"]
 mod surfaces;
 #[path = "console-bar/waking.rs"]
@@ -183,7 +203,7 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn launch<Dependency: Services>(
   first: Option<OsString>,
 ) -> impl Effect<ExitCode, Never, Dependency> {
@@ -450,7 +470,7 @@ fn observe_content(
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[doc = "The wake receiver remains alive until both workers have joined."]
 fn drawing<Dependency: Services>() -> impl Effect<Exit<(), Cannot>, Never, Dependency> {
   |services: &mut Dependency| {
@@ -571,6 +591,7 @@ fn drawing_in_scope(
     paint,
     filling: Filling::None,
     started: Vec::new(),
+    panel_requests: BTreeMap::new(),
     settings_tab: None,
     surfaces,
     visible_panels,
@@ -643,6 +664,7 @@ struct Turning<'a> {
   paint: paint::Painter,
   filling: Filling,
   started: Vec<Started>,
+  panel_requests: BTreeMap<Panel, UnixStream>,
   settings_tab: Option<String>,
   surfaces: &'a mut surfaces::Worker,
   visible_panels: surfaces::Observer<surfaces::PanelSnapshot>,
@@ -691,7 +713,7 @@ fn turned<'a>(
   }
 
   let Ok(previous) = turning.selection.target();
-  let Ok(requested) = user_input(&mut turning, around.focus_requests, services);
+  let Ok(mut requested) = user_input(&mut turning, around.focus_requests, services);
   let Ok(selected) = turning.selection.target();
   let Ok(pointer) = turning.paint.pointer_change(&turning.surface);
   let pressed = requested.iter().any(|request| {
@@ -700,6 +722,19 @@ fn turned<'a>(
       Requested::BuiltIn(PressEffect::Panel(_) | PressEffect::Action(BarAction::Workspace(_)))
     )
   });
+
+  match requested.as_mut_slice() {
+    [Requested::BuiltIn(PressEffect::Panel(effect @ PanelEffect::RequestResident(_)))] => {
+      let Ok(pending) = start_panel(&mut turning, *effect, 1, services);
+
+      match pending {
+        Some(fallback) => *effect = fallback,
+        None => requested.clear(),
+      }
+    }
+    _ => {}
+  }
+
   let frame = match (
     Membership::from(pressed),
     Equality::from(previous == selected),
@@ -727,6 +762,7 @@ fn turned<'a>(
   Ok(Step::Again(turning))
 }
 
+#[doc = "Notify panels on a new reservation. Focus changes recreate the bar in the same space."]
 fn draw_turn(
   turning: &mut Turning<'_>,
   around: Around<'_>,
@@ -749,6 +785,8 @@ fn draw_turn(
     Equality::Equal => {}
   }
 
+  let Ok(previous) = turning.paint.picture();
+  let reservation = Emptiness::from(previous.is_none());
   sync_focus_layer(turning)?;
   paint_turn(turning, around, services)?;
   let Ok(before) = turning.selection.target();
@@ -757,6 +795,14 @@ fn draw_turn(
 
   match picture {
     Some((_, actions)) => {
+      match reservation {
+        Emptiness::Empty => match services.bar_ready() {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::debug!("console-bar: preparing panels: {fault}"),
+        },
+        Emptiness::Nonempty => {}
+      }
+
       let Ok(()) = turning.selection.keep(actions);
     }
     None => {}
@@ -877,11 +923,12 @@ fn wait_for_turn(
   also.extend(paint_wake);
   also.extend(turning.waking.iter().map(AsFd::as_fd));
   also.extend(ending.iter().map(AsFd::as_fd));
+  also.extend(turning.panel_requests.values().map(AsFd::as_fd));
   also.extend(around.focus_requests.map(AsFd::as_fd));
   let Ok(focus_time) = services.now();
   let Ok(focus_timeout) = turning.selection.timeout(focus_time);
   let until = focus_timeout.map_or(wait, |focus| focus.min(wait));
-  let _woke = turning.surface.perform(Surface::wait(&also, Some(until)))?;
+  turning.surface.perform(Surface::wait(&also, Some(until)))?;
 
   Ok(())
 }
@@ -1017,8 +1064,9 @@ fn refresh_turn(
   around: Around<'_>,
   services: &mut impl Services,
 ) -> Result<(), Never> {
-  let Ok((running, ended)) = reaped(std::mem::take(&mut turning.started), services);
+  let Ok((running, mut ended)) = reaped(std::mem::take(&mut turning.started), services);
   turning.started = running;
+  let Ok(()) = completed_requests(&mut turning.panel_requests, &mut ended);
   let Ok(mut woke) = waking::take_woken(&mut turning.waking);
 
   match Membership::from(woke.remove(&Woke::Resume)) {
@@ -1353,8 +1401,15 @@ fn begun(
 
         continue;
       }
-      Requested::BuiltIn(PressEffect::Panel(PanelEffect::Start(panel))) => {
-        let Ok(()) = start_panel(turning, panel, services);
+      Requested::BuiltIn(PressEffect::Panel(effect)) => {
+        let Ok(pending) = start_panel(turning, effect, 2, services);
+
+        match pending {
+          Some(extra) => {
+            console_core_logging::warn!("console-bar: unexpected panel effect {extra:?}")
+          }
+          None => {}
+        }
 
         continue;
       }
@@ -1386,31 +1441,171 @@ fn begun(
 
 fn start_panel(
   turning: &mut Turning<'_>,
-  panel: Panel,
+  effect: PanelEffect,
+  limit: u32,
   services: &mut impl Services,
-) -> Result<(), Never> {
-  for previous in turning
-    .started
-    .iter_mut()
-    .filter(|old| old.panel == Some(panel))
-  {
-    previous.panel = None;
-  }
+) -> Result<Option<PanelEffect>, Never> {
+  let first = SingleTransition {
+    state: std::mem::take(&mut turning.held.panels),
+    effect: Some(effect),
+  };
+  let mut driver = PanelDriver {
+    started: &mut turning.started,
+    requests: &mut turning.panel_requests,
+    visible: &mut turning.visible_panels,
+    services,
+  };
+  let (state, pending) =
+    match panels::Panels::run_portable_effects(first, limit, &mut driver, perform_panel) {
+      Ok(settled) => (settled, None),
+      Err(next) => (next.state, next.effect),
+    };
+  turning.held.panels = state;
 
-  let Ok(action) = panel.action();
-  let Ok(begun) = doing(action, services);
+  Ok(pending)
+}
 
-  match begun {
-    Some(program) => turning.started.push(Started {
-      panel: Some(panel),
-      program,
-    }),
-    None => {
-      let Ok(_no_commands) = turning.held.told(PanelEvent::Ended(panel));
+struct PanelDriver<'a, Host> {
+  started: &'a mut Vec<Started>,
+  requests: &'a mut BTreeMap<Panel, UnixStream>,
+  visible: &'a mut surfaces::Observer<surfaces::PanelSnapshot>,
+  services: &'a mut Host,
+}
+
+#[must_use = "this effect does nothing until it is run"]
+fn perform_panel<'a, Host: Services>(
+  effect: PanelEffect,
+) -> impl portable::Effect<PanelEvent, Never, PanelDriver<'a, Host>> {
+  move |driver: &mut PanelDriver<'a, Host>| {
+    let panel = match effect {
+      PanelEffect::Start(panel) | PanelEffect::RequestResident(panel) => panel,
+    };
+
+    for previous in driver
+      .started
+      .iter_mut()
+      .filter(|old| old.panel == Some(panel))
+    {
+      previous.panel = None;
+    }
+
+    match effect {
+      PanelEffect::RequestResident(_) => {
+        resident_sent(panel, driver.requests, driver.services.request_panel(panel))
+      }
+      PanelEffect::Start(_) => {
+        let Ok((internal, arguments)) = panel.invocation();
+        let Ok(mut command) = driver.services.command(internal);
+        let _ = command.args(arguments);
+        let Ok(begun) = start(command, driver.services);
+        let Ok(()) = driver.visible.refresh();
+
+        match begun {
+          Some(program) => {
+            driver.started.push(Started {
+              panel: Some(panel),
+              program,
+            });
+            Ok(PanelEvent::Dispatched)
+          }
+          None => Ok(PanelEvent::Ended(panel)),
+        }
+      }
     }
   }
+}
 
-  turning.visible_panels.refresh()
+fn resident_sent(
+  panel: Panel,
+  pending: &mut BTreeMap<Panel, UnixStream>,
+  sent: std::io::Result<Option<UnixStream>>,
+) -> Result<PanelEvent, Never> {
+  let _previous = pending.remove(&panel);
+
+  Ok(match sent {
+    Ok(Some(request)) => {
+      let _old = pending.insert(panel, request);
+      PanelEvent::Dispatched
+    }
+    Ok(None) => PanelEvent::Dispatched,
+    Err(fault) => {
+      console_core_logging::debug!("console-bar: {panel:?} handoff failed: {fault}");
+      PanelEvent::ResidentUnavailable(panel)
+    }
+  })
+}
+
+fn completed_requests(
+  pending: &mut BTreeMap<Panel, UnixStream>,
+  ended: &mut Vec<Panel>,
+) -> Result<(), Never> {
+  let completed = pending.extract_if(.., |panel, stream| {
+    match run_shared(unix_stream::read_available(&mut [0]), stream) {
+      Err(fault) => match Membership::from(matches!(
+        fault.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+      )) {
+        Membership::Included => false,
+        Membership::Excluded => {
+          console_core_logging::debug!("console-bar: {panel:?} request ended: {fault}");
+          true
+        }
+      },
+      Ok(_) => true,
+    }
+  });
+  ended.extend(completed.map(|(panel, _stream)| panel));
+
+  Ok(())
+}
+
+#[cfg(test)]
+mod request_tests {
+  use super::*;
+
+  #[test]
+  fn only_the_last_request_for_each_panel_can_end_its_toggle() -> std::io::Result<()> {
+    let (first, old_host) = UnixStream::pair()?;
+    let (second, host) = UnixStream::pair()?;
+    let (calendar, other) = UnixStream::pair()?;
+    let mut pending = BTreeMap::new();
+    let mut ended = Vec::new();
+
+    for (panel, stream) in [
+      (Panel::Launcher, first),
+      (Panel::Calendar, calendar),
+      (Panel::Launcher, second),
+    ] {
+      assert_eq!(
+        resident_sent(panel, &mut pending, Ok(Some(stream))),
+        Ok(PanelEvent::Dispatched)
+      );
+    }
+
+    drop(old_host);
+    drop(other);
+    let Ok(()) = completed_requests(&mut pending, &mut ended);
+    assert_eq!(ended, [Panel::Calendar]);
+    drop(host);
+    let Ok(()) = completed_requests(&mut pending, &mut ended);
+    let Ok(()) = completed_requests(&mut pending, &mut ended);
+    assert_eq!(ended, [Panel::Calendar, Panel::Launcher]);
+    Ok(())
+  }
+
+  #[test]
+  fn a_failed_send_stops_watching_the_previous_request() -> std::io::Result<()> {
+    let (first, old_host) = UnixStream::pair()?;
+    let mut pending = BTreeMap::from([(Panel::Launcher, first)]);
+    let unavailable = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    assert_eq!(
+      resident_sent(Panel::Launcher, &mut pending, Err(unavailable)),
+      Ok(PanelEvent::ResidentUnavailable(Panel::Launcher))
+    );
+    drop(old_host);
+    assert!(pending.is_empty());
+    Ok(())
+  }
 }
 
 fn reaped(
@@ -1434,44 +1629,13 @@ fn reaped(
 
 fn doing(action: BarAction, services: &mut impl Services) -> Result<Option<Detached>, Never> {
   let starting = match action {
-    BarAction::Launcher => {
-      let Ok(command) = services.command(InternalProgram::Launcher);
-
-      command
-    }
-    BarAction::Keyboard => {
-      let Ok(command) = services.command(InternalProgram::KeyboardToggle);
-
-      command
-    }
-    BarAction::Clipboard => {
-      let Ok(command) = services.command(InternalProgram::Clipboard);
-
-      command
-    }
-    BarAction::Music => {
-      let Ok(command) = services.command(InternalProgram::MusicPanel);
-
-      command
-    }
-    BarAction::Notifications => {
-      let Ok(command) = services.command(InternalProgram::NotificationsPanel);
-
-      command
-    }
-    BarAction::Calendar => {
-      let Ok(command) = services.command(InternalProgram::CalendarPanel);
-
-      command
-    }
-    BarAction::Settings(section) => {
-      let Ok(mut command) = services.command(InternalProgram::SettingsPanel);
-      let Ok(tab) = section.title();
-
-      let _ = command.arg(tab);
-
-      command
-    }
+    BarAction::Launcher
+    | BarAction::Keyboard
+    | BarAction::Clipboard
+    | BarAction::Music
+    | BarAction::Notifications
+    | BarAction::Calendar
+    | BarAction::Settings(_) => return Ok(None),
     BarAction::Volume(volume) => {
       let Ok(command) = volume.command();
 
@@ -1522,7 +1686,7 @@ fn screen(
 }
 
 fn sources(services: &mut impl Services) -> std::io::Result<Vec<waking::Source>> {
-  let resume = waking::resume(services)?;
+  let resume = waking::resume_source(services)?;
   let mut sources = vec![resume];
 
   for item in state::ALONG {

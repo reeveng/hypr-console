@@ -148,7 +148,7 @@ mod marker {
     Ok({
       // SAFETY: It should always be safe to ignore variadic args.
       // Declaring a variadic `fn` is unstable, though, which is why we avoid that.
-      unsafe { std::mem::transmute(callback) }
+      unsafe { std::mem::transmute::<Callback, Dav1dLoggerCallback>(callback) }
     })
   }
 

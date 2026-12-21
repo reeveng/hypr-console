@@ -8,7 +8,6 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::{collections::HashSet, mem::size_of};
 
-/// Mermaid source construct that supplied one configuration key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SourceConfigOrigin {
@@ -16,7 +15,6 @@ pub enum SourceConfigOrigin {
     Directive { directive_index: usize },
 }
 
-/// One admitted source declaration and the exact construct that supplied its assignment.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceAppearanceDeclaration {
     value: String,
@@ -38,8 +36,6 @@ impl SourceAppearanceDeclaration {
     }
 }
 
-/// Three authored declarations, independent from theme evaluation and completed SVG styling.
-/// Unknown configuration must not be presented as a known absence of source declarations.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SourceAppearanceSummary {
@@ -178,7 +174,6 @@ impl SourceAppearanceCapture {
     }
 }
 
-/// Source-backed evidence for one Mermaid directive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceDirectiveEvidence {
     keyword: String,
@@ -238,10 +233,6 @@ impl SourceDirectiveEvidence {
     }
 }
 
-/// Persistent configuration-key path shared by parser capture and retained source evidence.
-///
-/// Each key contributes one segment node and shares its ancestor nodes, so retained path data stays
-/// proportional to the source rather than `key_count * nesting_depth`.
 #[derive(Clone)]
 pub(crate) struct SourceConfigPath {
     root: Option<Arc<SourceConfigPathNode>>,
@@ -354,12 +345,6 @@ impl PartialEq for SourceConfigPath {
 
 impl Eq for SourceConfigPath {}
 
-/// Source-backed evidence for one source-addressable configuration key accepted by the owning
-/// YAML or JSON5 parser.
-///
-/// A parser may accept a key whose decoded name cannot be mapped back to one contiguous source
-/// span (for example, an escaped JSON5 key). Such keys remain in the parsed configuration value
-/// but are intentionally absent from this collection rather than receiving a guessed span.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceConfigKeyEvidence {
     origin: SourceConfigOrigin,
@@ -390,10 +375,6 @@ impl SourceConfigKeyEvidence {
         self.origin
     }
 
-    /// Returns the decoded path segments in source order.
-    ///
-    /// The iterator owns only a temporary index of borrowed segments; iterating paths never adds
-    /// retained storage to the captured evidence.
     pub fn path_segments(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator + '_ {
         self.path.segments().into_iter()
     }
@@ -423,7 +404,6 @@ impl SourceConfigKeyEvidence {
     }
 }
 
-/// Source-backed frontmatter boundary and rewrite-safety evidence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrontmatterSourceEvidence {
     full_span: SourceSpan,
@@ -473,7 +453,6 @@ impl FrontmatterSourceEvidence {
         self.rewrite_safe
     }
 
-    /// Parsed top-level frontmatter fields retained from the owning preprocessing operation.
     pub fn fields(&self) -> Option<&MermaidConfig> {
         self.fields.as_ref()
     }
@@ -488,10 +467,6 @@ impl FrontmatterSourceEvidence {
     }
 }
 
-/// Compact source-configuration evidence retained by an editor parse operation.
-///
-/// The evidence owns no copy of the Mermaid source and no YAML/JSON5 syntax tree. Paths and spans
-/// are emitted by the same parser operation that materializes Mermaid configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceConfigEvidence {
     frontmatter: Option<FrontmatterSourceEvidence>,
@@ -564,7 +539,6 @@ impl SourceConfigEvidence {
         };
     }
 
-    /// Original-source insertion point for a new frontmatter `config` block.
     pub const fn config_insert_span(&self) -> SourceSpan {
         self.config_insert_span
     }
@@ -573,7 +547,6 @@ impl SourceConfigEvidence {
         self.rewrite_safe
     }
 
-    /// Estimated owned heap storage, excluding the source text that the spans address.
     #[cfg(test)]
     pub(crate) fn estimated_owned_heap_bytes(&self) -> usize {
         let directive_storage = self
@@ -607,9 +580,6 @@ impl SourceConfigEvidence {
     }
 
     pub(super) fn set_frontmatter(&mut self, frontmatter: FrontmatterSourceEvidence) {
-        // Adding a missing `config` block is an insertion and preserves the existing YAML bytes.
-        // Parser losslessness is required only when an existing config forces full frontmatter
-        // materialization and replacement.
         if frontmatter.has_config {
             self.rewrite_safe &= frontmatter.rewrite_safe;
         }
@@ -795,8 +765,6 @@ impl<'de> Visitor<'de> for Json5ValueVisitor<'_, '_> {
         while let Some(value) = sequence.next_element_seed(Json5ValueSeed {
             capture: self.capture,
             path: SourceConfigPath::root(),
-            // Mermaid config paths do not traverse array indices. Emitting an object's keys with
-            // the parent object path would flatten the array and create false diagnostics.
             capture_keys: false,
         })? {
             values.push(value);

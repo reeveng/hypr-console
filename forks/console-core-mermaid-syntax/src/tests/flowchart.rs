@@ -283,8 +283,6 @@ fn flowchart_percent_identifiers_and_preprocessed_comments_match_mermaid() {
         &'static [&'static str],
         &'static [(&'static str, &'static str)],
     );
-    // Mermaid 12.2.0's pinned grammar/public oracle accepts these sources. A bare marker has no
-    // comment body, and markers following a semicolon remain ordinary node identifiers.
     let cases: &[Case] = &[
         (
             "flowchart TD\nA-->B\n%% comment\nC-->D",
@@ -3365,8 +3363,6 @@ fn parse_diagram_flowchart_classdef_and_class_assign_work() {
 #[test]
 fn parse_diagram_flowchart_inline_vertex_class_via_style_separator() {
     let engine = MermaidEngine::new();
-    // Mermaid `encodeEntities(...)` treats `#bbb;` as an entity placeholder when semicolons
-    // are used as statement separators. Use newlines to match upstream parsing behavior.
     let text = "graph TD\nclassDef exClass background:#bbb\nA-->B[test]:::exClass\n";
     let res = block_on(engine.parse_diagram(text, ParseOptions::default()))
         .unwrap()
@@ -4697,7 +4693,6 @@ fn flowchart_unicode_ids_keep_adjacent_edge_operators_separate() {
 
 #[test]
 fn parse_diagram_flowchart_accepts_non_ascii_node_ids() {
-    // Mermaid's flowchart lexer accepts UNICODE_TEXT in ids (mermaid@11.17.2 parses all of these).
     let engine = MermaidEngine::new();
     let text = "flowchart TD
   開始 --> 在庫確認{在庫はあるか}
@@ -4781,7 +4776,6 @@ fn parse_diagram_flowchart_accepts_unicode_whitespace_in_subgraph_direction() {
 
 #[test]
 fn parse_diagram_flowchart_rejects_non_ascii_digits_and_punctuation_in_ids() {
-    // mermaid@11.17.2 rejects both of these with "Lexical error ... Unrecognized text".
     let engine = MermaidEngine::new();
     for text in [
         "flowchart TD

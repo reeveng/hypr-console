@@ -117,7 +117,6 @@ fn add_script(out: &mut String, script: &Script) -> fmt::Result {
 }
 
 fn collect_coverage(coverage: &mut BTreeMap<u32, Coverage>, script: &Script, style: usize) {
-  // First script wins when the FreeType source ranges overlap.
   for &(first, last) in script.base {
     for code in first..=last {
       coverage.entry(code).or_insert(Coverage {
@@ -182,10 +181,10 @@ fn generate() -> Result<String, fmt::Error> {
   writeln!(out, "];\n")?;
   writeln!(
     out,
-    "#[expect(dead_code, reason = \"the generated index names every script class for lookup by tag\")]\nimpl ScriptClass {{"
+    "#[allow(dead_code, reason = \"the generated index names every script class for lookup by tag\")]\nimpl ScriptClass {{"
   )?;
   for (index, script) in SCRIPTS.iter().enumerate() {
-    writeln!(out, "    pub const {}: usize = {index};", script.tag)?;
+    writeln!(out, "    pub const {}: &'static Self = &SCRIPT_CLASSES[{index}];", script.tag)?;
   }
 
   writeln!(
@@ -205,10 +204,10 @@ fn generate() -> Result<String, fmt::Error> {
   }
   writeln!(
     out,
-    "];\n\n#[expect(dead_code, reason = \"the generated index names every style class for lookup by tag\")]\nimpl StyleClass {{"
+    "];\n\n#[allow(dead_code, reason = \"the generated index names every style class for lookup by tag\")]\nimpl StyleClass {{"
   )?;
   for (index, style) in styles.iter().enumerate() {
-    writeln!(out, "    pub const {}: usize = {index};", style.constant)?;
+    writeln!(out, "    pub const {}: &'static Self = &STYLE_CLASSES[{index}];", style.constant)?;
   }
   writeln!(
     out,

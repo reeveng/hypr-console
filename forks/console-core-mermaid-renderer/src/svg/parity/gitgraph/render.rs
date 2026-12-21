@@ -155,7 +155,7 @@ fn gitgraph_css(
 
     for i in 0..theme_color_limit {
         if i < 8 {
-            root_geometry[3][i] = false;
+            (*match &mut root_geometry { [_, _, _, element, ..] => element })[i] = false;
         }
 
         let ci = i % GITGRAPH_NAMED_COLOR_COUNT;
@@ -167,7 +167,7 @@ fn gitgraph_css(
             root_cherry_pick = false;
 
             if i < 8 && (!use_neo_theme || use_gradient) {
-                root_geometry[0][i] = false;
+                (*match &mut root_geometry { [element, ..] => element })[i] = false;
             }
 
             if use_neo_theme {
@@ -224,10 +224,10 @@ fn gitgraph_css(
                                 if let Some(facts) = node_paint.as_mut()
                                     && label_i < GITGRAPH_PALETTE_SLOT_COUNT
                                 {
-                                    facts.branches[0][label_i] = facts.source(1, &main_bkg);
+                                    (*match &mut facts.branches { [element, ..] => element })[label_i] = facts.source(1, &main_bkg);
 
                                     if let Some(primary_border_2) = primary_border {
-                                        facts.branches[1][label_i] = facts.source(3, primary_border_2);
+                                        (*match &mut facts.branches { [_, element, ..] => element })[label_i] = facts.source(3, primary_border_2);
                                     }
                                 }
                             }
@@ -246,8 +246,8 @@ fn gitgraph_css(
                         if let Some(facts) = node_paint.as_mut()
                             && i < GITGRAPH_PALETTE_SLOT_COUNT
                         {
-                            facts.commits[0][i] = 0;
-                            facts.outers[0][i] = 0;
+                            (*match &mut facts.commits { [element, ..] => element })[i] = 0;
+                            (*match &mut facts.outers { [element, ..] => element })[i] = 0;
                         }
                     },
                 }
@@ -289,11 +289,11 @@ fn gitgraph_css(
                     facts.cherry = border;
 
                     if i < GITGRAPH_PALETTE_SLOT_COUNT {
-                        facts.branches[0][i] = facts.source(1, &main_bkg);
-                        facts.branches[1][i] = border;
-                        facts.branches[2][i] = border;
-                        facts.commits[1][i] = border;
-                        facts.outers[1][i] = border;
+                        (*match &mut facts.branches { [element, ..] => element })[i] = facts.source(1, &main_bkg);
+                        (*match &mut facts.branches { [_, element, ..] => element })[i] = border;
+                        (*match &mut facts.branches { [_, _, element, ..] => element })[i] = border;
+                        (*match &mut facts.commits { [_, element, ..] => element })[i] = border;
+                        (*match &mut facts.outers { [_, element, ..] => element })[i] = border;
                         facts.arrows[i] = border;
                     }
                 }
@@ -380,17 +380,17 @@ fn gitgraph_css(
                     } else {
                         0
                     };
-                    facts.branches[0][i] = if use_dark_theme {
+                    (*match &mut facts.branches { [element, ..] => element })[i] = if use_dark_theme {
                         facts.source(1, label_fill)
                     } else {
                         slot_border
                     };
-                    facts.branches[1][i] = slot_border;
-                    facts.branches[2][i] = border;
-                    facts.commits[0][i] = slot_border;
-                    facts.commits[1][i] = slot_border;
-                    facts.outers[0][i] = slot_border;
-                    facts.outers[1][i] = slot_border;
+                    (*match &mut facts.branches { [_, element, ..] => element })[i] = slot_border;
+                    (*match &mut facts.branches { [_, _, element, ..] => element })[i] = border;
+                    (*match &mut facts.commits { [element, ..] => element })[i] = slot_border;
+                    (*match &mut facts.commits { [_, element, ..] => element })[i] = slot_border;
+                    (*match &mut facts.outers { [element, ..] => element })[i] = slot_border;
+                    (*match &mut facts.outers { [_, element, ..] => element })[i] = slot_border;
                     facts.arrows[i] = slot_border;
                 }
             }
@@ -1107,7 +1107,7 @@ fn render_gitgraph_diagram_svg_with_accessibility(
             }
 
             if let Some(receipt) = text_receipt.as_mut() {
-                let root_inherited = css.root_geometry[0][idx]
+                let root_inherited = (*match &css.root_geometry { [element_2, ..] => element_2 })[idx]
                     && node_palette
                         .prepared_fill_css(
                             crate::gitgraph::GitGraphPaletteSurface::BranchLabelBackground,
@@ -1119,7 +1119,7 @@ fn render_gitgraph_diagram_svg_with_accessibility(
                     idx,
                     &b.name,
                     root_inherited,
-                    css.root_geometry[3][idx],
+                    (*match &css.root_geometry { [_, _, _, element_2, ..] => element_2 })[idx],
                 );
             }
         }
@@ -1344,9 +1344,9 @@ fn render_gitgraph_diagram_svg_with_accessibility(
         if let Some(receipt) = text_receipt.as_mut() {
             let root_inherited = match commit_kind {
                 crate::gitgraph::GitGraphCommitKind::CherryPick => css.root_cherry_pick,
-                crate::gitgraph::GitGraphCommitKind::Highlight => css.root_geometry[2][idx],
+                crate::gitgraph::GitGraphCommitKind::Highlight => (*match &css.root_geometry { [_, _, element_2, ..] => element_2 })[idx],
                 crate::gitgraph::GitGraphCommitKind::Normal | crate::gitgraph::GitGraphCommitKind::Reverse | crate::gitgraph::GitGraphCommitKind::Merge => {
-                    css.root_geometry[1][idx]
+                    (*match &css.root_geometry { [_, element_2, ..] => element_2 })[idx]
                         && node_palette
                             .prepared_fill_css(crate::gitgraph::GitGraphPaletteSurface::Commit, idx)
                             .is_none()

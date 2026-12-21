@@ -319,7 +319,7 @@ mod tests {
     let Ok(()) = engine.value_stack.clear();
 
     engine.coords = {
-      let [_explicit_part @ ..] = &coords;
+      let _explicit_part = &coords;
       let _explicit_slice: &[_] = _explicit_part;
       _explicit_slice
     };

@@ -4,9 +4,9 @@ pub use super::hmtx::LongMetric;
 use super::hmtx::Metrics;
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontReadWithArgs, ReadArgs, ReadError};
+use console_core_font_types::{BigEndian, GlyphId, Tag};
 use console_core_never::Never;
 use core::ops::Range;
-use console_core_font_types::{BigEndian, GlyphId, Tag};
 
 #[derive(Clone, Default)]
 pub struct Vmtx<'a> {

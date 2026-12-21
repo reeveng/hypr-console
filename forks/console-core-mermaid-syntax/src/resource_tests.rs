@@ -539,7 +539,6 @@ mod tests {
         assert_eq!(projected.namespaces, 1);
         assert_eq!(projected.namespace_depth, 1);
         let canonical_text = ModelComplexity::from_serializable(model.model()).text_bytes;
-        // The published DOM ordinals, collapsed membership and collision remaps own 194 bytes.
         assert_eq!(
             model_complexity_from_render_model(parsed.model()).text_bytes,
             canonical_text + 194

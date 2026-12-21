@@ -140,13 +140,13 @@ pub(crate) struct Mount {
 
 pub(crate) enum MountChange {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for MountChange {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Unchanged,
     }
   }

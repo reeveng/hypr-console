@@ -4,6 +4,7 @@
   in builtins.fetchTree lock.nodes.nixpkgs.locked
 , pkgs ? import nixpkgs { system = "x86_64-linux"; }
 , panelFilter ? ""
+, manifestHistory ? ""
 }:
 let
   inherit (pkgs) lib;
@@ -48,26 +49,30 @@ let
     module = {
       imports = [ module ];
       systemd.services.console-test = {
-        path = [ archive ] ++ (with pkgs; [ cargo-nextest gnutar zstd git dbus ]);
+        path = [ archive ] ++ (with pkgs; [ cargo-nextest gnutar zstd git dbus bash coreutils ffmpeg ]);
         environment = {
           CARGO_TERM_COLOR = "never";
           NEXTEST_SHOW_PROGRESS = "none";
           NEXTEST_NO_INPUT_HANDLER = "true";
         };
-        serviceConfig.ExecStartPre = [ "+${archive}/bin/console-tasks guest-workspace ${archive}" ];
       };
       systemd.tmpfiles.rules = with pkgs; [
+        # Recreate Cargo's physical build path for archived tests that refuse symlinks.
+        "d /build 0755 console-test users -"
+        "L /usr/bin/cat - - - - ${coreutils}/bin/cat"
+        "L /usr/bin/sleep - - - - ${coreutils}/bin/sleep"
+        "L /usr/bin/touch - - - - ${coreutils}/bin/touch"
         "L /bin/bash - - - - ${bash}/bin/bash"
-        "L /usr/share/iso-codes - - - - ${isocodes}/share/iso-codes"
-        "L /usr/share/X11/xkb - - - - ${xkeyboard_config}/share/X11/xkb"
-        "L /usr/share/mime - - - - ${shared-mime-info}/share/mime"
-        "L /usr/share/zoneinfo - - - - ${tzdata}/share/zoneinfo"
+        # The file reader opens each directory without following symlinks.
+        "C /usr/share/iso-codes - - - - ${isocodes}/share/iso-codes"
+        "C /usr/share/X11/xkb - - - - ${xkeyboard_config}/share/xkeyboard-config-2"
+        "C /usr/share/mime - - - - ${shared-mime-info}/share/mime"
+        "C /usr/share/zoneinfo - - - - ${tzdata}/share/zoneinfo"
       ];
-      fonts.packages = [ pkgs.dejavu_fonts ];
+      fonts.packages = with pkgs; [ dejavu_fonts noto-fonts nerd-fonts.fantasque-sans-mono ];
     };
   };
   desktopModule = {
-    fonts.packages = [ pkgs.noto-fonts pkgs.nerd-fonts.fantasque-sans-mono ];
     users.users.console-test = {
       linger = true;
       extraGroups = [ "video" "render" ];
@@ -76,7 +81,7 @@ let
     systemd.services.console-test = {
       requires = [ "user@1000.service" ];
       after = [ "user@1000.service" ];
-      path = with pkgs; [ alacritty grim hyprland libnotify p7zip procps wtype ];
+      path = with pkgs; [ alacritty grim hyprland libnotify p7zip procps util-linux wtype ];
       environment = {
         XDG_RUNTIME_DIR = "/run/user/1000";
         DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/1000/bus";
@@ -156,10 +161,23 @@ let
 in
 {
   inherit (focused) kernel-gpu-checksums night-light rasterizer system-gpu-compute;
-  unit = rustVM { name = "unit"; };
+  unit = rustVM {
+    name = "unit";
+    module.systemd.services.console-test.path = [
+      (pkgs.tesseract.override { enableLanguages = [ "eng" "osd" ]; })
+    ];
+  };
   integration = rustVM {
     name = "integration";
+    module.systemd.services.console-test.path = with pkgs; [ cargo rustc curl hostname p7zip ];
     module.systemd.services.console-test.preStart = ''
+      # Only the two manifests and their commit times are needed for migration checks.
+      workspace=$(cat ${archive}/workspace-path)
+      git init --quiet --initial-branch=manifests "$workspace"
+      ${lib.optionalString (manifestHistory != "") ''
+        git -C "$workspace" fast-import --quiet < ${builtins.path { path = /. + manifestHistory; name = "console-manifests"; }}
+      ''}
+      git -C ${source} --git-dir="$workspace/.git" --work-tree=${source} add -- .
       fixture=$(mktemp -d)
       trap 'rm -rf -- "$fixture"' EXIT
       ${pkgs.nix}/bin/nix-instantiate --store "local?root=$fixture" \
@@ -171,8 +189,26 @@ in
   e2e-desktop = rustVM { name = "e2e-desktop"; wayland = true; module = desktopModule; };
   e2e-panels = rustVM {
     name = "e2e-panels";
-    wayland = true;
-    module = desktopModule;
+    module = {
+      imports = [ desktopModule ];
+      hardware.graphics.enable = true;
+      # The nested compositor needs wl_compositor v6. Give it the guest GPU
+      # and input devices directly without binding the serial VM to a VT.
+      users.groups.seat = {};
+      users.users.console-test.extraGroups = [ "seat" ];
+      systemd.services.seatd = {
+        environment.SEATD_VTBOUND = "0";
+        serviceConfig.ExecStart = "${pkgs.seatd.bin}/bin/seatd -g seat";
+      };
+      systemd.services.console-test = {
+        requires = [ "seatd.service" ];
+        after = [ "seatd.service" ];
+        environment = {
+          LIBGL_ALWAYS_SOFTWARE = "1";
+          LIBSEAT_BACKEND = "seatd";
+        };
+      };
+    };
     arguments = lib.optional (panelFilter != "") (pkgs.writeText "console-panel-test-filter" panelFilter);
   };
   e2e-live = rustVM {

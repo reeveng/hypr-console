@@ -169,20 +169,24 @@ fn decode_mermaid_css_hash_placeholders<'a>(
 
         if tail.starts_with("ﬂ°°") {
             decoded.push('#');
-            cursor += "ﬂ°°".len();
+
+            match ("ﬂ°°".len(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else if tail.starts_with("ﬂ°") {
             decoded.push('#');
-            cursor += "ﬂ°".len();
+
+            match ("ﬂ°".len(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else if tail.starts_with("¶ß") {
             decoded.push(';');
-            cursor += "¶ß".len();
+
+            match ("¶ß".len(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             let character = tail
                 .chars()
                 .next()
                 .expect("cursor remains on a UTF-8 character boundary");
             decoded.push(character);
-            cursor += character.len_utf8();
+
+            match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -215,7 +219,7 @@ fn css_scope(
             .checked_add(if is_css_identifier_character(character) {
                 character.len_utf8()
             } else {
-                1 + character.len_utf8()
+                character.len_utf8().wrapping_add(1)
             })
             .ok_or_else(|| execution.svg_byte_count_overflow())?;
     }
@@ -280,13 +284,13 @@ impl InjectionPlan {
                     find_tag_end_with_checkpoints(svg, style_start, &mut checkpoint)?
             {
                 return Ok(Self {
-                    insertion: style_end + 1,
+                    insertion: ::core::primitive::usize::wrapping_add(style_end, 1),
                     wrapped: true,
                 });
             }
 
             return Ok(Self {
-                insertion: root_end + 1,
+                insertion: ::core::primitive::usize::wrapping_add(root_end, 1),
                 wrapped: true,
             });
         }
@@ -300,7 +304,7 @@ impl InjectionPlan {
     #[must_use]
     fn projected_svg_bytes(self, svg_bytes: usize, css_bytes: usize) -> Option<usize> {
         let wrapper_bytes = if self.wrapped {
-            STYLE_OPEN.len() + STYLE_CLOSE.len()
+            STYLE_OPEN.len().wrapping_add(STYLE_CLOSE.len())
         } else {
             0
         };

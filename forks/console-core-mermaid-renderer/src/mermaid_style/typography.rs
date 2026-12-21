@@ -9,10 +9,6 @@ use super::{
 };
 use crate::text::TextStyle;
 
-/// Finds the winning root-dependent size within one element's declaration lists.
-///
-/// Compatibility measurement still approximates rem using the inherited diagram size. This
-/// detector supplies admission evidence only; it never changes measurement or emitted CSS.
 #[cfg_attr(not(feature = "all-diagrams"), allow(dead_code))]
 pub(crate) fn root_dependent_font_size<'a>(
     styles: impl IntoIterator<Item = &'a str>,
@@ -72,7 +68,6 @@ pub(crate) fn root_dependent_font_size<'a>(
     Ok(winner.and_then(|(_, declaration)| declaration))
 }
 
-/// Resolves supported font longhands against one immutable inherited style.
 pub(crate) struct TextStyleCascade<'a> {
     base: &'a TextStyle,
     style: Cow<'a, TextStyle>,

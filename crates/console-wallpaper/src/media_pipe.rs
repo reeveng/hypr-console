@@ -58,7 +58,7 @@ impl RenderPipes for LocalRenderPipes {
 }
 
 impl Output {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn take<Dependency: PipeService>(
     child: &mut BoundToParent,
   ) -> impl Effect<Self, crate::Unpainted, Dependency> {
@@ -91,7 +91,7 @@ impl Output {
     crate::diagnostic(&self.diagnostics)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn read<'buffer, Dependency: RenderPipes>(
     &'buffer mut self,
     target: &'buffer mut [u8],
@@ -194,7 +194,7 @@ pub(crate) enum FrameRead {
   Eof,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read_frame<'buffer, Dependency: RenderPipes>(
   output: &'buffer mut Output,
   frame: &'buffer mut [u8],
@@ -228,7 +228,7 @@ fn read_pixels(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn write_frame<'buffer, Dependency: PipeService>(
   input: &'buffer TimedPipe,
   frame: &'buffer [u8],

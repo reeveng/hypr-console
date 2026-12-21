@@ -1,6 +1,5 @@
 use console_core_font_configuration::{Bases, Error, FontConfig, parse_config_parts};
 use console_core_time::Duration;
-use std::time::Instant;
 
 const RUNS: u32 = 100;
 const CONFIGURATION: &str = "test-conf/fonts.conf";

@@ -5,7 +5,6 @@ use crate::svg::PreparedCommonCss;
 
 use super::config::{RequirementConfigView, RequirementLayoutSettings};
 
-/// Operation-local final Requirement CSS and the typography used by layout.
 #[derive(Debug)]
 pub(crate) struct RequirementCssBinding {
     pub(crate) common: PreparedCommonCss,

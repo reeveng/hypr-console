@@ -58,7 +58,6 @@ fn generic_serde_checks_actual_container_depth_before_serializing() {
     }
     let error = serde_json::to_vec(&chain(129)).unwrap_err();
     assert!(error.to_string().contains("128"));
-    // An empty container contributes to depth even though it has no child value.
     let mut empty = Value::Array(Vec::new());
     for _ in 0..128 {
         empty = Value::Array(vec![empty]);

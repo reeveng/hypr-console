@@ -76,7 +76,7 @@ pub struct Forked {
 pub struct ForkCancellation(OwnedFd);
 
 impl ForkCancellation {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn interrupt<Dependency: ProcessSignals>(
     &self,
     insistence: Insistence,
@@ -104,7 +104,7 @@ enum Same {
   Other,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forked() -> impl crate::Effect<Forked, io::Error, Command> {
   |command: &mut Command| {
     crate::LocalSupervision::run(console_program_lifetime::supervision::in_group(command))
@@ -157,7 +157,7 @@ impl Forked {
     Ok(self.child.stderr.take())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait<TimeSource: Clock>(&mut self) -> impl Effect<ExitStatus, io::Error, TimeSource> {
     move |clock: &mut TimeSource| {
       drop(self.child.stdin.take());
@@ -206,7 +206,7 @@ impl Drop for Forked {
 }
 
 impl ProcessIdentity {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn interrupt<Dependency: ProcessSignals>(
     self,
     insistence: Insistence,

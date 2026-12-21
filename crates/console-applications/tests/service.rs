@@ -16,7 +16,7 @@ struct Busy;
 enum TrashSlot {
   #[default]
   Empty,
-  Taken(File),
+  Claimed(File),
 }
 
 #[derive(Default)]
@@ -46,9 +46,9 @@ impl Trash for Desktop {
 
   fn trash(&mut self, file: &File) -> Result<(), Busy> {
     match self.trashed {
-      TrashSlot::Taken(_) => Err(Busy),
+      TrashSlot::Claimed(_) => Err(Busy),
       TrashSlot::Empty => {
-        self.trashed = TrashSlot::Taken(*file);
+        self.trashed = TrashSlot::Claimed(*file);
         Ok(())
       }
     }
@@ -66,6 +66,6 @@ fn the_platform_supplies_application_and_file_identifiers() -> Result<(), Never>
 
   assert_eq!(service::trash(&File(1)).run(&mut desktop), Ok(()));
   assert_eq!(service::trash(&File(2)).run(&mut desktop), Err(Busy));
-  assert_eq!(desktop.trashed, TrashSlot::Taken(File(1)));
+  assert_eq!(desktop.trashed, TrashSlot::Claimed(File(1)));
   Ok(())
 }

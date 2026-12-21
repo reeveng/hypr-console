@@ -657,7 +657,6 @@ fn wardley_svg_uses_upstream_direct_annotation_theme_roles() {
                 "wardley": {
                     "axisColor": "#010203",
                     "axisTextColor": "#111213",
-                    // These style-level roles must not override Wardley's direct SVG attributes.
                     "annotationStroke": "#212223",
                     "annotationTextColor": "#313233",
                     "annotationFill": "#414243"

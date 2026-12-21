@@ -6,8 +6,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use console_login_session::{
-  Credentials, LoginError, Request, Rules, Stage, authenticate, authenticate_without_secret,
-  trusted,
+  BorrowedSecret, Credentials, LoginError, Request, Rules, Stage, authenticate,
+  authenticate_without_secret, trusted,
 };
 
 const SERVICE: &str = "console-login-test";
@@ -73,7 +73,8 @@ fn the_pattern_is_what_a_module_is_handed_when_it_asks_for_a_password()
     rules: Rules::Directory(&folder),
   };
 
-  authenticate(request, "tat").map_err(|why| format!("the right pattern was refused: {why}"))?;
+  console_login_session::LocalPam::run(authenticate(request, BorrowedSecret("tat")))
+    .map_err(|why| format!("the right pattern was refused: {why}"))?;
 
   Ok(())
 }
@@ -89,7 +90,7 @@ fn a_wrong_pattern_is_refused_before_anything_past_the_secret_is_asked()
     rules: Rules::Directory(&folder),
   };
 
-  match authenticate(request, "tab") {
+  match console_login_session::LocalPam::run(authenticate(request, BorrowedSecret("tab"))) {
     Ok(_) => Err(Box::from("a wrong pattern was let in")),
     Err(why) => {
       assert!(
@@ -119,7 +120,10 @@ fn a_secretless_check_cannot_answer_a_password_prompt() -> Result<(), Box<dyn Er
     rules: Rules::Directory(&folder),
   };
 
-  assert!(matches!(authenticate_without_secret(request), Err(_reason)));
+  assert!(matches!(
+    console_login_session::LocalPam::run(authenticate_without_secret(request)),
+    Err(_reason)
+  ));
 
   Ok(())
 }
@@ -147,9 +151,15 @@ fn console_pam_denies_missing_and_incomplete_services() -> Result<(), Box<dyn Er
       person: &person,
       rules: Rules::Directory(&folder),
     };
-    assert!(matches!(authenticate_without_secret(request), Err(_reason)));
     assert!(matches!(
-      authenticate(request, "fixture password"),
+      console_login_session::LocalPam::run(authenticate_without_secret(request)),
+      Err(_reason)
+    ));
+    assert!(matches!(
+      console_login_session::LocalPam::run(authenticate(
+        request,
+        BorrowedSecret("fixture password")
+      )),
       Err(_reason)
     ));
   }
@@ -167,16 +177,16 @@ fn a_session_opens_with_what_it_was_handed_and_closes_when_dropped() -> Result<(
     person: &person,
     rules: Rules::Directory(&folder),
   };
-  let transaction = authenticate(request, "tat")
-    .map_err(|why| format!("the right pattern was refused: {why}"))?;
-  let session = transaction
-    .open_session(
-      "tty7",
-      &[("XDG_SESSION_CLASS", "user"), ("XDG_VTNR", "1")],
-      Credentials::Establish,
-    )
-    .map_err(|why| format!("the session would not open: {why}"))?;
-  let Ok(environment) = session.environment();
+  let transaction =
+    console_login_session::LocalPam::run(authenticate(request, BorrowedSecret("tat")))
+      .map_err(|why| format!("the right pattern was refused: {why}"))?;
+  let session = console_login_session::LocalPam::run(transaction.open_session(
+    "tty7",
+    &[("XDG_SESSION_CLASS", "user"), ("XDG_VTNR", "1")],
+    Credentials::Establish,
+  ))
+  .map_err(|why| format!("the session would not open: {why}"))?;
+  let Ok(environment) = console_login_session::LocalPam::run(session.environment());
 
   assert!(
     environment
@@ -222,16 +232,15 @@ fn the_greeter_session_opens_under_rules_that_deny_every_credential() -> Result<
     person: &person,
     rules: Rules::Directory(&folder),
   };
-  let transaction = trusted(request)
+  let transaction = console_login_session::LocalPam::run(trusted(request))
     .map_err(|why| format!("the greeter was refused before its session: {why}"))?;
 
-  transaction
-    .open_session(
-      "tty1",
-      &[("XDG_SESSION_CLASS", "greeter")],
-      Credentials::Without,
-    )
-    .map_err(|why| format!("the greeter's session would not open: {why}"))?;
+  console_login_session::LocalPam::run(transaction.open_session(
+    "tty1",
+    &[("XDG_SESSION_CLASS", "greeter")],
+    Credentials::Without,
+  ))
+  .map_err(|why| format!("the greeter's session would not open: {why}"))?;
 
   Ok(())
 }
@@ -246,14 +255,14 @@ fn asking_those_rules_for_credentials_is_what_stopped_the_first_boot()
     person: &person,
     rules: Rules::Directory(&folder),
   };
-  let transaction = trusted(request)
+  let transaction = console_login_session::LocalPam::run(trusted(request))
     .map_err(|why| format!("the greeter was refused before its session: {why}"))?;
 
-  match transaction.open_session(
+  match console_login_session::LocalPam::run(transaction.open_session(
     "tty1",
     &[("XDG_SESSION_CLASS", "greeter")],
     Credentials::Establish,
-  ) {
+  )) {
     Ok(_) => Err(Box::from(
       "pam_deny gave credentials, so the greeter's rules are not what this test thinks",
     )),
@@ -284,7 +293,8 @@ fn a_trusted_login_is_never_asked_for_a_secret() -> Result<(), Box<dyn Error>> {
     rules: Rules::Directory(&folder),
   };
 
-  trusted(request).map_err(|why| format!("a login nobody types was refused: {why}"))?;
+  console_login_session::LocalPam::run(trusted(request))
+    .map_err(|why| format!("a login nobody types was refused: {why}"))?;
 
   Ok(())
 }

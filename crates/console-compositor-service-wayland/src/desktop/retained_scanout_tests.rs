@@ -1,6 +1,8 @@
 //! Compare retained scanout buffers with an independently redrawn frame.
 
-use super::{Desktop, OUTPUT, OutputMode, color::SurfaceColor, output, session_lock};
+use super::{
+  Desktop, OUTPUT, OutputMode, TilingAppearance, color::SurfaceColor, output, session_lock,
+};
 use crate::buffers::{Frame, PixelFormat};
 use crate::popup::Shell;
 use crate::presentation::{
@@ -342,6 +344,10 @@ fn direct_capture_requires_a_single_opaque_image_without_cursor() -> io::Result<
 
     result.is_some()
   };
+  assert!(!source(&scene, Cursor::Hidden));
+  let Ok(appearance) = TilingAppearance::borderless();
+  let Ok(()) = scene.configure_tiling(appearance);
+  let Ok(()) = scene.arranged();
   assert!(source(&scene, Cursor::Hidden));
   let window = scene
     .windows

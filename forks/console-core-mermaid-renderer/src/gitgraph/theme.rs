@@ -42,9 +42,14 @@ impl GitGraphLabelEvent {
     #[must_use]
     fn text(self, layout: &GitGraphDiagramLayout) -> Option<&str> {
         match self {
-            Self::Commit(index) => Some(layout.commits.get(index)?.id.as_str()),
+            Self::Commit(index) => {
+                let commit = layout.commits.get(index)?;
+
+                Some(commit.id.as_str())
+            }
             Self::Tag(commit_index, output_index) => {
-                let tags = &layout.commits.get(commit_index)?.tags;
+                let commit = layout.commits.get(commit_index)?;
+                let tags = &commit.tags;
                 tags.get(tags.len().checked_sub(output_index.checked_add(1)?)?)
                     .map(String::as_str)
             }
@@ -52,7 +57,6 @@ impl GitGraphLabelEvent {
     }
 }
 
-/// Expected commit-label and reversed-tag order shared by independent family receipts.
 #[derive(Debug)]
 struct GitGraphLabelEvents<'a> {
     layout: &'a GitGraphDiagramLayout,
@@ -88,11 +92,14 @@ impl Iterator for GitGraphLabelEvents<'_> {
 
             if self.next_tag < commit.tags.len() {
                 let tag = self.next_tag;
-                self.next_tag += 1;
+
+                match (1, &mut self.next_tag) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Some(GitGraphLabelEvent::Tag(self.commit_index, tag));
             }
 
-            self.commit_index += 1;
+            match (1, &mut self.commit_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.label_checked = false;
             self.next_tag = 0;
         }
@@ -356,16 +363,6 @@ struct ExpectedStylesheetRule {
     slot: usize,
 }
 
-/// Family-local projection of the direct GitGraph theme routes.
-///
-/// The plan owns only the eight visible palette slots consumed by commit shapes, arrows, and branch
-/// label backgrounds plus the static Edge stroke consumed by visible branch lines. The terminal
-/// writer resolves the actual Mermaid source for each surface and suppresses a direct value when
-/// explicit source or site configuration owns that source. Mermaid keeps ownership of `gitInvN`,
-/// `gitBranchLabelN`, text colors, and every unsupported Edge selector or paint kind. The terminal
-/// writer must provide a complete occurrence receipt before either route can become Applied
-/// evidence. The historical type name remains the central artifact seam while the family-local
-/// implementation deepens behind it.
 #[derive(Debug)]
 pub(crate) struct GitGraphNodePalettePlan {
     fills_by_slot: [Option<GitGraphNodePaletteFill>; GITGRAPH_PALETTE_SLOT_COUNT],
@@ -433,7 +430,7 @@ impl GitGraphNodePalettePlan {
             plan.resolve_node_palette(theme_2, work_meter)?;
         }
 
-        plan.branch_stroke = GitGraphBranchStrokePlan::resolve(
+        let resolve = GitGraphBranchStrokePlan::resolve(
             theme_2,
             effective_config,
             if layout.show_branches {
@@ -444,6 +441,7 @@ impl GitGraphNodePalettePlan {
             work_meter,
             &mut plan.evidence,
         )?;
+        plan.branch_stroke = resolve;
         Ok(plan)
     }
 
@@ -480,7 +478,7 @@ impl GitGraphNodePalettePlan {
                     let style = theme.style_with_work_meter(
                         ThemeTarget::Node,
                         ThemeVariant::Default,
-                        Some(slot + 1),
+                        Some(slot.wrapping_add(1)),
                         work_meter,
                     )?;
                     self.fill_winner_by_slot[slot] = style.fill_resolution().winner().is_some();
@@ -489,7 +487,7 @@ impl GitGraphNodePalettePlan {
                         continue;
                     }
 
-                    let Some(color) = theme.series_color(ThemeTarget::Node, slot + 1) else {
+                    let Some(color) = theme.series_color(ThemeTarget::Node, slot.wrapping_add(1)) else {
                         self.evidence.mark_residual(
                             key,
                             FamilyThemeResidualReason::UnsupportedOrdinalPalette,
@@ -686,7 +684,8 @@ impl GitGraphNodePalettePlan {
             GitGraphPaletteSurface::Arrow => 1,
             GitGraphPaletteSurface::BranchLabelBackground => 2,
         };
-        let &(fill_active, stroke_active) = self.terminal_declarations.get(slot)?.get(index)?;
+        let terminal_declaration = self.terminal_declarations.get(slot)?;
+        let &(fill_active, stroke_active) = terminal_declaration.get(index)?;
         (if stroke { stroke_active } else { fill_active })
             .then(|| {
                 self.fills_by_slot[slot]
@@ -904,8 +903,6 @@ impl GitGraphNodePalettePlan {
     }
 }
 
-/// Writer-owned proof that all GitGraph palette rules and visible occurrences reached terminal
-/// SVG in their canonical order.
 #[derive(Debug)]
 pub(crate) struct GitGraphNodePaletteReceipt {
     ownership: GitGraphPaletteSurfaceOwnership,
@@ -966,7 +963,8 @@ impl GitGraphNodePaletteReceipt {
             == Some(ExpectedStylesheetRule { surface, slot })
             && plan.terminal_fill_css(surface, slot, self.ownership) == emitted_fill
             && plan.terminal_stroke_css(surface, slot, self.ownership) == emitted_stroke;
-        self.next_rule += 1;
+
+        match (1, &mut self.next_rule) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_branch_label(&mut self, plan: &GitGraphNodePalettePlan, slot: usize) {
@@ -977,14 +975,16 @@ impl GitGraphNodePaletteReceipt {
             .copied()
             == Some(slot);
         self.record_capability(plan, GitGraphPaletteSurface::BranchLabelBackground, slot);
-        self.next_branch_label += 1;
+
+        match (1, &mut self.next_branch_label) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_arrow(&mut self, plan: &GitGraphNodePalettePlan, slot: usize) {
         self.initialize();
         self.values_match &= plan.expected_arrow_slots.get(self.next_arrow).copied() == Some(slot);
         self.record_capability(plan, GitGraphPaletteSurface::Arrow, slot);
-        self.next_arrow += 1;
+
+        match (1, &mut self.next_arrow) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_commit_element(
@@ -1007,7 +1007,8 @@ impl GitGraphNodePaletteReceipt {
                 role,
             });
         self.record_capability(plan, GitGraphPaletteSurface::Commit, slot);
-        self.next_commit_element += 1;
+
+        match (1, &mut self.next_commit_element) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn record_capability(

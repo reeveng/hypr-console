@@ -604,8 +604,6 @@ ishikawa-beta
     assert!(svg.contains(r#"class="ishikawa-head""#));
     assert!(svg.contains(r#"class="ishikawa-label-box""#));
     assert!(svg.contains(r#"id="ishikawa-arrow-ishikawa-test""#));
-    // Mermaid keeps root `fontSize` for deterministic layout but uses the selected
-    // theme variable (16px here) for the diagram stylesheet.
     assert!(svg.contains(r##".ishikawa text { font-family: "trebuchet ms",verdana,arial,sans-serif; font-size: 16px;"##));
     assert!(svg.contains(r#"stroke: #008800"#));
 

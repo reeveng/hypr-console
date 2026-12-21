@@ -1,5 +1,6 @@
 //! Exercise the installed playback graph against a private, virtual output.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::command_for;
 use console_core_time::Duration;
@@ -93,7 +94,7 @@ impl Playback<'_> {
 type StereoFrame = (f64, f64);
 
 struct Session {
-  path: PathBuf,
+  path: TemporaryPath,
   files: PathBuf,
   children: Vec<Detached>,
 }
@@ -135,8 +136,11 @@ impl Session {
       console_core_temporary_directories::private(test),
     )
     .map_err(io::Error::other)?;
+    let Ok(runtime) = TemporaryPath::directory(path, |_, fault| {
+      eprintln!("removing sound test directory: {fault}")
+    });
     let session = Self {
-      path,
+      path: runtime,
       files: root.join("files"),
       children: Vec::new(),
     };
@@ -267,10 +271,6 @@ impl Drop for Session {
       let _already_stopped_if_kill_failed = LocalChildren::run(child.kill());
       let _reaped = LocalChildren::run(child.wait());
     }
-
-    drop(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.path),
-    ));
   }
 }
 
@@ -580,12 +580,12 @@ fn full_scale_surprises_stay_bounded_after_quiet_playback() -> io::Result<()> {
 #[ignore = "starts a private WirePlumber and PipeWire session on a Linux host"]
 fn output_bounds_inter_sample_peaks_with_leveling_disabled() -> io::Result<()> {
   let start = SEGMENT.saturating_mul(2);
-  let transients = [start..start.saturating_add(128)];
+  let transient = start..start.saturating_add(128);
   let samples = monitored(
     "inter-sample",
     &[NORMAL, SILENCE, SILENCE, SILENCE],
     Playback {
-      transients: &transients,
+      transients: std::slice::from_ref(&transient),
       transient: Transient::InterSample,
       leveling: Leveling::Disabled,
       ..Playback::DEFAULT

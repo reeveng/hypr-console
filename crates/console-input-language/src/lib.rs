@@ -86,7 +86,7 @@ impl LanguageServices for LocalLanguage {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn active<Dependency: LanguageServices>() -> impl Effect<&'static Alphabet, Never, Dependency>
 {
   |services: &mut Dependency| {
@@ -116,7 +116,7 @@ impl std::fmt::Display for SelectError {
 
 impl std::error::Error for SelectError {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn select<Dependency: LanguageServices>(
   alphabet: &Alphabet,
 ) -> impl Effect<(), SelectError, Dependency> {
@@ -133,7 +133,7 @@ pub fn select<Dependency: LanguageServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reload_screen<Dependency: LanguageServices>() -> impl Effect<(), Never, Dependency> {
   |services: &mut Dependency| match services.reload() {
     Ok(()) => Ok(()),

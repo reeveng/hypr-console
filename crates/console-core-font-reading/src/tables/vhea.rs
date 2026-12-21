@@ -2,9 +2,9 @@
 
 use crate::table_ref::{MinByteRange, TopLevelTable};
 use crate::{FontData, FontRead, ReadError};
+use console_core_font_types::{BigEndian, FWord, FixedSize, Tag, UfWord, Version16Dot16};
 use console_core_never::Never;
 use core::ops::Range;
-use console_core_font_types::{BigEndian, FWord, FixedSize, Tag, UfWord, Version16Dot16};
 
 #[derive(Clone, Copy, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]

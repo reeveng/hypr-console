@@ -55,8 +55,6 @@ pub(super) fn layout(
     let hidden = state_hidden_prefixes(model);
     let settings =
         StateConfigView::new(config).layout_settings(&model.direction, style_plan.compatibility());
-    // The parser retains each note declaration, while StateDB overwrites the physical
-    // note-group metadata. Preserve the final group identity without orphaning earlier notes.
     let mut note_groups = HashMap::new();
     for node in &model.nodes {
         if node.shape == "noteGroup"
@@ -107,8 +105,6 @@ pub(super) fn layout(
         let (width, height) = if group {
             (0.0, 0.0)
         } else if matches!(node.shape.as_str(), "fork" | "join") {
-            // ELK insertMeasuredNode replaces forkJoin's padded dimensions with the
-            // painted element bbox. Dagre retains that shape function's padding.
             let rankdir = match resolved_directions[node.id.as_str()] {
                 elk::Direction::Right => dugong::RankDir::LR,
                 elk::Direction::Left => dugong::RankDir::RL,
@@ -136,8 +132,6 @@ pub(super) fn layout(
                 )
             };
             painted_group_labels.insert(node.id.as_str(), elk::Label { width, height });
-            // Mermaid ELK's getMeasuredLabelData removes the 2px labelBBox adjustment
-            // before reserving the title strip; the cluster painter retains the full bbox.
             Some(elk::Label {
                 width,
                 height: (height - 2.0).max(0.0),
@@ -279,9 +273,6 @@ pub(super) fn layout(
         elk_edge_paths: HashMap::new(),
     };
     for mut node in placed.nodes {
-        // ELK may materialize helper vertices for native self-loops. Mermaid's public
-        // StateDB layout exposes only semantic nodes; retain their route sections in the
-        // edge sidecar but never leak helper IDs into compatibility layout JSON.
         if !source_nodes.contains_key(node.id.as_str()) && is_self_loop_helper(&node.id) {
             continue;
         }
@@ -398,8 +389,6 @@ fn prepare_paint_paths(
         .enumerate()
         .map(|(i, n)| (n.id.clone(), i))
         .collect();
-    // The upstream adapter centers small shapes on the first attached side anchor before
-    // computing any route. This matters for start/end circles and fork/join bars.
     let mut aligned = std::collections::HashSet::new();
     for edge in &layout.edges {
         for (id, anchor) in [

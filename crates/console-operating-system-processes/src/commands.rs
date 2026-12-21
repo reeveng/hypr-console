@@ -9,7 +9,7 @@ use std::time::Instant;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::{Timespec, poll};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
 use crate::Effect;
@@ -35,18 +35,18 @@ const EXIT_POLL: Duration = Duration::from_millis(10);
 const REMAINING_PASSES: u32 = 1024;
 
 #[doc = "Capture both streams within one deadline. Callers configure standard input."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_command(budget: CaptureBudget) -> impl Effect<Output, io::Error, Command> {
   capture_with_stderr(budget, Stdio::piped())
 }
 
 #[doc = "Capture standard output within a deadline and discard standard error."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_stdout(budget: CaptureBudget) -> impl Effect<Output, io::Error, Command> {
   capture_with_stderr(budget, Stdio::null())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn capture_with_stderr(
   budget: CaptureBudget,
   stderr: Stdio,
@@ -59,7 +59,7 @@ fn capture_with_stderr(
 }
 
 #[doc = "Wait for a command whose standard streams are inherited or supplied by the caller."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn command_status(
   time: Duration,
 ) -> impl Effect<std::process::ExitStatus, io::Error, Command> {
@@ -99,8 +99,11 @@ pub fn collect_child(
   let stdout = child.stdout.take();
   let stderr = child.stderr.take();
 
-  match collect(
+  let Ok(exit) = exit_descriptor(&child);
+
+  match collect_with_exit(
     &mut child,
+    exit,
     (stdout, stderr),
     Child::try_wait,
     budget,
@@ -126,6 +129,7 @@ type CheckExit<P> = fn(&mut P) -> io::Result<Option<std::process::ExitStatus>>;
 
 struct Reading<'p, P, Report> {
   child: &'p mut P,
+  exit: Option<OwnedFd>,
   capture: Capture,
   report: &'p mut Report,
   phase: ChildPhase,
@@ -143,6 +147,17 @@ enum ChildPhase {
 
 pub fn collect<P>(
   child: &mut P,
+  streams: (Option<ChildStdout>, Option<ChildStderr>),
+  try_wait: CheckExit<P>,
+  budget: CaptureBudget,
+  report: &mut impl OutputReport,
+) -> io::Result<Output> {
+  collect_with_exit(child, None, streams, try_wait, budget, report)
+}
+
+fn collect_with_exit<P>(
+  child: &mut P,
+  exit: Option<OwnedFd>,
   (printing, complaints): (Option<ChildStdout>, Option<ChildStderr>),
   try_wait: CheckExit<P>,
   budget: CaptureBudget,
@@ -163,6 +178,7 @@ pub fn collect<P>(
   };
   let reading = Reading {
     child,
+    exit,
     capture,
     report,
     phase: ChildPhase::Running,
@@ -238,7 +254,7 @@ impl<P, Report: OutputReport> Reading<'_, P, Report> {
 
     match (&self.capture.printing, &self.capture.complaints) {
       (None, None) => {
-        wait_for_poll(remaining.min(EXIT_POLL))?;
+        wait_for_exit(self.exit.as_ref(), remaining)?;
       }
       (Some(_), _) | (None, Some(_)) => {
         let _progress = self
@@ -435,6 +451,7 @@ fn read_pipe<'a>(
 
 pub fn wait_child(child: &mut Child, time: Duration) -> io::Result<ExitStatus> {
   let Ok(started) = monotonic_now();
+  let Ok(exit) = exit_descriptor(child);
   let waited = iterate(child, |pending| {
     match pending.try_wait() {
       Ok(Some(status)) => return Ok(Step::Halt(Ok(status))),
@@ -450,7 +467,7 @@ pub fn wait_child(child: &mut Child, time: Duration) -> io::Result<ExitStatus> {
         io::ErrorKind::TimedOut,
         "the child exceeded its deadline",
       )))),
-      _remaining => Ok(match wait_for_poll(remaining.min(EXIT_POLL)) {
+      _remaining => Ok(match wait_for_exit(exit.as_ref(), remaining) {
         Ok(()) => Step::Again(pending),
         Err(fault) => Step::Halt(Err(fault)),
       }),
@@ -467,10 +484,38 @@ pub(crate) fn monotonic_now() -> Result<Instant, Never> {
   SystemMonotonicClock::observe()
 }
 
-fn wait_for_poll(time: Duration) -> io::Result<()> {
+#[doc = "Wait on the child after pipe EOF so a pending exit need not cost a polling interval."]
+fn exit_descriptor(child: &Child) -> Result<Option<OwnedFd>, Never> {
+  cfg_select! {
+    target_os = "linux" => {
+      use rustix::process::{Pid, PidfdFlags, pidfd_open};
+      let process = match i32::try_from(child.id()) {
+        Ok(raw) => Pid::from_raw(raw),
+        Err(_outside_pid_range) => None,
+      };
+      Ok(process.and_then(|pid| match pidfd_open(pid, PidfdFlags::empty()) {
+        Ok(descriptor) => Some(descriptor),
+        Err(fault) => {
+          console_core_logging::debug!("waiting for a child without a pidfd: {fault}");
+          None
+        }
+      }))
+    }
+    _ => {
+      let _ = child;
+      Ok(None)
+    }
+  }
+}
+
+fn wait_for_exit(exit: Option<&OwnedFd>, remaining: Duration) -> io::Result<()> {
+  let (mut descriptor, time) = match exit {
+    Some(fd) => (Some(PollFd::new(fd, PollFlags::IN)), remaining),
+    None => (None, remaining.min(EXIT_POLL)),
+  };
   let timeout = Timespec::try_from(time).map_err(io::Error::other)?;
 
-  match poll(&mut [], Some(&timeout)) {
+  match poll(descriptor.as_mut_slice(), Some(&timeout)) {
     Ok(_) | Err(Errno::INTR) => Ok(()),
     Err(fault) => Err(io::Error::from(fault)),
   }

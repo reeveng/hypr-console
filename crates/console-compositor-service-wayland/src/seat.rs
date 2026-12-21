@@ -145,7 +145,7 @@ pub enum CursorSelection {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClickFocus {
   ClickedWindow,
-  Keep,
+  Retain,
 }
 
 pub enum SelectionAccess {
@@ -187,14 +187,14 @@ pub struct EventStamp {
 }
 
 enum InputChange {
-  Changed,
+  Modified,
   Unchanged,
 }
 
 impl From<bool> for InputChange {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Unchanged,
     }
   }
@@ -236,7 +236,7 @@ impl Seat {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<Files: FileSystem, Memory: SealedMemoryProvider>(
     position: Point<i32>,
     available: wl_seat::Capability,
@@ -886,7 +886,7 @@ impl Seat {
 
     match change {
       InputChange::Unchanged => return Ok(()),
-      InputChange::Changed => {}
+      InputChange::Modified => {}
     }
 
     let before = self.modifiers;
@@ -979,7 +979,7 @@ impl Seat {
 
         match focus {
           ClickFocus::ClickedWindow => self.focus_keyboard(Some(root), serial),
-          ClickFocus::Keep => Ok(()),
+          ClickFocus::Retain => Ok(()),
         }
       }
       Press::Up => Ok(()),
@@ -1426,6 +1426,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Desktop {
   }
 }
 
+#[must_use]
+fn invalid_host_keymap() -> core::result::Result<io::Error, console_core_never::Never> {
+  Ok(io::Error::new(
+    io::ErrorKind::InvalidData,
+    "invalid host keymap size",
+  ))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1486,12 +1494,4 @@ mod tests {
 
     Ok(())
   }
-}
-
-#[must_use]
-fn invalid_host_keymap() -> core::result::Result<io::Error, console_core_never::Never> {
-  Ok(io::Error::new(
-    io::ErrorKind::InvalidData,
-    "invalid host keymap size",
-  ))
 }

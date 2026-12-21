@@ -20,14 +20,20 @@ where
     P: BorrowMut<Vec<Vec<Point2D<F>>>>,
 {
     fn fill_polygons(&self, mut polygon_list: P, o: &mut Options) -> crate::core::OpSet<F> {
-        let mut gap = o.hachure_gap.map(_c::<F>).unwrap_or_else(|| _c::<F>(-1.0));
+        let mut gap = match o.hachure_gap.map(_c::<F>) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c::<F>(-1.0),
+        };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(gap < F::zero(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                gap = o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c::<F>(1.0)) * _c::<F>(4.0);
+                gap = (match o.stroke_width.map(_c::<F>) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c::<F>(1.0),
+                }) * _c::<F>(4.0);
             },
             ::core::option::Option::None => {},
         }
@@ -37,7 +43,10 @@ where
         o2.set_hachure_gap(Some(gap.to_f32().unwrap()));
         let lines = polygon_hachure_lines(polygon_list.borrow_mut().as_mut_slice(), &o2);
         let zig_zag_angle =
-            (_c::<F>(f32::PI()) / _c::<F>(180.0)) * _c::<F>(o.hachure_angle.unwrap_or(0.0));
+            (_c::<F>(f32::PI()) / _c::<F>(180.0)) * _c::<F>(match o.hachure_angle {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => 0.0,
+            });
         let mut zig_zag_lines = vec![];
         let dgx = gap * _c::<F>(0.5) * Trig::cos(zig_zag_angle);
         let dgy = gap * _c::<F>(0.5) * Trig::sin(zig_zag_angle);

@@ -232,22 +232,13 @@ where
     }
 }
 
-/// Shared wrapping output with the exact lines used to calculate its metrics.
 #[derive(Debug, Clone)]
 pub struct WrappedTextLayout {
     pub metrics: TextMetrics,
     pub lines: Vec<String>,
-    /// Natural pre-wrap width for HTML-like labels; absent for SVG-like labels.
     pub raw_width: Option<f64>,
 }
 
-/// Measures and wraps text using Merman's existing whitespace and line-break rules.
-///
-/// The callback receives complete candidate strings, preserving shaping and kerning. It must
-/// return finite, non-negative CSS pixel widths. `line_height_px` is supplied by the active font
-/// backend rather than estimated from font size and must be finite and non-negative.
-/// Callback errors abort immediately, including
-/// errors raised while measuring the natural width or final emitted lines.
 pub fn try_measure_wrapped_text<E>(
     text: &str,
     style: &TextStyle,
@@ -262,11 +253,6 @@ pub fn try_measure_wrapped_text<E>(
     Ok(layout)
 }
 
-/// Wraps with the shared policy and returns each emitted row's measured payload in row order.
-/// Candidate payloads are discarded; final payloads can supply height without another probe.
-/// No text or measurement cache is introduced, and callback errors abort immediately.
-/// Widths must be finite and non-negative. Height remains zero for the caller to derive from
-/// the payloads. Temporary payload storage is linear in the number of emitted rows.
 pub fn try_measure_wrapped_text_with_line_metrics<E, M>(
     text: &str,
     style: &TextStyle,
@@ -290,16 +276,6 @@ pub struct DeterministicTextMeasurer {
 }
 
 impl DeterministicTextMeasurer {
-    /// Uses caller-supplied widths with Merman's wrapping behavior.
-    ///
-    /// Uses `width_px` to measure complete candidate strings while Merman retains its wrapping and
-    /// line-height behavior. Vertical metrics and baseline offsets remain deterministic
-    /// approximations; the callback does not provide glyph bounds or font ascent/descent.
-    /// HTML candidates retain unselected U+00AD controls for shaping. The callback must measure
-    /// their zero glyph advance without deleting the input controls before shaping.
-    ///
-    /// The callback must return a finite, non-negative width in CSS pixels. Use
-    /// [`crate::environment::HostTextMeasurer`] when measurement can fail or vary by operation.
     #[must_use]
     pub fn with_width_callback(
         self,
@@ -353,23 +329,23 @@ impl DeterministicTextMeasurer {
             if rest.starts_with('<') {
                 let bytes = text.as_bytes();
 
-                if i + 3 < bytes.len()
-                    && matches!(bytes[i + 1], b'b' | b'B')
-                    && matches!(bytes[i + 2], b'r' | b'R')
+                if i.wrapping_add(3) < bytes.len()
+                    && matches!(bytes[i.wrapping_add(1)], b'b' | b'B')
+                    && matches!(bytes[i.wrapping_add(2)], b'r' | b'R')
                 {
-                    let mut j = i + 3;
+                    let mut j = i.wrapping_add(3);
 
                     while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
-                        j += 1;
+                        j = j.wrapping_add(1);
                     }
 
                     if match <[_]>::get(&*bytes, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'/', ::core::option::Option::None => false } {
-                        j += 1;
+                        j = j.wrapping_add(1);
                     }
 
                     if match <[_]>::get(&*bytes, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'>', ::core::option::Option::None => false } {
                         out.push('\n');
-                        i = j + 1;
+                        i = j.wrapping_add(1);
                         continue;
                     }
                 }
@@ -385,7 +361,8 @@ impl DeterministicTextMeasurer {
             };
 
             out.push(ch);
-            i += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         out
@@ -952,12 +929,13 @@ fn wrapped_text_layout<W: LineWidthProvider>(
             )?;
             lines.extend(planned.into_iter().map(|line_3| line_3.text));
         } else if let Some(width) = max_width_2 {
-            lines.extend(DeterministicTextMeasurer::wrap_line(
+            let wrap_line = DeterministicTextMeasurer::wrap_line(
                 &line,
                 width,
                 break_long_words,
                 width_model,
-            )?);
+            )?;
+            lines.extend(wrap_line);
         } else {
             lines.push(line);
         }

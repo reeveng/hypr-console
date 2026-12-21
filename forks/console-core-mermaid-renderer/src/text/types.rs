@@ -22,10 +22,6 @@ impl SvgTextEntityMode {
 pub enum WrapMode {
     #[default]
     SvgLike,
-    /// SVG `<text>` behaves as a single shaping run (no whitespace-to-`<tspan>` tokenization).
-    ///
-    /// Mermaid uses this behavior in some diagrams (e.g. sequence message labels), where the
-    /// resulting `getBBox()` width differs measurably from per-word `<tspan>` tokenization.
     SvgLikeSingleRun,
     HtmlLike,
 }
@@ -58,8 +54,6 @@ pub struct TextMetrics {
 }
 
 impl TextMetrics {
-    /// Apply Mermaid's `labelHelper` minimum without changing the text's height or wrapping.
-    /// The caller selects shapes that use `labelHelper`; explicit shape widths remain authoritative.
     #[must_use]
     pub(crate) fn with_label_min_width(
         mut self,

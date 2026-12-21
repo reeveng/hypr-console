@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use super::ThemeTarget;
 
-/// Diagnostic locations only; these never participate in visual recipe identity.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ThemeSourceMap {
     document: Option<ThemeSourceDocument>,
@@ -95,7 +94,6 @@ impl ThemeSourceMap {
     }
 }
 
-/// Sources in the wire's mixed style-entry order, consumed alongside decoding.
 #[derive(Debug)]
 pub(super) enum ThemeWireSources {
     None,

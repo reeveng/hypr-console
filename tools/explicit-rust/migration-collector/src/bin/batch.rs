@@ -168,6 +168,7 @@ fn metadata(root: &Path, manifest: Option<&str>) -> Outcome<Value> {
 struct Packages {
     paths: BTreeMap<String, PathBuf>,
     forks: BTreeSet<String>,
+    target_directory: PathBuf,
 }
 
 impl Packages {
@@ -189,7 +190,13 @@ fn owned_packages(root: &Path, metadata: &Value) -> Outcome<Packages> {
     let members = metadata["workspace_members"]
         .as_array()
         .ok_or("metadata has no members")?;
-    let mut packages = Packages::default();
+    let mut packages = Packages {
+        target_directory: metadata["target_directory"]
+            .as_str()
+            .ok_or("metadata has no target directory")?
+            .into(),
+        ..Packages::default()
+    };
     for package in metadata["packages"]
         .as_array()
         .ok_or("metadata has no packages")?
@@ -371,16 +378,82 @@ fn scope(names: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn base(libraries: &[String], no_build: bool) -> Vec<String> {
-    let mut args = vec!["dylint".into(), "--no-deps".into()];
-    if no_build {
-        args.push("--no-build".into());
-        if env::var_os("DYLINT_LIBRARY_PATH").is_some_and(|path| !path.is_empty()) {
-            args.push("--no-metadata".into());
-        }
+fn build_libraries(root: &Path, target: &Path, libraries: &[String]) -> Outcome<Vec<String>> {
+    let workspace = root.join("tools/explicit-rust");
+    let active = Command::new("rustup")
+        .current_dir(&workspace)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .args(["show", "active-toolchain"])
+        .output()?;
+    if !active.status.success() {
+        return Err(String::from_utf8_lossy(&active.stderr).into_owned().into());
     }
+    let toolchain = std::str::from_utf8(&active.stdout)?
+        .split_whitespace()
+        .next()
+        .ok_or("rustup reported no active lint toolchain")?;
+    let directory = target.join("dylint/libraries").join(toolchain);
+    let status = Command::new("cargo")
+        .current_dir(workspace)
+        .env_remove("CARGO")
+        .env_remove("RUSTC")
+        .env_remove("RUSTFLAGS")
+        .env("RUSTUP_TOOLCHAIN", toolchain)
+        .args([
+            "build",
+            "--release",
+            "--lib",
+            "--locked",
+            "--offline",
+            "--target-dir",
+        ])
+        .arg(&directory)
+        .args(scope(libraries))
+        .status()?;
+    if !status.success() {
+        return Err(format!("building Explicit Rust libraries failed ({status})").into());
+    }
+    let mut paths = Vec::new();
     for name in libraries {
-        args.extend(["--lib".into(), name.clone()]);
+        let filename = format!(
+            "{}{name}@{toolchain}{}",
+            env::consts::DLL_PREFIX,
+            env::consts::DLL_SUFFIX
+        );
+        let path = directory.join("release").join(filename);
+        if !path.is_file() {
+            return Err(format!("missing Dylint library after build: {}", path.display()).into());
+        }
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "non-UTF-8 library path")?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+enum Libraries<'a> {
+    Built(Vec<String>),
+    ByName(&'a [String]),
+}
+
+fn base(libraries: Libraries<'_>) -> Vec<String> {
+    let mut args = vec!["dylint".into(), "--no-deps".into(), "--no-build".into()];
+    let (flag, values) = match &libraries {
+        Libraries::Built(paths) => {
+            args.push("--no-metadata".into());
+            ("--lib-path", paths.as_slice())
+        }
+        Libraries::ByName(names) => {
+            if env::var_os("DYLINT_LIBRARY_PATH").is_some_and(|path| !path.is_empty()) {
+                args.push("--no-metadata".into());
+            }
+            ("--lib", *names)
+        }
+    };
+    for value in values {
+        args.extend([flag.into(), value.clone()]);
     }
     args.extend(["--", "--offline", "--locked", "--message-format=json"].map(str::to_owned));
     args
@@ -752,11 +825,22 @@ fn capture(
     let settings = lint_settings(root)?;
     let names: Vec<_> = packages.paths.keys().cloned().collect();
     let mut diagnostics = Vec::new();
+    // Let Cargo check freshness once for the whole lint workspace. Dylint
+    // otherwise launches one Cargo build per library on every matrix pass.
+    let selection = match no_build {
+        true => Libraries::ByName(libraries),
+        false => Libraries::Built(build_libraries(
+            root,
+            &packages.target_directory,
+            libraries,
+        )?),
+    };
+    let common = base(selection);
     for build in audit_plan(packages) {
         if build.firmware {
             batch::verify(root, &snapshot)?;
         }
-        let mut args = base(libraries, no_build);
+        let mut args = common.clone();
         args.extend(build.args);
         diagnostics.push(run(
             root,
@@ -1199,8 +1283,42 @@ fn main() {
 }
 
 #[cfg(test)]
+#[path = "../lint_configuration.rs"]
+mod lint_configuration;
+
+#[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    #[test]
+    fn passes_load_exactly_the_built_libraries_without_rebuilding() {
+        let paths = vec!["first path".to_owned(), "second path".to_owned()];
+        let args = base(Libraries::Built(paths.clone()));
+        assert_eq!(
+            args,
+            [
+                "dylint",
+                "--no-deps",
+                "--no-build",
+                "--no-metadata",
+                "--lib-path",
+                "first path",
+                "--lib-path",
+                "second path",
+                "--",
+                "--offline",
+                "--locked",
+                "--message-format=json",
+            ]
+        );
+        let by_name = base(Libraries::ByName(&paths));
+        assert!(by_name.contains(&"--no-build".to_owned()));
+        assert!(
+            by_name
+                .windows(4)
+                .any(|w| w == ["--lib", "first path", "--lib", "second path"])
+        );
+    }
 
     #[test]
     fn inventory_selects_workspace_members_and_resolved_local_forks() {
@@ -1211,6 +1329,7 @@ mod scope_tests {
         let packages = owned_packages(
             &root,
             &json!({
+                "target_directory": root.join("target"),
                 "workspace_members": ["kernel", "firmware", "member"],
                 "packages": [
                     {"id": "kernel", "name": "console-kernel", "source": null,

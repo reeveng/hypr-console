@@ -35,8 +35,6 @@ struct Observation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// Resolve colors at the existing writer events, using the actual semantic occurrence.
-/// The family supplies its closed target set; paints are acknowledged only after emission.
 pub(crate) struct TerminalPaintPlan<'a> {
     theme: Option<&'a ResolvedDiagramTheme>,
     config: &'a PresentationConfig,
@@ -276,7 +274,6 @@ impl<'a> TerminalPaintPlan<'a> {
         None
     }
 
-    /// Unsupported text strokes and line fills still need an applicability observation.
     pub(crate) fn unsupported_property(
         &mut self,
         target: ThemeTarget,
@@ -325,7 +322,9 @@ impl<'a> TerminalPaintPlan<'a> {
         capability: ThemeCapability,
     ) -> TerminalPaint {
         let observation = self.observations.entry(key.clone()).or_default();
-        observation.expected += 1;
+
+        match (1, &mut observation.expected) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         observation.capabilities.insert(capability);
         TerminalPaint { css, key }
     }

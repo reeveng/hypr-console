@@ -9,10 +9,8 @@ use serde_json::Value;
 use crate::ThemeRuleFacetV1;
 use crate::canonical_json::{CanonicalJsonError, canonical_json_bytes};
 
-/// Schema version used by the version 1 subject-based theme-support discovery query.
 pub const THEME_SUPPORT_SCHEMA_VERSION_V1: u32 = 1;
 
-/// Maximum number of stable reason identifiers in one coarse support descriptor.
 pub const MAX_THEME_SUPPORT_REASON_IDS_V1: usize = 8;
 
 const MAX_UNKNOWN_SUBJECT_FIELDS_V1: usize = 16;
@@ -22,10 +20,6 @@ const MAX_UNKNOWN_SUBJECT_CONTAINER_ITEMS_V1: usize = 32;
 const MAX_UNKNOWN_SUBJECT_VALUE_DEPTH_V1: usize = 4;
 const MAX_UNKNOWN_SUBJECT_ENCODED_BYTES_V1: usize = 4 * 1024;
 
-/// A versioned theme-support query with an explicit tagged subject.
-///
-/// Family-wide base typography is separate from semantic-target rules. Unknown identifiers
-/// remain decodable discovery input and resolve to an unverified renderer claim.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeSupportQueryV1 {
@@ -36,7 +30,6 @@ pub struct ThemeSupportQueryV1 {
 }
 
 impl ThemeSupportQueryV1 {
-    /// Builds a subject query from a known target facet or ordinal palette.
     #[must_use]
     pub fn for_target<F: Into<ThemeSupportFacetV1>>(
         family: impl Into<String>,
@@ -44,13 +37,12 @@ impl ThemeSupportQueryV1 {
         target: impl Into<String>,
         facet: F,
     ) -> Self {
-        match facet.into() {
-            ThemeSupportFacetV1::Rule(facet) => Self::rule(family, output, target, facet),
+        match <_ as ::core::convert::Into<crate::support::ThemeSupportFacetV1>>::into(facet) {
+            ThemeSupportFacetV1::Rule(facet_2) => Self::rule(family, output, target, facet_2),
             ThemeSupportFacetV1::OrdinalPalette => Self::ordinal_palette(family, output, target),
         }
     }
 
-    /// Builds a query for one semantic-target rule facet.
     #[must_use]
     pub fn rule(
         family: impl Into<String>,
@@ -60,16 +52,15 @@ impl ThemeSupportQueryV1 {
     ) -> Self {
         Self {
             schema_version: THEME_SUPPORT_SCHEMA_VERSION_V1,
-            family: family.into(),
+            family: <_ as ::core::convert::Into<::std::string::String>>::into(family),
             output: output.id().to_owned(),
             subject: ThemeSupportSubjectV1::Rule {
-                target: target.into(),
+                target: <_ as ::core::convert::Into<::std::string::String>>::into(target),
                 facet: facet.id().to_owned(),
             },
         }
     }
 
-    /// Builds a query for one semantic target's ordinal palette.
     #[must_use]
     pub fn ordinal_palette(
         family: impl Into<String>,
@@ -78,15 +69,14 @@ impl ThemeSupportQueryV1 {
     ) -> Self {
         Self {
             schema_version: THEME_SUPPORT_SCHEMA_VERSION_V1,
-            family: family.into(),
+            family: <_ as ::core::convert::Into<::std::string::String>>::into(family),
             output: output.id().to_owned(),
             subject: ThemeSupportSubjectV1::OrdinalPalette {
-                target: target.into(),
+                target: <_ as ::core::convert::Into<::std::string::String>>::into(target),
             },
         }
     }
 
-    /// Builds a query for one family-wide base typography property.
     #[must_use]
     pub fn base_typography(
         family: impl Into<String>,
@@ -95,7 +85,7 @@ impl ThemeSupportQueryV1 {
     ) -> Self {
         Self {
             schema_version: THEME_SUPPORT_SCHEMA_VERSION_V1,
-            family: family.into(),
+            family: <_ as ::core::convert::Into<::std::string::String>>::into(family),
             output: output.id().to_owned(),
             subject: ThemeSupportSubjectV1::BaseTypography {
                 property: property.id().to_owned(),
@@ -103,66 +93,43 @@ impl ThemeSupportQueryV1 {
         }
     }
 
-    /// Returns the query schema version.
     #[must_use]
     pub const fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
-    /// Returns the preserved diagram-family identifier.
     #[must_use]
     pub fn family_id(&self) -> &str {
         &self.family
     }
 
-    /// Returns the preserved output-target identifier.
     #[must_use]
     pub fn output_id(&self) -> &str {
         &self.output
     }
 
-    /// Returns the explicit discovery subject.
     #[must_use]
     pub const fn subject(&self) -> &ThemeSupportSubjectV1 {
         &self.subject
     }
 }
 
-/// The subject of a version 1 theme-support query.
-///
-/// The wire representation is tagged by `kind`. Known subjects preserve unknown target, facet,
-/// and property identifiers as strings so the renderer can return `Unverified` instead of
-/// rejecting forward-compatible discovery input.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ThemeSupportSubjectV1 {
-    /// One rule facet on a semantic target.
     Rule {
-        /// Preserved semantic-target identifier.
         target: String,
-        /// Preserved rule-facet identifier.
         facet: String,
     },
-    /// The ordinal palette of one semantic target.
     OrdinalPalette {
-        /// Preserved semantic-target identifier.
         target: String,
     },
-    /// One family-wide base typography property.
     BaseTypography {
-        /// Preserved base typography property identifier.
         property: String,
     },
-    /// A subject tag unknown to this contract version.
     Unknown(ThemeSupportUnknownSubjectV1),
 }
 
-/// A bounded, forward-compatible subject payload unknown to this contract version.
-///
-/// Opaque values use deterministic JSON with JCS key ordering, strings and floating-point
-/// numbers. Integers use their exact decimal spelling when JCS would change their value on
-/// decoding. This lossless extension preserves additive fields across older consumers without
-/// exposing an unbounded arbitrary-value tree as part of the Rust API.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ThemeSupportUnknownSubjectV1 {
     kind: String,
@@ -170,19 +137,16 @@ pub struct ThemeSupportUnknownSubjectV1 {
 }
 
 impl ThemeSupportUnknownSubjectV1 {
-    /// Returns the preserved unknown subject tag.
     #[must_use]
     pub fn kind(&self) -> &str {
         &self.kind
     }
 
-    /// Returns one preserved field in the deterministic, lossless JSON format described above.
     #[must_use]
     pub fn field_json(&self, key: &str) -> Option<&str> {
         self.fields.get(key).map(String::as_str)
     }
 
-    /// Returns the number of preserved opaque fields.
     #[must_use]
     pub fn field_count(&self) -> usize {
         self.fields.len()
@@ -197,7 +161,7 @@ impl Serialize for ThemeSupportSubjectV1 {
         let field_count = match self {
             Self::Rule { .. } => 3,
             Self::OrdinalPalette { .. } | Self::BaseTypography { .. } => 2,
-            Self::Unknown(unknown) => 1 + unknown.fields.len(),
+            Self::Unknown(unknown) => unknown.fields.len().wrapping_add(1),
         };
         let mut map = serializer.serialize_map(Some(field_count))?;
 
@@ -262,8 +226,8 @@ impl<'de> Deserialize<'de> for ThemeSupportSubjectV1 {
                 Ok(Self::BaseTypography { property })
             }
             _ => {
-                let fields = preserve_unknown_subject_fields::<D>(&kind, fields)?;
-                Ok(Self::Unknown(ThemeSupportUnknownSubjectV1 { kind, fields }))
+                let fields_2 = preserve_unknown_subject_fields::<D>(&kind, fields)?;
+                Ok(Self::Unknown(ThemeSupportUnknownSubjectV1 { kind, fields: fields_2 }))
             }
         }
     }
@@ -311,11 +275,13 @@ fn take_required_string<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    fields
+    let remove = fields
         .remove(key)
         .ok_or_else(|| {
             D::Error::custom(format!("theme support subject `{kind}` requires `{key}`"))
-        })?
+        })?;
+
+    remove
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| {
@@ -412,17 +378,17 @@ where
             ::core::option::Option::None => {},
         }
 
-        let encoded = String::from_utf8(encoded)
+        let encoded_2 = String::from_utf8(encoded)
             .map_err(|_| D::Error::custom("canonical theme support JSON was not UTF-8"))?;
-        preserved.insert(key, encoded);
+        preserved.insert(key, encoded_2);
     }
 
     Ok(preserved)
 }
 
-// Opaque forwarding admits the complete serde_json integer domain. Keep the existing JCS bytes
-// whenever their decoded integer is exact; extend only the cases binary64 serialization changes.
-// This encoder is local to bounded unknown subjects, never the recipe fingerprint contract.
+
+
+
 fn lossless_opaque_json_bytes(value: &Value) -> Result<Vec<u8>, CanonicalJsonError> {
     fn append(value: &Value, output: &mut Vec<u8>) -> Result<(), CanonicalJsonError> {
         match value {
@@ -529,8 +495,8 @@ where
                 ::core::option::Option::None => {},
             }
 
-            for value in values {
-                validate_unknown_subject_value::<D>(kind, value, depth + 1)?;
+            for value_2 in values {
+                validate_unknown_subject_value::<D>(kind, value_2, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0)?;
             }
         }
         Value::Object(values) => {
@@ -545,7 +511,7 @@ where
                 ::core::option::Option::None => {},
             }
 
-            for (key, value) in values {
+            for (key, value_3) in values {
                 match {
                     ::core::primitive::bool::then_some(key.len() > MAX_UNKNOWN_SUBJECT_FIELD_KEY_BYTES_V1, ())
                 } {
@@ -557,7 +523,7 @@ where
                     ::core::option::Option::None => {},
                 }
 
-                validate_unknown_subject_value::<D>(kind, value, depth + 1)?;
+                validate_unknown_subject_value::<D>(kind, value_3, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0)?;
             }
         }
         _ => {}
@@ -566,39 +532,25 @@ where
     Ok(())
 }
 
-/// A family-wide typography property available to support discovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum ThemeSupportBaseTypographyPropertyV1 {
-    /// Font-family stack.
     FontStack,
-    /// Font size.
     FontSize,
-    /// Font weight.
     FontWeight,
-    /// Font style.
     FontStyle,
-    /// Line height.
     LineHeight,
-    /// Letter spacing.
     LetterSpacing,
-    /// Word spacing.
     WordSpacing,
-    /// Text transform.
     Transform,
-    /// Text decoration.
     Decoration,
-    /// Text alignment.
     TextAlign,
-    /// White-space handling.
     WhiteSpace,
-    /// Text wrapping policy.
     Wrap,
 }
 
 impl ThemeSupportBaseTypographyPropertyV1 {
-    /// Current alpha enumeration view for catalogs and contract round-trip checks.
     pub const ALL: &'static [Self] = &[
         Self::FontStack,
         Self::FontSize,
@@ -614,9 +566,6 @@ impl ThemeSupportBaseTypographyPropertyV1 {
         Self::Wrap,
     ];
 
-    /// Version 1 wire identifier for this base typography property.
-    ///
-    /// These identifiers remain unfrozen until the C7a rollout gate closes.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -635,7 +584,6 @@ impl ThemeSupportBaseTypographyPropertyV1 {
         }
     }
 
-    /// Parses a known property without rejecting unknown discovery identifiers.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL
@@ -645,30 +593,17 @@ impl ThemeSupportBaseTypographyPropertyV1 {
     }
 }
 
-/// Coarse support state for one public theme capability query.
-///
-/// This static state is an upper bound. Only a concrete render result can report actual
-/// application, residuals, portability, or target admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum ThemeSupportStateV1 {
-    /// The complete public value domain is supported under the declared output contract.
     Unconditional,
-    /// Some supported route exists, but selector, value, document, source, or output conditions
-    /// remain.
     Conditional,
-    /// The semantic target or facet does not apply to the queried family or output.
     NotApplicable,
-    /// The complete known public value domain is explicitly unsupported.
     Unsupported,
-    /// The current build cannot make a safe positive or negative claim.
     Unverified,
 }
 
-/// A versioned coarse theme-support result envelope.
-///
-/// Preserves the query subject, coarse state, and bounded stable reason identifiers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ThemeCapabilityDescriptorV1 {
     schema_version: u32,
@@ -679,9 +614,6 @@ pub struct ThemeCapabilityDescriptorV1 {
 }
 
 impl ThemeCapabilityDescriptorV1 {
-    /// Builds a descriptor from one renderer-owned support claim.
-    ///
-    /// The renderer must pass a deterministic, bounded list of stable reason identifiers.
     #[doc(hidden)]
     #[must_use]
     pub fn from_renderer_claim<const N: usize>(
@@ -703,58 +635,45 @@ impl ThemeCapabilityDescriptorV1 {
         }
     }
 
-    /// Returns the result schema version.
     #[must_use]
     pub const fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
-    /// Returns the renderer-owned support-claim revision.
     #[must_use]
     pub const fn claim_revision(&self) -> u32 {
         self.claim_revision
     }
 
-    /// Returns the original query.
     #[must_use]
     pub const fn query(&self) -> &ThemeSupportQueryV1 {
         &self.query
     }
 
-    /// Returns the coarse support state.
     #[must_use]
     pub const fn state(&self) -> ThemeSupportStateV1 {
         self.state
     }
 
-    /// Returns the stable reason identifiers in deterministic priority order.
     #[must_use]
     pub fn reason_ids(&self) -> &[String] {
         &self.reason_ids
     }
 }
 
-/// A known visual output target for theme-support discovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum ThemeSupportOutputV1 {
-    /// A sealed standalone SVG document.
     StandaloneSvg,
-    /// An SVG document intended for a browser host.
     BrowserSvg,
-    /// A PNG raster export.
     Png,
-    /// A JPEG raster export.
     Jpeg,
-    /// A PDF export.
     Pdf,
-    /// Terminal or plain-text output, which has a separate styling contract.
     Ascii,
 }
 
 impl ThemeSupportOutputV1 {
-    /// Stable enumeration view for catalogs and contract round-trip checks.
     pub const ALL: &'static [Self] = &[
         Self::StandaloneSvg,
         Self::BrowserSvg,
@@ -764,7 +683,6 @@ impl ThemeSupportOutputV1 {
         Self::Ascii,
     ];
 
-    /// Stable wire identifier for this output target.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -777,25 +695,20 @@ impl ThemeSupportOutputV1 {
         }
     }
 
-    /// Parses a known output target without rejecting unknown discovery identifiers.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|output| output.id() == id)
     }
 }
 
-/// One public facet category used by coarse support discovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ThemeSupportFacetV1 {
-    /// One atomic rule facet.
     Rule(ThemeRuleFacetV1),
-    /// Ordinal palette lookup for the semantic target.
     OrdinalPalette,
 }
 
 impl ThemeSupportFacetV1 {
-    /// Stable wire identifier for this facet.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -804,7 +717,6 @@ impl ThemeSupportFacetV1 {
         }
     }
 
-    /// Parses a known facet without rejecting unknown discovery identifiers.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         match {

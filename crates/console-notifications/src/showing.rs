@@ -141,8 +141,8 @@ pub fn application(active: &crate::serving::ActiveNotification) -> Result<Option
   let name = active.notification.application.trim();
 
   Ok(match (active.history, name) {
-    (crate::delivery::History::Keep, "") | (crate::delivery::History::Transient, _) => None,
-    (crate::delivery::History::Keep, application) => Some(application),
+    (crate::delivery::History::Retain, "") | (crate::delivery::History::Transient, _) => None,
+    (crate::delivery::History::Retain, application) => Some(application),
   })
 }
 
@@ -980,13 +980,13 @@ mod the_stack {
     let mut holding = Holding::default();
 
     for (application, summary, history) in [
-      ("Files", "First", History::Keep),
-      ("Browser", "Separate", History::Keep),
-      ("Files", "Second", History::Keep),
-      ("Files", "Third", History::Keep),
-      ("Files", "Fourth", History::Keep),
+      ("Files", "First", History::Retain),
+      ("Browser", "Separate", History::Retain),
+      ("Files", "Second", History::Retain),
+      ("Files", "Third", History::Retain),
+      ("Files", "Fourth", History::Retain),
       ("Files", "Temporary", History::Transient),
-      ("Music", "Now Playing", History::Keep),
+      ("Music", "Now Playing", History::Retain),
     ] {
       let Ok(_armed) = holding.raised(&Request {
         application: application.to_owned(),

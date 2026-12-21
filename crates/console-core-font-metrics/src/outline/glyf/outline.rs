@@ -1,5 +1,7 @@
 //! TrueType outline types.
 
+use crate::explicit_answers::Flag;
+use console_core_never::Never;
 use core::mem::size_of;
 
 use super::super::{
@@ -13,114 +15,193 @@ use console_core_font_reading::{
   types::{F26Dot6, Fixed, GlyphId, Point},
 };
 
-/// Maximum number of points we support in a single outline including
-/// composites.
-///
-/// TrueType uses a 16 bit integer to store contour end points so
-/// we must keep the total count within this value.
-///
-/// The maxp <https://learn.microsoft.com/en-us/typography/opentype/spec/maxp>
-/// table encodes `maxCompositePoints` as a `uint16` so the spec enforces
-/// this limit.
-const MAX_POINTS: usize = u16::MAX as usize;
+#[doc = " Maximum number of points we support in a single outline including"]
+#[doc = " composites."]
+#[doc = ""]
+#[doc = " TrueType uses a 16 bit integer to store contour end points so"]
+#[doc = " we must keep the total count within this value."]
+#[doc = ""]
+#[doc = " The maxp <https://learn.microsoft.com/en-us/typography/opentype/spec/maxp>"]
+#[doc = " table encodes `maxCompositePoints` as a `uint16` so the spec enforces"]
+#[doc = " this limit."]
+const MAX_POINTS: u64 =
+  ::console_core_number_conversion::const_wrapped_integer!(unsigned u16 => u64, u16::MAX);
 
-/// Represents the information necessary to scale a glyph outline.
-///
-/// Contains a reference to the glyph data itself as well as metrics that
-/// can be used to compute the memory requirements for scaling the glyph.
+#[doc = " Represents the information necessary to scale a glyph outline."]
+#[doc = ""]
+#[doc = " Contains a reference to the glyph data itself as well as metrics that"]
+#[doc = " can be used to compute the memory requirements for scaling the glyph."]
 #[derive(Clone, Default)]
+#[cfg_attr(
+  dylint_lib = "explicit048_no_unreal_state",
+  expect(
+    explicit048_no_unreal_state,
+    reason = "A glyph and its components can independently contribute instructions, variation data and overlapping contours"
+  )
+)]
 pub struct Outline<'a> {
   pub glyph_id: GlyphId,
-  /// The associated top-level glyph for the outline.
+  #[doc = " The associated top-level glyph for the outline."]
   pub glyph: Option<Glyph<'a>>,
-  /// Sum of the point counts of all simple glyphs in an outline.
-  pub points: usize,
-  /// Sum of the contour counts of all simple glyphs in an outline.
-  pub contours: usize,
-  /// Maximum number of points in a single simple glyph.
-  pub max_simple_points: usize,
-  /// "Other" points are the unscaled or original scaled points.
-  ///
-  /// The size of these buffer is the same and this value tracks the size
-  /// for one (not both) of the buffers. This is the maximum of
-  /// `max_simple_points` and the total number of points for all component
-  /// glyphs in a single composite glyph.
-  pub max_other_points: usize,
-  /// Maximum size of the component delta stack.
-  ///
-  /// For composite glyphs in variable fonts, delta values are computed
-  /// for each component. This tracks the maximum stack depth necessary
-  /// to store those values during processing.
-  pub max_component_delta_stack: usize,
-  /// Number of entries in the hinting value stack.
-  pub max_stack: usize,
-  /// Number of CVT entries for copy-on-write support.
-  pub cvt_count: usize,
-  /// Number of storage area entries for copy-on-write support.
-  pub storage_count: usize,
-  /// Maximum number of points in the twilight zone for hinting.
-  pub max_twilight_points: usize,
-  /// True if any component of a glyph has bytecode instructions.
+  #[doc = " Sum of the point counts of all simple glyphs in an outline."]
+  pub points: u64,
+  #[doc = " Sum of the contour counts of all simple glyphs in an outline."]
+  pub contours: u64,
+  #[doc = " Maximum number of points in a single simple glyph."]
+  pub max_simple_points: u64,
+  #[doc = " \"Other\" points are the unscaled or original scaled points."]
+  #[doc = ""]
+  #[doc = " The size of these buffer is the same and this value tracks the size"]
+  #[doc = " for one (not both) of the buffers. This is the maximum of"]
+  #[doc = " `max_simple_points` and the total number of points for all component"]
+  #[doc = " glyphs in a single composite glyph."]
+  pub max_other_points: u64,
+  #[doc = " Maximum size of the component delta stack."]
+  #[doc = ""]
+  #[doc = " For composite glyphs in variable fonts, delta values are computed"]
+  #[doc = " for each component. This tracks the maximum stack depth necessary"]
+  #[doc = " to store those values during processing."]
+  pub max_component_delta_stack: u64,
+  #[doc = " Number of entries in the hinting value stack."]
+  pub max_stack: u64,
+  #[doc = " Number of CVT entries for copy-on-write support."]
+  pub cvt_count: u64,
+  #[doc = " Number of storage area entries for copy-on-write support."]
+  pub storage_count: u64,
+  #[doc = " Maximum number of points in the twilight zone for hinting."]
+  pub max_twilight_points: u64,
+  #[doc = " True if any component of a glyph has bytecode instructions."]
   pub has_hinting: bool,
-  /// True if the glyph requires variation delta processing.
+  #[doc = " True if the glyph requires variation delta processing."]
   pub has_variations: bool,
-  /// True if the glyph contains any simple or compound overlap flags.
+  #[doc = " True if the glyph contains any simple or compound overlap flags."]
   pub has_overlaps: bool,
 }
 
 impl Outline<'_> {
-  /// Returns the minimum size in bytes required to scale an outline based
-  /// on the computed sizes.
-  pub fn required_buffer_size(&self, hinting: Hinting) -> usize {
+  #[doc = " Returns the minimum size in bytes required to scale an outline based"]
+  #[doc = " on the computed sizes."]
+  #[must_use]
+  pub fn required_buffer_size(&self, hinting: Hinting) -> Result<u64, Never> {
     let mut size = 0;
-    let hinting = self.has_hinting && hinting == Hinting::Embedded;
+    let hinting_2 = self.has_hinting && hinting == Hinting::Embedded;
 
-    size += self.points * size_of::<Point<F26Dot6>>();
+    {
+      let Ok(fixed_index) =
+        console_core_number_conversion::fixed_index(size_of::<Point<F26Dot6>>());
+      let amount = u64::saturating_mul(self.points, fixed_index);
+      size = u64::saturating_add(size, amount);
+    };
 
-    size += self.max_other_points
-      * size_of::<Point<i32>>()
-      * match hinting {
-        true => 2,
-        false => 1,
-      };
+    {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<Point<i32>>());
+      let amount = u64::saturating_mul(
+        u64::saturating_mul(self.max_other_points, fixed_index),
+        match Flag::from(hinting_2) {
+          Flag::Set => 2,
+          Flag::Clear => 1,
+        },
+      );
+      size = u64::saturating_add(size, amount);
+    };
 
-    size += self.contours * size_of::<u16>();
+    {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<u16>());
+      let amount = u64::saturating_mul(self.contours, fixed_index);
+      size = u64::saturating_add(size, amount);
+    };
 
-    size += self.points * size_of::<PointFlags>();
-    match self.has_variations {
-      true => {
-        size += self.max_simple_points * size_of::<Point<Fixed>>();
+    {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<PointFlags>());
+      let amount = u64::saturating_mul(self.points, fixed_index);
+      size = u64::saturating_add(size, amount);
+    };
 
-        size += self.max_simple_points * size_of::<Point<Fixed>>();
+    match Flag::from(self.has_variations) {
+      Flag::Set => {
+        {
+          let Ok(fixed_index) =
+            console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
+          let amount = u64::saturating_mul(self.max_simple_points, fixed_index);
+          size = u64::saturating_add(size, amount);
+        };
 
-        size += self.max_component_delta_stack * size_of::<Point<Fixed>>();
+        {
+          let Ok(fixed_index) =
+            console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
+          let amount = u64::saturating_mul(self.max_simple_points, fixed_index);
+          size = u64::saturating_add(size, amount);
+        };
+
+        {
+          let Ok(fixed_index) =
+            console_core_number_conversion::fixed_index(size_of::<Point<Fixed>>());
+          let amount = u64::saturating_mul(self.max_component_delta_stack, fixed_index);
+          size = u64::saturating_add(size, amount);
+        };
       }
-      false => {}
+      Flag::Clear => {}
     }
-    match hinting {
-      true => {
-        size += self.max_stack * size_of::<i32>();
 
-        size += (self.cvt_count + self.storage_count) * size_of::<i32>();
+    match Flag::from(hinting_2) {
+      Flag::Set => {
+        {
+          let Ok(fixed_index) = console_core_number_conversion::fixed_index(size_of::<i32>());
+          let amount = u64::saturating_mul(self.max_stack, fixed_index);
+          size = u64::saturating_add(size, amount);
+        };
 
-        size +=
-          self.max_twilight_points * (size_of::<Point<F26Dot6>>() * 2 + size_of::<PointFlags>());
+        {
+          let amount =
+            u64::saturating_mul(u64::saturating_add(self.cvt_count, self.storage_count), {
+              let Ok(converted) = console_core_number_conversion::fixed_index(size_of::<i32>());
+              converted
+            });
+          size = u64::saturating_add(size, amount);
+        };
+
+        {
+          let Ok(fixed_index) =
+            console_core_number_conversion::fixed_index(size_of::<Point<F26Dot6>>());
+          let amount = u64::saturating_mul(
+            self.max_twilight_points,
+            u64::saturating_add(u64::saturating_mul(fixed_index, 2), {
+              let Ok(converted) =
+                console_core_number_conversion::fixed_index(size_of::<PointFlags>());
+              converted
+            }),
+          );
+          size = u64::saturating_add(size, amount);
+        };
       }
-      false => {}
+      Flag::Clear => {}
     }
-    match size != 0 {
-      true => {
-        size += core::mem::align_of::<i32>();
+
+    match size {
+      0 => {}
+      _ => {
+        {
+          let Ok(amount) =
+            ::console_core_number_conversion::fixed_index(core::mem::align_of::<i32>());
+          size = u64::saturating_add(size, {
+            let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
+              match ::console_core_number_conversion::index(amount) {
+                Ok(native_position_) => native_position_,
+              },
+            );
+            native_position
+          });
+        };
       }
-      false => {}
     }
-    size
+
+    Ok(size)
   }
 
   pub(super) fn ensure_point_count_limit(&self) -> Result<(), DrawError> {
-    match self.points > MAX_POINTS {
-      true => Err(DrawError::TooManyPoints(self.glyph_id)),
-      false => Ok(()),
+    match crate::explicit_answers::UpperBound::from(self.points > MAX_POINTS) {
+      crate::explicit_answers::UpperBound::Above => Err(DrawError::TooManyPoints(self.glyph_id)),
+      crate::explicit_answers::UpperBound::NotAbove => Ok(()),
     }
   }
 }
@@ -147,39 +228,57 @@ where
     flags: &'a mut [PointFlags],
     contours: &'a mut [u16],
     hdmx_width: Option<u8>,
-  ) -> Self {
-    let x_shift = phantom_points[0].x;
-    match x_shift != C::zeroed() {
-      true => {
+  ) -> Result<Self, Never> {
+    let x_shift = match &phantom_points {
+      [element, ..] => element,
+    }
+    .x;
+
+    match console_core_computer_concepts::Equality::from(x_shift == C::zeroed()) {
+      console_core_computer_concepts::Equality::Unequal => {
         for point in points.iter_mut() {
           point.x = point.x - x_shift;
         }
       }
-      false => {}
+      console_core_computer_concepts::Equality::Equal => {}
     }
-    Self {
+
+    Ok(Self {
       points,
       flags,
       contours,
       phantom_points,
       hdmx_width,
-    }
+    })
   }
 
-  pub fn adjusted_lsb(&self) -> C {
-    self.phantom_points[0].x
+  #[must_use]
+  pub fn adjusted_lsb(&self) -> Result<C, Never> {
+    Ok(
+      match &self.phantom_points {
+        [element, ..] => element,
+      }
+      .x,
+    )
   }
 
-  pub fn adjusted_advance_width(&self) -> C {
-    match self.hdmx_width {
-      Some(hdmx_width) => C::from_i32(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(hdmx_width);
-          migrated_value
-        }),
-      ),
-      None => self.phantom_points[1].x - self.phantom_points[0].x,
-    }
+  #[must_use]
+  pub fn adjusted_advance_width(&self) -> Result<C, Never> {
+    Ok(match self.hdmx_width {
+      Some(hdmx_width) => C::from_i32({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(hdmx_width);
+        migrated_value
+      }),
+      None => {
+        match &self.phantom_points {
+          [_, element, ..] => element,
+        }
+        .x - match &self.phantom_points {
+          [element, ..] => element,
+        }
+        .x
+      }
+    })
   }
 
   pub fn to_path(

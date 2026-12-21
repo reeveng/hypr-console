@@ -9,7 +9,7 @@ pub use console_core_external_programs::{Effect, LocalPrograms};
 use console_core_external_programs::{Installed, Program, Programs, installed};
 use console_core_never::Never;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn availability<ProgramService: Programs>() -> impl Effect<Installed, Never, ProgramService> {
   move |programs: &mut ProgramService| {
     let Ok(name) = Program::Flatpak.name();
@@ -54,7 +54,7 @@ pub enum Listing {
   Available,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn applications<ProgramService: Programs>(
   installation: Installation,
   listing: Listing,
@@ -120,24 +120,11 @@ fn application(line: &str, installation: Installation) -> Result<Option<Applicat
 fn invoke(mut command: Command, programs: &mut impl Programs) -> io::Result<String> {
   let output = programs.capture(command.env("LC_ALL", "C").stdin(Stdio::null()))?;
 
-  match output.status.code() {
-    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    Some(_) | None => {
-      let detail = match std::str::from_utf8(&output.stderr) {
-        Ok(message) => message.trim().to_owned(),
-        Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
-      };
-
-      Err(io::Error::other(format!(
-        "Flatpak exited with {}. {detail}",
-        output.status
-      )))
-    }
-  }
+  console_core_external_programs::checked_text("Flatpak", output)
 }
 
 impl Reference {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn estimate<ProgramService: Programs>(
     &self,
   ) -> impl Effect<Option<PackageSizes>, io::Error, ProgramService> {
@@ -173,7 +160,7 @@ impl Reference {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn installed_size<ProgramService: Programs>(
     &self,
   ) -> impl Effect<String, io::Error, ProgramService> {
@@ -192,7 +179,7 @@ impl Reference {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn install<ProgramService: Programs>(&self) -> impl Effect<(), io::Error, ProgramService> {
     move |programs: &mut ProgramService| {
       let mut flatpak = Program::Flatpak.provide().run(programs)?;
@@ -212,7 +199,7 @@ impl Reference {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remove<ProgramService: Programs>(&self) -> impl Effect<(), io::Error, ProgramService> {
     move |programs: &mut ProgramService| {
       let mut flatpak = Program::Flatpak.provide().run(programs)?;
@@ -225,7 +212,7 @@ impl Reference {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn launch<ProgramService: Programs>(
     &self,
   ) -> impl Effect<Command, io::Error, ProgramService> {

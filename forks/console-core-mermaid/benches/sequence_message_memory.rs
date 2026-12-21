@@ -342,8 +342,6 @@ fn execute_probe() -> Result<ProbeResponse, ProbeError> {
         )
         .with_parse_options(ParseOptions::strict());
 
-    // Warm the exact public route so the measured reused-engine operation excludes lazy parser,
-    // registry, and semantic-model initialization retained by the process.
     let warmup = prepare_sequence(&renderer, "sequenceDiagram\n  A->>B: warmup\n", "warmup")?;
     drop(warmup);
 
@@ -355,8 +353,6 @@ fn execute_probe() -> Result<ProbeResponse, ProbeError> {
     let prepared_render_alive_at_checkpoint = semantic.is_some();
     let metrics = ALLOCATOR.finish_measurement(snapshot_live_bytes);
 
-    // Inspect the compatibility projection after the allocator checkpoint so JSON materialization
-    // is not attributed to the operation-owned semantic artifact's retained-memory result.
     let (metadata_diagram_type_matches, prepared_family_sequence, projected_message_count_matches) =
         match semantic.as_ref() {
             Some(semantic) => (

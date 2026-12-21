@@ -408,6 +408,20 @@ fn mapped(stage: &mut Device) -> CheckResult {
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -586,19 +600,5 @@ u_str ESTAB  0      0      * 301 * 302 users:((\"pipewire\",pid=30,fd=5))
         Difference::Orphaned(String::from("console-bar"), 20),
       ]
     );
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

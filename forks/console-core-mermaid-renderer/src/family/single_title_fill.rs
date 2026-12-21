@@ -14,8 +14,6 @@ use crate::diagram_theme::{
 };
 use crate::resources::OperationWorkMeter;
 
-/// Resolution and accounting for one default-variant title with a static fill.
-/// Each family retains its own source ownership and concrete writer receipt checks.
 #[derive(Debug, Default)]
 pub(crate) struct SingleTitleFillPlan {
     fill_css: Option<Box<str>>,
@@ -189,7 +187,6 @@ impl SingleTitleFillPlan {
         self.fill_css.as_deref()
     }
 
-    /// Called only after the family-specific writer receipt proves the selected fill.
     #[must_use]
     pub(crate) fn record_proven_terminal(&self) -> bool {
         self.terminal_receipt.set(()).is_ok()

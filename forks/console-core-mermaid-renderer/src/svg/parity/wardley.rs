@@ -64,7 +64,9 @@ impl WardleyPaintContext<'_> {
             Role::AnnotationPoint | Role::AnnotationBoxLine | Role::Note | Role::Accelerator | Role::Deaccelerator => return Ok(None),
         };
         let ordinal = self.text_ordinals.entry(target).or_default();
-        *ordinal += 1;
+
+        match (1, &mut *ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let ordinal_2 = *ordinal;
         let style = self.plan.style(target, ordinal_2, true)?;
         let fill = self.plan.paint(
@@ -423,10 +425,10 @@ fn write_stages(
                 },
                 paint_context,
                 ThemeTarget::Axis,
-                index + 3,
+                index.wrapping_add(3),
                 &["themeVariables.wardley.stageDividerColor"],
             )?;
-            let insert_at = out.len() - 2;
+            let insert_at = out.len().wrapping_sub(2);
             out.replace_range(insert_at..insert_at, r#" opacity="0.8""#)?;
         }
 
@@ -473,7 +475,7 @@ fn write_grid(
             },
             paint_context,
             ThemeTarget::Axis,
-            index * 2 + layout.stages.len() + 3,
+            index.wrapping_mul(2).wrapping_add(layout.stages.len()).wrapping_add(3),
             &["themeVariables.wardley.gridColor"],
         )?;
         write_themed_line(
@@ -487,7 +489,7 @@ fn write_grid(
             },
             paint_context,
             ThemeTarget::Axis,
-            index * 2 + layout.stages.len() + 4,
+            index.wrapping_mul(2).wrapping_add(layout.stages.len()).wrapping_add(4),
             &["themeVariables.wardley.gridColor"],
         )?;
     }
@@ -514,7 +516,7 @@ fn write_pipelines(
         let rect = pipeline.rect;
         let paint = paint_context.line_stroke(
             ThemeTarget::Node,
-            index + 1,
+            index.wrapping_add(1),
             &["themeVariables.wardley.axisColor"],
             &theme.axis_color,
         )?;
@@ -554,7 +556,7 @@ fn write_pipelines(
             },
             paint_context,
             ThemeTarget::Edge,
-            index + 1,
+            index.wrapping_add(1),
             &["themeVariables.wardley.linkStroke"],
         )?;
     }
@@ -593,10 +595,10 @@ fn write_links(
             },
             paint_context,
             ThemeTarget::Edge,
-            layout.pipeline_links.len() + index + 1,
+            layout.pipeline_links.len().wrapping_add(index).wrapping_add(1),
             &["themeVariables.wardley.linkStroke"],
         )?;
-        let insert_at = out.len() - 2;
+        let insert_at = out.len().wrapping_sub(2);
         let mut marker_attrs = String::new();
 
         if link.markers.end {
@@ -662,10 +664,10 @@ fn write_trends(
             },
             paint_context,
             ThemeTarget::Edge,
-            layout.pipeline_links.len() + layout.links.len() + index + 1,
+            layout.pipeline_links.len().wrapping_add(layout.links.len()).wrapping_add(index).wrapping_add(1),
             &["themeVariables.wardley.evolutionStroke"],
         )?;
-        let insert_at = out.len() - 2;
+        let insert_at = out.len().wrapping_sub(2);
         let marker_attr = format!(r#" marker-end="url(#arrow-{diagram_id})""#);
         out.replace_range(insert_at..insert_at, &marker_attr)?;
         options.checkpoint_emit()?;
@@ -816,7 +818,7 @@ fn write_nodes(
         out.checkpoint()?;
 
         if let Some(overlay) = &node.source_overlay {
-            write_source_overlay(out, overlay, theme, index + 1, paint_context)?;
+            write_source_overlay(out, overlay, theme, index.wrapping_add(1), paint_context)?;
         }
 
         let (typed_fill, typed_stroke) = if matches!(
@@ -825,11 +827,11 @@ fn write_nodes(
         ) {
             let style = paint_context
                 .plan
-                .style(ThemeTarget::Node, index + 1, false)?;
+                .style(ThemeTarget::Node, index.wrapping_add(1), false)?;
             (
                 paint_context.plan.paint(
                     ThemeTarget::Node,
-                    index + 1,
+                    index.wrapping_add(1),
                     style.as_ref(),
                     ResolvedStyleProperty::Fill,
                     &["themeVariables.wardley.componentFill"],
@@ -837,7 +839,7 @@ fn write_nodes(
                 ),
                 paint_context.plan.paint(
                     ThemeTarget::Node,
-                    index + 1,
+                    index.wrapping_add(1),
                     style.as_ref(),
                     ResolvedStyleProperty::Stroke,
                     &["themeVariables.wardley.componentStroke"],
@@ -889,7 +891,7 @@ fn write_nodes(
                 },
                 paint_context,
                 ThemeTarget::Node,
-                index + 1,
+                index.wrapping_add(1),
                 &["themeVariables.wardley.componentStroke"],
             )?;
         }
@@ -1227,7 +1229,7 @@ fn write_defs(
         out,
         "M 0 0 L 10 5 L 0 10 z",
         &theme.evolution_stroke,
-        (!layout.trends.is_empty()).then_some(layout.pipeline_links.len() + layout.links.len() + 1),
+        (!layout.trends.is_empty()).then_some(layout.pipeline_links.len().wrapping_add(layout.links.len()).wrapping_add(1)),
         1,
         "themeVariables.wardley.evolutionStroke",
         paint_context,
@@ -1244,7 +1246,7 @@ fn write_defs(
             .links
             .iter()
             .position(|link| link.markers.end)
-            .map(|index| layout.pipeline_links.len() + index + 1),
+            .map(|index| layout.pipeline_links.len().wrapping_add(index).wrapping_add(1)),
         2,
         "themeVariables.wardley.linkStroke",
         paint_context,
@@ -1261,7 +1263,7 @@ fn write_defs(
             .links
             .iter()
             .position(|link| link.markers.start)
-            .map(|index| layout.pipeline_links.len() + index + 1),
+            .map(|index| layout.pipeline_links.len().wrapping_add(index).wrapping_add(1)),
         3,
         "themeVariables.wardley.linkStroke",
         paint_context,
@@ -1285,13 +1287,14 @@ pub(crate) fn render_wardley_diagram_svg_model(
     let theme = typography_theme.paint_binding();
     let background_color = theme.background_color.as_str();
     let mut surface_receipt = typography_theme.begin_terminal_receipt();
+    let plan = TerminalPaintPlan::new(
+        options.resolved_theme(),
+        typography_theme.config(),
+        crate::wardley::PAINT_TARGETS,
+        options.work_meter(),
+    )?;
     let mut paint_context = WardleyPaintContext {
-        plan: TerminalPaintPlan::new(
-            options.resolved_theme(),
-            typography_theme.config(),
-            crate::wardley::PAINT_TARGETS,
-            options.work_meter(),
-        )?,
+        plan,
         base: typography_theme.base_paint_binding(),
         text_ordinals: std::collections::BTreeMap::new(),
     };

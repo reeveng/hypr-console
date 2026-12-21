@@ -22,7 +22,7 @@
 //! cadence, so a machine where the player is not running or the pool is down
 //! redraws now and then instead of never.
 
-use console_core_time::Duration;
+use console_core_time::{Duration, Effect};
 use std::cmp::Ordering;
 use std::io::Write;
 use std::process::ExitCode;
@@ -70,7 +70,8 @@ fn main() -> ExitCode {
     }
   };
 
-  let Ok((_subscriptions, opening)) = subscribe();
+  let Ok((_subscriptions, opening)) =
+    console_events::subscription::LocalSubscriptions::run(subscribe());
 
   let ended =
     console_core_iteration::iterate(String::new(), |last| -> Result<Step<_, _>, Never> {
@@ -128,20 +129,26 @@ fn main() -> ExitCode {
   }
 }
 
-fn subscribe() -> Result<
+#[must_use = "this effect does nothing until it is run"]
+fn subscribe<Provider: console_events::subscription::CallbackService>()
+-> impl console_core_state_machine::portable::Effect<
   (
     [console_events::subscription::Subscriptions; 2],
     std::sync::mpsc::Receiver<()>,
   ),
   Never,
+  Provider,
 > {
-  let (say, heard) = sync_channel(1);
+  move |service: &mut Provider| {
+    let (say, heard) = sync_channel(1);
 
-  let Ok(layers) = console_events::again::layers(say.clone());
-  let Ok(player) =
-    console_events::again::about(&EventGroup::Player, player::worth_asking_after, say);
+    let Ok(layers) = console_events::again::layers(say.clone()).run(service);
+    let Ok(player) =
+      console_events::again::about(&EventGroup::Player, player::worth_asking_after, say)
+        .run(service);
 
-  Ok(([layers, player], heard))
+    Ok(([layers, player], heard))
+  }
 }
 
 fn line(icon: &str) -> Result<String, Never> {

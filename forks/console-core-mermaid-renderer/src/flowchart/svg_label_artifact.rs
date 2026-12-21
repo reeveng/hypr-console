@@ -164,8 +164,6 @@ impl<T> FlowchartSvgLabelRoleSlots<T> {
     }
 }
 
-/// Compact semantic-owner storage. Entries are sorted by semantic index within each role,
-/// so sparse source indices do not allocate placeholders for labels that do not exist.
 #[derive(Debug)]
 struct FlowchartSvgLabelSlots<T> {
     nodes: FlowchartSvgLabelRoleSlots<T>,
@@ -466,7 +464,6 @@ fn normalized_width_bits(width: Option<f64>) -> Option<u64> {
         .map(canonical_f64_bits)
 }
 
-/// A fully measured label bound to one exact style, width, wrapping mode, and built-in route.
 #[derive(Debug)]
 pub(crate) struct PreparedFlowchartSvgLabel {
     binding: FlowchartSvgLabelBinding,
@@ -562,11 +559,6 @@ impl PreparedFlowchartSvgLabel {
     }
 }
 
-/// Mutable preparation state used only while one Flowchart family artifact is laid out.
-///
-/// Pure source projections are retained for every eligible label. Browser math is retained only
-/// after its operation-scoped terminal style and backend outcome are bound to the owner; native
-/// text preparation remains independently governed by its existing catalog ledger.
 #[derive(Debug, Default)]
 pub(crate) struct FlowchartSvgLabelSidecarBuilder {
     pending: RefCell<PendingFlowchartSvgLabels>,
@@ -1797,7 +1789,6 @@ fn measure_svg_label_without_sidecar_with_metrics_style(
     source.metrics_from_wrapped(request.measurer, metrics_style, &wrapped_lines, width_mode)
 }
 
-/// Immutable render-side index. It is private to a single prepared Flowchart family artifact.
 #[derive(Debug, Default)]
 pub(crate) struct FlowchartSvgLabelSidecar {
     _render_id_reservations: FlowchartSvgLabelSlots<PreparedTextRetainedReservation>,
@@ -2169,8 +2160,6 @@ impl FlowchartSvgLabelSidecar {
             .unwrap_or_default()
     }
 
-    /// Returns a shadow allocation in centered text coordinates, using native ink when known.
-    /// Host-backed allocations retain a bounded reserve and require final-target observation.
     #[must_use]
     pub(crate) fn centered_shadow_bounds(
         &self,

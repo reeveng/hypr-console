@@ -68,15 +68,15 @@ fn candidate_is_safe(
 
 #[must_use]
 fn without_dogleg(points: &[LayoutPoint], index: usize) -> Option<Vec<LayoutPoint>> {
-    if index + 4 >= points.len() {
+    if (::core::num::Wrapping(index) + ::core::num::Wrapping(4)).0 >= points.len() {
         return None;
     }
 
     let p0 = &points[index];
-    let p1 = &points[index + 1];
-    let p2 = &points[index + 2];
-    let p3 = &points[index + 3];
-    let p4 = &points[index + 4];
+    let p1 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0];
+    let p2 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(2)).0];
+    let p3 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(3)).0];
+    let p4 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(4)).0];
 
     let terminal_vertical_dogleg = is_horizontal_segment(p0, p1, EPSILON)
         && is_vertical_segment(p1, p2, EPSILON)
@@ -98,15 +98,15 @@ fn without_dogleg(points: &[LayoutPoint], index: usize) -> Option<Vec<LayoutPoin
     if terminal_vertical_dogleg || terminal_horizontal_dogleg {
         let mut candidate = points[..=index].to_vec();
         candidate.push(p4.clone());
-        candidate.extend_from_slice(&points[index + 5..]);
+        candidate.extend_from_slice(&points[(::core::num::Wrapping(index) + ::core::num::Wrapping(5)).0..]);
         return Some(dedupe_consecutive_points(&candidate, EPSILON));
     }
 
-    if index + 5 >= points.len() {
+    if (::core::num::Wrapping(index) + ::core::num::Wrapping(5)).0 >= points.len() {
         return None;
     }
 
-    let p5 = &points[index + 5];
+    let p5 = &points[(::core::num::Wrapping(index) + ::core::num::Wrapping(5)).0];
     let vertical_dogleg = is_vertical_segment(p0, p1, EPSILON)
         && is_horizontal_segment(p1, p2, EPSILON)
         && is_vertical_segment(p2, p3, EPSILON)
@@ -132,7 +132,7 @@ fn without_dogleg(points: &[LayoutPoint], index: usize) -> Option<Vec<LayoutPoin
 
     let mut candidate = points[..=index].to_vec();
     candidate.push(p5.clone());
-    candidate.extend_from_slice(&points[index + 6..]);
+    candidate.extend_from_slice(&points[(::core::num::Wrapping(index) + ::core::num::Wrapping(6)).0..]);
     Some(dedupe_consecutive_points(&candidate, EPSILON))
 }
 
@@ -154,7 +154,7 @@ pub(in crate::swimlane::direction) fn collapse_redundant_rectangular_doglegs(
                 continue 'inner_for_2;
             }
 
-            'over_index_3: for index in 0..=points.len() - 5 {
+            'over_index_3: for index in 0..=points.len().wrapping_sub(5) {
                 let candidate = {
                     let optional_candidate = without_dogleg(&points, index);
 

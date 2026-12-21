@@ -66,7 +66,7 @@ use crate::src::cdef::{
   CdefBlockShape, CdefDispatch, CdefFilter, CdefTapOffsets, cdef_padding, cdef_tap_offsets,
 };
 use crate::src::error::{Rav1dError::EINVAL, Rav1dResult};
-use console_core_aomedia_video_1_digital_signal_processing_aarch64::find_cdef_direction;
+use console_core_aomedia_video_1_digital_signal_processing::aarch64::find_cdef_direction;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{index, wrapped};

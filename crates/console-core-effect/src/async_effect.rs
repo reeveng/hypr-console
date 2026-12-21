@@ -14,6 +14,7 @@ use core::future::{Future, poll_fn};
 use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::pin::Pin;
+use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
 use std::io;
@@ -202,33 +203,47 @@ impl<E, R> ContextOf<E, R> {
   }
 }
 
-#[derive(Default)]
-enum Cancellation {
-  #[default]
-  Running,
-  Waiting(Waker),
-  Interrupted,
-}
-
-#[derive(Default)]
-struct Cancel(Mutex<Cancellation>);
+type Cancel = Signal;
 
 struct Interrupted;
 
 impl Cancel {
   fn check(&self) -> Result<(), Interrupted> {
-    match &*self.0.lock() {
-      Cancellation::Running | Cancellation::Waiting(_) => Ok(()),
-      Cancellation::Interrupted => Err(Interrupted),
+    match self.state.load(Ordering::SeqCst) {
+      Signal::SENT => Err(Interrupted),
+      _ => Ok(()),
     }
   }
 
   fn interrupt(&self) -> Result<(), Never> {
-    let previous = core::mem::replace(&mut *self.0.lock(), Cancellation::Interrupted);
+    self.send()
+  }
+}
 
-    match previous {
-      Cancellation::Waiting(waker) => waker.wake(),
-      Cancellation::Interrupted | Cancellation::Running => {}
+#[doc = "One-shot notification for one polling task. The sender takes the registered waker or lets the registering task observe SENT. Waker callbacks always run outside the slot lock."]
+#[derive(Default)]
+struct Signal {
+  state: AtomicU8,
+  waiter: Mutex<Option<Waker>>,
+}
+
+impl Signal {
+  const IDLE: u8 = 0;
+  const REGISTERING: u8 = 1;
+  const SENT: u8 = 2;
+
+  #[doc = "Only a task in REGISTERING holds the slot. Swapping IDLE for SENT permanently excludes registration."]
+  fn send(&self) -> Result<(), Never> {
+    match self.state.swap(Self::SENT, Ordering::SeqCst) {
+      Self::IDLE => {
+        let waiting = self.waiter.try_lock().and_then(|mut slot| slot.take());
+
+        match waiting {
+          Some(waker) => waker.wake(),
+          None => {}
+        }
+      }
+      _ => {}
     }
 
     Ok(())
@@ -238,21 +253,41 @@ impl Cancel {
     dylint_lib = "explicit002_infallible_result",
     expect(
       explicit002_infallible_result,
-      reason = "the driver needs the standard Poll protocol to register a waker and observe cancellation"
+      reason = "polling the one-shot notification follows the standard Poll protocol"
     )
   )]
   fn watch(&self, waker: &Waker) -> Poll<()> {
-    let mut state = self.0.lock();
+    let next = waker.clone();
 
-    match &mut *state {
-      Cancellation::Interrupted => Poll::Ready(()),
-      Cancellation::Waiting(waiter) => {
-        waiter.clone_from(waker);
-        Poll::Pending
+    match self.state.compare_exchange(
+      Self::IDLE,
+      Self::REGISTERING,
+      Ordering::SeqCst,
+      Ordering::SeqCst,
+    ) {
+      Ok(_) => {}
+      Err(Self::SENT) => return Poll::Ready(()),
+      Err(_concurrent_registration) => {
+        next.wake();
+        return Poll::Pending;
       }
-      Cancellation::Running => {
-        *state = Cancellation::Waiting(waker.clone());
-        Poll::Pending
+    }
+
+    let previous = self.waiter.lock().replace(next);
+    let registered = self.state.compare_exchange(
+      Self::REGISTERING,
+      Self::IDLE,
+      Ordering::SeqCst,
+      Ordering::SeqCst,
+    );
+    drop(previous);
+
+    match registered {
+      Ok(_) => Poll::Pending,
+      Err(_sent_during_registration) => {
+        let unused = self.waiter.lock().take();
+        drop(unused);
+        Poll::Ready(())
       }
     }
   }

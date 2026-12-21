@@ -2,10 +2,6 @@
 
 use crate::MermaidConfig;
 
-/// Values consumed by pure family JSON projectors.
-///
-/// Both source construction and independent output owners can borrow these values. No source
-/// admission, initialization state, mutation journal, or ambient runtime is represented here.
 #[derive(Debug, Clone, Copy)]
 pub struct CompatJsonMetadata<'a> {
     pub diagram_type: &'a str,
@@ -25,10 +21,6 @@ impl<'a> From<&'a super::PresentationMetadata> for CompatJsonMetadata<'a> {
     }
 }
 
-/// A failure to project existing declared family data.
-///
-/// Source adapters map this local value back to their existing fallback diagnostic channel.
-/// It carries no source span and does not classify a manually built model as a syntax failure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Compatibility projection error ({diagram_type}): {message}")]
 pub struct CompatProjectionError {
@@ -40,8 +32,8 @@ impl CompatProjectionError {
     #[must_use]
     pub fn invalid_model(diagram_type: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            diagram_type: diagram_type.into(),
-            message: message.into(),
+            diagram_type: <_ as ::core::convert::Into<::std::string::String>>::into(diagram_type),
+            message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
         }
     }
 

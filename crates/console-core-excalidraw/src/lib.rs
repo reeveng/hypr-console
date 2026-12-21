@@ -1,0 +1,593 @@
+//! Edits use scene coordinates. The host owns the viewport, input mapping and storage.
+//! Only completed gestures enter history or ask the host to save.
+
+#[cfg(feature = "bridge")]
+mod bridge;
+mod document;
+mod gesture;
+mod outline;
+mod resize;
+mod stroke;
+
+pub use stroke::{Arrowhead, Decoration, Stroke};
+
+#[cfg(test)]
+mod selection_tests;
+
+#[cfg(feature = "mermaid")]
+pub mod mermaid {
+  pub use console_core_excalidraw_mermaid::{Error, convert};
+}
+
+use console_core_geometry::Point;
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+use document::{Change, Document};
+use gesture::{Action, Gesture, Pointer};
+pub use outline::Path;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+  #[default]
+  Pen,
+  Rectangle,
+  Diamond,
+  Frame,
+  Text,
+  Ellipse,
+  Line,
+  Arrow,
+  Move,
+  Resize,
+  Erase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+  All,
+  Clear,
+  Group,
+  Ungroup,
+  Duplicate,
+  Delete,
+  Nudge(Point<i32>),
+  StartArrowhead(Option<Arrowhead>),
+  EndArrowhead(Option<Arrowhead>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+  Selection(Selection),
+  Choose(Tool),
+  Style(Style),
+  Down(Point<i32>),
+  Move(Point<i32>),
+  Up,
+  Type(char),
+  Backspace,
+  Finish,
+  Cancel,
+  Undo,
+  Redo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+  Repaint,
+  Save,
+}
+
+impl EffectDependencies for Effect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Effect::Repaint => &[Service::Display],
+      Effect::Save => &[Service::FileSystem],
+    })
+  }
+}
+
+#[derive(Default)]
+pub struct Editor {
+  document: Document,
+  selected: BTreeSet<u32>,
+  pointer: Pointer,
+  style: Style,
+  past: VecDeque<Change>,
+  future: VecDeque<Change>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Style {
+  #[serde(default)]
+  pub pattern: Stroke,
+  pub stroke: u32,
+  pub fill: Option<u32>,
+  pub width: u32,
+}
+
+impl Default for Style {
+  fn default() -> Self {
+    Self {
+      stroke: 0x1e1e1e,
+      pattern: Stroke::Solid,
+      fill: None,
+      width: 2,
+    }
+  }
+}
+
+impl Editor {
+  pub fn style(&self) -> Result<Style, Never> {
+    Ok(self.style)
+  }
+
+  pub fn pictures(
+    &self,
+  ) -> Result<std::collections::BTreeMap<String, String>, serde_json::Error> {
+    self.document.pictures()
+  }
+
+  pub fn open(scene: &str) -> Result<Self, serde_json::Error> {
+    let document = Document::open(scene)?;
+
+    Ok(Self {
+      document,
+      ..Self::default()
+    })
+  }
+
+  pub fn scene(&self) -> Result<String, serde_json::Error> {
+    self.document.scene()
+  }
+
+  pub fn tool(&self) -> Result<Tool, Never> {
+    self.pointer.tool()
+  }
+
+  pub fn cancel_drag(&mut self) -> Result<(), Never> {
+    match self.pointer {
+      Pointer::Marquee(_) => self.pointer = Pointer::Ready(Tool::Move),
+      Pointer::Dragging(tool, _) => self.pointer = Pointer::Ready(tool),
+      Pointer::Ready(_) | Pointer::Typing { .. } => {}
+    }
+
+    Ok(())
+  }
+
+  pub fn typing(&self) -> Result<Option<&str>, Never> {
+    Ok(match &self.pointer {
+      Pointer::Typing { path, .. } => path.text.as_deref(),
+      Pointer::Ready(_) | Pointer::Marquee(_) | Pointer::Dragging(_, _) => None,
+    })
+  }
+
+  pub fn arrowheads(&self) -> Result<Option<[Option<Arrowhead>; 2]>, Never> {
+    self.document.arrowheads(&self.selected)
+  }
+
+  pub fn selection(&self) -> Result<Option<[Point<i32>; 2]>, Never> {
+    self.document.bounds(&self.pointer, &self.selected)
+  }
+
+  pub fn paths(&self) -> Result<impl Iterator<Item = &Path>, Never> {
+    self.document.paths(&self.pointer)
+  }
+
+  pub fn omitted(&self) -> Result<u32, Never> {
+    self.document.omitted()
+  }
+
+  pub fn send(&mut self, request: Request) -> Result<Option<Effect>, serde_json::Error> {
+    let Ok(turn) = Gesture::handle(
+      std::mem::take(&mut self.pointer),
+      (&self.document, &self.selected, self.style, request),
+    );
+    self.pointer = turn.state;
+    let action = match turn.effect {
+      None => return Ok(None),
+      Some(action) => action,
+    };
+
+    let revision = match action {
+      Action::Style(style) => {
+        let change = self.document.restyle(&self.selected, self.style, style)?;
+        self.style = style;
+
+        match change {
+          Some(edit) => Revision::Commit(edit),
+          None => return Ok(Some(Effect::Repaint)),
+        }
+      }
+      Action::Pick(slots) => {
+        self.selected = slots;
+        return Ok(Some(Effect::Repaint));
+      }
+      Action::Selection(command) => {
+        let change = self.document.edit(&mut self.selected, command)?;
+
+        match change {
+          Some(edit) => Revision::Commit(edit),
+          None => return Ok(Some(Effect::Repaint)),
+        }
+      }
+      Action::Paint => return Ok(Some(Effect::Repaint)),
+      Action::Commit(draft) => {
+        let slots = match &draft {
+          gesture::Draft::Move { selection, .. } | gesture::Draft::Resize { selection, .. } => {
+            selection.keys().copied().collect()
+          }
+          gesture::Draft::Draw { .. }
+          | gesture::Draft::Label { .. }
+          | gesture::Draft::Erase(_) => BTreeSet::new(),
+        };
+        let change = self.document.prepare(draft)?;
+        self.selected = slots;
+        Revision::Commit(change)
+      }
+      Action::Undo => Revision::Undo,
+      Action::Redo => Revision::Redo,
+    };
+    let Ok(result) = History::handle(std::mem::take(self), revision);
+    *self = result.state;
+
+    Ok(result.effect)
+  }
+}
+
+struct History;
+
+enum Revision {
+  Commit(Change),
+  Undo,
+  Redo,
+}
+
+impl SingleEffectMachine for History {
+  type Input = ();
+  type State = Editor;
+  type Request = Revision;
+  type Effect = Effect;
+
+  fn initialize(
+    _input: &(),
+    previous: Option<Editor>,
+  ) -> Result<SingleTransition<Editor, Effect>, Never> {
+    let state = match previous {
+      Some(editor) => editor,
+      None => Editor::default(),
+    };
+
+    Ok(SingleTransition {
+      state,
+      effect: Some(Effect::Repaint),
+    })
+  }
+
+  fn handle(
+    mut state: Editor,
+    request: Revision,
+  ) -> Result<SingleTransition<Editor, Effect>, Never> {
+    let (change, destination) = match request {
+      Revision::Commit(change) => {
+        state.future.clear();
+        (Some(change), &mut state.past)
+      }
+      Revision::Undo => {
+        state.selected.clear();
+        (state.past.pop_back(), &mut state.future)
+      }
+      Revision::Redo => {
+        state.selected.clear();
+        (state.future.pop_back(), &mut state.past)
+      }
+    };
+    let effect = match change {
+      None => None,
+      Some(edit) => {
+        let Ok(inverse) = state.document.apply(edit);
+        destination.push_back(inverse);
+
+        match destination.len() {
+          0..=64 => {}
+          _ => {
+            let _ = destination.pop_front();
+          }
+        }
+
+        Some(Effect::Save)
+      }
+    };
+
+    Ok(SingleTransition { state, effect })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn groups_labels_and_connectors_change_in_one_revision() -> Result<(), serde_json::Error> {
+    let source = r#"{"type":"excalidraw","elements":[
+      {"type":"rectangle","id":"box","x":0,"y":0,"width":100,"height":60,"groupIds":["group"],"boundElements":[{"type":"text","id":"caption"},{"type":"arrow","id":"a"}]},
+      {"type":"text","id":"caption","containerId":"box","text":"Hello","fontSize":18,"x":10,"y":18,"width":60,"height":22},
+      {"type":"ellipse","id":"peer","x":12,"y":130,"width":70,"height":30,"groupIds":["group"]},
+      {"type":"arrow","id":"a","startBinding":{"elementId":"box","focus":0},"x":100,"y":30,"width":100,"height":0,"points":[[0,0],[100,0]],"customData":{"future":1.230000000000000001}},
+      {"type":"rectangle","locked":true,"id":"fixed","x":30,"y":180,"width":15,"height":15,"groupIds":["group"]}
+    ]}"#;
+    let mut editor = Editor::open(source)?;
+    let before = editor.scene()?;
+
+    for request in [
+      Request::Choose(Tool::Move),
+      Request::Down(Point { x: 0, y: 0 }),
+      Request::Move(Point { x: 20, y: 10 }),
+      Request::Up,
+    ] {
+      let _ = editor.send(request)?;
+    }
+
+    let moved = editor.scene()?;
+    let reopened = Editor::open(&moved)?;
+    let Ok(paths) = reopened.paths();
+    let starts: Vec<_> = paths
+      .filter_map(|path| path.points.first().copied())
+      .collect();
+    assert_eq!(
+      starts,
+      vec![
+        Point { x: 20, y: 10 },
+        Point { x: 30, y: 28 },
+        Point { x: 102, y: 155 },
+        Point { x: 120, y: 40 },
+        Point { x: 30, y: 180 }
+      ]
+    );
+    assert!(moved.contains("1.230000000000000001"));
+    assert!(moved.contains("[80.0,-10.0]"));
+
+    for request in [
+      Request::Choose(Tool::Erase),
+      Request::Down(Point { x: 20, y: 10 }),
+      Request::Up,
+    ] {
+      let _ = editor.send(request)?;
+    }
+
+    let removed = editor.scene()?;
+    assert_eq!(removed.matches(r#""isDeleted":true"#).count(), 3);
+    assert!(removed.contains(r#""startBinding":null"#));
+
+    for expected in [moved, before] {
+      let _ = editor.send(Request::Undo)?;
+      let current = editor.scene()?;
+      assert_eq!(current, expected);
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn drawing_an_arrow_links_both_shapes_in_one_undoable_change() -> Result<(), serde_json::Error>
+  {
+    let source = r#"{"type":"excalidraw","elements":[{"type":"rectangle","id":"a","x":0,"y":0,"width":40,"height":40},{"type":"ellipse","id":"b","x":100,"y":0,"width":40,"height":40}]}"#;
+    let mut editor = Editor::open(source)?;
+    let before = editor.scene()?;
+
+    for request in [
+      Request::Choose(Tool::Arrow),
+      Request::Down(Point { x: 40, y: 20 }),
+      Request::Move(Point { x: 100, y: 20 }),
+      Request::Up,
+    ] {
+      let _ = editor.send(request)?;
+    }
+
+    let linked = editor.scene()?;
+    assert_eq!(linked.matches(r#""boundElements":[{"#).count(), 2);
+    assert!(linked.contains(r#""elementId":"a""#));
+    assert!(linked.contains(r#""elementId":"b""#));
+    let _ = editor.send(Request::Undo)?;
+    let undone = editor.scene()?;
+    assert_eq!(undone, before);
+    let _ = editor.send(Request::Redo)?;
+    let restored = editor.scene()?;
+    assert_eq!(restored, linked);
+
+    for request in [
+      Request::Choose(Tool::Move),
+      Request::Down(Point { x: 0, y: 0 }),
+      Request::Move(Point { x: 10, y: 15 }),
+      Request::Up,
+    ] {
+      let _ = editor.send(request)?;
+    }
+
+    let Ok(paths) = editor.paths();
+    let arrow = paths
+      .last()
+      .ok_or_else(|| <serde_json::Error as serde::de::Error>::custom("missing arrow"))?;
+    assert_eq!(arrow.points.first(), Some(&Point { x: 50, y: 35 }));
+    assert_eq!(arrow.points.last(), Some(&Point { x: 100, y: 20 }));
+    Ok(())
+  }
+
+  #[test]
+  fn resizing_keeps_the_opposite_corner_and_unselected_endpoint_stationary()
+  -> Result<(), serde_json::Error> {
+    let source = r#"{"type":"excalidraw","elements":[{"type":"rectangle","id":"a","x":10,"y":10,"width":40,"height":40,"boundElements":[{"id":"text","type":"text"}]},{"type":"text","id":"text","x":20,"y":20,"width":20,"height":15,"text":"Hi","fontSize":12,"containerId":"a"},{"type":"arrow","id":"arrow","x":50,"y":30,"width":100,"height":0,"points":[[0,0],[100,0]],"startBinding":{"elementId":"a"}}]}"#;
+    let mut editor = Editor::open(source)?;
+    let original = editor.scene()?;
+    let at = Point { x: 50, y: 50 };
+    let to = Point { x: 90, y: 90 };
+
+    for request in [
+      Request::Choose(Tool::Resize),
+      Request::Down(at),
+      Request::Move(to),
+      Request::Cancel,
+      Request::Down(at),
+      Request::Move(Point { x: 60, y: 70 }),
+      Request::Move(to),
+    ] {
+      let _ = editor.send(request)?;
+      let current = editor.scene()?;
+      assert_eq!(current, original);
+    }
+
+    let effect = editor.send(Request::Up)?;
+    assert_eq!(effect, Some(Effect::Save));
+    let scene = editor.scene()?;
+    let reopened = Editor::open(&scene)?;
+    let Ok(paths) = reopened.paths();
+    let shapes: Vec<_> = paths.collect();
+
+    match shapes.as_slice() {
+      [box_shape, text, arrow] => {
+        assert!(box_shape.points.contains(&Point { x: 90, y: 90 }));
+        assert_eq!(text.font_size, 24);
+        assert_eq!(arrow.points.first(), Some(&Point { x: 90, y: 50 }));
+        assert_eq!(arrow.points.last(), Some(&Point { x: 150, y: 30 }));
+      }
+      _ => {
+        return Err(serde::de::Error::custom(
+          "expected the resized group and its arrow",
+        ));
+      }
+    }
+
+    let _ = editor.send(Request::Undo)?;
+    let undone = editor.scene()?;
+    assert_eq!(undone, original);
+    Ok(())
+  }
+
+  #[test]
+  fn editing_a_foreign_scene_preserves_extensions_and_history() -> Result<(), serde_json::Error> {
+    let source = r##"{"type":"excalidraw","version":2,"files":{"unused":{"dataURL":"abc"}},"appState":{"future":1.230000000000000001},"elements":[{"type":"rectangle","id":"legion-1","x":1.5,"y":2,"width":40,"height":40,"customData":{"n":9999999999999999999999}},{"type":"future","id":"b","payload":[null]},{"type":"line","id":"c","isDeleted":true}]}"##;
+    let mut editor = Editor::open(source)?;
+    let original = editor.scene()?;
+    let at = Point { x: 2, y: 2 };
+    let to = Point { x: 22, y: 12 };
+
+    for input in [
+      Request::Choose(Tool::Move),
+      Request::Down(at),
+      Request::Move(to),
+      Request::Cancel,
+      Request::Down(at),
+      Request::Move(to),
+    ] {
+      let effect = editor.send(input)?;
+      assert_eq!(effect, Some(Effect::Repaint));
+      let current = editor.scene()?;
+      assert_eq!(current, original);
+    }
+
+    let released = editor.send(Request::Up)?;
+    assert_eq!(released, Some(Effect::Save));
+    let moved = editor.scene()?;
+
+    for kept in [
+      r#""x":21.5"#,
+      r#""payload":[null]"#,
+      "1.230000000000000001",
+      "9999999999999999999999",
+      r#""dataURL":"abc""#,
+      r#""isDeleted":true"#,
+    ] {
+      assert!(moved.contains(kept));
+    }
+
+    let _ = editor.send(Request::Undo)?;
+    let undone = editor.scene()?;
+    assert_eq!(undone, original);
+    let _ = editor.send(Request::Redo)?;
+    let redone = editor.scene()?;
+    assert_eq!(redone, moved);
+    Ok(())
+  }
+
+  #[test]
+  fn labels_stay_drafts_until_committed_and_can_be_reopened() -> Result<(), serde_json::Error> {
+    let mut editor = Editor::default();
+    let at = Point { x: 10, y: 15 };
+
+    for input in [
+      Request::Choose(Tool::Text),
+      Request::Down(at),
+      Request::Up,
+      Request::Type('A'),
+      Request::Type('é'),
+    ] {
+      let _ = editor.send(input)?;
+    }
+
+    assert_eq!(editor.typing(), Ok(Some("Aé")));
+    let empty = editor.scene()?;
+    assert!(!empty.contains("Aé"));
+    let saved = editor.send(Request::Finish)?;
+    assert_eq!(saved, Some(Effect::Save));
+    let scene = editor.scene()?;
+    let mut other = Editor::open(&scene)?;
+
+    for input in [
+      Request::Choose(Tool::Text),
+      Request::Down(at),
+      Request::Backspace,
+      Request::Type('B'),
+      Request::Finish,
+    ] {
+      let _ = other.send(input)?;
+    }
+
+    let edited = other.scene()?;
+    assert!(edited.contains(r#""originalText":"AB""#));
+    assert_eq!(edited.matches(r#""type":"text""#).count(), 1);
+    let _ = other.send(Request::Undo)?;
+    let back = other.scene()?;
+    assert_eq!(back, scene);
+    Ok(())
+  }
+
+  #[test]
+  fn gestures_round_trip_in_every_direction() -> Result<(), serde_json::Error> {
+    let mut editor = Editor::default();
+
+    for tool in [
+      Tool::Pen,
+      Tool::Arrow,
+      Tool::Line,
+      Tool::Rectangle,
+      Tool::Diamond,
+      Tool::Frame,
+      Tool::Ellipse,
+    ] {
+      for input in [
+        Request::Choose(tool),
+        Request::Down(Point { x: 120, y: 20 }),
+        Request::Move(Point { x: 5, y: -40 }),
+      ] {
+        let _ = editor.send(input)?;
+      }
+
+      let effect = editor.send(Request::Up)?;
+      assert_eq!(effect, Some(Effect::Save));
+      let scene = editor.scene()?;
+      let reopened = Editor::open(&scene)?;
+      let Ok(expected) = editor.paths();
+      let Ok(actual) = reopened.paths();
+      assert!(expected.eq(actual));
+    }
+
+    Ok(())
+  }
+}

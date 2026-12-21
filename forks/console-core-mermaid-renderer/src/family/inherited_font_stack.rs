@@ -16,11 +16,6 @@ pub(crate) enum InheritedFontStackOutcome {
     Unsupported,
 }
 
-/// Shared resolution core for families whose terminal text inherits one root font stack.
-///
-/// The owning family remains responsible for its writer and occurrence receipts. This core shares
-/// only the final value and the FontStack ownership outcome. Unsupported sibling properties are
-/// tracked separately so they cannot suppress an independently typed FontStack route.
 #[derive(Debug)]
 pub(crate) struct InheritedFontStackPlan {
     font_family_css: Box<str>,
@@ -55,11 +50,6 @@ impl<'a> InheritedTextRunSpec<'a> {
     }
 }
 
-/// Prepared geometry for one inherited SVG text run.
-///
-/// The family plan creates these facts once from the final font winner. Layout, writer, and
-/// terminal evidence then consume the same coordinates instead of independently reinterpreting
-/// typography or DOM state.
 #[derive(Debug, Clone)]
 pub(crate) struct InheritedTextRunFacts {
     text: Box<str>,
@@ -95,7 +85,6 @@ impl InheritedTextRunFacts {
     }
 }
 
-/// One measurement-owned viewport and its final inherited text runs.
 #[derive(Debug)]
 pub(crate) struct InheritedTextViewportFacts {
     width_px: f64,
@@ -213,7 +202,6 @@ fn required_axis_extent(measured_extent: f64, available_ratio: f64) -> f64 {
 }
 
 impl InheritedFontStackPlan {
-    /// Resolves the font stack independently from unsupported sibling typography properties.
     #[must_use]
     pub(crate) fn resolve_property_local(
         theme: Option<&ResolvedDiagramTheme>,
@@ -295,21 +283,11 @@ impl InheritedFontStackPlan {
         self.outcome
     }
 
-    /// Whether this operation requested the directly owned inherited font-stack route.
-    ///
-    /// Families whose unthemed baseline has no font writer use this bit to avoid changing their
-    /// terminal DOM unless the typed route was actually requested. It remains true when explicit
-    /// configuration owns the winning value or a sibling typography property is handled by a
-    /// separate evidence ledger.
     #[must_use]
     pub(crate) const fn typed_font_stack_requested(&self) -> bool {
         self.typed_font_stack_requested
     }
 
-    /// Whether the typed font stack owns the emitted and measured font-family value.
-    ///
-    /// Property-local families settle legacy and unsupported sibling properties through their own
-    /// evidence keys, so those siblings do not change this font-stack ownership result.
     #[must_use]
     pub(crate) const fn typed_font_stack_active(&self) -> bool {
         self.typed_font_stack_active
@@ -320,10 +298,6 @@ impl InheritedFontStackPlan {
         !self.unsupported_typography_properties.is_empty()
     }
 
-    /// Whether this family has any native typography evidence to settle.
-    ///
-    /// Legacy-compatible properties belong to the compatibility ledger and therefore do not make
-    /// the native terminal receipt path run by themselves.
     #[must_use]
     pub(crate) fn typography_requested(&self) -> bool {
         self.typed_font_stack_requested || self.has_unsupported_typography_properties()

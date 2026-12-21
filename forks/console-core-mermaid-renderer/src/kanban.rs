@@ -222,31 +222,31 @@ fn replace_first_like_javascript(source: &str, search: &str, replacement: &str) 
         }
     };
 
-    let match_end = match_start + search.len();
+    let match_end = (::core::num::Wrapping(match_start) + ::core::num::Wrapping(search.len())).0;
     let prefix = &source[..match_start];
     let suffix = &source[match_end..];
-    let mut result = String::with_capacity(source.len() + replacement.len());
+    let mut result = String::with_capacity(source.len().wrapping_add(replacement.len()));
     result.push_str(prefix);
 
     let mut cursor = 0usize;
 
     while let Some(relative_dollar) = replacement[cursor..].find('$') {
-        let dollar = cursor + relative_dollar;
+        let dollar = cursor.wrapping_add(relative_dollar);
         result.push_str(&replacement[cursor..dollar]);
 
-        match replacement.as_bytes().get(dollar + 1).copied() {
+        match replacement.as_bytes().get(dollar.wrapping_add(1)).copied() {
             Some(b'$') => result.push('$'),
             Some(b'&') => result.push_str(search),
             Some(b'`') => result.push_str(prefix),
             Some(b'\'') => result.push_str(suffix),
             _ => {
                 result.push('$');
-                cursor = dollar + 1;
+                cursor = dollar.wrapping_add(1);
                 continue;
             }
         }
 
-        cursor = dollar + 2;
+        cursor = dollar.wrapping_add(2);
     }
 
     result.push_str(&replacement[cursor..]);
@@ -441,7 +441,6 @@ pub(crate) fn layout_kanban_diagram_typed(
     .map(|prepared| prepared.layout)
 }
 
-/// Prepares a Kanban model under the cumulative work meter owned by the render operation.
 pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
     model: &KanbanDiagramRenderModel,
     effective_config: &merman_model::presentation::PresentationConfig,
@@ -496,11 +495,11 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
         let section = &model.nodes[node_index];
 
         if !section.is_group {
-            node_index += 1;
+            node_index = ::core::primitive::usize::wrapping_add(node_index, 1);
             continue;
         }
 
-        let item_start = node_index + 1;
+        let item_start = ::core::primitive::usize::wrapping_add(node_index, 1);
         let mut item_end = item_start;
 
         while item_end < model.nodes.len() && !model.nodes[item_end].is_group {
@@ -519,7 +518,7 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
                 });
             }
 
-            item_end += 1;
+            item_end = item_end.wrapping_add(1);
         }
 
         section_inputs.push((section, item_start..item_end));
@@ -620,8 +619,8 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
     let mut prepared_task_labels = prepared_task_labels.into_iter();
 
     for (i, (section, _)) in section_inputs.iter().enumerate() {
-        let index = (i + 1) as i64;
-        let center_x = section_width * (index as f64) + ((index - 1) as f64 * padding) / 2.0;
+        let index = i.wrapping_add(1) as i64;
+        let center_x = section_width * (index as f64) + (::core::primitive::i64::wrapping_sub(index, 1) as f64 * padding) / 2.0;
         let center_y = 0.0;
 
         let prepared_label = prepare_kanban_markdown_label(
@@ -758,7 +757,7 @@ pub(crate) fn prepare_kanban_diagram_typed_with_work_meter(
                 row_height = row_height.max(section.rect_height);
 
                 if index >= capacity {
-                    let x = section_width * (column + 1) as f64 + column as f64 * gap;
+                    let x = section_width * column.wrapping_add(1) as f64 + column as f64 * gap;
                     let dx = x - section.center_x;
                     section.center_x = x;
                     section.center_y += row_offset;

@@ -122,7 +122,7 @@ fn resize_with(
 
       (opaque)
         .then_some(())
-        .ok_or_else(|| OpaqueResizeError::Translucent)?;
+        .ok_or(OpaqueResizeError::Translucent)?;
       order
     }
   };

@@ -1137,8 +1137,6 @@ union A,A,B["Repeated"]:3
     let (layout, svg) = render_typed_venn(input);
     let (repeated_layout, repeated_svg) = render_typed_venn(input);
 
-    // Mermaid 11.16 enumerates member positions, then de-duplicates pair keys. Therefore A,A,B
-    // contributes exactly the A,A self-pair and the A,B pair to the layout-only constraints.
     assert_eq!(
         layout
             .areas

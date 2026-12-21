@@ -1,6 +1,6 @@
-// Modified for Merman: renderer-private module paths and fixed std + positions.
-// Based on roxmltree 0.21.1 with its iterative element parser from
-// https://github.com/RazrFalcon/roxmltree/commit/3f5c78dea57662b43a2f41961397b1f5ffe27166.
+
+
+
 
 /*!
 Represent an [XML](https://www.w3.org/TR/xml/) document as a read-only tree.
@@ -18,7 +18,6 @@ License: ISC.
 */
 
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
 #![warn(missing_copy_implementations)]
 #![warn(missing_debug_implementations)]
 
@@ -44,29 +43,19 @@ mod tests;
 
 pub use self::parse::*;
 
-/// The <http://www.w3.org/XML/1998/namespace> URI.
 pub const NS_XML_URI: &str = "http://www.w3.org/XML/1998/namespace";
-/// The prefix 'xml', which is by definition bound to NS_XML_URI
 const NS_XML_PREFIX: &str = "xml";
 
-/// The <http://www.w3.org/2000/xmlns/> URI.
 pub const NS_XMLNS_URI: &str = "http://www.w3.org/2000/xmlns/";
-/// The string 'xmlns', which is used to declare new namespaces
 const XMLNS: &str = "xmlns";
 
-/// Position in text.
-///
-/// Position indicates a row/line and a column in the original text. Starting from 1:1.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TextPos {
-    /// The one-based line number.
     pub row: u32,
-    /// The one-based column number.
     pub col: u32,
 }
 
 impl TextPos {
-    /// Constructs a new `TextPos`.
     #[must_use]
     pub fn new(row: u32, col: u32) -> TextPos {
         TextPos { row, col }
@@ -79,32 +68,7 @@ impl fmt::Display for TextPos {
     }
 }
 
-/// An XML tree container.
-///
-/// A tree consists of [`Nodes`].
-/// There are no separate structs for each node type.
-/// So you should check the current node type yourself via [`Node::node_type()`].
-/// There are only [5 types](enum.NodeType.html):
-/// Root, Element, PI, Comment and Text.
-///
-/// As you can see there are no XML declaration and CDATA types.
-/// The XML declaration is basically skipped, since it doesn't contain any
-/// valuable information (we support only UTF-8 anyway).
-/// And CDATA will be converted into a Text node as is, without
-/// any preprocessing (you can read more about it
-/// [here](https://github.com/RazrFalcon/roxmltree/blob/master/docs/parsing.md)).
-///
-/// Also, the Text node data can be accessed from the text node itself or from
-/// the parent element via [`Node::text()`] or [`Node::tail()`].
-///
-/// [`Nodes`]: struct.Node.html
-/// [`Node::node_type()`]: struct.Node.html#method.node_type
-/// [`Node::text()`]: struct.Node.html#method.text
-/// [`Node::tail()`]: struct.Node.html#method.tail
 pub struct Document<'input> {
-    /// An original data.
-    ///
-    /// Required for `text_pos_at` methods.
     text: &'input str,
     nodes: Vec<NodeData<'input>>,
     attributes: Vec<AttributeData<'input>>,
@@ -112,15 +76,6 @@ pub struct Document<'input> {
 }
 
 impl<'input> Document<'input> {
-    /// Returns the root node.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e/>").unwrap();
-    /// assert!(doc.root().is_root());
-    /// assert!(doc.root().first_child().unwrap().has_tag_name("e"));
-    /// ```
     #[inline]
     #[must_use]
     pub fn root<'a>(&'a self) -> Node<'a, 'input> {
@@ -131,25 +86,6 @@ impl<'input> Document<'input> {
         }
     }
 
-    /// Returns the node of the tree with the given NodeId.
-    ///
-    /// Note: NodeId::new(0) represents the root node
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("\
-    /// <p>
-    ///     text
-    /// </p>
-    /// ").unwrap();
-    ///
-    /// use roxmltree::NodeId;
-    /// assert_eq!(doc.get_node(NodeId::new(0)).unwrap(), doc.root());
-    /// assert_eq!(doc.get_node(NodeId::new(1)), doc.descendants().find(|n| n.has_tag_name("p")));
-    /// assert_eq!(doc.get_node(NodeId::new(2)), doc.descendants().find(|n| n.is_text()));
-    /// assert_eq!(doc.get_node(NodeId::new(3)), None);
-    /// ```
     #[inline]
     #[must_use]
     pub fn get_node<'a>(&'a self, id: NodeId) -> Option<Node<'a, 'input>> {
@@ -160,18 +96,6 @@ impl<'input> Document<'input> {
         })
     }
 
-    /// Returns the root element of the document.
-    ///
-    /// Unlike `root`, will return a first element node.
-    ///
-    /// The root element always exists.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<!-- comment --><e/>").unwrap();
-    /// assert!(doc.root_element().has_tag_name("e"));
-    /// ```
     #[inline]
     #[must_use]
     pub fn root_element<'a>(&'a self) -> Node<'a, 'input> {
@@ -181,49 +105,18 @@ impl<'input> Document<'input> {
             .expect("XML documents must contain a root element")
     }
 
-    /// Returns an iterator over document's descendant nodes.
-    ///
-    /// Shorthand for `doc.root().descendants()`.
     #[inline]
     #[must_use]
     pub fn descendants(&self) -> Descendants<'_, 'input> {
         self.root().descendants()
     }
 
-    /// Calculates `TextPos` in the original document from position in bytes.
-    ///
-    /// **Note:** this operation is expensive.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use roxmltree::*;
-    ///
-    /// let doc = Document::parse("\
-    /// <!-- comment -->
-    /// <e/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.text_pos_at(10), TextPos::new(1, 11));
-    /// assert_eq!(doc.text_pos_at(9999), TextPos::new(2, 5));
-    /// ```
     #[inline]
     #[must_use]
     pub fn text_pos_at(&self, pos: usize) -> TextPos {
         tokenizer::Stream::new(self.text).gen_text_pos_from(pos)
     }
 
-    /// Returns the input text of the original document.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use roxmltree::*;
-    ///
-    /// let doc = Document::parse("<e/>").unwrap();
-    ///
-    /// assert_eq!(doc.input_text(), "<e/>");
-    /// ```
     #[inline]
     #[must_use]
     pub fn input_text(&self) -> &'input str {
@@ -267,7 +160,7 @@ impl<'input> fmt::Debug for Document<'input> {
             writeln_indented!(depth, f, "{}: [", prefix);
 
             for v in data {
-                writeln_indented!(depth + 1, f, "{:?}", v);
+                writeln_indented!((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, f, "{:?}", v);
             }
 
             writeln_indented!(depth, f, "]");
@@ -284,12 +177,12 @@ impl<'input> fmt::Debug for Document<'input> {
                 if child.is_element() {
                     writeln_indented!(depth, f, "Element {{");
                     writeln_indented!(depth, f, "    tag_name: {:?}", child.tag_name());
-                    print_into_iter("attributes", child.attributes(), depth + 1, f)?;
-                    print_into_iter("namespaces", child.namespaces(), depth + 1, f)?;
+                    print_into_iter("attributes", child.attributes(), (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, f)?;
+                    print_into_iter("namespaces", child.namespaces(), (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, f)?;
 
                     if child.has_children() {
                         writeln_indented!(depth, f, "    children: [");
-                        print_children(child, depth + 2, f)?;
+                        print_children(child, (::core::num::Wrapping(depth) + ::core::num::Wrapping(2)).0, f)?;
                         writeln_indented!(depth, f, "    ]");
                     }
 
@@ -310,35 +203,21 @@ impl<'input> fmt::Debug for Document<'input> {
     }
 }
 
-/// A list of supported node types.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NodeType {
-    /// The root node of the `Document`.
     Root,
-    /// An element node.
-    ///
-    /// Only an element can have a tag name and attributes.
     Element,
-    /// A processing instruction.
     PI,
-    /// A comment node.
     Comment,
-    /// A text node.
     Text,
 }
 
-/// A processing instruction.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PI<'input> {
-    /// The name of the application targeted by the instruction.
     pub target: &'input str,
-    /// The instruction data, if supplied.
     pub value: Option<&'input str>,
 }
 
-/// A short range.
-///
-/// Just like Range, but only for `u32` and copyable.
 #[derive(Clone, Copy, Debug)]
 struct ShortRange {
     start: u32,
@@ -368,36 +247,25 @@ impl ShortRange {
     }
 }
 
-/// A node ID stored as `u32`.
-///
-/// An index into a `Tree`-internal `Vec`.
-///
-/// Note that this value should be used with care since `roxmltree` doesn't
-/// check that `NodeId` actually belongs to a selected `Document`.
-/// So you can end up in a situation, when `NodeId` produced by one `Document`
-/// is used to select a node in another `Document`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct NodeId(NonZeroU32);
 
 impl NodeId {
-    /// Construct a new `NodeId` from a `u32`.
     #[inline]
     #[must_use]
     pub fn new(id: u32) -> Self {
         debug_assert!(id < u32::MAX);
 
 
-        NodeId(NonZeroU32::new(id + 1).unwrap())
+        NodeId(NonZeroU32::new(::core::primitive::u32::wrapping_add(id, 1)).unwrap())
     }
 
-    /// Returns the `u32` representation of the `NodeId`.
     #[inline]
     #[must_use]
     pub fn get(self) -> u32 {
         ::core::primitive::u32::wrapping_sub(self.0.get(), 1)
     }
 
-    /// Returns the `usize` representation of the `NodeId`.
     #[inline]
     #[must_use]
     pub fn get_usize(self) -> usize {
@@ -450,33 +318,19 @@ type OwnedSharedString = self::alloc::sync::Arc<str>;
 #[cfg(not(target_has_atomic = "ptr"))]
 type OwnedSharedString = self::alloc::rc::Rc<str>;
 
-/// A string storage.
-///
-/// Used by text nodes and attributes values.
-///
-/// We try our best not to allocate strings, referencing the input string as much as possible.
-/// But in some cases post-processing is necessary and we have to allocate them.
-///
-/// All owned, allocated strings are stored as `Arc<str>` or as `Rc<str>` on targets
-/// were `Arc` isn't available.
-/// And unlike `Cow<&str>`, `StringStorage` is immutable and can be cheaply cloned.
 #[derive(Clone, Eq, Debug)]
 pub enum StringStorage<'input> {
-    /// A raw slice of the input string.
     Borrowed(&'input str),
 
-    /// A reference-counted string.
     Owned(OwnedSharedString),
 }
 
 impl StringStorage<'_> {
-    /// Creates a new owned string copied from a `&str`.
     #[must_use]
     pub fn new_owned(s: &str) -> Self {
         StringStorage::Owned(s.into())
     }
 
-    /// Returns a string slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
@@ -515,7 +369,6 @@ struct AttributeData<'input> {
     eq_len: u8,
 }
 
-/// An attribute.
 #[derive(Copy, Clone)]
 pub struct Attribute<'a, 'input: 'a> {
     doc: &'a Document<'input>,
@@ -523,79 +376,30 @@ pub struct Attribute<'a, 'input: 'a> {
 }
 
 impl<'a, 'input> Attribute<'a, 'input> {
-    /// Returns attribute's namespace URI.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attributes().nth(0).unwrap().namespace(), None);
-    /// assert_eq!(doc.root_element().attributes().nth(1).unwrap().namespace(), Some("http://www.w3.org"));
-    /// ```
     #[inline]
     #[must_use]
     pub fn namespace(&self) -> Option<&'a str> {
         self.data.name.namespace(self.doc).map(Namespace::uri)
     }
 
-    /// Returns attribute's name.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attributes().nth(0).unwrap().name(), "a");
-    /// assert_eq!(doc.root_element().attributes().nth(1).unwrap().name(), "a");
-    /// ```
     #[inline]
     #[must_use]
     pub fn name(&self) -> &'input str {
         self.data.name.local_name
     }
 
-    /// Returns attribute's value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attributes().nth(0).unwrap().value(), "b");
-    /// assert_eq!(doc.root_element().attributes().nth(1).unwrap().value(), "c");
-    /// ```
     #[inline]
     #[must_use]
     pub fn value(&self) -> &'a str {
         &self.data.value
     }
 
-    /// Returns attribute's value storage.
-    ///
-    /// Useful when you need a more low-level access to an allocated string.
     #[inline]
     #[must_use]
     pub fn value_storage(&self) -> &StringStorage<'input> {
         &self.data.value
     }
 
-    /// Returns attribute's position in bytes in the original document.
-    ///
-    /// You can calculate a human-readable text position via [Document::text_pos_at].
-    ///
-    /// ```text
-    /// <e attr='value'/>
-    ///    ^
-    /// ```
-    ///
-    /// [Document::text_pos_at]: struct.Document.html#method.text_pos_at
     #[deprecated(note="replaced by `range`")]
     #[inline]
     #[must_use]
@@ -603,52 +407,25 @@ impl<'a, 'input> Attribute<'a, 'input> {
         self.data.range.start
     }
 
-    /// Returns attribute's range in bytes in the original document.
-    ///
-    /// ```text
-    /// <e n:attr='value'/>
-    ///    ^^^^^^^^^^^^^^
-    /// ```
     #[inline]
     #[must_use]
     pub fn range(&self) -> Range<usize> {
         self.data.range.clone()
     }
 
-    /// Returns attribute's qname's range in bytes in the original document.
-    ///
-    /// ```text
-    /// <e n:attr='value'/>
-    ///    ^^^^^^
-    /// ```
-    ///
-    /// To reduce memory usage the qname length is limited by u16::MAX.
-    /// If the attribute exceeds that limit then the end of the returned range will be incorrect.
     #[inline]
     #[must_use]
     pub fn range_qname(&self) -> Range<usize> {
-        let end = self.data.range.start + usize::from(self.data.qname_len);
+        let end = ::core::primitive::usize::wrapping_add(self.data.range.start, usize::from(self.data.qname_len));
         self.data.range.start..end
     }
 
-    /// Returns attribute's value's range in bytes in the original document, excluding the surrounding quotes.
-    ///
-    /// If the attribute's value is an empty string then the `start` and `end` of this `Range` are equal, and indicate the closing quote.
-    ///
-    /// ```text
-    /// <e n:attr='value'/>
-    ///            ^^^^^
-    /// ```
-    ///
-    /// To reduce memory usage the qname length is limited by u16::MAX,
-    /// and the number of spaces around the equal sign is limited by u8::MAX.
-    /// If the attribute exceeds those limits then the start of the returned range will be incorrect.
     #[inline]
     #[must_use]
     pub fn range_value(&self) -> Range<usize> {
 
-        let start = self.data.range.start + usize::from(self.data.qname_len) + usize::from(self.data.eq_len) + 1;
-        let end = self.data.range.end - 1;
+        let start = ::core::primitive::usize::wrapping_add(self.data.range.start, usize::from(self.data.qname_len)).wrapping_add(usize::from(self.data.eq_len)).wrapping_add(1);
+        let end = ::core::primitive::usize::wrapping_sub(self.data.range.end, 1);
         start..end
     }
 }
@@ -672,9 +449,6 @@ impl fmt::Debug for Attribute<'_, '_> {
     }
 }
 
-/// A namespace.
-///
-/// Contains URI and *prefix* pair.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Namespace<'input> {
     name: Option<&'input str>,
@@ -682,42 +456,12 @@ pub struct Namespace<'input> {
 }
 
 impl<'input> Namespace<'input> {
-    /// Returns namespace name/prefix.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().namespaces().nth(0).unwrap().name(), Some("n"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns='http://www.w3.org'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().namespaces().nth(0).unwrap().name(), None);
-    /// ```
     #[inline]
     #[must_use]
     pub fn name(&self) -> Option<&'input str> {
         self.name
     }
 
-    /// Returns namespace URI.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().namespaces().nth(0).unwrap().uri(), "http://www.w3.org");
-    /// ```
     #[inline]
     #[must_use]
     pub fn uri(&self) -> &str {
@@ -821,9 +565,6 @@ impl<'input> ExpandedNameIndexed<'input> {
     }
 }
 
-/// An expanded name.
-///
-/// Contains an namespace URI and name pair.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ExpandedName<'a, 'b> {
     uri: Option<&'a str>,
@@ -831,30 +572,12 @@ pub struct ExpandedName<'a, 'b> {
 }
 
 impl<'a, 'b> ExpandedName<'a, 'b> {
-    /// Returns a namespace URI.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().tag_name().namespace(), Some("http://www.w3.org"));
-    /// ```
     #[inline]
     #[must_use]
     pub fn namespace(&self) -> Option<&'a str> {
         self.uri
     }
 
-    /// Returns a local name.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().tag_name().name(), "e");
-    /// ```
     #[inline]
     #[must_use]
     pub fn name(&self) -> &'b str {
@@ -863,15 +586,6 @@ impl<'a, 'b> ExpandedName<'a, 'b> {
 }
 
 impl ExpandedName<'static, 'static> {
-    /// Create a new instance from static data.
-    ///
-    /// # Example
-    ///
-    /// ```rust
-    /// use roxmltree::ExpandedName;
-    /// const DAV_HREF: ExpandedName =
-    ///     ExpandedName::from_static("urn:ietf:params:xml:ns:caldav:", "calendar-data");
-    /// ```
     #[must_use]
     pub const fn from_static(uri: &'static str, name: &'static str) -> Self {
         Self {
@@ -907,38 +621,12 @@ impl<'a, 'b> From<(&'a str, &'b str)> for ExpandedName<'a, 'b> {
     }
 }
 
-/// A node in a document.
-///
-/// # Document Order
-///
-/// The implementation of the `Ord` traits for `Node` is based on the concept of *document-order*.
-/// In layman's terms, document-order is the order in which one would see each element if
-/// one opened a document in a text editor or web browser and scrolled down.
-/// Document-order convention is followed in XPath, CSS Counters, and DOM selectors API
-/// to ensure consistent results from selection.
-/// One difference in `roxmltree` is that there is the notion of more than one document
-/// in existence at a time. While Nodes within the same document are in document-order,
-/// Nodes in different documents will be grouped together, but not in any particular
-/// order.
-///
-/// As an example, if we have a Document `a` with Nodes `[a0, a1, a2]` and a
-/// Document `b` with Nodes `[b0, b1]`, these Nodes in order could be either
-/// `[a0, a1, a2, b0, b1]` or `[b0, b1, a0, a1, a2]` and roxmltree makes no
-/// guarantee which it will be.
-///
-/// Document-order is defined here in the
-/// [W3C XPath Recommendation](https://www.w3.org/TR/xpath-3/#id-document-order)
-/// The use of document-order in DOM Selectors is described here in the
-/// [W3C Selectors API Level 1](https://www.w3.org/TR/selectors-api/#the-apis)
 #[derive(Clone, Copy)]
 pub struct Node<'a, 'input: 'a> {
-    /// Node's ID.
     id: NodeId,
 
-    /// The tree containing the node.
     doc: &'a Document<'input>,
 
-    /// Node's data.
     d: &'a NodeData<'input>,
 }
 
@@ -972,7 +660,6 @@ impl Hash for Node<'_, '_> {
 }
 
 impl<'a, 'input: 'a> Node<'a, 'input> {
-    /// Returns node's type.
     #[inline]
     #[must_use]
     pub fn node_type(&self) -> NodeType {
@@ -985,60 +672,42 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Checks that node is a root node.
     #[inline]
     #[must_use]
     pub fn is_root(&self) -> bool {
         self.node_type() == NodeType::Root
     }
 
-    /// Checks that node is an element node.
     #[inline]
     #[must_use]
     pub fn is_element(&self) -> bool {
         self.node_type() == NodeType::Element
     }
 
-    /// Checks that node is a processing instruction node.
     #[inline]
     #[must_use]
     pub fn is_pi(&self) -> bool {
         self.node_type() == NodeType::PI
     }
 
-    /// Checks that node is a comment node.
     #[inline]
     #[must_use]
     pub fn is_comment(&self) -> bool {
         self.node_type() == NodeType::Comment
     }
 
-    /// Checks that node is a text node.
     #[inline]
     #[must_use]
     pub fn is_text(&self) -> bool {
         self.node_type() == NodeType::Text
     }
 
-    /// Returns node's document.
     #[inline]
     #[must_use]
     pub fn document(&self) -> &'a Document<'input> {
         self.doc
     }
 
-    /// Returns node's tag name.
-    ///
-    /// Returns an empty name with no namespace if the current node is not an element.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().tag_name().namespace(), Some("http://www.w3.org"));
-    /// assert_eq!(doc.root_element().tag_name().name(), "e");
-    /// ```
     #[inline]
     #[must_use]
     pub fn tag_name(&self) -> ExpandedName<'a, 'input> {
@@ -1048,19 +717,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Checks that node has a specified tag name.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert!(doc.root_element().has_tag_name("e"));
-    /// assert!(doc.root_element().has_tag_name(("http://www.w3.org", "e")));
-    ///
-    /// assert!(!doc.root_element().has_tag_name("b"));
-    /// assert!(!doc.root_element().has_tag_name(("http://www.w4.org", "e")));
-    /// ```
     #[must_use]
     pub fn has_tag_name<'n, 'm, N>(&self, name: N) -> bool
     where
@@ -1077,21 +733,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns node's default namespace URI.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().default_namespace(), Some("http://www.w3.org"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns:n='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().default_namespace(), None);
-    /// ```
     #[must_use]
     pub fn default_namespace(&self) -> Option<&'a str> {
         self.namespaces()
@@ -1099,21 +740,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
             .map(|v| v.uri.as_ref())
     }
 
-    /// Returns a prefix for a given namespace URI.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns:n='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().lookup_prefix("http://www.w3.org"), Some("n"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns:n=''/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().lookup_prefix(""), Some("n"));
-    /// ```
     #[must_use]
     pub fn lookup_prefix(&self, uri: &str) -> Option<&'input str> {
         if uri == NS_XML_URI {
@@ -1128,21 +754,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an URI for a given prefix.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns:n='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().lookup_namespace_uri(Some("n")), Some("http://www.w3.org"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e xmlns='http://www.w3.org'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().lookup_namespace_uri(None), Some("http://www.w3.org"));
-    /// ```
     #[must_use]
     pub fn lookup_namespace_uri(&self, prefix: Option<&str>) -> Option<&'a str> {
         self.namespaces()
@@ -1150,24 +761,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
             .map(|v| v.uri.as_ref())
     }
 
-    /// Returns element's attribute value.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e a='b'/>").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attribute("a"), Some("b"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attribute("a"), Some("b"));
-    /// assert_eq!(doc.root_element().attribute(("http://www.w3.org", "a")), Some("c"));
-    /// ```
     #[must_use]
     pub fn attribute<'n, 'm, N>(&self, name: N) -> Option<&'a str>
     where
@@ -1176,11 +769,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         self.attribute_node(name).map(|a| a.value())
     }
 
-    /// Returns element's attribute object.
-    ///
-    /// The same as [`attribute()`], but returns the `Attribute` itself instead of a value string.
-    ///
-    /// [`attribute()`]: struct.Node.html#method.attribute
     #[must_use]
     pub fn attribute_node<'n, 'm, N>(&self, name: N) -> Option<Attribute<'a, 'input>>
     where
@@ -1194,21 +782,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Checks that element has a specified attribute.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert!(doc.root_element().has_attribute("a"));
-    /// assert!(doc.root_element().has_attribute(("http://www.w3.org", "a")));
-    ///
-    /// assert!(!doc.root_element().has_attribute("b"));
-    /// assert!(!doc.root_element().has_attribute(("http://www.w4.org", "a")));
-    /// ```
     #[must_use]
     pub fn has_attribute<'n, 'm, N>(&self, name: N) -> bool
     where
@@ -1217,34 +790,12 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         self.attribute_node(name).is_some()
     }
 
-    /// Returns element's attributes.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org' a='b' n:a='c'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().attributes().len(), 2);
-    /// ```
     #[inline]
     #[must_use]
     pub fn attributes(&self) -> Attributes<'a, 'input> {
         Attributes::new(self)
     }
 
-    /// Returns element's namespaces.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse(
-    ///     "<e xmlns:n='http://www.w3.org'/>"
-    /// ).unwrap();
-    ///
-    /// assert_eq!(doc.root_element().namespaces().len(), 1);
-    /// ```
     #[inline]
     #[must_use]
     pub fn namespaces(&self) -> NamespaceIter<'a, 'input> {
@@ -1261,41 +812,12 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns node's text.
-    ///
-    /// - for an element will return a first text child
-    /// - for a comment will return a self text
-    /// - for a text node will return a self text
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("\
-    /// <p>
-    ///     text
-    /// </p>
-    /// ").unwrap();
-    ///
-    /// assert_eq!(doc.root_element().text(),
-    ///            Some("\n    text\n"));
-    /// assert_eq!(doc.root_element().first_child().unwrap().text(),
-    ///            Some("\n    text\n"));
-    /// ```
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<!-- comment --><e/>").unwrap();
-    ///
-    /// assert_eq!(doc.root().first_child().unwrap().text(), Some(" comment "));
-    /// ```
     #[inline]
     #[must_use]
     pub fn text(&self) -> Option<&'a str> {
         self.text_storage().map(|s| s.as_str())
     }
 
-    /// Returns node's text storage.
-    ///
-    /// Useful when you need a more low-level access to an allocated string.
     #[must_use]
     pub fn text_storage(&self) -> Option<&'a StringStorage<'input>> {
         match self.d.kind {
@@ -1312,31 +834,12 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns element's tail text.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("\
-    /// <root>
-    ///     text1
-    ///     <p/>
-    ///     text2
-    /// </root>
-    /// ").unwrap();
-    ///
-    /// let p = doc.descendants().find(|n| n.has_tag_name("p")).unwrap();
-    /// assert_eq!(p.tail(), Some("\n    text2\n"));
-    /// ```
     #[inline]
     #[must_use]
     pub fn tail(&self) -> Option<&'a str> {
         self.tail_storage().map(|s| s.as_str())
     }
 
-    /// Returns element's tail text storage.
-    ///
-    /// Useful when you need a more low-level access to an allocated string.
     #[must_use]
     pub fn tail_storage(&self) -> Option<&'a StringStorage<'input>> {
         if !self.is_element() {
@@ -1352,7 +855,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns node as Processing Instruction.
     #[inline]
     #[must_use]
     pub fn pi(&self) -> Option<PI<'input>> {
@@ -1362,33 +864,28 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns the parent of this node.
     #[inline]
     #[must_use]
     pub fn parent(&self) -> Option<Self> {
         self.d.parent.map(|id| self.doc.get_node(id).unwrap())
     }
 
-    /// Returns the parent element of this node.
     #[must_use]
     pub fn parent_element(&self) -> Option<Self> {
         self.ancestors().skip(1).find(|n| n.is_element())
     }
 
-    /// Returns the previous sibling of this node.
     #[inline]
     #[must_use]
     pub fn prev_sibling(&self) -> Option<Self> {
         self.d.prev_sibling.map(|id| self.doc.get_node(id).unwrap())
     }
 
-    /// Returns the previous sibling element of this node.
     #[must_use]
     pub fn prev_sibling_element(&self) -> Option<Self> {
         self.prev_siblings().skip(1).find(|n| n.is_element())
     }
 
-    /// Returns the next sibling of this node.
     #[inline]
     #[must_use]
     pub fn next_sibling(&self) -> Option<Self> {
@@ -1409,55 +906,47 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
             })
     }
 
-    /// Returns the next sibling element of this node.
     #[must_use]
     pub fn next_sibling_element(&self) -> Option<Self> {
         self.next_siblings().skip(1).find(|n| n.is_element())
     }
 
-    /// Returns the first child of this node.
     #[inline]
     #[must_use]
     pub fn first_child(&self) -> Option<Self> {
         self.d
             .last_child
-            .map(|_| self.doc.get_node(NodeId::new(self.id.get() + 1)).unwrap())
+            .map(|_| self.doc.get_node(NodeId::new(::core::primitive::u32::wrapping_add(self.id.get(), 1))).unwrap())
     }
 
-    /// Returns the first element child of this node.
     #[must_use]
     pub fn first_element_child(&self) -> Option<Self> {
         self.children().find(|n| n.is_element())
     }
 
-    /// Returns the last child of this node.
     #[inline]
     #[must_use]
     pub fn last_child(&self) -> Option<Self> {
         self.d.last_child.map(|id| self.doc.get_node(id).unwrap())
     }
 
-    /// Returns the last element child of this node.
     #[must_use]
     pub fn last_element_child(&self) -> Option<Self> {
         self.children().filter(|n| n.is_element()).next_back()
     }
 
-    /// Returns true if this node has siblings.
     #[inline]
     #[must_use]
     pub fn has_siblings(&self) -> bool {
         self.d.prev_sibling.is_some() || self.next_sibling().is_some()
     }
 
-    /// Returns true if this node has children.
     #[inline]
     #[must_use]
     pub fn has_children(&self) -> bool {
         self.d.last_child.is_some()
     }
 
-    /// Returns an iterator over ancestor nodes starting at this node.
     #[inline]
     #[must_use]
     pub fn ancestors(&self) -> AxisIter<'a, 'input> {
@@ -1467,7 +956,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over previous sibling nodes starting at this node.
     #[inline]
     #[must_use]
     pub fn prev_siblings(&self) -> AxisIter<'a, 'input> {
@@ -1477,7 +965,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over next sibling nodes starting at this node.
     #[inline]
     #[must_use]
     pub fn next_siblings(&self) -> AxisIter<'a, 'input> {
@@ -1487,7 +974,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over first children nodes starting at this node.
     #[inline]
     #[must_use]
     pub fn first_children(&self) -> AxisIter<'a, 'input> {
@@ -1497,7 +983,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over last children nodes starting at this node.
     #[inline]
     #[must_use]
     pub fn last_children(&self) -> AxisIter<'a, 'input> {
@@ -1507,7 +992,6 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over children nodes.
     #[inline]
     #[must_use]
     pub fn children(&self) -> Children<'a, 'input> {
@@ -1517,21 +1001,18 @@ impl<'a, 'input: 'a> Node<'a, 'input> {
         }
     }
 
-    /// Returns an iterator over this node and its descendants.
     #[inline]
     #[must_use]
     pub fn descendants(&self) -> Descendants<'a, 'input> {
         Descendants::new(*self)
     }
 
-    /// Returns node's range in bytes in the original document.
     #[inline]
     #[must_use]
     pub fn range(&self) -> Range<usize> {
         self.d.range.clone()
     }
 
-    /// Returns node's NodeId
     #[inline]
     #[must_use]
     pub fn id(&self) -> NodeId {
@@ -1561,7 +1042,6 @@ impl<'a, 'input: 'a> fmt::Debug for Node<'a, 'input> {
     }
 }
 
-/// Iterator over a node's attributes
 #[derive(Clone)]
 pub struct Attributes<'a, 'input> {
     doc: &'a Document<'input>,
@@ -1630,7 +1110,6 @@ impl fmt::Debug for Attributes<'_, '_> {
     }
 }
 
-/// Iterator over specified axis.
 #[derive(Clone)]
 pub struct AxisIter<'a, 'input: 'a> {
     node: Option<Node<'a, 'input>>,
@@ -1657,7 +1136,6 @@ impl fmt::Debug for AxisIter<'_, '_> {
     }
 }
 
-/// Iterator over children.
 #[derive(Clone, Debug)]
 pub struct Children<'a, 'input: 'a> {
     front: Option<Node<'a, 'input>>,
@@ -1696,7 +1174,6 @@ impl<'a, 'input: 'a> DoubleEndedIterator for Children<'a, 'input> {
     }
 }
 
-/// Iterator over a node and its descendants.
 #[derive(Clone)]
 pub struct Descendants<'a, 'input> {
     doc: &'a Document<'input>,
@@ -1732,7 +1209,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.nodes.next().map(|(idx, data)| Node {
-            id: NodeId::from(self.from + idx),
+            id: NodeId::from(self.from.wrapping_add(idx)),
             d: data,
             doc: self.doc,
         })
@@ -1741,7 +1218,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     #[inline]
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         self.nodes.nth(n).map(|(idx, data)| Node {
-            id: NodeId::from(self.from + idx),
+            id: NodeId::from(self.from.wrapping_add(idx)),
             d: data,
             doc: self.doc,
         })
@@ -1757,7 +1234,7 @@ impl<'a, 'input> DoubleEndedIterator for Descendants<'a, 'input> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.nodes.next_back().map(|(idx, data)| Node {
-            id: NodeId::from(self.from + idx),
+            id: NodeId::from(self.from.wrapping_add(idx)),
             d: data,
             doc: self.doc,
         })
@@ -1775,7 +1252,6 @@ impl fmt::Debug for Descendants<'_, '_> {
     }
 }
 
-/// Iterator over the namespaces attached to a node.
 #[derive(Clone)]
 pub struct NamespaceIter<'a, 'input> {
     doc: &'a Document<'input>,

@@ -14,7 +14,7 @@ pub mod constraint;
 pub enum Buttons<Origin, Button, Token> {
   #[default]
   Idle,
-  Held(Grab<Origin, Button, Token>),
+  Pressed(Grab<Origin, Button, Token>),
 }
 
 pub struct Grab<Origin, Button, Token> {
@@ -60,14 +60,14 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
   pub fn origin(&self) -> Result<Option<&Origin>, Never> {
     Ok(match self {
       Self::Idle => None,
-      Self::Held(grab) => Some(&grab.origin),
+      Self::Pressed(grab) => Some(&grab.origin),
     })
   }
 
   pub fn drag_button(&self, origin: &Origin, token: Token) -> Result<Option<Button>, Never> {
     let grab = match self {
       Self::Idle => return Ok(None),
-      Self::Held(grab) => grab,
+      Self::Pressed(grab) => grab,
     };
 
     Ok(
@@ -99,7 +99,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
   ) -> Result<SingleTransition<Self, Effect<Button>>, Never> {
     let (state, effect) = match (self, at) {
       (Self::Idle, Some(origin)) => (
-        Self::Held(Grab {
+        Self::Pressed(Grab {
           origin,
           held: BTreeSet::from([button]),
           trigger: Some(Trigger { button, token }),
@@ -107,7 +107,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
         Some(Effect::Send(Press::Down)),
       ),
       (Self::Idle, None) => (Self::Idle, None),
-      (Self::Held(mut grab), target) => {
+      (Self::Pressed(mut grab), target) => {
         let effect = match Equality::from(target.as_ref() == Some(&grab.origin)) {
           Equality::Equal => match Bit::from(grab.held.insert(button)) {
             Bit::One => Some(Effect::Send(Press::Down)),
@@ -116,7 +116,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
           Equality::Unequal => None,
         };
 
-        (Self::Held(grab), effect)
+        (Self::Pressed(grab), effect)
       }
     };
 
@@ -135,7 +135,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
           effect: None,
         });
       }
-      Self::Held(grab) => grab,
+      Self::Pressed(grab) => grab,
     };
     let effect = match (
       Bit::from(grab.held.remove(&button)),
@@ -146,7 +146,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> Buttons<Origin, Button, Token> {
     };
     grab.trigger = grab.trigger.filter(|trigger| trigger.button != button);
     let state = match Bit::from(grab.held.is_empty()) {
-      Bit::Zero => Self::Held(grab),
+      Bit::Zero => Self::Pressed(grab),
       Bit::One => Self::Idle,
     };
 
@@ -187,7 +187,7 @@ impl<Origin: Eq, Button: Copy + Ord, Token: Eq> SingleEffectMachine
       Request::Cancel => {
         let effect = match state {
           Self::Idle => None,
-          Self::Held(grab) => Some(Effect::Cancelled(grab.held)),
+          Self::Pressed(grab) => Some(Effect::Cancelled(grab.held)),
         };
 
         Ok(SingleTransition {

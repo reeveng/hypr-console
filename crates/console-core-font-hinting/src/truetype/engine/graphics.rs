@@ -138,23 +138,20 @@ impl Engine<'_> {
 
   pub(super) fn op_spvfs(&mut self) -> OpResult {
     let Ok(y) = console_core_number_conversion::wrapped::<_, i32>({
-      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>({
-        let answer = self.value_stack.pop()?;
-        answer
-      });
+      let raw_value = self.value_stack.pop()?;
+      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>(raw_value);
       value
     });
     let Ok(x) = console_core_number_conversion::wrapped::<_, i32>({
-      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>({
-        let answer = self.value_stack.pop()?;
-        answer
-      });
+      let raw_value_2 = self.value_stack.pop()?;
+      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>(raw_value_2);
       value
     });
     let vector = match Equality::from((x, y) == (0, 0)) {
       Equality::Equal => self.graphics.proj_vector,
       Equality::Unequal => {
-        let Ok(math_result_1) = math::normalize14(console_core_font_reading::types::Point { x, y });
+        let Ok(math_result_1) =
+          math::normalize14(console_core_font_reading::types::Point { x, y });
         math_result_1
       }
     };
@@ -171,23 +168,20 @@ impl Engine<'_> {
 
   pub(super) fn op_sfvfs(&mut self) -> OpResult {
     let Ok(y) = console_core_number_conversion::wrapped::<_, i32>({
-      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>({
-        let answer = self.value_stack.pop()?;
-        answer
-      });
+      let raw_value = self.value_stack.pop()?;
+      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>(raw_value);
       value
     });
     let Ok(x) = console_core_number_conversion::wrapped::<_, i32>({
-      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>({
-        let answer = self.value_stack.pop()?;
-        answer
-      });
+      let raw_value_2 = self.value_stack.pop()?;
+      let Ok(value) = console_core_number_conversion::wrapped::<_, i16>(raw_value_2);
       value
     });
     let vector = match Equality::from((x, y) == (0, 0)) {
       Equality::Equal => self.graphics.freedom_vector,
       Equality::Unequal => {
-        let Ok(math_result_2) = math::normalize14(console_core_font_reading::types::Point { x, y });
+        let Ok(math_result_2) =
+          math::normalize14(console_core_font_reading::types::Point { x, y });
         math_result_2
       }
     };
@@ -233,28 +227,22 @@ impl Engine<'_> {
 
   pub(super) fn op_szp0(&mut self) -> OpResult {
     let n = self.value_stack.pop()?;
-    self.graphics.zp0 = {
-      let answer = n.try_into()?;
-      answer
-    };
+    let raw_value = n.try_into()?;
+    self.graphics.zp0 = raw_value;
     Ok(())
   }
 
   pub(super) fn op_szp1(&mut self) -> OpResult {
     let n = self.value_stack.pop()?;
-    self.graphics.zp1 = {
-      let answer = n.try_into()?;
-      answer
-    };
+    let raw_value = n.try_into()?;
+    self.graphics.zp1 = raw_value;
     Ok(())
   }
 
   pub(super) fn op_szp2(&mut self) -> OpResult {
     let n = self.value_stack.pop()?;
-    self.graphics.zp2 = {
-      let answer = n.try_into()?;
-      answer
-    };
+    let raw_value = n.try_into()?;
+    self.graphics.zp2 = raw_value;
     Ok(())
   }
 
@@ -342,14 +330,10 @@ impl Engine<'_> {
   }
 
   pub(super) fn op_instctrl(&mut self) -> OpResult {
-    let Ok(selector) = console_core_number_conversion::wrapped::<_, u32>({
-      let answer = self.value_stack.pop()?;
-      answer
-    });
-    let Ok(value) = console_core_number_conversion::wrapped::<_, u32>({
-      let answer = self.value_stack.pop()?;
-      answer
-    });
+    let raw_selector = self.value_stack.pop()?;
+    let Ok(selector) = console_core_number_conversion::wrapped::<_, u32>(raw_selector);
+    let raw_value = self.value_stack.pop()?;
+    let Ok(value) = console_core_number_conversion::wrapped::<_, u32>(raw_value);
 
     match RangeMembership::from((1..=3).contains(&selector)) {
       RangeMembership::Outside => {
@@ -540,7 +524,8 @@ fn line_vector(
   }
 
   Ok({
-    let Ok(math_result_4) = math::normalize14(console_core_font_reading::types::Point { x: a, y: b });
+    let Ok(math_result_4) =
+      math::normalize14(console_core_font_reading::types::Point { x: a, y: b });
     math_result_4
   })
 }
@@ -557,6 +542,20 @@ impl From<bool> for LineOrientation {
     match selected {
       true => Self::Parallel,
       false => Self::Perpendicular,
+    }
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
     }
   }
 }
@@ -1011,19 +1010,5 @@ mod tests {
     assert_eq!(engine.graphics.scan_control, DropoutControl::Enabled);
 
     Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

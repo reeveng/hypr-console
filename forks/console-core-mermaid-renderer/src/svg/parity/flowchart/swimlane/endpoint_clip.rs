@@ -107,10 +107,10 @@ pub(in crate::svg::parity::flowchart) fn clip_swimlane_endpoints(
         return;
     }
 
-    let inner = &points[1..points.len() - 1];
+    let inner = &points[1..points.len().wrapping_sub(1)];
     let first_inner = &inner[0];
-    let last_inner = &inner[inner.len() - 1];
-    let original_last = &points[points.len() - 1];
+    let last_inner = &inner[inner.len().wrapping_sub(1)];
+    let original_last = &points[points.len().wrapping_sub(1)];
     let before = inner
         .len()
         .checked_sub(2)

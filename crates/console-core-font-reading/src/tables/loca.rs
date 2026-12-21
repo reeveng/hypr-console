@@ -7,9 +7,9 @@ use crate::{
   read::{FontRead, FontReadWithArgs, ReadArgs, ReadError},
   table_provider::TopLevelTable,
 };
+use console_core_font_types::{BigEndian, GlyphId, Tag};
 #[cfg(feature = "experimental_traverse")]
 use console_core_never::Never;
-use console_core_font_types::{BigEndian, GlyphId, Tag};
 
 #[cfg(feature = "experimental_traverse")]
 use crate::traversal;
@@ -60,6 +60,10 @@ impl<'a> Loca<'a> {
       explicit002_infallible_result,
       reason = "the published `Loca::len` method returns `u64` directly in the existing parser interface"
     )
+  )]
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
   )]
   pub fn len(&self) -> u64 {
     match self {

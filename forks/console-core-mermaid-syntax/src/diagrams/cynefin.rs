@@ -213,8 +213,8 @@ fn parse_cynefin_model_controlled(
 #[must_use]
 fn trimmed_source_span(source: &str, source_start: usize) -> SourceSpan {
     let trimmed = source.trim();
-    let start = source_start + source.len().saturating_sub(source.trim_start().len());
-    SourceSpan::new(start, start + trimmed.len())
+    let start = (::core::num::Wrapping(source_start) + ::core::num::Wrapping(source.len().saturating_sub(source.trim_start().len()))).0;
+    SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0)
 }
 
 #[cfg(any(
@@ -312,7 +312,7 @@ fn construct_cynefin_parse_outcome_controlled(
 
         match parse_langium_common(code, body_start) {
             Some(parsed) => {
-                offset = body_start + parsed.consumed;
+                offset = (::core::num::Wrapping(body_start) + ::core::num::Wrapping(parsed.consumed)).0;
                 current_domain = None;
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
@@ -535,7 +535,7 @@ struct CynefinHeader<'a> {
 
 #[must_use]
 fn split_header(line: &str, line_start: usize) -> Option<CynefinHeader<'_>> {
-    let leading = line.len() - line.trim_start().len();
+    let leading = line.len().wrapping_sub(line.trim_start().len());
     let rest = &line[leading..];
     let after_header = rest.strip_prefix(HEADER)?;
     let next = after_header.chars().next();
@@ -545,10 +545,10 @@ fn split_header(line: &str, line_start: usize) -> Option<CynefinHeader<'_>> {
     }
 
     let colon_len = <usize as ::core::convert::From<::core::primitive::bool>>::from(after_header.starts_with(':'));
-    let body_offset = leading + HEADER.len() + colon_len;
+    let body_offset = leading.wrapping_add(HEADER.len()).wrapping_add(colon_len);
     Some(CynefinHeader {
         body: &line[body_offset..],
-        body_start: line_start + body_offset,
+        body_start: (::core::num::Wrapping(line_start) + ::core::num::Wrapping(body_offset)).0,
     })
 }
 
@@ -567,7 +567,7 @@ fn parse_cynefin_line_parts_controlled(
             control.checkpoint()?;
         }
 
-        iteration += 1;
+        iteration = iteration.wrapping_add(1);
         cursor.skip_ws();
 
         if cursor.is_eof() {
@@ -615,8 +615,8 @@ fn parse_cynefin_line_parts_controlled(
 #[must_use]
 fn physical_line_at(code: &str, start: usize) -> (&str, usize) {
     let rest = &code[start..];
-    let len = rest.find('\n').map_or(rest.len(), |index| index + 1);
-    (&rest[..len], start + len)
+    let len = rest.find('\n').map_or(rest.len(), |index| ::core::primitive::usize::wrapping_add(index, 1));
+    (&rest[..len], (::core::num::Wrapping(start) + ::core::num::Wrapping(len)).0)
 }
 
 fn start_domain(domains: &mut Vec<CynefinDomainModel>, name: String) -> usize {
@@ -628,7 +628,7 @@ fn start_domain(domains: &mut Vec<CynefinDomainModel>, name: String) -> usize {
             name,
             items: Vec::new(),
         });
-        domains.len() - 1
+        domains.len().wrapping_sub(1)
     }
 }
 
@@ -694,12 +694,12 @@ impl<'input> CynefinCursor<'input> {
     }
 
     fn skip_ws(&mut self) {
-        self.pos += self
+        match (self
             .remaining()
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
-            .sum::<usize>();
+            .sum::<usize>(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn take_transition(&mut self) -> Result<Option<TransitionParts>> {
@@ -740,9 +740,11 @@ impl<'input> CynefinCursor<'input> {
             }
 
             self.skip_ws();
-            Some(self.take_quoted_string().ok_or_else(|| {
+            let take_quoted_string = self.take_quoted_string().ok_or_else(|| {
                 Error::diagram_parse_fallback("cynefin", "expected quoted cynefin transition label")
-            })?)
+            })?;
+
+            Some(take_quoted_string)
         };
         self.skip_ws();
 
@@ -758,7 +760,8 @@ impl<'input> CynefinCursor<'input> {
 
     fn take_operator(&mut self, operator: &str) -> bool {
         if self.remaining().starts_with(operator) {
-            self.pos += operator.len();
+            match (operator.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -767,7 +770,8 @@ impl<'input> CynefinCursor<'input> {
 
     fn take_delimiter(&mut self, delimiter: &str) -> bool {
         if self.remaining().starts_with(delimiter) {
-            self.pos += delimiter.len();
+            match (delimiter.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -795,11 +799,13 @@ impl<'input> CynefinCursor<'input> {
                 continue;
             }
 
-            let start = self.line_start + self.pos;
-            self.pos += domain.len();
+            let start = self.line_start.wrapping_add(self.pos);
+
+            match (domain.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(SpannedText {
                 text: (*domain).to_string(),
-                span: SourceSpan::new(start, start + domain.len()),
+                span: SourceSpan::new(start, start.wrapping_add(domain.len())),
                 #[cfg(any(test, feature = "editor-facts"))]
                 selection: SourceSpan::new(start, start + domain.len()),
             });
@@ -809,9 +815,11 @@ impl<'input> CynefinCursor<'input> {
     }
 
     fn take_quoted_string(&mut self) -> Option<SpannedText> {
-        let start = self.line_start + self.pos;
+        let start = self.line_start.wrapping_add(self.pos);
         let parsed = parse_langium_string(self.remaining(), start)?;
-        self.pos += parsed.consumed;
+
+        match (parsed.consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(SpannedText {
             text: parsed.value,
             span: parsed.raw_span,

@@ -38,15 +38,16 @@ fn rough_svg_path_bounds(
     path_data: &str,
     work_meter: &crate::resources::OperationWorkMeter,
 ) -> Option<crate::svg::parity::path_bounds::SvgPathBounds> {
+    let roughjs_prepare_paths_for_svg_path = crate::svg::parity::flowchart::render::node::roughjs::roughjs_prepare_paths_for_svg_path(
+        crate::svg::parity::roughjs_common::paths::RoughGeometryTarget::Query,
+        path_data,
+        1.3,
+        "0 0",
+        work_meter,
+        randomness,
+    )?;
     let (fill_d, stroke_d) =
-        crate::svg::parity::flowchart::render::node::roughjs::roughjs_prepare_paths_for_svg_path(
-            crate::svg::parity::roughjs_common::paths::RoughGeometryTarget::Query,
-            path_data,
-            1.3,
-            "0 0",
-            work_meter,
-            randomness,
-        )?
+        roughjs_prepare_paths_for_svg_path
         .into_svg_paths(work_meter)?;
     union_svg_path_bounds(&[fill_d.as_str(), stroke_d.as_str()])
 }

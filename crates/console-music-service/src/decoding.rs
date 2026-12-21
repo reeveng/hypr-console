@@ -113,7 +113,7 @@ pub struct Decoding {
   skipped: Option<SkippedPackets>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn opened<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
   song: &Path,
   position: crate::Seconds,
@@ -210,7 +210,7 @@ fn sought(reader: &mut dyn FormatReader, track: u32, start: Start) -> Result<(),
 }
 
 impl Decoding {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn decoded() -> impl console_core_atomic_writes::Effect<Option<Block>, Never, Self> {
     Self::read_block
   }

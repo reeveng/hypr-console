@@ -167,7 +167,6 @@ fn class_html_final_labels_use_displayed_css_fonts_while_budget_probe_stays_root
                         .any(|child| child.text() == Some("Vehicle"))
             })
             .unwrap();
-        // 7 glyphs at 24px, the visible family scale, and title weight: no probe font or padding.
         assert_eq!(title.attribute("width"), Some("52.5"));
         assert_eq!(title.attribute("height"), Some("36"));
         assert!(title.descendants().any(|node| node.has_tag_name("i")));

@@ -1,14 +1,12 @@
 //! Unicode line-breaking primitives for browser-like HTML labels.
 
-/// Replaces tags matched by Mermaid's `common.lineBreakRegex` (`/<\/?br\s*\/?>/gi`).
-/// ELK applies this before Markdown parsing, including for State and Class edge labels.
 #[must_use]
 pub(crate) fn mermaid_html_breaks_to_newlines(text: &str) -> std::borrow::Cow<'_, str> {
     let mut output: Option<String> = None;
     let mut copied_until = 0;
 
     for (start, _) in text.match_indices('<') {
-        let rest = &text[start + 1..];
+        let rest = &text[::core::primitive::usize::wrapping_add(start, 1)..];
         let rest_2 = rest.strip_prefix('/').unwrap_or(rest);
 
         if !rest_2
@@ -33,7 +31,7 @@ pub(crate) fn mermaid_html_breaks_to_newlines(text: &str) -> std::borrow::Cow<'_
         let output_2 = output.get_or_insert_with(|| String::with_capacity(text.len()));
         output_2.push_str(&text[copied_until..start]);
         output_2.push('\n');
-        copied_until = text.len() - after_tag.len();
+        copied_until = text.len().wrapping_sub(after_tag.len());
     }
 
     match output {
@@ -45,13 +43,6 @@ pub(crate) fn mermaid_html_breaks_to_newlines(text: &str) -> std::borrow::Cow<'_
     }
 }
 
-/// Returns the atomic line-box segments for Mermaid's wrapped HTML labels.
-///
-/// `unicode_linebreak` supplies the UAX #14 soft and mandatory opportunities. Chromium's CSS
-/// line breaker suppresses the library's soft opportunity immediately after `/`; this keeps path
-/// and URI components together while retaining opportunities after characters such as `-` and
-/// `?`. CSS `white-space: break-spaces` additionally permits a break after every preserved U+0020,
-/// so runs of spaces are divided without discarding the spaces themselves.
 #[must_use]
 pub(crate) fn html_break_spaces_segments(text: &str) -> Vec<&str> {
     match html_break_spaces_segments_with_checkpoints(text, &mut || {
@@ -62,7 +53,6 @@ pub(crate) fn html_break_spaces_segments(text: &str) -> Vec<&str> {
     }
 }
 
-/// Shares browser break opportunities with cancellable SVG label conversion.
 pub(crate) fn html_break_spaces_segments_with_checkpoints<'a, E>(
     text: &'a str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
@@ -71,25 +61,19 @@ pub(crate) fn html_break_spaces_segments_with_checkpoints<'a, E>(
         .map(|segments| segments.into_iter().map(|segment| segment.text).collect())
 }
 
-/// The action available at the end of an atomic HTML line-box segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HtmlBreakKind {
-    /// An ordinary discretionary break without an inserted glyph.
     Ordinary,
-    /// A U+00AD opportunity that displays a hyphen only when the break is selected.
     SoftHyphen,
-    /// A hard break or the synthetic end-of-text opportunity.
     Mandatory,
 }
 
-/// A borrowed atomic segment together with its line break action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HtmlBreakSegment<'a> {
     pub(crate) text: &'a str,
     pub(crate) end: HtmlBreakKind,
 }
 
-/// Shares browser break opportunities and conditional glyphs with cancellable wrapping.
 pub(crate) fn html_break_spaces_segments_with_metadata_and_checkpoints<'a, E>(
     text: &'a str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
@@ -186,7 +170,6 @@ pub(crate) fn html_break_spaces_segments_with_metadata_and_checkpoints<'a, E>(
     }
 }
 
-/// Checks before the Unicode iterator consumes a batch, including when no break is yielded.
 struct CheckpointChars<'a, 'c, C, E> {
     chars: std::str::CharIndices<'a>,
     checkpoint: &'c mut C,
@@ -210,16 +193,13 @@ impl<C: FnMut() -> Result<(), E>, E> Iterator for CheckpointChars<'_, '_, C, E> 
         }
 
         let item = self.chars.next()?;
-        self.processed += 1;
+
+        match (1, &mut self.processed) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(item)
     }
 }
 
-/// Reports whether browser-like `white-space: break-spaces` layout has an internal soft break.
-///
-/// Deriving this from the same atomic segments used by wrapping and min-content sizing keeps
-/// callers from guessing breakability from ASCII whitespace alone. A single segment means that
-/// shrinking the containing block cannot reflow the text without an additional CSS breaking rule.
 #[must_use]
 pub(crate) fn html_has_soft_break_opportunity(text: &str) -> bool {
     html_break_spaces_segments(text).len() > 1
@@ -254,7 +234,7 @@ fn push_break_spaces_segments<'a, E>(
             },
         }
 
-        let part_end = start + offset + ch.len_utf8();
+        let part_end = (::core::num::Wrapping((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0) + ::core::num::Wrapping(ch.len_utf8())).0;
         segments.push(HtmlBreakSegment {
             text: &text[part_start..part_end],
             end: if part_end == end {

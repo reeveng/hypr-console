@@ -539,8 +539,8 @@ fn annotate_folded_stereotype(out: &mut String, start: usize) -> Result<()> {
 
         if let Some(text) = container.first_child().filter(|node| node.is_text()) {
             let range = text.range();
-            out.insert_str(start + range.end, "</span>");
-            out.insert_str(start + range.start, "<span class=\"usecase-stereotype\">");
+            out.insert_str((::core::num::Wrapping(start) + ::core::num::Wrapping(range.end)).0, "</span>");
+            out.insert_str((::core::num::Wrapping(start) + ::core::num::Wrapping(range.start)).0, "<span class=\"usecase-stereotype\">");
         }
     } else if let Some(span) = document
         .descendants()
@@ -550,7 +550,7 @@ fn annotate_folded_stereotype(out: &mut String, start: usize) -> Result<()> {
             .find(|attribute| attribute.name() == "class")
     {
         let insertion = attribute.range_value().end;
-        out.insert_str(start + insertion, " usecase-stereotype");
+        out.insert_str((::core::num::Wrapping(start) + ::core::num::Wrapping(insertion)).0, " usecase-stereotype");
     }
 
     Ok(())

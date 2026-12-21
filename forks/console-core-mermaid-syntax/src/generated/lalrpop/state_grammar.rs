@@ -191,7 +191,7 @@ mod ___parse___Root {
     ];
     #[must_use]
     fn ___action(state: i8, integer: usize) -> i8 {
-        ___ACTION[(state as usize) * 38 + integer]
+        ___ACTION[(::core::num::Wrapping((::core::num::Wrapping((state as usize)) * ::core::num::Wrapping(38)).0) + ::core::num::Wrapping(integer)).0]
     }
 
     const ___EOF_ACTION: &[i8] = &[
@@ -1025,7 +1025,7 @@ mod ___parse___Root {
 
         loop {
             let mut ___states_len = ___states.len();
-            let ___top = ___states[___states_len - 1];
+            let ___top = ___states[___states_len.wrapping_sub(1)];
             let ___action = match ___opt_integer {
                 None => ___EOF_ACTION[___top as usize],
                 Some(___integer) => ___action(___top, ___integer),
@@ -1038,15 +1038,17 @@ mod ___parse___Root {
 
             if ___action > 0 { return true; }
 
-            let (___to_pop, ___nt) = match ___simulate_reduce(-(___action + 1), core::marker::PhantomData::<()>) {
+            let (___to_pop, ___nt) = match ___simulate_reduce(::core::primitive::i8::wrapping_neg(::core::primitive::i8::wrapping_add(___action, 1)), core::marker::PhantomData::<()>) {
                 ___state_machine::SimulatedReduce::Reduce {
                     states_to_pop, nonterminal_produced
                 } => (states_to_pop, nonterminal_produced),
                 ___state_machine::SimulatedReduce::Accept => return true,
             };
-            ___states_len -= ___to_pop;
+
+            match (___to_pop, &mut ___states_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             ___states.truncate(___states_len);
-            let ___top = ___states[___states_len - 1];
+            let ___top = ___states[___states_len.wrapping_sub(1)];
             let ___next_state = ___goto(___top, ___nt);
             ___states.push(___next_state);
         }
@@ -1224,7 +1226,7 @@ mod ___parse___Root {
             }
             53 => {
 
-                let ___sym0 = ___pop_Variant8(___symbols);
+                let ::core::result::Result::Ok(___sym0) = ___pop_Variant8(___symbols);
                 let ___start = ___sym0.0.clone();
                 let ___end = ___sym0.2.clone();
                 let ___nt = super::___action0::<>(document, ___sym0);
@@ -1233,7 +1235,7 @@ mod ___parse___Root {
             _ => panic!("invalid action code {___action}")
         };
         let ___states_len = ___states.len();
-        ___states.truncate(___states_len - ___pop_states);
+        ___states.truncate(___states_len.wrapping_sub(___pop_states));
         let ___state = *___states.last().unwrap();
         let ___next_state = ___goto(___state, ___nonterminal);
         ___states.push(___next_state);
@@ -1248,155 +1250,155 @@ mod ___parse___Root {
     fn ___pop_Variant13<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, (), usize)
+    ) -> ::core::result::Result<(usize, (), usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant13(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant2<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, (String, String), usize)
+    ) -> ::core::result::Result<(usize, (String, String), usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant2(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant11<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, Option<StateDocumentId>, usize)
+    ) -> ::core::result::Result<(usize, Option<StateDocumentId>, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant11(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant5<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, Option<StateStatement>, usize)
+    ) -> ::core::result::Result<(usize, Option<StateStatement>, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant5(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant12<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, Option<String>, usize)
+    ) -> ::core::result::Result<(usize, Option<String>, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant12(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant8<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, StateDocumentId, usize)
+    ) -> ::core::result::Result<(usize, StateDocumentId, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant8(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant7<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, StateStatement, usize)
+    ) -> ::core::result::Result<(usize, StateStatement, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant7(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant9<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, StateStatementState, usize)
+    ) -> ::core::result::Result<(usize, StateStatementState, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant9(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant1<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, String, usize)
+    ) -> ::core::result::Result<(usize, String, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant1(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant0<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, Tok, usize)
+    ) -> ::core::result::Result<(usize, Tok, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant0(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant10<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, Vec<StateStatement>, usize)
+    ) -> ::core::result::Result<(usize, Vec<StateStatement>, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant10(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant6<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, alloc::vec::Vec<Option<StateStatement>>, usize)
+    ) -> ::core::result::Result<(usize, alloc::vec::Vec<Option<StateStatement>>, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant6(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant4<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, crate::diagrams::state::SpannedDirection, usize)
+    ) -> ::core::result::Result<(usize, crate::diagrams::state::SpannedDirection, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant4(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___pop_Variant3<
     >(
         ___symbols: &mut alloc::vec::Vec<(usize,___Symbol<>,usize)>
-    ) -> (usize, usize, usize)
+    ) -> ::core::result::Result<(usize, usize, usize), ::core::convert::Infallible>
      {
-        match ___symbols.pop() {
+        ::core::result::Result::Ok(match ___symbols.pop() {
             Some((___l, ___Symbol::Variant3(___v), ___r)) => (___l, ___v, ___r),
             _ => ___symbol_type_mismatch()
-        }
+        })
     }
 
     fn ___reduce0<
@@ -1408,7 +1410,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant5(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant5(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action50::<>(document, ___sym0);
@@ -1444,7 +1446,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant6(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant6(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action49::<>(document, ___sym0);
@@ -1461,7 +1463,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant5(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant5(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action53::<>(document, ___sym0);
@@ -1479,8 +1481,8 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 2);
-        let ___sym1 = ___pop_Variant5(___symbols);
-        let ___sym0 = ___pop_Variant6(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant5(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant6(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym1.2.clone();
         let ___nt = super::___action54::<>(document, ___sym0, ___sym1);
@@ -1535,7 +1537,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action38::<>(document, ___sym0);
@@ -1552,7 +1554,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action39::<>(document, ___sym0);
@@ -1569,7 +1571,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action40::<>(document, ___sym0);
@@ -1587,9 +1589,9 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 3);
-        let ___sym2 = ___pop_Variant0(___symbols);
-        let ___sym1 = ___pop_Variant10(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant10(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym2.2.clone();
         let ___nt = super::___action31::<>(document, ___sym0, ___sym1, ___sym2);
@@ -1607,9 +1609,9 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 3);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant1(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym2.2.clone();
         let ___nt = super::___action34::<>(document, ___sym0, ___sym1, ___sym2);
@@ -1627,10 +1629,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant1(___symbols);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant9(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant9(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action41::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -1648,10 +1650,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant1(___symbols);
-        let ___sym2 = ___pop_Variant0(___symbols);
-        let ___sym1 = ___pop_Variant9(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant9(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action42::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -1669,9 +1671,9 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 3);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant1(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym2.2.clone();
         let ___nt = super::___action36::<>(document, ___sym0, ___sym1, ___sym2);
@@ -1688,7 +1690,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant4(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant4(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action37::<>(document, ___sym0);
@@ -1705,7 +1707,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action66::<>(document, ___sym0);
@@ -1722,7 +1724,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action67::<>(document, ___sym0);
@@ -1739,7 +1741,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant2(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant2(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action59::<>(document, ___sym0);
@@ -1756,7 +1758,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action5::<>(document, ___sym0);
@@ -1773,7 +1775,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action6::<>(document, ___sym0);
@@ -1809,7 +1811,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant6(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant6(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action56::<>(document, ___sym0);
@@ -1826,7 +1828,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action27::<>(document, ___sym0);
@@ -1843,7 +1845,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action28::<>(document, ___sym0);
@@ -1861,10 +1863,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant1(___symbols);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant1(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action68::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -1882,10 +1884,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant1(___symbols);
-        let ___sym2 = ___pop_Variant0(___symbols);
-        let ___sym1 = ___pop_Variant1(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action26::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -1921,7 +1923,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant8(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant8(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action33::<>(document, ___sym0);
@@ -1957,7 +1959,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action30::<>(document, ___sym0);
@@ -1994,8 +1996,8 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 2);
-        let ___sym1 = ___pop_Variant13(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant13(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym1.2.clone();
         let ___nt = super::___action3::<>(document, ___sym0, ___sym1);
@@ -2013,9 +2015,9 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 3);
-        let ___sym2 = ___pop_Variant10(___symbols);
-        let ___sym1 = ___pop_Variant0(___symbols);
-        let ___sym0 = ___pop_Variant13(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant10(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant13(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym2.2.clone();
         let ___nt = super::___action1::<>(document, ___sym0, ___sym1, ___sym2);
@@ -2032,7 +2034,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action7::<>(document, ___sym0);
@@ -2049,7 +2051,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action8::<>(document, ___sym0);
@@ -2066,7 +2068,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action9::<>(document, ___sym0);
@@ -2083,7 +2085,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action10::<>(document, ___sym0);
@@ -2100,7 +2102,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action11::<>(document, ___sym0);
@@ -2117,7 +2119,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action12::<>(document, ___sym0);
@@ -2134,7 +2136,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant7(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant7(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action13::<>(document, ___sym0);
@@ -2151,7 +2153,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action14::<>(document, ___sym0);
@@ -2168,7 +2170,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant3(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant3(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action15::<>(document, ___sym0);
@@ -2186,10 +2188,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant12(___symbols);
-        let ___sym2 = ___pop_Variant9(___symbols);
-        let ___sym1 = ___pop_Variant0(___symbols);
-        let ___sym0 = ___pop_Variant9(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant12(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant9(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant9(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action16::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -2207,8 +2209,8 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 2);
-        let ___sym1 = ___pop_Variant12(___symbols);
-        let ___sym0 = ___pop_Variant9(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant12(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant9(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym1.2.clone();
         let ___nt = super::___action17::<>(document, ___sym0, ___sym1);
@@ -2225,7 +2227,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action18::<>(document, ___sym0);
@@ -2243,8 +2245,8 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 2);
-        let ___sym1 = ___pop_Variant8(___symbols);
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant8(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym1.2.clone();
         let ___nt = super::___action69::<>(document, ___sym0, ___sym1);
@@ -2262,10 +2264,10 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 4);
-        let ___sym3 = ___pop_Variant11(___symbols);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant0(___symbols);
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym3) = ___pop_Variant11(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym3.2.clone();
         let ___nt = super::___action62::<>(document, ___sym0, ___sym1, ___sym2, ___sym3);
@@ -2282,7 +2284,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action63::<>(document, ___sym0);
@@ -2299,7 +2301,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action64::<>(document, ___sym0);
@@ -2316,7 +2318,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant1(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action65::<>(document, ___sym0);
@@ -2333,7 +2335,7 @@ mod ___parse___Root {
     ) -> (usize, usize)
     {
 
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym0.2.clone();
         let ___nt = super::___action24::<>(document, ___sym0);
@@ -2351,9 +2353,9 @@ mod ___parse___Root {
     {
 
         assert!(___symbols.len() >= 3);
-        let ___sym2 = ___pop_Variant1(___symbols);
-        let ___sym1 = ___pop_Variant1(___symbols);
-        let ___sym0 = ___pop_Variant0(___symbols);
+        let ::core::result::Result::Ok(___sym2) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym1) = ___pop_Variant1(___symbols);
+        let ::core::result::Result::Ok(___sym0) = ___pop_Variant0(___symbols);
         let ___start = ___sym0.0.clone();
         let ___end = ___sym2.2.clone();
         let ___nt = super::___action35::<>(document, ___sym0, ___sym1, ___sym2);
@@ -2629,7 +2631,7 @@ fn ___action20<
     {
     let trimmed = descr.trim().to_string();
     let mut state_id = id;
-    let mut id_span = Some(SourceSpan::new(l, l + state_id.len()));
+    let mut id_span = Some(SourceSpan::new(l, l.wrapping_add(state_id.len())));
     let description = trimmed;
     let mut descriptions: Vec<String> = Vec::new();
 
@@ -2637,7 +2639,7 @@ fn ___action20<
         .split_once(':')
         .map(|(a, b)| (a.to_string(), b.to_string())) {
         Some((a, b)) => {
-          id_span = Some(SourceSpan::new(l, l + a.len()));
+          id_span = Some(SourceSpan::new(l, l.wrapping_add(a.len())));
           state_id = a;
           let extra = b.trim();
 
@@ -2675,7 +2677,7 @@ fn ___action21<
 {
     {
     let mut state = StateStatementState::new_typed(id, "fork");
-    state.id_span = Some(SourceSpan::new(l, l + state.id.len()));
+    state.id_span = Some(SourceSpan::new(l, l.wrapping_add(state.id.len())));
     StateStatement::State(state)
   }
 }
@@ -2691,7 +2693,7 @@ fn ___action22<
 {
     {
     let mut state = StateStatementState::new_typed(id, "join");
-    state.id_span = Some(SourceSpan::new(l, l + state.id.len()));
+    state.id_span = Some(SourceSpan::new(l, l.wrapping_add(state.id.len())));
     StateStatement::State(state)
   }
 }
@@ -2707,7 +2709,7 @@ fn ___action23<
 {
     {
     let mut state = StateStatementState::new_typed(id, "choice");
-    state.id_span = Some(SourceSpan::new(l, l + state.id.len()));
+    state.id_span = Some(SourceSpan::new(l, l.wrapping_add(state.id.len())));
     StateStatement::State(state)
   }
 }
@@ -3011,7 +3013,7 @@ fn ___action45<
     {
     let (id, class_id) = pair;
     let mut s = StateStatementState::new(id);
-    s.id_span = Some(SourceSpan::new(l, l + s.id.len()));
+    s.id_span = Some(SourceSpan::new(l, l.wrapping_add(s.id.len())));
     s.classes.push(class_id);
     s
   }

@@ -217,7 +217,6 @@ fn grammar_carrier_child() {
 
 #[test]
 fn class_and_sequence_carrier_lifecycles_complete_on_host_stack() {
-    // Qualified namespace strings remain a separate semantic/output cost.
     run_child("class-deep", 512);
     run_child("class-missing-outer-brace", 10_000);
     run_child("class-wide", 10_000);

@@ -60,8 +60,6 @@ pub(super) fn layout(
                 })
             })
             .collect(),
-        // The shared Mermaid ELK renderer sets spacing.baseValue=40, independently of
-        // the Requirement renderer's Dagre nodeSpacing/rankSpacing fields.
         spacing: elk::Spacing::default(),
         options: crate::elk_options::layout_options(config),
     };
@@ -127,7 +125,6 @@ pub(super) fn layout(
     Ok(())
 }
 
-/// Prepare the source renderer's clipped paint routes without rewriting provider sections.
 pub(super) fn render_layout(
     layout: &RequirementDiagramLayout,
     graph: &MeasuredGraph,
@@ -135,7 +132,6 @@ pub(super) fn render_layout(
     work: &mut OperationLayoutWorkControl,
 ) -> Result<RequirementDiagramLayout> {
     let mut render = layout.clone();
-    // Requirement's public geometry uses top-left nodes; the shared shape adapter uses centers.
     let centers: HashMap<_, _> = layout
         .nodes
         .iter()
@@ -223,6 +219,5 @@ pub(super) fn render_layout(
             .map(|edge| (edge.from.as_str(), edge.to.as_str(), edge.label.as_mut())),
         |units| work.charge_adapter(units),
     )?;
-    // The SVG renderer reconstructs final viewport bounds from these painted paths and labels.
     Ok(render)
 }

@@ -49,7 +49,7 @@ pub fn read(said: &str) -> Result<Clock, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn clock<SettingsStore: Store>() -> impl Effect<Clock, Never, SettingsStore> {
   move |settings: &mut SettingsStore| {
     let told = console_defaults::setting(SETTING).run(settings)?;
@@ -61,7 +61,7 @@ pub fn clock<SettingsStore: Store>() -> impl Effect<Clock, Never, SettingsStore>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<SettingsStore: Store>(clock: Clock) -> impl Effect<(), Never, SettingsStore> {
   let Ok(key) = clock.key();
 

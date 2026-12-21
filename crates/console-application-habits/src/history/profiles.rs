@@ -61,7 +61,7 @@ const FLATPAK: &[(Family, &str)] = &[
   (Family::Chromium, "com.vivaldi.Vivaldi/config/vivaldi"),
 ];
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn find<'request, Dependency: FileSystem>(
   home: &'request Path,
   config: &'request Path,

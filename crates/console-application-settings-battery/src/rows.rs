@@ -1,18 +1,15 @@
-use crate::power::{self, Request};
+use crate::power::Request;
 use crate::power_profile::Profile;
 use console_application_settings_controls::rows::{Offered, answer, choices, one_of};
 use console_application_settings_controls::words::Word;
-use console_application_settings_security::rows::{apply_lock_timing, lock_switch};
+use console_application_settings_security::rows::lock_switch_with;
 use console_battery::charge_limit::Limit;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
+use console_lock_screen::LockScreen;
 use console_lock_screen::idle::{self, Delay};
-use console_lock_screen::{LocalPreferences, LockScreen};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Level, Row, Showing};
 use console_panel_user_interface::tasks::Task;
-use console_program_contract::Command;
 
 pub fn threshold(level: i32) -> Result<String, Never> {
   Ok(match level {
@@ -68,7 +65,12 @@ pub fn battery_rows(
   guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(mut rows) = power_rows();
-  let Ok(speeds) = power_modes(running);
+  let selected = running.and_then(|name| {
+    Profile::ALL
+      .into_iter()
+      .find(|profile| profile.written() == Ok(name))
+  });
+  let Ok(speeds) = power_modes::<console_application_settings_controls::Linux>(selected);
   rows.extend(speeds);
 
   let Ok(dwindling) = dwindling(levels, guard);
@@ -77,22 +79,16 @@ pub fn battery_rows(
   Ok(rows)
 }
 
-pub(crate) fn power_modes(running: Option<&str>) -> Result<Vec<Row>, Never> {
+pub(crate) fn power_modes<P: crate::PowerSettings>(
+  running: Option<Profile>,
+) -> Result<Vec<Row>, Never> {
   let Ok(how_fast_the_machine_runs) = LocalLocale::run(text(&Word::PowerMode));
-  let running_3 = running.and_then(|running_2| {
-    Profile::ALL
-      .iter()
-      .copied()
-      .find(|profile| profile.written() == Ok(running_2))
-  });
   one_of(
     &how_fast_the_machine_runs,
-    (&Profile::ALL, running_3),
+    (&Profile::ALL, running),
     |profile| {
       let Ok(said) = profile.label();
-      let Ok(written) = profile.written();
-      let Ok(runs) = Command::external(Program::Powerprofilesctl, &["set", written]);
-
+      let Ok(runs) = P::set_profile(profile);
       Ok(Offered { said, runs })
     },
   )
@@ -103,7 +99,9 @@ enum ChargeLimitLabel {
   PerBattery,
 }
 
-pub(crate) fn charge_limit_rows(limits: Vec<Limit>) -> Result<Vec<Row>, Never> {
+pub(crate) fn charge_limit_rows<P: crate::PowerSettings>(
+  limits: Vec<Limit>,
+) -> Result<Vec<Row>, Never> {
   let labeling = match limits.as_slice() {
     [] | [_] => ChargeLimitLabel::SingleBattery,
     [_, _, ..] => ChargeLimitLabel::PerBattery,
@@ -119,14 +117,14 @@ pub(crate) fn charge_limit_rows(limits: Vec<Limit>) -> Result<Vec<Row>, Never> {
           }
           ChargeLimitLabel::SingleBattery => "Maximum Charge".to_owned(),
         };
-        let Ok(row) = charge_limit_row(&label, limit);
+        let Ok(row) = charge_limit_row::<P>(&label, limit);
         row
       })
       .collect(),
   )
 }
 
-fn charge_limit_row(
+fn charge_limit_row<P: crate::PowerSettings>(
   label: &str,
   limit: console_battery::charge_limit::Limit,
 ) -> Result<Row, Never> {
@@ -147,14 +145,7 @@ fn charge_limit_row(
         }
       };
 
-      let Ok(command) = Command::internal(
-        InternalProgram::Battery,
-        &[
-          console_battery::charge_limit::COMMAND,
-          &battery,
-          &percent.to_string(),
-        ],
-      );
+      let Ok(command) = P::charge_limit(&battery, percent);
       let Ok(task) = Task::of(command);
       let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
       let Ok(task_2) = attributed.then(|answer| {
@@ -181,22 +172,26 @@ fn charge_limit_row(
   Row::new(label, Aside(&format!("{}%", limit.percent)), edit)
 }
 
-pub(crate) fn immediate_power_rows() -> Result<Vec<Row>, Never> {
-  let Ok(sleep) = power::row(Request::Sleep);
-  let Ok(restart) = power::row(Request::Restart);
-  let Ok(shut_down) = power::row(Request::ShutDown);
-  let Ok(sign_out) = power::row(Request::LogOut);
+pub(crate) fn immediate_power_rows<P: crate::PowerSettings>() -> Result<Vec<Row>, Never> {
+  let Ok(sleep) = P::power(Request::Sleep);
+  let Ok(restart) = P::power(Request::Restart);
+  let Ok(shut_down) = P::power(Request::ShutDown);
+  let Ok(sign_out) = P::power(Request::LogOut);
 
   Ok(vec![sleep, restart, shut_down, sign_out])
 }
 
 pub fn power_rows() -> Result<Vec<Row>, Never> {
-  let Ok(mut rows) = immediate_power_rows();
-  let Ok(locks) = LocalPreferences::run(console_lock_screen::current());
+  power_rows_with::<console_application_settings_controls::Linux>()
+}
+
+pub fn power_rows_with<P: crate::PowerSettings>() -> Result<Vec<Row>, Never> {
+  let Ok(mut rows) = immediate_power_rows::<P>();
+  let Ok(locks) = P::lock_screen();
 
   match locks {
     LockScreen::On => {
-      let Ok(lock) = power::row(Request::Lock);
+      let Ok(lock) = P::power(Request::Lock);
 
       rows.push(lock);
     }
@@ -212,7 +207,11 @@ struct DelayTarget {
   profile: idle::Profile,
 }
 
-fn idle_delay_rows(label: &str, target: DelayTarget, delay: Delay) -> Result<Vec<Row>, Never> {
+fn idle_delay_rows<P: crate::PowerSettings>(
+  label: &str,
+  target: DelayTarget,
+  delay: Delay,
+) -> Result<Vec<Row>, Never> {
   let preset = Delay::PRESETS
     .iter()
     .zip(0_u32..)
@@ -243,7 +242,7 @@ fn idle_delay_rows(label: &str, target: DelayTarget, delay: Delay) -> Result<Vec
     {
       match Delay::PRESETS.get(index) {
         Some((delay_2, _)) => {
-          let Ok(()) = save_idle_delay(showing, target, *delay_2);
+          let Ok(()) = save_idle_delay::<P>(showing, target, *delay_2);
         }
         ::core::option::Option::None => {}
       };
@@ -251,7 +250,7 @@ fn idle_delay_rows(label: &str, target: DelayTarget, delay: Delay) -> Result<Vec
   });
   let Ok(picker) = Row::picking(label, control);
   let Ok(edit) = Handler::and_stay(move |showing| {
-    let Ok(explicit_value) = ask_idle_delay(showing, target, delay);
+    let Ok(explicit_value) = ask_idle_delay::<P>(showing, target, delay);
     explicit_value
   });
   let custom_label = match target.action {
@@ -264,7 +263,7 @@ fn idle_delay_rows(label: &str, target: DelayTarget, delay: Delay) -> Result<Vec
   Ok(vec![picker, custom_2])
 }
 
-fn ask_idle_delay(
+fn ask_idle_delay<P: crate::PowerSettings>(
   showing: &dyn Showing,
   target: DelayTarget,
   delay: Delay,
@@ -274,7 +273,7 @@ fn ask_idle_delay(
     let initial = timeout.map_or_else(String::new, |seconds| seconds.to_string());
     let Ok(respond) = answer(move |showing_2, written| match Delay::custom(written) {
       Ok(parsed) => {
-        let Ok(explicit_value) = save_idle_delay(showing_2, target, parsed);
+        let Ok(explicit_value) = save_idle_delay::<P>(showing_2, target, parsed);
         explicit_value
       }
       Err(idle::InvalidDelay) => {
@@ -298,21 +297,21 @@ fn ask_idle_delay(
   Ok(())
 }
 
-fn save_idle_delay(
+fn save_idle_delay<P: crate::PowerSettings>(
   showing: &dyn Showing,
   target: DelayTarget,
   delay: Delay,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    let Ok(before) = LocalPreferences::run(target.action.delay(target.profile));
-    let Ok(()) = LocalPreferences::run(target.action.choose(target.profile, delay));
+    let Ok(before) = P::delay(target.action, target.profile);
+    let Ok(()) = P::set_delay(target.action, target.profile, delay);
 
     let Ok(previous) = before.seconds();
     let Ok(chosen) = delay.seconds();
 
     match chosen.cmp(&previous) {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        let Ok(()) = apply_lock_timing(showing);
+        let Ok(()) = P::apply_timing(showing);
       }
       std::cmp::Ordering::Equal => {
         showing.refresh();
@@ -324,6 +323,12 @@ fn save_idle_delay(
 }
 
 pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, Never> {
+  inactivity_rows_with::<console_application_settings_controls::Linux>(power)
+}
+
+pub fn inactivity_rows_with<P: crate::PowerSettings>(
+  power: console_battery::PowerSource,
+) -> Result<Vec<Row>, Never> {
   let profiles: &[(idle::Profile, &str)] = match power {
     console_battery::PowerSource::WithoutBattery => &[(idle::Profile::General, "Inactivity")],
     console_battery::PowerSource::OnBattery | console_battery::PowerSource::PluggedIn => &[
@@ -331,15 +336,13 @@ pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, 
       (idle::Profile::PluggedIn, "Plugged In"),
     ],
   };
-  let Ok(on_suspend) = LocalPreferences::run(idle::on_suspend());
-  let Ok(suspend_lock) = lock_switch("Lock Before Suspend", on_suspend, |chosen| {
-    LocalPreferences::run(idle::choose_on_suspend(chosen))
-  });
+  let Ok(on_suspend) = P::on_suspend();
+  let Ok(suspend_lock) = lock_switch_with::<P>("Lock Before Suspend", on_suspend, P::set_suspend);
   let mut rows = vec![suspend_lock];
 
   for &(profile, title) in profiles {
     let Ok(heading) = Row::naming(title, Aside(""));
-    let Ok(controls) = inactivity_profile_rows(profile);
+    let Ok(controls) = inactivity_profile_rows::<P>(profile);
     rows.push(heading);
     rows.extend(controls);
   }
@@ -347,7 +350,9 @@ pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, 
   Ok(rows)
 }
 
-fn inactivity_profile_rows(profile: idle::Profile) -> Result<Vec<Row>, Never> {
+fn inactivity_profile_rows<P: crate::PowerSettings>(
+  profile: idle::Profile,
+) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 
   for action in idle::Action::ALL {
@@ -357,8 +362,8 @@ fn inactivity_profile_rows(profile: idle::Profile) -> Result<Vec<Row>, Never> {
       idle::Action::Lock => "Lock After Inactivity",
       idle::Action::Suspend => "Suspend After Inactivity",
     };
-    let Ok(delay) = LocalPreferences::run(action.delay(profile));
-    let Ok(controls) = idle_delay_rows(label, DelayTarget { action, profile }, delay);
+    let Ok(delay) = P::delay(action, profile);
+    let Ok(controls) = idle_delay_rows::<P>(label, DelayTarget { action, profile }, delay);
     rows.extend(controls);
   }
 

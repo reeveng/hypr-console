@@ -687,8 +687,6 @@ struct RailroadParser<'a> {
     trace: RailroadParserTrace,
 }
 
-/// Tracks owned AST depth independently from parser/group depth. A leaf has depth zero,
-/// preserving the established boundary of 256 enclosing nodes.
 struct RailroadConstructedNode {
     node: RailroadAstNode,
     depth: usize,
@@ -964,12 +962,12 @@ impl<'a> RailroadParser<'a> {
         let start = checkpoint.saturating_add(1).min(self.tokens.len());
 
         for index in start..self.tokens.len().saturating_sub(1) {
-            if (index - start).is_multiple_of(128) {
+            if index.wrapping_sub(start).is_multiple_of(128) {
                 control.checkpoint()?;
             }
 
             if matches!(self.tokens[index].kind, TokenKind::Ident(_))
-                && self.assignment_follows(index + 1)
+                && self.assignment_follows(index.wrapping_add(1))
             {
                 self.pos = index;
                 return Ok(());
@@ -1036,7 +1034,9 @@ impl<'a> RailroadParser<'a> {
             #[cfg(feature = "editor-facts")]
             span: field.value.selection,
         };
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(Some(out))
     }
 
@@ -1383,9 +1383,10 @@ impl<'a> RailroadParser<'a> {
 
             if self.take_symbol('(') {
                 let start = self.previous_span().start;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadEbnfFrame {
                     kind: RailroadEbnfFrameKind::Group { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     state: RailroadEbnfFrameState::ExpectPrimary,
@@ -1395,9 +1396,10 @@ impl<'a> RailroadParser<'a> {
 
             if self.take_symbol('[') {
                 let start = self.previous_span().start;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadEbnfFrame {
                     kind: RailroadEbnfFrameKind::Optional { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     state: RailroadEbnfFrameState::ExpectPrimary,
@@ -1407,9 +1409,10 @@ impl<'a> RailroadParser<'a> {
 
             if self.take_symbol('{') {
                 let start = self.previous_span().start;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadEbnfFrame {
                     kind: RailroadEbnfFrameKind::Repetition { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     state: RailroadEbnfFrameState::ExpectPrimary,
@@ -1623,9 +1626,10 @@ impl<'a> RailroadParser<'a> {
                     .last_mut()
                     .expect("Railroad ABNF frame exists")
                     .pending_repeat = repeat;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadAbnfFrame {
                     kind: RailroadAbnfFrameKind::Group { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     pending_repeat: None,
@@ -1639,9 +1643,10 @@ impl<'a> RailroadParser<'a> {
                     .last_mut()
                     .expect("Railroad ABNF frame exists")
                     .pending_repeat = repeat;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadAbnfFrame {
                     kind: RailroadAbnfFrameKind::Optional { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     pending_repeat: None,
@@ -1848,9 +1853,10 @@ impl<'a> RailroadParser<'a> {
                     .last_mut()
                     .expect("Railroad PEG frame exists")
                     .pending_prefix = prefix;
+                let own_nesting_depth = self.next_nesting_depth(frame_depth)?;
                 frames.push(RailroadPegFrame {
                     kind: RailroadPegFrameKind::Group { start },
-                    nesting_depth: self.next_nesting_depth(frame_depth)?,
+                    nesting_depth: own_nesting_depth,
                     alternatives: Vec::new(),
                     sequence: Vec::new(),
                     pending_prefix: None,
@@ -2039,7 +2045,9 @@ impl<'a> RailroadParser<'a> {
                     span: token.span,
                     selection: token.selection,
                 };
-                self.pos += 1;
+
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some(out)
             }
             TokenKind::Ident(_) | TokenKind::String(_) | TokenKind::SpecialSequence(_) | TokenKind::NumVal(_) | TokenKind::Common(_) | TokenKind::Symbol(_) | TokenKind::ColonColonEq | TokenKind::LeftArrow => None,
@@ -2179,7 +2187,9 @@ impl<'a> RailroadParser<'a> {
             span: token.span,
             selection: token.selection,
         };
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(out)
     }
 
@@ -2201,7 +2211,9 @@ impl<'a> RailroadParser<'a> {
             span: token.span,
             selection: token.selection,
         };
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(out)
     }
 
@@ -2218,7 +2230,9 @@ impl<'a> RailroadParser<'a> {
             span: token.span,
             selection: token.selection,
         };
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(out)
     }
 
@@ -2235,7 +2249,9 @@ impl<'a> RailroadParser<'a> {
             span: token.span,
             selection: token.selection,
         };
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(out)
     }
 
@@ -2249,7 +2265,8 @@ impl<'a> RailroadParser<'a> {
 
     fn take_symbol(&mut self, symbol: char) -> bool {
         if self.check_symbol(symbol) {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -2269,7 +2286,8 @@ impl<'a> RailroadParser<'a> {
             self.peek().map(|token| &token.kind),
             Some(TokenKind::ColonColonEq)
         ) {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -2281,7 +2299,8 @@ impl<'a> RailroadParser<'a> {
             self.peek().map(|token| &token.kind),
             Some(TokenKind::LeftArrow)
         ) {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Ok(())
         } else {
             Err(self.error_at_current(message))
@@ -2291,7 +2310,9 @@ impl<'a> RailroadParser<'a> {
     fn take(&mut self) -> Option<Token> {
         let checked_value = self.tokens.get(self.pos)?;
         let token = checked_value.clone();
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(token)
     }
 
@@ -2500,7 +2521,7 @@ impl<'a> Lexer<'a> {
                 Error::diagram_parse_exact(
                     self.diagram_type,
                     format!("unexpected railroad token `{ch}`"),
-                    SourceSpan::new(start, start + ch.len_utf8()),
+                    SourceSpan::new(start, start.wrapping_add(ch.len_utf8())),
                 )
             });
             self.advance_char();
@@ -2537,7 +2558,8 @@ impl<'a> Lexer<'a> {
             if self.starts_with("%%{") {
                 match self.remaining().find("}%%") {
                     Some(end) => {
-                        self.pos += end + "}%%".len();
+                        match ((::core::num::Wrapping(end) + ::core::num::Wrapping("}%%".len())).0, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         continue;
                     },
                     ::core::option::Option::None => {},
@@ -2592,14 +2614,14 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         let rest = self.remaining();
         let trimmed = rest.trim_start_matches([' ', '\t']);
-        let leading = rest.len() - trimmed.len();
+        let leading = rest.len().wrapping_sub(trimmed.len());
 
         if leading > 0 && rest[..leading].contains(['\r', '\n']) {
             return Ok(None);
         }
 
-        let token_start = start + leading;
-        let title_end = token_start + "title".len();
+        let token_start = start.wrapping_add(leading);
+        let title_end = token_start.wrapping_add("title".len());
 
         if self.input[token_start..].starts_with("title")
             && self.input[title_end..]
@@ -2625,7 +2647,7 @@ impl<'a> Lexer<'a> {
 
         let line_end = self.input[token_start..]
             .find(['\r', '\n'])
-            .map(|rel| token_start + rel)
+            .map(|rel| token_start.wrapping_add(rel))
             .unwrap_or(self.input.len());
         let line = &self.input[token_start..line_end];
 
@@ -2647,7 +2669,7 @@ impl<'a> Lexer<'a> {
             && !line.contains('}')
             && let Some(end_rel) = self.input[line_end..].find('}')
         {
-            let end = line_end + end_rel + 1;
+            let end = ::core::primitive::usize::wrapping_add(line_end, end_rel).wrapping_add(1);
             let full = &self.input[token_start..end];
 
             {
@@ -2754,11 +2776,12 @@ impl<'a> Lexer<'a> {
             return None;
         }
 
-        self.pos += 1 + end_rel + 1;
+        match (::core::primitive::usize::wrapping_add(1, end_rel).wrapping_add(1), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(Token {
             kind: TokenKind::SpecialSequence(content.trim().to_string()),
             span: SourceSpan::new(start, self.pos),
-            selection: SourceSpan::new(start + 1, start + 1 + content.len()),
+            selection: SourceSpan::new(start.wrapping_add(1), start.wrapping_add(1).wrapping_add(content.len())),
         })
     }
 
@@ -2769,18 +2792,18 @@ impl<'a> Lexer<'a> {
 
         let start = self.pos;
         let bytes = self.input.as_bytes();
-        let mut pos = start + 1;
+        let mut pos = start.wrapping_add(1);
         let base = ::core::option::Option::<&_>::copied(bytes.get(pos))?;
 
         if !matches!(base, b'x' | b'X' | b'd' | b'D' | b'b' | b'B') {
             return None;
         }
 
-        pos += 1;
+        pos = pos.wrapping_add(1);
         let digits_start = pos;
 
         while match <[_]>::get(&*bytes, pos) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_hexdigit(), ::core::option::Option::None => false } {
-            pos += 1;
+            pos = pos.wrapping_add(1);
         }
 
         if pos == digits_start {
@@ -2788,11 +2811,11 @@ impl<'a> Lexer<'a> {
         }
 
         while pos < bytes.len() && matches!(bytes[pos], b'-' | b'.') {
-            pos += 1;
+            pos = pos.wrapping_add(1);
             let chunk_start = pos;
 
             while match <[_]>::get(&*bytes, pos) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_hexdigit(), ::core::option::Option::None => false } {
-                pos += 1;
+                pos = pos.wrapping_add(1);
             }
 
             if pos == chunk_start {
@@ -2814,14 +2837,14 @@ impl<'a> Lexer<'a> {
         let mut pos = start;
 
         while match <[_]>::get(&*bytes, pos) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-            pos += 1;
+            pos = pos.wrapping_add(1);
         }
 
         if match <[_]>::get(&*bytes, pos) { ::core::option::Option::Some(&checked_element) => checked_element == b'*', ::core::option::Option::None => false } {
-            pos += 1;
+            pos = pos.wrapping_add(1);
 
             while match <[_]>::get(&*bytes, pos) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-                pos += 1;
+                pos = pos.wrapping_add(1);
             }
 
             self.pos = pos;
@@ -2842,10 +2865,10 @@ impl<'a> Lexer<'a> {
         }
 
         if bytes.get(start) == Some(&b'*') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             while match <[_]>::get(&*bytes, self.pos) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             return Some(Token {
@@ -2887,7 +2910,8 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
 
         if self.starts_with("::=") {
-            self.pos += 3;
+            match (3, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Token {
                 kind: TokenKind::ColonColonEq,
                 span: SourceSpan::new(start, self.pos),
@@ -2896,7 +2920,8 @@ impl<'a> Lexer<'a> {
         }
 
         if self.starts_with("<-") {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Token {
                 kind: TokenKind::LeftArrow,
                 span: SourceSpan::new(start, self.pos),
@@ -2941,7 +2966,8 @@ impl<'a> Lexer<'a> {
             ));
         };
 
-        self.pos += end + needle.len();
+        match (end.wrapping_add(needle.len()), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(())
     }
 
@@ -2950,7 +2976,8 @@ impl<'a> Lexer<'a> {
             .remaining()
             .find(['\r', '\n'])
             .unwrap_or(self.remaining().len());
-        self.pos += rel;
+
+        match (rel, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[must_use]
@@ -2961,7 +2988,7 @@ impl<'a> Lexer<'a> {
 
         let line_start = match self.input[..self.pos]
             .rfind(['\r', '\n'])
-            .map(|idx| idx + 1) {
+            .map(|idx| ::core::primitive::usize::wrapping_add(idx, 1)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
@@ -2973,24 +3000,24 @@ impl<'a> Lexer<'a> {
             return false;
         }
 
-        let mut cursor = self.pos + "---".len();
+        let mut cursor = self.pos.wrapping_add("---".len());
 
         while self.input[cursor..]
             .chars()
             .next()
             .is_some_and(|ch| matches!(ch, ' ' | '\t'))
         {
-            cursor += self.input[cursor..]
+            match (self.input[cursor..]
                 .chars()
                 .next()
                 .expect("checked above")
-                .len_utf8();
+                .len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if self.input[cursor..].starts_with("\r\n") {
-            cursor += 2;
+            cursor = cursor.wrapping_add(2);
         } else if self.input[cursor..].starts_with('\n') {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         } else {
             return false;
         }
@@ -2998,11 +3025,11 @@ impl<'a> Lexer<'a> {
         loop {
             let line_end = self.input[cursor..]
                 .find(['\r', '\n'])
-                .map(|relative| cursor + relative)
+                .map(|relative| cursor.wrapping_add(relative))
                 .unwrap_or(self.input.len());
 
             if self.input[cursor..].starts_with("---") {
-                let marker_end = cursor + "---".len();
+                let marker_end = cursor.wrapping_add("---".len());
 
                 if self.input[marker_end..]
                     .chars()
@@ -3018,12 +3045,11 @@ impl<'a> Lexer<'a> {
                 return false;
             }
 
-            cursor = line_end
-                + if self.input[line_end..].starts_with("\r\n") {
+            cursor = ::core::primitive::usize::wrapping_add(line_end, if self.input[line_end..].starts_with("\r\n") {
                     2
                 } else {
                     1
-                };
+                });
         }
     }
 
@@ -3031,7 +3057,7 @@ impl<'a> Lexer<'a> {
     fn at_line_start_after_indent(&self) -> bool {
         let line_start = match self.input[..self.pos]
             .rfind(['\r', '\n'])
-            .map(|idx| idx + 1) {
+            .map(|idx| ::core::primitive::usize::wrapping_add(idx, 1)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
@@ -3058,7 +3084,7 @@ impl<'a> Lexer<'a> {
     fn advance_char(&mut self) {
         match self.current_char() {
             Some(ch) => {
-                self.pos += ch.len_utf8();
+                match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::option::Option::None => {},
         }
@@ -3091,14 +3117,14 @@ fn parse_common_field_line(
 #[must_use]
 fn parse_common_field_block(block: &str, block_start: usize) -> Option<ParsedCommonField> {
     let trimmed = block.trim_start();
-    let leading = block.len() - trimmed.len();
-    let keyword_start = block_start + leading;
-    let keyword_end = keyword_start + "accDescr".len();
+    let leading = block.len().wrapping_sub(trimmed.len());
+    let keyword_start = (::core::num::Wrapping(block_start) + ::core::num::Wrapping(leading)).0;
+    let keyword_end = (::core::num::Wrapping(keyword_start) + ::core::num::Wrapping("accDescr".len())).0;
     let after_keyword = trimmed.strip_prefix("accDescr")?;
     let rest = after_keyword.trim_start();
-    let rest_start = keyword_end + (after_keyword.len() - rest.len());
+    let rest_start = keyword_end.wrapping_add(after_keyword.len().wrapping_sub(rest.len()));
     let body = rest.strip_prefix('{')?;
-    let opening = SourceSpan::new(rest_start, rest_start + 1);
+    let opening = SourceSpan::new(rest_start, rest_start.wrapping_add(1));
     let close_rel = body.find('}')?;
     let raw = &body[..close_rel];
     let (_, value_span) = trimmed_value_span(raw, opening.end);
@@ -3119,9 +3145,9 @@ fn parse_title_spanned(
     dialect: RailroadDialect,
 ) -> Option<ParsedCommonField> {
     let trimmed = line.trim_start();
-    let leading = line.len() - trimmed.len();
-    let keyword_start = line_start + leading;
-    let keyword_end = keyword_start + "title".len();
+    let leading = line.len().wrapping_sub(trimmed.len());
+    let keyword_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0;
+    let keyword_end = (::core::num::Wrapping(keyword_start) + ::core::num::Wrapping("title".len())).0;
 
     if trimmed == "title" {
         return Some(ParsedCommonField {
@@ -3146,8 +3172,8 @@ fn parse_title_spanned(
     let decoded = decode_wrapped_quoted_title(&collapsed, dialect);
     let (value, selection) = match decoded {
         Some(value) => {
-            let opening = SourceSpan::new(raw_span.start, raw_span.start + 1);
-            let closing = SourceSpan::new(raw_span.end - 1, raw_span.end);
+            let opening = SourceSpan::new(raw_span.start, raw_span.start.wrapping_add(1));
+            let closing = SourceSpan::new(raw_span.end.wrapping_sub(1), raw_span.end);
             (value, SourceSpan::new(opening.end, closing.start))
         },
         ::core::option::Option::None => {
@@ -3167,14 +3193,14 @@ fn parse_title_spanned(
 #[must_use]
 fn parse_acc_title_spanned(line: &str, line_start: usize) -> Option<ParsedCommonField> {
     let trimmed = line.trim_start();
-    let leading = line.len() - trimmed.len();
-    let keyword_start = line_start + leading;
-    let keyword_end = keyword_start + "accTitle".len();
+    let leading = line.len().wrapping_sub(trimmed.len());
+    let keyword_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0;
+    let keyword_end = (::core::num::Wrapping(keyword_start) + ::core::num::Wrapping("accTitle".len())).0;
     let after_keyword = trimmed.strip_prefix("accTitle")?;
     let rest = after_keyword.trim_start_matches([' ', '\t']);
-    let colon_start = keyword_end + (after_keyword.len() - rest.len());
+    let colon_start = keyword_end.wrapping_add(after_keyword.len().wrapping_sub(rest.len()));
     let value_region = rest.strip_prefix(':')?;
-    let (raw, value_span) = trimmed_value_span(value_region, colon_start + 1);
+    let (raw, value_span) = trimmed_value_span(value_region, colon_start.wrapping_add(1));
     Some(ParsedCommonField {
         kind: CommonFieldKind::AccTitle,
         value: SpannedText {
@@ -3188,19 +3214,19 @@ fn parse_acc_title_spanned(line: &str, line_start: usize) -> Option<ParsedCommon
 #[must_use]
 fn parse_acc_descr_spanned(line: &str, line_start: usize) -> Option<ParsedCommonField> {
     let trimmed = line.trim_start();
-    let leading = line.len() - trimmed.len();
-    let keyword_start = line_start + leading;
-    let keyword_end = keyword_start + "accDescr".len();
+    let leading = line.len().wrapping_sub(trimmed.len());
+    let keyword_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0;
+    let keyword_end = (::core::num::Wrapping(keyword_start) + ::core::num::Wrapping("accDescr".len())).0;
     let after_keyword = trimmed.strip_prefix("accDescr")?;
     let rest = after_keyword.trim_start_matches([' ', '\t']);
-    let delimiter_start = keyword_end + (after_keyword.len() - rest.len());
+    let delimiter_start = keyword_end.wrapping_add(after_keyword.len().wrapping_sub(rest.len()));
     let (raw, value_span) = if let Some(value_region) = rest.strip_prefix(':') {
-        let (raw, value_span) = trimmed_value_span(value_region, delimiter_start + 1);
+        let (raw, value_span) = trimmed_value_span(value_region, delimiter_start.wrapping_add(1));
         (raw, value_span)
     } else {
         let body = rest.strip_prefix('{')?;
         let close_rel = body.find('}')?;
-        let (raw, value_span) = trimmed_value_span(&body[..close_rel], delimiter_start + 1);
+        let (raw, value_span) = trimmed_value_span(&body[..close_rel], delimiter_start.wrapping_add(1));
         (raw, value_span)
     };
     Some(ParsedCommonField {
@@ -3218,14 +3244,14 @@ fn trimmed_value_span(value: &str, base_offset: usize) -> (&str, SourceSpan) {
     let trimmed_start = value.trim_start();
 
     if trimmed_start.is_empty() {
-        let insertion = base_offset + value.len();
+        let insertion = (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(value.len())).0;
         return ("", SourceSpan::new(insertion, insertion));
     }
 
-    let leading = value.len() - trimmed_start.len();
+    let leading = value.len().wrapping_sub(trimmed_start.len());
     let trimmed = trimmed_start.trim_end();
-    let start = base_offset + leading;
-    (trimmed, SourceSpan::new(start, start + trimmed.len()))
+    let start = (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(leading)).0;
+    (trimmed, SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0))
 }
 
 #[must_use]
@@ -3276,7 +3302,7 @@ fn decode_wrapped_quoted_title(value: &str, dialect: RailroadDialect) -> Option<
     }
 
     if dialect == RailroadDialect::Abnf {
-        return Some(value[1..value.len() - 1].to_string());
+        return Some(value[1..value.len().wrapping_sub(1)].to_string());
     }
 
     decode_escaped_quoted_string(value).map(|text| text.text)
@@ -3319,16 +3345,19 @@ fn take_quoted_string_in(
         return Ok(None);
     }
 
-    let start = base_offset + *pos;
-    *pos += quote.len_utf8();
-    let content_start = base_offset + *pos;
+    let start = (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(*pos)).0;
+
+    match (quote.len_utf8(), &mut *pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+    let content_start = (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(*pos)).0;
     let mut text = String::new();
     let mut escaped = false;
 
     while let Some(ch) = input[*pos..].chars().next() {
-        let ch_start = base_offset + *pos;
+        let ch_start = (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(*pos)).0;
 
-        *pos += ch.len_utf8();
+        match (ch.len_utf8(), &mut *pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         if dialect != RailroadDialect::Abnf && escaped {
             match ch {
                 'n' => text.push('\n'),
@@ -3349,7 +3378,7 @@ fn take_quoted_string_in(
         if ch == quote {
             return Ok(Some(SpannedText {
                 text,
-                span: SourceSpan::new(start, base_offset + *pos),
+                span: SourceSpan::new(start, (::core::num::Wrapping(base_offset) + ::core::num::Wrapping(*pos)).0),
                 selection: SourceSpan::new(content_start, ch_start),
             }));
         }

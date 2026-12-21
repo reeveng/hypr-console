@@ -46,7 +46,7 @@ pub trait Service {
 pub struct Local;
 
 impl Screenshot {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn announce<ServiceProvider: Service>(
     &self,
   ) -> impl Effect<(), io::Error, ServiceProvider> {
@@ -129,14 +129,14 @@ fn command(
   Ok(grabbing)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stream<ServiceProvider: Service>(
   region: Rectangle<i64>,
 ) -> impl Effect<Detached, io::Error, ServiceProvider> {
   move |service: &mut ServiceProvider| service.stream(region)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn png<ServiceProvider: Service>(
   region: Option<Rectangle<i64>>,
 ) -> impl Effect<Vec<u8>, io::Error, ServiceProvider> {
@@ -163,7 +163,7 @@ fn capture_png(region: Option<Rectangle<i64>>) -> io::Result<Vec<u8>> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn screenshot<ServiceProvider: Service>(
   region: Option<Rectangle<i64>>,
 ) -> impl Effect<Screenshot, io::Error, ServiceProvider> {
@@ -205,7 +205,7 @@ pub enum PictureKind {
   Screenshot,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save_picture<ServiceProvider: Service>(
   kind: PictureKind,
   png: &[u8],

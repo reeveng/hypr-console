@@ -50,11 +50,6 @@ type ExtractedClusterGraph = (Box<ClassLayoutGraph>, HashSet<String>);
 
 pub(crate) const CLASS_CARDINALITY_FONT_SIZE_PX: f64 = 11.0;
 
-/// Returns the fixed Mermaid text style used by class-relation cardinalities.
-///
-/// Cardinalities inherit the diagram font family, but Mermaid's stylesheet owns their size at
-/// 11px independently of the base typography route. Layout and SVG emission must therefore use
-/// this same style instead of the base label style.
 #[must_use]
 pub(crate) fn class_cardinality_text_style(base: &TextStyle) -> TextStyle {
     TextStyle {
@@ -116,11 +111,6 @@ pub(crate) fn class_requires_math(model: &ClassDiagramModel) -> bool {
             .any(crate::math::contains_delimited_math)
 }
 
-/// Estimates the source-backed graph preparation work shared by Class Dagre and ELK layouts.
-///
-/// Both backends share source measurements. The conservative family allowance also covers Dagre
-/// namespace extraction, which scans edges while copying nested descendants, in addition to the
-/// linear measurement and projection baseline.
 pub(crate) fn class_layout_work_units(
     model: &ClassDiagramModel,
     work_control: &OperationLayoutWorkControl,
@@ -332,13 +322,13 @@ impl<'a> ClassClusterHierarchy<'a> {
                 .children_iter(ids[index])
                 .filter_map(|id| index_by_id.get(id).copied())
             {
-                depth[child] = depth[index] + 1;
+                depth[child] = ::core::primitive::usize::wrapping_add(depth[index], 1);
                 root[child] = root[index];
                 stack.push(child);
             }
         }
 
-        let ancestor_levels = usize::BITS as usize - ids.len().max(1).leading_zeros() as usize;
+        let ancestor_levels = (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(ids.len().max(1).leading_zeros() as usize)).0;
         let mut ancestor_jumps = Vec::with_capacity(ancestor_levels);
         ancestor_jumps.push(
             parent
@@ -352,7 +342,7 @@ impl<'a> ClassClusterHierarchy<'a> {
         );
 
         for level in 1..ancestor_levels {
-            let previous = &ancestor_jumps[level - 1];
+            let previous = &ancestor_jumps[::core::primitive::usize::wrapping_sub(level, 1)];
             ancestor_jumps.push(
                 previous
                     .iter()
@@ -383,7 +373,7 @@ impl<'a> ClassClusterHierarchy<'a> {
             std::mem::swap(&mut lhs, &mut rhs);
         }
 
-        let depth_delta = self.depth[lhs] - self.depth[rhs];
+        let depth_delta = ::core::primitive::usize::wrapping_sub(self.depth[lhs], self.depth[rhs]);
 
         for level in 0..self.ancestor_jumps.len() {
             if depth_delta & (1 << level) != 0 {
@@ -448,11 +438,11 @@ impl<'a> ClassClusterHierarchy<'a> {
                 {
                     match self.parent[endpoint] {
                         Some(parent) => {
-                            crossings[parent] += 1;
+                            match (1, &mut crossings[parent]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                             match common {
                                 Some(common_2) => {
-                                    crossings[common_2] -= 1;
+                                    match (1, &mut crossings[common_2]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                                 },
                                 ::core::option::Option::None => {},
                             }
@@ -467,7 +457,7 @@ impl<'a> ClassClusterHierarchy<'a> {
             {
                 match self.parent[index] {
                     Some(parent) => {
-                        crossings[parent] += crossings[index];
+                        match (crossings[index], &mut crossings[parent]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     },
                     ::core::option::Option::None => {},
                 };
@@ -606,7 +596,7 @@ fn prepare_graph(
         let mut child_frame = None;
 
         'inner_while_2: while let Some(cluster_id) = frame.candidates.get(frame.next_candidate).cloned() {
-            frame.next_candidate += 1;
+            match (1, &mut frame.next_candidate) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if frame.graph.children(&cluster_id).is_empty() {
                 continue 'inner_while_2;
@@ -1012,9 +1002,9 @@ fn terminal_path_for_edge(
         ::core::option::Option::None => {},
     }
 
-    let last = out.len() - 1;
+    let last = out.len().wrapping_sub(1);
 
-    match intersect_segment_with_rect(&out[last], &out[last - 1], to_rect) {
+    match intersect_segment_with_rect(&out[last], &out[last.wrapping_sub(1)], to_rect) {
         Some(p) => {
             out[last] = p;
         },
@@ -2338,7 +2328,7 @@ pub(crate) fn class_html_create_text_width_px(
     measurer: &dyn TextMeasurer,
     calc_text_style: &TextStyle,
 ) -> i64 {
-    class_calculate_text_width_like_mermaid_px(text, measurer, calc_text_style) + 50
+    ::core::primitive::i64::wrapping_add(class_calculate_text_width_like_mermaid_px(text, measurer, calc_text_style), 50)
 }
 
 #[must_use]
@@ -2487,7 +2477,6 @@ pub(crate) fn analyze_class_svg_markdown(text: &str) -> MermaidMarkdownAnalysis 
     analyze_mermaid_markdown(text, true)
 }
 
-/// Prepared createText words shared by Class layout and SVG emission.
 #[derive(Debug)]
 pub(crate) struct ClassSvgLabel {
     analysis: MermaidMarkdownAnalysis,
@@ -2509,7 +2498,6 @@ pub(crate) struct ClassPreparedSvgTitle {
     _retained_reservation: Option<crate::resources::PreparedTextRetainedReservation>,
 }
 
-/// SVG-only preparations belong to the family operation, not its public layout projection.
 #[derive(Debug, Default)]
 pub(crate) struct ClassPreparedLabels {
     pub(crate) titles_by_id: FixedMap<String, ClassPreparedSvgTitle>,
@@ -2558,7 +2546,7 @@ impl ClassNodeLabelPlan {
             .saturating_add(std::mem::size_of::<usize>())
             .saturating_add(id_capacity)
             .saturating_add(std::mem::size_of::<Self>())
-            .saturating_add(2 * std::mem::size_of::<usize>())
+            .saturating_add(std::mem::size_of::<usize>().wrapping_mul(2))
             .saturating_add(heap_bytes);
         *reservation = Some({ let checked_value = work_control.reserve_prepared_text_retained_bytes(bytes)?; checked_value });
         Ok(())
@@ -2690,7 +2678,6 @@ impl ClassSvgTitleLabel {
     }
 }
 
-/// addText clears every title tspan's weight, including strong and emphasis runs.
 struct ClassTitleMeasurer<'a> {
     inner: &'a dyn TextMeasurer,
 }
@@ -3020,10 +3007,6 @@ pub(crate) fn layout_class_diagram_typed_with_config(
 }
 
 #[cfg(feature = "layout-elk")]
-/// Lays out a Class diagram through ELK using the render operation's captured seed.
-///
-/// This remains crate-private so direct callers cannot accidentally turn ELK's unseeded
-/// `randomSeed = 0` sentinel into a process-random layout.
 #[allow(
     clippy::too_many_arguments,
     reason = "Class ELK receives immutable prepared settings and operation-owned execution inputs."
@@ -3635,10 +3618,6 @@ fn layout_class_diagram_dagre(
     })
 }
 
-/// Debug-only helper: builds the production Class Dagre graph and returns it before layout runs.
-///
-/// Shares measurement and the Dagre projection with production, including source order,
-/// named multiedges, terminal-label metrics, and namespace parents.
 #[doc(hidden)]
 pub fn debug_build_class_diagram_dagre_graph(
     model: &ClassDiagramModel,

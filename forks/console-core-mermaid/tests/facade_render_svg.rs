@@ -79,7 +79,6 @@ fn width_callback_controls_emitted_svg_rows_and_node_bounds() {
         TextMeasurementProfile, TextMeasurementProfileIdentity,
     };
 
-    // Model kerning and zero-advance combining marks without depending on installed fonts.
     fn width(text: &str) -> f64 {
         let text = text.replace("👩‍🔬", "X").replace("e\u{301}", "e");
         text.chars().count() as f64 * 10.0 - text.matches("AV").count() as f64 * 5.0

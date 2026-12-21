@@ -60,7 +60,6 @@ struct WhiteSpaceRun {
     mode: HtmlWhiteSpace,
 }
 
-/// Decoded text with computed whitespace modes, retained across inline element boundaries.
 #[derive(Debug, Default)]
 pub(crate) struct NormalizedHtmlText {
     text: String,
@@ -203,8 +202,6 @@ fn separator(ch: char) -> bool {
     )
 }
 
-/// Growing line state. The built-in route retains Unicode shaping state; opaque routes always
-/// receive the complete visible candidate, including a conditional hyphen when selected.
 struct Candidate {
     text: String,
     source_start: Option<usize>,
@@ -294,17 +291,17 @@ impl Candidate {
 
             self.append_regular(
                 &text[regular_start..relative],
-                source.mode_at(offset + relative.saturating_sub(1)),
-                offset + regular_start,
+                source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative.saturating_sub(1))).0),
+                (::core::num::Wrapping(offset) + ::core::num::Wrapping(regular_start)).0,
             );
-            regular_start = relative + ch.len_utf8();
-            let mode = source.mode_at(offset + relative);
+            regular_start = (::core::num::Wrapping(relative) + ::core::num::Wrapping(ch.len_utf8())).0;
+            let mode = source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative)).0);
 
             if self.text.is_empty() && ch == ' ' && !mode.preserves_spaces() {
                 continue;
             }
 
-            self.source_start.get_or_insert(offset + relative);
+            self.source_start.get_or_insert((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative)).0);
             self.text.push(ch);
 
             match &mut self.width {
@@ -336,8 +333,8 @@ impl Candidate {
 
         self.append_regular(
             &text[regular_start..],
-            source.mode_at(offset + text.len().saturating_sub(1)),
-            offset + regular_start,
+            source.mode_at((::core::num::Wrapping(offset) + ::core::num::Wrapping(text.len().saturating_sub(1))).0),
+            (::core::num::Wrapping(offset) + ::core::num::Wrapping(regular_start)).0,
         );
         checkpoint()
     }
@@ -390,7 +387,7 @@ impl Candidate {
             };
             measure(
                 &html_line_text_with_break(&self.text[..end], true),
-                start..start + end,
+                start..(::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0,
                 true,
             )?
         } else {
@@ -398,7 +395,7 @@ impl Candidate {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
             };
-            measure(&self.text[..end], start..start + end, false)?
+            measure(&self.text[..end], start..(::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0, false)?
         };
         checkpoint()?;
         Ok(result)
@@ -432,11 +429,11 @@ impl Candidate {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
-        let source_range = start..start + self.text.len();
+        let source_range = start..(::core::num::Wrapping(start) + ::core::num::Wrapping(self.text.len())).0;
 
         if hyphen {
             if self.text.ends_with('\u{00ad}') {
-                self.text.truncate(self.text.len() - '\u{00ad}'.len_utf8());
+                self.text.truncate(self.text.len().wrapping_sub('\u{00ad}'.len_utf8()));
             }
 
             self.text.push('-');
@@ -471,7 +468,6 @@ impl Candidate {
     }
 }
 
-/// Plans HTML line boxes after entity decoding and CSS whitespace normalization.
 pub(crate) fn plan_html_lines<E>(
     source: &NormalizedHtmlText,
     max_width: Option<f64>,
@@ -488,7 +484,6 @@ pub(crate) fn plan_html_lines<E>(
     )
 }
 
-/// Retains exact normalized-source ranges for consumers that preserve inline text styles.
 pub(crate) fn plan_html_lines_with_ranges<E>(
     source: &NormalizedHtmlText,
     max_width: Option<f64>,
@@ -514,7 +509,9 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
 
         if limit.is_none_or(|limit_2| natural <= limit_2) {
             lines.push({ let checked_value = whole.finish(false, false, limit, measure, checkpoint)?; checked_value });
-            base += raw.len() + 1;
+
+            match (raw.len().wrapping_add(1), &mut base) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -524,9 +521,10 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
         let mut end = 0;
 
         for segment in segments {
-            end += segment.text.len();
-            let owner = source.mode_at(base + end.saturating_sub(1));
-            let boundary = source.break_mode_at(base + end);
+            match (segment.text.len(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let owner = source.mode_at((::core::num::Wrapping(base) + ::core::num::Wrapping(end.saturating_sub(1))).0);
+            let boundary = source.break_mode_at(::core::primitive::usize::wrapping_add(base, end));
             let (allowed, kind) = if segment.end == HtmlBreakKind::SoftHyphen {
                 if owner.allows_wrap() {
                     (true, HtmlBreakKind::SoftHyphen)
@@ -536,7 +534,7 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
             } else if segment.text.ends_with(' ') || segment.text.ends_with('\t') {
                 (
                     owner.allows_wrap()
-                        || match &(source.collapsed_wraps.binary_search(&(base + end))) { ::core::result::Result::Ok(_) => true, ::core::result::Result::Err(_insertion_position) => false },
+                        || match &(source.collapsed_wraps.binary_search(&::core::primitive::usize::wrapping_add(base, end))) { ::core::result::Result::Ok(_) => true, ::core::result::Result::Err(_insertion_position) => false },
                     segment.end,
                 )
             } else {
@@ -551,7 +549,9 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
 
         if atoms.len() <= 1 {
             lines.push({ let checked_value_2 = whole.finish(false, false, limit, measure, checkpoint)?; checked_value_2 });
-            base += raw.len() + 1;
+
+            match (raw.len().wrapping_add(1), &mut base) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -566,12 +566,13 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
 
             for (range, kind) in &atoms {
                 let mut atom = Candidate::new(builtin.clone());
-                atom.append(&raw[range.clone()], source, base + range.start, checkpoint)?;
-                minimum = minimum.max(atom.fit_width(
+                atom.append(&raw[range.clone()], source, ::core::primitive::usize::wrapping_add(base, range.start), checkpoint)?;
+                let fit_width = atom.fit_width(
                     *kind == HtmlBreakKind::SoftHyphen,
                     measure,
                     checkpoint,
-                )?);
+                )?;
+                minimum = minimum.max(fit_width);
             }
 
             active_limit = active_limit.max(minimum);
@@ -579,7 +580,9 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
 
         if natural <= active_limit {
             lines.push({ let checked_value_3 = whole.finish(false, false, limit, measure, checkpoint)?; checked_value_3 });
-            base += raw.len() + 1;
+
+            match (raw.len().wrapping_add(1), &mut base) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -591,7 +594,7 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
             checkpoint()?;
             let (range, kind) = &atoms[index];
             let token = &raw[range.clone()];
-            let token_base = base + range.start;
+            let token_base = ::core::primitive::usize::wrapping_add(base, range.start);
             candidate.append(token, source, token_base, checkpoint)?;
             let pre_wrap_spaces = source.mode_at(token_base) == HtmlWhiteSpace::PreWrap
                 && token.chars().all(|ch| ch == ' ' || ch == '\t');
@@ -602,13 +605,14 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
                 && let Some((next_index, snapshot, end_kind)) = last_break.take()
             {
                 candidate.restore(snapshot);
-                lines.push(candidate.finish(
+                let finish = candidate.finish(
                     true,
                     end_kind == HtmlBreakKind::SoftHyphen,
                     limit,
                     measure,
                     checkpoint,
-                )?);
+                )?;
+                lines.push(finish);
                 candidate = Candidate::new(builtin.clone());
                 index = next_index;
                 continue 'inner_while_2;
@@ -620,17 +624,18 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
                 natural_candidate
             };
 
-            if index + 1 < atoms.len()
+            if ::core::primitive::usize::wrapping_add(index, 1) < atoms.len()
                 && (selected_width <= active_limit || pre_wrap_spaces || last_break.is_none())
             {
-                last_break = Some((index + 1, candidate.snapshot(), *kind));
+                last_break = Some((::core::primitive::usize::wrapping_add(index, 1), candidate.snapshot(), *kind));
             }
 
-            index += 1;
+            index = ::core::primitive::usize::wrapping_add(index, 1);
         }
 
         lines.push({ let checked_value_4 = candidate.finish(false, false, limit, measure, checkpoint)?; checked_value_4 });
-        base += raw.len() + 1;
+
+        match (raw.len().wrapping_add(1), &mut base) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if lines.len() > 1
@@ -641,7 +646,8 @@ pub(crate) fn plan_html_lines_with_ranges<E>(
     }
 
     if lines.is_empty() {
-        lines.push(Candidate::new(builtin).finish(false, false, limit, measure, checkpoint)?);
+        let finish = Candidate::new(builtin).finish(false, false, limit, measure, checkpoint)?;
+        lines.push(finish);
     }
 
     checkpoint()?;

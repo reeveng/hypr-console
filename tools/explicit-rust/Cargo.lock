@@ -328,6 +328,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-synchronization"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-time",
+]
+
+[[package]]
 name = "console-core-time"
 version = "0.1.0"
 dependencies = [
@@ -1563,7 +1572,10 @@ version = "0.1.0"
 dependencies = [
  "clippy_utils",
  "console-actor",
+ "console-core-atomic-writes",
+ "console-core-parallel-execution",
  "console-core-state-machine",
+ "console-core-synchronization",
  "dylint_linting",
  "dylint_testing",
 ]
@@ -1609,6 +1621,30 @@ name = "explicit110_named_outcome"
 version = "0.1.0"
 dependencies = [
  "clippy_utils",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit111_undeclared_service"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "console-core-atomic-writes",
+ "console-core-state-machine",
+ "dylint_linting",
+ "dylint_testing",
+]
+
+[[package]]
+name = "explicit112_blocking_scope"
+version = "0.1.0"
+dependencies = [
+ "clippy_utils",
+ "console-core-atomic-writes",
+ "console-core-parallel-execution",
+ "console-core-state-machine",
+ "console-core-synchronization",
  "dylint_linting",
  "dylint_testing",
 ]

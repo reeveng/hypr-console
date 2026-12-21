@@ -14,12 +14,12 @@ const SECONDS_PER_MINUTE: i64 = 60;
 pub struct MinuteTimer(OwnedFd);
 
 impl MinuteTimer {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: Timers>() -> impl Effect<Self, io::Error, Dependency> {
     |timers: &mut Dependency| timer::open(Clock::Realtime).run(timers).map(Self)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn arm<Dependency: Timers + WallClock>(&self) -> impl Effect<i64, io::Error, Dependency> {
     move |timers: &mut Dependency| {
       let Ok(reading) = run_shared(wall_time(), timers);
@@ -33,7 +33,7 @@ impl MinuteTimer {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn tick<Dependency: Timers + WallClock>(
     &self,
   ) -> impl Effect<Option<i64>, io::Error, Dependency> {

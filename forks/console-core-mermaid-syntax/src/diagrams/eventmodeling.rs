@@ -554,7 +554,7 @@ fn construct_eventmodeling_semantic_source_controlled(
 
         match parse_langium_common(code, cursor.offset()) {
             Some(parsed) => {
-                cursor.set_offset(cursor.offset() + parsed.consumed);
+                cursor.set_offset(cursor.offset().wrapping_add(parsed.consumed));
                 syntax.common.push(parsed.fact);
 
                 match parsed.diagnostic {
@@ -758,7 +758,8 @@ impl<'a> EventModelingCursor<'a> {
             return false;
         }
 
-        self.offset += keyword.len();
+        match (keyword.len(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         true
     }
 
@@ -767,7 +768,8 @@ impl<'a> EventModelingCursor<'a> {
             return false;
         }
 
-        self.offset += literal.len();
+        match (literal.len(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         true
     }
 
@@ -789,7 +791,7 @@ impl<'a> EventModelingCursor<'a> {
         } else {
             visible.len()
         };
-        SourceSpan::new(self.offset, self.offset + len)
+        SourceSpan::new(self.offset, self.offset.wrapping_add(len))
     }
 
     fn recover_to_next_statement(&mut self, statement_start: usize) {
@@ -801,7 +803,8 @@ impl<'a> EventModelingCursor<'a> {
                 .chars()
                 .next()
                 .expect("eventmodeling recovery offset must be a character boundary");
-            self.offset += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if self.offset >= next_checkpoint {
                 if self.control.checkpoint().is_err() {
@@ -832,7 +835,7 @@ impl<'a> EventModelingCursor<'a> {
                     break 'inner_while_2;
                 }
 
-                self.offset += ch.len_utf8();
+                match (ch.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 if self.offset >= next_checkpoint {
                     if self.control.checkpoint().is_err() {
@@ -858,17 +861,20 @@ impl<'a> EventModelingCursor<'a> {
                     ));
                 };
 
-                self.offset += end + 3;
+                match (end.wrapping_add(3), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             if rest.starts_with("%%") {
-                self.offset += rest.find(['\r', '\n']).unwrap_or(rest.len());
+                match (rest.find(['\r', '\n']).unwrap_or(rest.len()), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             if rest.starts_with("//") {
-                self.offset += rest.find(['\r', '\n']).unwrap_or(rest.len());
+                match (rest.find(['\r', '\n']).unwrap_or(rest.len()), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -881,7 +887,8 @@ impl<'a> EventModelingCursor<'a> {
                     ));
                 };
 
-                self.offset += end + 2;
+                match (end.wrapping_add(2), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -914,7 +921,7 @@ impl<'a> EventModelingCursor<'a> {
                 break;
             }
 
-            self.offset += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if self.offset >= next_checkpoint {
                 if self.control.checkpoint().is_err() {
@@ -961,7 +968,7 @@ fn eventmodeling_yaml_end(
         return None;
     }
 
-    let mut cursor = start + opening_newline + 1;
+    let mut cursor = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(start) + ::core::num::Wrapping(opening_newline)).0, 1);
 
     while cursor <= source.len() {
         if control.checkpoint().is_err() {
@@ -1087,7 +1094,8 @@ fn take_eventmodeling_qualified_name_cursor(
             return Err(eventmodeling_exact_error(diagram_type, expected, span));
         }
 
-        cursor.offset += first.len_utf8();
+        match (first.len_utf8(), &mut cursor.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let mut next_checkpoint = cursor.offset.saturating_add(4096);
 
         'inner_while_2: while let Some(ch) = cursor.source[cursor.offset..].chars().next() {
@@ -1095,7 +1103,7 @@ fn take_eventmodeling_qualified_name_cursor(
                 break 'inner_while_2;
             }
 
-            cursor.offset += ch.len_utf8();
+            match (ch.len_utf8(), &mut cursor.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if cursor.offset >= next_checkpoint {
                 if cursor.control.checkpoint().is_err() {
@@ -1121,7 +1129,8 @@ fn take_eventmodeling_qualified_name_cursor(
             break;
         }
 
-        cursor.offset += 1;
+        match (1, &mut cursor.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cursor.skip_hidden(diagram_type)?;
     }
 
@@ -1382,19 +1391,19 @@ fn parse_eventmodeling_optional_inline(
     let line = &rest[..line_end];
     let end = match delimiter {
         '{' => {
-            line.rfind('}').map(|index| start + index + 1)
+            line.rfind('}').map(|index| start.wrapping_add(index).wrapping_add(1))
         },
         _ => {
             line[delimiter.len_utf8()..]
                 .rfind(delimiter)
-                .map(|index| start + delimiter.len_utf8() + index + delimiter.len_utf8())
+                .map(|index| start.wrapping_add(delimiter.len_utf8()).wrapping_add(index).wrapping_add(delimiter.len_utf8()))
         },
     }
     .ok_or_else(|| {
         Error::diagram_parse_insertion_point(
             diagram_type.to_string(),
             "expected closing delimiter for eventmodeling inline data",
-            start + line_end,
+            start.wrapping_add(line_end),
         )
     })?;
     cursor.offset = end;
@@ -1505,8 +1514,8 @@ fn parse_eventmodeling_block_cursor(
             .take_while(|byte| matches!(byte, b' ' | b'\t'))
             .count();
         let span = SourceSpan::new(
-            cursor.offset + leading,
-            cursor.offset + before_newline.len(),
+            cursor.offset.wrapping_add(leading),
+            cursor.offset.wrapping_add(before_newline.len()),
         );
         return Err(FailedEventModelingBlock {
             error: Box::new(eventmodeling_exact_error(
@@ -1516,13 +1525,13 @@ fn parse_eventmodeling_block_cursor(
             )),
             #[cfg(feature = "editor-facts")]
             data_type: _data_type,
-            text: cursor.source[block_start..cursor.offset + before_newline.len()].to_string(),
+            text: cursor.source[block_start..cursor.offset.wrapping_add(before_newline.len())].to_string(),
             #[cfg(feature = "editor-facts")]
             span,
         });
     }
 
-    cursor.offset += newline_rel + 1;
+    match (newline_rel.wrapping_add(1), &mut cursor.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     let mut line_start = cursor.offset;
 
@@ -1532,7 +1541,7 @@ fn parse_eventmodeling_block_cursor(
         }
 
         if cursor.source[line_start..].starts_with('}') {
-            let block_end = line_start + 1;
+            let block_end = line_start.wrapping_add(1);
             let after = &cursor.source[block_end..];
 
             if after.is_empty() || after.chars().next().is_some_and(char::is_whitespace) {

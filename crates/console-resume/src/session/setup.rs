@@ -301,7 +301,7 @@ impl Live {
 
   fn displays(&self) -> Result<Displays, Never> {
     Ok(match self.outputs.as_slice() {
-      [] => Displays::Missing,
+      [] => Displays::Absent,
       [_, ..] => Displays::Connected,
     })
   }
@@ -404,7 +404,7 @@ pub(super) fn matching<'a>(
 }
 
 enum Displays {
-  Missing,
+  Absent,
   Connected,
 }
 
@@ -495,7 +495,7 @@ impl Watcher {
     let Ok(displays) = live.displays();
 
     match displays {
-      Displays::Missing => {
+      Displays::Absent => {
         let Ok(()) = self.changed();
         return Ok(());
       }
@@ -574,7 +574,7 @@ pub(super) fn save(
   let Ok(displays) = live.displays();
 
   match displays {
-    Displays::Missing => return Err(Unresumed::NoDisplays),
+    Displays::Absent => return Err(Unresumed::NoDisplays),
     Displays::Connected => {}
   }
 

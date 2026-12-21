@@ -510,7 +510,6 @@ impl FlowchartMarkerEmissionPlan {
         Ok(plan)
     }
 
-    /// Called only after the complete edge path and its prepared references reach a checkpoint.
     pub(in crate::svg::parity::flowchart) fn record_edge_checkpoint(
         &self,
         checkpoint: FlowchartMarkerPathCheckpoint<'_>,
@@ -555,7 +554,7 @@ impl FlowchartMarkerEmissionPlan {
             _ => {},
         }
 
-        work_meter.charge(count.wrapping_add(1) + references.serialized_bytes.div_ceil(64))?;
+        work_meter.charge(count.wrapping_add(1).wrapping_add(references.serialized_bytes.div_ceil(64)))?;
         let mut actual = MarkerAttributeMatcher {
             remaining: match checkpoint.attributes {
                 ::core::option::Option::Some(present) => present,
@@ -621,7 +620,7 @@ impl FlowchartMarkerEmissionPlan {
         let terminal_2 = terminal
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        work_meter.charge(self.edge_occurrences.len() + terminal_2.fill_owners.len())?;
+        work_meter.charge(self.edge_occurrences.len().wrapping_add(terminal_2.fill_owners.len()))?;
         let mut evidence = crate::family::FamilyThemeOutcomes::default();
 
         if !terminal_2.valid
@@ -718,7 +717,8 @@ impl FlowchartMarkerEmissionPlan {
             diagram_type,
             &references,
         );
-        references.serialized_bytes = counter.finish(work_meter)?;
+        let finish = counter.finish(work_meter)?;
+        references.serialized_bytes = finish;
         self.edge_marker_attribute_bytes = self
             .edge_marker_attribute_bytes
             .checked_add(references.serialized_bytes)
@@ -817,17 +817,15 @@ impl FlowchartMarkerEmissionPlan {
         security_level_loose: bool,
         work_meter: &crate::resources::OperationWorkMeter,
     ) -> crate::Result<()> {
-        let base_marker_count = FLOWCHART_MARKER_SHAPE_SPECS.len()
-            + if self.bpmn_markers {
+        let base_marker_count = FLOWCHART_MARKER_SHAPE_SPECS.len().wrapping_add(if self.bpmn_markers {
                 BPMN_MARKER_SHAPE_SPECS.len()
             } else {
                 0
-            }
-            + if diagram_type == "agentflow" {
+            }).wrapping_add(if diagram_type == "agentflow" {
                 AGENTFLOW_HIERARCHY_MARKERS.len()
             } else {
                 0
-            };
+            });
         let base_marker_input_bytes = diagram_id
             .len()
             .checked_add(
@@ -941,7 +939,6 @@ impl FlowchartMarkerEmissionPlan {
         out.checkpoint()
     }
 
-    /// Bounds the selected marker paint around either endpoint under any rotation.
     #[must_use]
     pub(in crate::svg::parity::flowchart) fn edge_paint_outset_for(
         &self,
@@ -985,7 +982,7 @@ impl FlowchartMarkerEmissionPlan {
         work_meter.check_svg_append(out.len(), references.serialized_bytes)?;
         let before = out.len();
         self.push_prepared_edge_marker_attributes(out, diagram_id, diagram_type, references);
-        debug_assert_eq!(out.len() - before, references.serialized_bytes);
+        debug_assert_eq!(out.len().wrapping_sub(before), references.serialized_bytes);
         out.checkpoint()
     }
 
@@ -1092,7 +1089,7 @@ impl FlowchartDefs<'_> {
             push_bpmn_markers(out, self.diagram_id, self.diagram_type);
         }
 
-        debug_assert_eq!(out.len() - before, self.marker_plan.base_marker_bytes);
+        debug_assert_eq!(out.len().wrapping_sub(before), self.marker_plan.base_marker_bytes);
         out.checkpoint()
     }
 
@@ -1109,7 +1106,7 @@ impl FlowchartDefs<'_> {
             self.diagram_type,
             self.security_level_loose,
         );
-        debug_assert_eq!(out.len() - before, self.marker_plan.extra_marker_bytes);
+        debug_assert_eq!(out.len().wrapping_sub(before), self.marker_plan.extra_marker_bytes);
         out.checkpoint()
     }
 }

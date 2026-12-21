@@ -43,7 +43,6 @@ impl SankeyLabelSurface {
     }
 }
 
-/// Final inherited Sankey font stack shared by base CSS, label CSS, and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct SankeyTypographyThemePlan {
     common_css: crate::svg::PreparedCommonCss,
@@ -330,7 +329,7 @@ impl SankeyTypographyThemePlan {
                     receipt
                         .visible_labels
                         .as_ref()
-                        .is_none_or(|visible| visible.get(ordinal - 1).copied() != Some(true))
+                        .is_none_or(|visible| visible.get(::core::primitive::usize::wrapping_sub(ordinal, 1)).copied() != Some(true))
                 }) {
                     continue 'over_occurrence_2;
                 }
@@ -370,7 +369,6 @@ struct SankeyTextRuleObservation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// Milestone issued only after the final Sankey stylesheet writer completes successfully.
 #[derive(Debug)]
 pub(crate) struct SankeyTypographyCssEmission<'a> {
     font_family_css: &'a str,
@@ -396,7 +394,6 @@ impl<'a> SankeyTypographyCssEmission<'a> {
     }
 }
 
-/// Writer-owned proof that the stylesheet and expected label passes reached the final SVG sink.
 #[derive(Debug)]
 pub(crate) struct SankeyTypographyThemeReceipt<'a> {
     expected_labels_per_pass: usize,
@@ -585,7 +582,6 @@ pub(crate) struct SankeyLinkView<'a> {
     pub(crate) paint: SankeyLinkPaint<'a>,
 }
 
-/// Resolves Sankey node paint once for terminal rectangles, derived link colors, and evidence.
 #[derive(Debug)]
 pub(crate) struct SankeyNodePalettePlan {
     node_indices: HashMap<String, SankeyNodeLookup>,
@@ -729,7 +725,7 @@ impl SankeyNodePalettePlan {
             .iter()
             .enumerate()
             .filter(|(_, node)| render_settings.show_values || !node.id.trim().is_empty())
-            .map(|(index, _)| (index + 1, ThemeVariant::Default))
+            .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         let source_owned_text_fill =
             vec![
@@ -849,7 +845,7 @@ impl SankeyNodePalettePlan {
             });
             paints.push(SankeyNodePaint {
                 id: node.id.clone(),
-                ordinal: node_index + 1,
+                ordinal: node_index.wrapping_add(1),
                 fill_css: fill.to_string(),
                 source_owned: explicit_fill.is_some(),
                 typed_capability: None,
@@ -904,7 +900,6 @@ impl SankeyNodePalettePlan {
         }
     }
 
-    /// Selects each link once from final node paints without allocating terminal SVG IDs.
     pub(crate) fn prepare_links(
         &mut self,
         layout: &SankeyDiagramLayout,
@@ -980,18 +975,25 @@ impl SankeyNodePalettePlan {
 
     #[must_use]
     pub(crate) fn terminal_link(&self, link_index: usize) -> Option<SankeyLinkView<'_>> {
-        let link = self.links.as_ref()?.get(link_index)?;
+        let links = self.links.as_ref()?;
+        let link = links.get(link_index)?;
         let paint = match link.paint {
             SankeyLinkPaintSelection::NodeFill { paint_index } => {
-                SankeyLinkPaint::Solid(&self.paints.get(paint_index)?.fill_css)
+                let own_paint = self.paints.get(paint_index)?;
+
+                SankeyLinkPaint::Solid(&own_paint.fill_css)
             }
             SankeyLinkPaintSelection::Gradient {
                 source_paint_index,
                 target_paint_index,
-            } => SankeyLinkPaint::Gradient {
-                source: &self.paints.get(source_paint_index)?.fill_css,
-                target: &self.paints.get(target_paint_index)?.fill_css,
-            },
+            } => {
+                let own_paint = self.paints.get(source_paint_index)?;
+
+                SankeyLinkPaint::Gradient {
+                    source: &own_paint.fill_css,
+                    target: &self.paints.get(target_paint_index)?.fill_css,
+                }
+            }
             SankeyLinkPaintSelection::Literal => SankeyLinkPaint::Solid(&self.literal_link_paint),
         };
         Some(SankeyLinkView {
@@ -1109,7 +1111,6 @@ fn sankey_node_paint(
     ))
 }
 
-/// Writer-owned proof that every Sankey node emitted its planned rectangle fill and stroke.
 #[derive(Debug)]
 pub(crate) struct SankeyNodePaletteReceipt {
     expected_count: usize,

@@ -54,6 +54,15 @@ traversal = [
 name = "console_core_font_metrics"
 path = "src/lib.rs"
 
+[dependencies.console-core-application-programming-interface-compatibility]
+workspace = true
+
+[dependencies.console-core-computer-concepts]
+workspace = true
+
+[dependencies.console-core-never]
+workspace = true
+
 [dependencies.bytemuck]
 version = "1.13.1"
 
@@ -65,6 +74,9 @@ optional = true
 path = "../console-core-font-reading"
 version = "0.41.0"
 default-features = false
+
+[dev-dependencies.console-core-atomic-writes]
+workspace = true
 
 [dev-dependencies.console-core-font-fixtures]
 path = "../console-core-font-fixtures"
@@ -88,8 +100,8 @@ version = "1.0"
 [dev-dependencies.serde_json]
 version = "1.0"
 
-[lints.rust]
-warnings = "allow"
+[lints]
+workspace = true
 
 [dependencies.console-core-font-hinting]
 workspace = true

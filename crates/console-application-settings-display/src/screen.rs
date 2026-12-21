@@ -174,7 +174,7 @@ impl Panel {
     Ok((now == dimmed).then_some(was.0))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn now<Dependency: FileSystem>(&self) -> impl Effect<Option<i64>, Never, Dependency> {
     move |files: &mut Dependency| {
       let Ok(at) = self.brightness();
@@ -186,7 +186,7 @@ impl Panel {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn set<Dependency: BacklightControl>(
     &self,
     to: i64,
@@ -209,7 +209,7 @@ pub fn whole(said: &str) -> Result<Option<i64>, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Option<Panel>, Never, Dependency> {
   move |files: &mut Dependency| read_panel(at, files)
 }
@@ -232,7 +232,7 @@ fn read_panel(at: &Path, files: &mut impl FileSystem) -> Result<Option<Panel>, N
   Ok(Some(panel))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn kind_of<Dependency: FileSystem>(at: &Path) -> impl Effect<Kind, Never, Dependency> {
   move |files: &mut Dependency| match filesystem::read_text(at.join("type")).run(files) {
     Ok(said) => Kind::parse(&said),
@@ -240,7 +240,7 @@ pub fn kind_of<Dependency: FileSystem>(at: &Path) -> impl Effect<Kind, Never, De
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn find_panel<Dependency: FileSystem>(
   under: &Path,
 ) -> impl Effect<Option<Panel>, Never, Dependency> {
@@ -274,7 +274,7 @@ fn choose_panel(under: &Path, files: &mut impl FileSystem) -> Result<Option<Pane
   Ok(every.into_iter().next().map(|(_kind, _name, panel)| panel))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: FileSystem>() -> impl Effect<Option<Panel>, Never, Dependency> {
   find_panel(Path::new(UNDER))
 }
@@ -283,7 +283,7 @@ pub fn brightness_label(points: i64) -> Result<String, Never> {
   Ok(format!("Brightness {points}%"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remembered<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(runtime) = console_core_places::application_runtime().run(places);

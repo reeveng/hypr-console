@@ -17,7 +17,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 const TARGETS: [ThemeTarget; 2] = [ThemeTarget::Text, ThemeTarget::NodeLabel];
 
-/// Label colors share author order while retaining each real node's CSS/source fill owner.
 #[derive(Debug, Default)]
 pub(super) struct MindmapLabelPaintPlan {
     fills: Vec<Option<DirectPaintExpectation>>,
@@ -59,7 +58,7 @@ impl MindmapLabelPaintPlan {
             .iter()
             .enumerate()
             .filter(|(_, node)| !node.label.trim().is_empty())
-            .map(|(index, _)| (index + 1, ThemeVariant::Default))
+            .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         reconcile_unsupported_terminal_domains(
             theme,
@@ -85,7 +84,7 @@ impl MindmapLabelPaintPlan {
             let style = theme.text_style_with_work_meter(
                 ThemeTarget::NodeLabel,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work,
             )?;
             winners.extend(

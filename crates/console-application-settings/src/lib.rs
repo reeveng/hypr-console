@@ -3,7 +3,7 @@
 //! Screen is how bright it is, what color it goes in the evening and how big
 //! everything on it is, Battery is how hard the machine is allowed to work and
 //! what it says on the way down, Wi-Fi and Bluetooth are what it talks to,
-//! Sound is what comes out of it, System is how it stops. Nothing that turns
+//! Sound controls playback and microphones, System is how it stops. Nothing that turns
 //! the machine off shares a page with anything you would touch every day.
 //!
 //! Everything here is read from the machine each time the panel is drawn, so a
@@ -12,6 +12,7 @@
 //! and the second half is written here where it can be asked without a machine.
 
 pub mod card;
+pub mod platform;
 pub use console_application_settings_navigation::choosing;
 pub mod rows;
 
@@ -28,7 +29,7 @@ pub use console_application_settings_sound::{rocker, sound};
 pub use console_application_settings_wallpaper::wallpaper;
 pub use console_status_bar::settings::SettingsTab;
 
-pub use card::{COMMAND, WHO, card, door};
+pub use card::{COMMAND, WHO, card, card_with, door};
 
 pub mod warm {
   pub use console_night_light::*;

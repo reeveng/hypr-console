@@ -83,10 +83,11 @@
 //! }
 //! ```
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_places::LocalPlaces;
 use rustix::fs::flock;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use console_core_directory_listing::Descend;
 use console_core_geometry::Point;
@@ -96,7 +97,7 @@ use console_panel_user_interface::description::{
 };
 use console_repository::RelativePath;
 
-use crate::{Error, RuntimeName, missing_is_removed, remove_scratch};
+use crate::{Error, RuntimeName, missing_is_removed};
 
 struct Room(Option<std::fs::File>);
 
@@ -242,7 +243,7 @@ pub struct Panel {
   program: String,
   arguments: Vec<String>,
   presses: Vec<Press>,
-  here: PathBuf,
+  here: TemporaryPath,
   read: Option<Vec<Description>>,
 }
 
@@ -258,7 +259,9 @@ impl Panel {
 
     let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
     let name = RuntimeName::panel(mine)?;
-    let here = runtime.join(name);
+    let Ok(here) = TemporaryPath::directory(runtime.join(name), |_, fault| {
+      console_core_logging::warn!("removing test panel directory: {fault}")
+    });
 
     Ok(Panel {
       program: program.to_string(),
@@ -470,12 +473,6 @@ fn why(said: &[u8]) -> Result<String, Never> {
 
 const TOLD_LINES: u32 = 12;
 
-impl Drop for Panel {
-  fn drop(&mut self) {
-    let Ok(()) = remove_scratch(&self.here);
-  }
-}
-
 pub fn every_offer_answered(card: &Description) -> Result<(), Error> {
   let missing: Vec<String> = card
     .lines
@@ -578,6 +575,20 @@ fn said_of(line: &Line) -> Result<String, Never> {
     0 => format!("row {}", line.at),
     1.. => format!("row {} ({})", line.at, line.says),
   })
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -787,19 +798,5 @@ mod tests {
     ));
 
     Ok(())
-  }
-}
-
-enum RegularFile {
-  Regular,
-  Other,
-}
-
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::Regular,
-      false => Self::Other,
-    }
   }
 }

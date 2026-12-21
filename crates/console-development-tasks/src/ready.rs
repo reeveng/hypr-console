@@ -80,7 +80,7 @@ pub enum State {
   },
   Rechecking(Before),
   Recording,
-  Done,
+  Finished,
 }
 
 pub struct Ready;
@@ -141,7 +141,7 @@ type Turn = Result<Transition<State, Effect<ReadyEffect>>, Never>;
 
 fn decide(state: State, event: Event<ReadyEvent>) -> Turn {
   match (state, event) {
-    (State::Done, _) => Transition::without_effects(State::Done),
+    (State::Finished, _) => Transition::without_effects(State::Finished),
     (_, Event::Stopping) => stop(Exit::Failure(
       "ready stopped before it finished".to_string(),
     )),
@@ -197,7 +197,7 @@ fn inspected(before: Before, last_pass: Option<&str>) -> Turn {
 
   match earlier {
     Earlier::Passed => Transition::new(
-      State::Done,
+      State::Finished,
       vec![
         Effect::Print(format!(
           "ready already passed on this tree ({tree_id}), nothing to ask again"
@@ -248,7 +248,7 @@ fn reviewed(before: Before, after: Checkout) -> Turn {
       })],
     ),
     Record::Leave => Transition::new(
-      State::Done,
+      State::Finished,
       vec![
         Effect::Print(
           "ready passed, but the tree was not committed and still, so the pass is not written down"
@@ -261,7 +261,7 @@ fn reviewed(before: Before, after: Checkout) -> Turn {
 }
 
 fn stop(exit: Exit) -> Turn {
-  Transition::new(State::Done, vec![Effect::Stop(exit)])
+  Transition::new(State::Finished, vec![Effect::Stop(exit)])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,7 +367,7 @@ mod tests {
       effects.as_slice(),
       [Effect::Print(_), Effect::Stop(Exit::Success)]
     ));
-    assert_eq!(trace.state, State::Done);
+    assert_eq!(trace.state, State::Finished);
   }
 
   #[test]
@@ -478,7 +478,7 @@ mod tests {
       failed,
       Some([Effect::Stop(Exit::Failure("words failed".to_string()))].as_slice())
     );
-    assert_eq!(trace.state, State::Done);
+    assert_eq!(trace.state, State::Finished);
   }
 
   #[test]

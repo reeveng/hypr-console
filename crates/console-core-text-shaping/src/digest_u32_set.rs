@@ -23,15 +23,19 @@ impl DigestU32Set {
     }
   }
   pub(crate) fn contains(&self, value: u32) -> Result<Presence, Never> {
-    Ok(match self.0.may_have(value) {
-      true => Presence::Present,
-      false => Presence::Absent,
-    })
+    Ok(
+      match crate::explicit_answers::Flag::from(self.0.may_have(value)) {
+        crate::explicit_answers::Flag::Set => Presence::Present,
+        crate::explicit_answers::Flag::Clear => Presence::Absent,
+      },
+    )
   }
   pub(crate) fn intersects_set(&self, other: &Self) -> Result<Overlap, Never> {
-    Ok(match self.0.may_intersect(&other.0) {
-      true => Overlap::Intersecting,
-      false => Overlap::Disjoint,
-    })
+    Ok(
+      match crate::explicit_answers::Flag::from(self.0.may_intersect(&other.0)) {
+        crate::explicit_answers::Flag::Set => Overlap::Intersecting,
+        crate::explicit_answers::Flag::Clear => Overlap::Disjoint,
+      },
+    )
   }
 }

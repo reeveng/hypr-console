@@ -17,8 +17,6 @@ pub(super) enum ClassPaintAction {
     },
 }
 
-/// The selected browser token and recipe action share the exact compatibility origin.
-/// Unsupported CSS remains a token, rather than becoming a fabricated native color.
 #[derive(Debug, Clone, Default)]
 pub(super) struct ClassPaintBinding {
     css: String,

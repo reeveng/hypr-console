@@ -68,7 +68,7 @@ pub struct Woke {
 }
 
 impl Devices {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<ServiceProvider: crate::Service>()
   -> impl crate::Effect<Devices, io::Error, ServiceProvider> {
     ServiceProvider::watch
@@ -144,7 +144,7 @@ impl Devices {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait(
     also: Option<BorrowedFd<'_>>,
     patience: Option<Duration>,
@@ -374,6 +374,20 @@ fn span(info: &AbsInfo) -> Result<Span, Never> {
   })
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -412,19 +426,5 @@ mod tests {
     assert!(devices.held.is_empty());
 
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

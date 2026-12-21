@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 
 use super::assets::FontCatalog;
 
-/// Typed visual capability that a compiled diagram theme may require.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ThemeCapability {
@@ -103,7 +102,6 @@ impl std::fmt::Display for ThemeCapability {
     }
 }
 
-/// Text-layout feature that a custom-font theme may require from its prepared backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TextLayoutCapability {
@@ -150,7 +148,6 @@ impl std::fmt::Display for TextLayoutCapability {
     }
 }
 
-/// Portability admission selected by the host, independently from font-source policy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ThemePortabilityRequirement {
@@ -169,7 +166,6 @@ impl ThemePortabilityRequirement {
     }
 }
 
-/// Source from which a text or export backend may resolve a font face.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum FontSource {
@@ -195,10 +191,6 @@ impl std::fmt::Display for FontSource {
     }
 }
 
-/// Ordered host-owned font-source policy.
-///
-/// The order is priority and the contained values are the allowed set. Restriction always keeps
-/// the order of the receiver, so an operation cannot replace host priority with request priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontSourcePolicy {
     priority: &'static [FontSource],
@@ -316,7 +308,6 @@ impl Default for FontSourcePolicy {
     }
 }
 
-/// Trusted compatibility lane that typed theme specs cannot enable by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TrustedThemeLane {
@@ -357,7 +348,6 @@ impl std::fmt::Display for TrustedThemeLane {
     }
 }
 
-/// Set of trusted compatibility lanes explicitly enabled by a host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrustedThemeLanes {
     allowed: BTreeSet<TrustedThemeLane>,
@@ -405,7 +395,6 @@ impl TrustedThemeLanes {
     }
 }
 
-/// Minimum embedding behavior required by a theme from every retained face.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum FontEmbeddingRequirement {
@@ -415,7 +404,6 @@ pub enum FontEmbeddingRequirement {
     Subset,
 }
 
-/// Immutable theme-declared requirements. It contains no host priority or resource ceiling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeRequirements {
     required_capabilities: BTreeSet<ThemeCapability>,
@@ -483,7 +471,7 @@ impl Iterator for ThemeCapabilities {
         }
 
         let index = self.0.trailing_zeros() as usize;
-        self.0 &= self.0 - 1;
+        self.0 &= ::core::primitive::u32::wrapping_sub(self.0, 1);
         Some(ThemeCapability::ALL[index])
     }
 
@@ -516,7 +504,7 @@ impl Iterator for TextLayoutCapabilities {
         }
 
         let index = self.0.trailing_zeros() as usize;
-        self.0 &= self.0 - 1;
+        self.0 &= ::core::primitive::u32::wrapping_sub(self.0, 1);
         Some(TextLayoutCapability::ALL[index])
     }
 
@@ -534,11 +522,6 @@ impl std::fmt::Debug for TextLayoutCapabilities {
     }
 }
 
-/// Host-owned monotonic ceiling for typed theme and trusted-lane capabilities.
-///
-/// Font sources, host measurement fallbacks, and portability admission remain separate typed
-/// policy axes. Keeping them out of this type prevents an acceptance decision from becoming a
-/// disguised font-source or fallback policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeAdmissionPolicy {
     allowed_capabilities: ThemeCapabilities,
@@ -550,9 +533,9 @@ impl ThemeAdmissionPolicy {
     #[must_use]
     pub fn permissive() -> Self {
         Self {
-            allowed_capabilities: ThemeCapabilities((1 << ThemeCapability::ALL.len()) - 1),
+            allowed_capabilities: ThemeCapabilities(::core::primitive::u32::wrapping_sub(1 << ThemeCapability::ALL.len(), 1)),
             allowed_text_capabilities: TextLayoutCapabilities(
-                (1 << TextLayoutCapability::ALL.len()) - 1,
+                ::core::primitive::u32::wrapping_sub(1 << TextLayoutCapability::ALL.len(), 1),
             ),
             trusted_lanes: TrustedThemeLanes::none(),
         }
@@ -566,7 +549,7 @@ impl ThemeAdmissionPolicy {
         self.allowed_capabilities = ThemeCapabilities(
             allowed
                 .into_iter()
-                .fold(0, |mask, capability| mask | (1 << capability as u32)),
+                .fold(0, |mask, capability| mask | ::core::primitive::u32::wrapping_shl(1, capability as u32)),
         );
         self
     }
@@ -579,7 +562,7 @@ impl ThemeAdmissionPolicy {
         self.allowed_text_capabilities = TextLayoutCapabilities(
             allowed
                 .into_iter()
-                .fold(0, |mask, capability| mask | (1 << capability as u32)),
+                .fold(0, |mask, capability| mask | ::core::primitive::u32::wrapping_shl(1, capability as u32)),
         );
         self
     }
@@ -607,7 +590,6 @@ impl ThemeAdmissionPolicy {
         &self.trusted_lanes
     }
 
-    /// Applies an operation-level restriction without allowing any host axis to be widened.
     #[must_use]
     pub fn restrict_with(&self, restriction: &Self) -> Self {
         Self {
@@ -628,7 +610,6 @@ impl Default for ThemeAdmissionPolicy {
     }
 }
 
-/// Immutable result of resolving theme requirements against host policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedThemeAdmission {
     host_allowed_capabilities: BTreeSet<ThemeCapability>,
@@ -648,7 +629,7 @@ pub(crate) fn resolve_theme_admission(
     match requirements
         .required_capabilities
         .iter()
-        .find(|capability| admission.allowed_capabilities.0 & (1 << **capability as u32) == 0) {
+        .find(|capability| admission.allowed_capabilities.0 & ::core::primitive::u32::wrapping_shl(1, **capability as u32) == 0) {
         Some(capability) => {
             return Err(ThemeAdmissionError::ThemeCapabilityDenied(*capability));
         },
@@ -658,7 +639,7 @@ pub(crate) fn resolve_theme_admission(
     match requirements
         .required_text_capabilities
         .iter()
-        .find(|capability| admission.allowed_text_capabilities.0 & (1 << **capability as u32) == 0) {
+        .find(|capability| admission.allowed_text_capabilities.0 & ::core::primitive::u32::wrapping_shl(1, **capability as u32) == 0) {
         Some(capability) => {
             return Err(ThemeAdmissionError::TextLayoutCapabilityDenied(*capability));
         },
@@ -702,10 +683,6 @@ impl ResolvedThemeAdmission {
     }
 }
 
-/// Immutable evidence that one render environment allowed a recipe's requirements.
-///
-/// This report records host policy resolution only. Family application and target portability are
-/// separate downstream evaluations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeHostAdmissionReport {
     host_allowed_capabilities: BTreeSet<ThemeCapability>,

@@ -102,14 +102,7 @@ pub(crate) fn config_effective_html_labels(cfg: &Value) -> bool {
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) struct DiagramLook<'a> {
-    /// The effective look used by layout and renderer behavior.
     value: &'a str,
-    /// The allow-listed token preserved when a renderer serializes `data-look`.
-    ///
-    /// Mermaid's State v2 fixtures can contain the historical `default` token. It behaves like
-    /// `classic`, but the token is still observable in the generated DOM. Keep that compatibility
-    /// spelling separate from the effective behavior so accepting it does not open an arbitrary
-    /// selector-valued input path.
     serialized_value: &'a str,
 }
 
@@ -200,7 +193,7 @@ pub(crate) fn normalize_css_font_family(font_family: &str) -> String {
 
 
                 let end = parser.position().byte_index();
-                let part = s[start..end - 1].trim();
+                let part = s[start..end.wrapping_sub(1)].trim();
 
                 if !part.is_empty() {
                     parts.push(part);
@@ -240,8 +233,6 @@ pub(crate) fn config_font_family_css(cfg: &Value) -> String {
     font_family_css(font_family)
 }
 
-/// Mermaid's generated :root custom property reads config.fontFamily, independently
-/// of the theme font used by diagram styles (mermaidAPI.createCssStyles).
 #[must_use]
 pub(crate) fn config_root_font_family_css(cfg: &Value) -> String {
     let font_family = {

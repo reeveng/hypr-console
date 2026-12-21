@@ -107,7 +107,7 @@ enum Delivery<Client> {
 }
 
 enum DeliveryRequest<Client> {
-  Changed,
+  Modified,
   Refresh(Option<Client>),
 }
 
@@ -144,7 +144,7 @@ impl<Client: Clone + Eq> SingleEffectMachine for Delivery<Client> {
     request: Self::Request,
   ) -> Result<SingleTransition<Self, Self::Effect>, Never> {
     let (next, effect) = match request {
-      DeliveryRequest::Changed | DeliveryRequest::Refresh(None) => (Self::Pending, None),
+      DeliveryRequest::Modified | DeliveryRequest::Refresh(None) => (Self::Pending, None),
       DeliveryRequest::Refresh(Some(client)) => {
         let changed = match state {
           Self::Current(previous) => previous != client,
@@ -197,7 +197,7 @@ impl Clipboard {
   }
 
   fn changed(&mut self) -> Result<(), Never> {
-    let Ok(_no_delivery_until_refresh) = self.advance(DeliveryRequest::Changed);
+    let Ok(_no_delivery_until_refresh) = self.advance(DeliveryRequest::Modified);
 
     Ok(())
   }
@@ -450,14 +450,11 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for Desktop {
     let Ok(progress) = state.clipboard.source_destroyed(resource);
     let Ok(()) = state.data_drag_changed(progress);
 
-    let destroyed = state
-      .clipboard
-      .selected
-      .take_if(|selected| {
-        let Ok(id) = selected.id();
+    let destroyed = state.clipboard.selected.take_if(|selected| {
+      let Ok(id) = selected.id();
 
-        id == resource.id()
-      });
+      id == resource.id()
+    });
 
     match destroyed {
       Some(source) => {
@@ -525,33 +522,6 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Desktop {
   fn destroyed(state: &mut Self, _: ClientId, resource: &wl_data_device::WlDataDevice, _: &()) {
     state.clipboard.devices.retain(|device| device != resource);
     let Ok(()) = state.clipboard.device_destroyed(resource);
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn selection_changes_coalesce_until_the_next_focused_delivery() {
-    let Ok(initial) = Delivery::<u32>::initialize(&(), None);
-    let Ok(first) = Delivery::handle(initial.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(first.effect, Some(SendSelection(1)));
-
-    let Ok(changed) = Delivery::handle(first.state, DeliveryRequest::Changed);
-    assert_eq!(changed.effect, None);
-    let Ok(changed_again) = Delivery::handle(changed.state, DeliveryRequest::Changed);
-    assert_eq!(changed_again.effect, None);
-    let Ok(sent) = Delivery::handle(changed_again.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(sent.effect, Some(SendSelection(1)));
-    let Ok(current) = Delivery::handle(sent.state, DeliveryRequest::Refresh(Some(1)));
-    assert_eq!(current.effect, None);
-
-    let Ok(last_change) = Delivery::handle(current.state, DeliveryRequest::Changed);
-    let Ok(unfocused) = Delivery::handle(last_change.state, DeliveryRequest::Refresh(None));
-    assert_eq!(unfocused.effect, None);
-    let Ok(next_client) = Delivery::handle(unfocused.state, DeliveryRequest::Refresh(Some(2)));
-    assert_eq!(next_client.effect, Some(SendSelection(2)));
   }
 }
 
@@ -633,5 +603,32 @@ impl Dispatch<wl_data_offer::WlDataOffer, Offer> for Desktop {
         let Ok(()) = state.clipboard.drag_offer_destroyed(&resource.id());
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn selection_changes_coalesce_until_the_next_focused_delivery() {
+    let Ok(initial) = Delivery::<u32>::initialize(&(), None);
+    let Ok(first) = Delivery::handle(initial.state, DeliveryRequest::Refresh(Some(1)));
+    assert_eq!(first.effect, Some(SendSelection(1)));
+
+    let Ok(changed) = Delivery::handle(first.state, DeliveryRequest::Modified);
+    assert_eq!(changed.effect, None);
+    let Ok(changed_again) = Delivery::handle(changed.state, DeliveryRequest::Modified);
+    assert_eq!(changed_again.effect, None);
+    let Ok(sent) = Delivery::handle(changed_again.state, DeliveryRequest::Refresh(Some(1)));
+    assert_eq!(sent.effect, Some(SendSelection(1)));
+    let Ok(current) = Delivery::handle(sent.state, DeliveryRequest::Refresh(Some(1)));
+    assert_eq!(current.effect, None);
+
+    let Ok(last_change) = Delivery::handle(current.state, DeliveryRequest::Modified);
+    let Ok(unfocused) = Delivery::handle(last_change.state, DeliveryRequest::Refresh(None));
+    assert_eq!(unfocused.effect, None);
+    let Ok(next_client) = Delivery::handle(unfocused.state, DeliveryRequest::Refresh(Some(2)));
+    assert_eq!(next_client.effect, Some(SendSelection(2)));
   }
 }

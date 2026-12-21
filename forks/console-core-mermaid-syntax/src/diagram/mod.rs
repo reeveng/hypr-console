@@ -14,7 +14,6 @@ pub(crate) use crate::presentation::diagram::{
     BuiltInRenderSemanticParser, RenderSemanticParseOutput, ResolvedRenderParser,
 };
 
-/// A panic captured with its original payload for the legacy rethrow adapter.
 pub struct CapturedPanic {
     message: String,
     payload: Box<dyn Any + Send + 'static>,

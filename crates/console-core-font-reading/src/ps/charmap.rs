@@ -50,7 +50,7 @@ impl Charmap {
       }
 
       let mut ch = match agl::name_to_char(name)
-        .map(|ch| <u32 as ::core::convert::From<::core::primitive::char>>::from(ch))
+        .map(<u32 as ::core::convert::From<::core::primitive::char>>::from)
       {
         Some(ch) => ch,
         None => {

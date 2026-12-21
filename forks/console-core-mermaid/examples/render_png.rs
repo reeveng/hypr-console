@@ -13,7 +13,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("target/merman-example.png"));
 
-    // Bound the final pixel allocation instead of trusting an arbitrary SVG viewBox.
     let raster = RasterOptions::default()
         .with_fit_to(RasterFitBox::contain(960, 540))
         .with_scale(2.0)

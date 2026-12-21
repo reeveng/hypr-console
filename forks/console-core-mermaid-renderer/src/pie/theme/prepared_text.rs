@@ -18,7 +18,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 use super::PieCssBinding;
 
-/// Match the writer's entity decoding and XML scalar filtering before checking visibility.
 #[must_use]
 fn has_visible_pie_text(text: &str) -> bool {
     crate::entities::decode_mermaid_entities_for_render_text(text)
@@ -78,7 +77,6 @@ impl PieTextRole {
     }
 }
 
-/// Values returned only after the role's actual stylesheet write passes its sink checkpoint.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PieTextCssEmission<'a> {
     pub(crate) selector: &'a str,
@@ -91,8 +89,6 @@ pub(crate) struct PieTextCssEmission<'a> {
     pub(crate) font_style: Option<&'a str>,
 }
 
-/// Pie's three independent text surfaces share resolution, measurement inputs, and receipts.
-/// A Text rule selects percentage labels; it does not implicitly style titles or legends.
 #[derive(Debug)]
 pub(super) struct PiePreparedText {
     expected: [Vec<String>; 3],
@@ -214,7 +210,7 @@ impl PiePreparedText {
                 .iter()
                 .enumerate()
                 .filter(|(_, text)| has_visible_pie_text(text))
-                .map(|(index, _)| (index + 1, ThemeVariant::Default))
+                .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
                 .collect::<Vec<_>>();
             meter.charge(theme.family_mechanism_routes().len())?;
             let has_ordinals = theme.family_rules().any(|(_, rule)| {
@@ -227,9 +223,10 @@ impl PiePreparedText {
             if has_ordinals {
                 for &(ordinal, variant) in &occurrences {
                     meter.charge(1)?;
+                    let style_with_work_meter = theme
+                        .style_with_work_meter(target, variant, Some(ordinal), meter)?;
                     winners.extend(
-                        theme
-                            .style_with_work_meter(target, variant, Some(ordinal), meter)?
+                        style_with_work_meter
                             .winner_rule_properties()
                             .map(|(property, origin)| (origin.rule_index(), property)),
                     );
@@ -499,7 +496,6 @@ struct TextRuleObservation {
     capabilities: BTreeSet<ThemeCapability>,
 }
 
-/// The writer must prove all final role styles and every ordered text occurrence, even empty ones.
 #[derive(Debug, Default)]
 pub(super) struct PieTextReceipt {
     css_recorded: [bool; 3],
@@ -524,6 +520,7 @@ impl PieTextReceipt {
         emitted: PieTextCssEmission<'_>,
     ) {
         let index = role.index();
+
         if self.css_recorded[index]
             || emitted.selector != role.selector()
             || emitted.font_family != css.common.font_family()
@@ -536,6 +533,7 @@ impl PieTextReceipt {
         {
             self.validation = ReceiptValidation::CssMismatch;
         }
+
         self.css_recorded[index] = true;
     }
 
@@ -548,6 +546,7 @@ impl PieTextReceipt {
         text: Option<&str>,
     ) {
         let role_index = role.index();
+
         if index != self.next[role_index]
             || selector != Some(role.selector())
             || plan.expected[role_index].get(index).map(String::as_str)
@@ -558,8 +557,10 @@ impl PieTextReceipt {
         {
             self.validation = ReceiptValidation::TextMismatch;
         }
+
         self.next[role_index] = self.next[role_index].saturating_add(1);
-        self.visible[role_index] += usize::from(text.is_some_and(has_visible_pie_text));
+
+        match (usize::from(text.is_some_and(has_visible_pie_text)), &mut self.visible[role_index]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[must_use]

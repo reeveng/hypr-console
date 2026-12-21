@@ -22,13 +22,11 @@ pub mod radio;
 pub mod reaching;
 pub mod switching_compositor;
 
-pub const DESKTOP_ENTRY: &str = "console.desktop";
+pub use console_session_contract::{DESKTOP_ENTRY, LoginBackend};
+#[cfg(feature = "plasma")]
+pub use console_session_plasma::PlasmaLogin;
 
-pub trait LoginBackend {
-  fn next_entry(&mut self) -> Result<String, Never>;
-}
-
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn next_entry<Dependency: LoginBackend>() -> impl Effect<String, Never, Dependency> {
   LoginBackend::next_entry
 }
@@ -39,7 +37,7 @@ pub trait SwitchBackend {
   fn switch_command(&self, to: Session) -> Result<Vec<String>, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: SwitchBackend>() -> impl Effect<Session, Never, Dependency> {
   SwitchBackend::current
 }
@@ -191,7 +189,7 @@ impl SessionCommands for LocalSessionCommands {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_each<'request, Dependency: SessionCommands>(
   what: &'request str,
   steps: &'request [Vec<String>],
@@ -251,7 +249,7 @@ pub fn plainly(program: &str) -> Result<String, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<Dependency: SessionCommands>(
   now: Session,
   to: Session,

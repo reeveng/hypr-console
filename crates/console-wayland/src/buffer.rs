@@ -28,6 +28,18 @@ pub struct PreparedFrame {
   memory: Shared,
 }
 
+#[doc = "Seal retained pixels so the compositor can reuse them across duplicate descriptors."]
+fn retain_pixels(memory: &Shared) -> Result<(), Never> {
+  let Ok(fd) = memory.descriptor();
+
+  match rustix::fs::fcntl_add_seals(fd, rustix::fs::SealFlags::WRITE) {
+    Ok(()) => {}
+    Err(fault) => console_core_logging::debug!("could not seal retained pixels: {fault}"),
+  }
+
+  Ok(())
+}
+
 impl PreparedFrame {
   pub fn size(&self) -> Result<Size<u32>, Never> {
     Ok(self.size)
@@ -37,10 +49,20 @@ impl PreparedFrame {
     size: Size<u32>,
     paint: impl FnOnce(&mut [u8]) -> Result<(), Never>,
   ) -> io::Result<Self> {
+    Self::try_paint(size, |pixels| {
+      let Ok(()) = paint(pixels);
+      Ok(())
+    })
+  }
+
+  pub fn try_paint(
+    size: Size<u32>,
+    paint: impl FnOnce(&mut [u8]) -> io::Result<()>,
+  ) -> io::Result<Self> {
     let dimensions = Dimensions::new(size)?;
     let memory = crate::memory::LocalSharedMemory::run(Shared::of(dimensions.bytes))?;
     let mut pixels = memory.allocate_pixels()?;
-    let Ok(()) = paint(&mut pixels);
+    paint(&mut pixels)?;
     crate::memory::LocalSharedMemory::run(memory.write_pixels(&pixels))?;
 
     Ok(Self { size, memory })
@@ -143,7 +165,7 @@ impl ShmBuffer {
     crate::memory::LocalSharedMemory::run(Self::allocate(shm, hand, size, format))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn allocate<State, Memory: crate::memory::SharedMemory>(
     shm: &wl_shm::WlShm,
     hand: &QueueHandle<State>,
@@ -172,6 +194,7 @@ impl ShmBuffer {
   {
     let dimensions = Dimensions::new(prepared.size)?;
     let memory = crate::memory::LocalSharedMemory::run(prepared.memory.duplicate())?;
+    let Ok(()) = retain_pixels(&memory);
 
     Self::from_memory(shm, hand, dimensions, wl_shm::Format::Argb8888, memory)
   }
@@ -229,6 +252,7 @@ impl ShmBuffer {
 
   pub(crate) fn keep_painted(&mut self, size: Size<u32>) -> io::Result<PreparedFrame> {
     let memory = crate::memory::LocalSharedMemory::run(self.memory.duplicate())?;
+    let Ok(()) = retain_pixels(&memory);
     self.pixels = None;
     self.scratch_contents = ScratchContents::Empty;
 
@@ -337,7 +361,7 @@ impl ShmBuffer {
     crate::memory::LocalSharedMemory::run(self.write_pixels(pixels))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn write_pixels<Memory: crate::memory::SharedMemory>(
     &self,
     pixels: &[u8],
@@ -354,6 +378,21 @@ impl ShmBuffer {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn retaining_pixels_prevents_writes_through_every_duplicate() -> io::Result<()> {
+    use crate::memory::LocalSharedMemory;
+    let original = LocalSharedMemory::run(Shared::of(4))?;
+    LocalSharedMemory::run(original.write_pixels(&[1, 2, 3, 4]))?;
+    let retained = LocalSharedMemory::run(original.duplicate())?;
+    let Ok(()) = retain_pixels(&retained);
+    let overwrite = LocalSharedMemory::run(original.write_pixels(&[0; 4]));
+    assert!(matches!(overwrite, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
+    let mut pixels = [0; 4];
+    LocalSharedMemory::run(retained.read_pixels_at(&mut pixels, 0))?;
+    assert_eq!(pixels, [1, 2, 3, 4]);
+    Ok(())
+  }
 
   #[test]
   #[ignore = "opt-in Criterion benchmark of frame writes to Wayland shared memory"]

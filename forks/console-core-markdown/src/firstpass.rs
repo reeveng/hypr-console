@@ -22,8 +22,6 @@ use unicase::UniCase;
 
 use crate::parse::ListFlags;
 
-/// Runs the first pass, which resolves the block structure of the document,
-/// and returns the resulting tree.
 #[must_use]
 pub(crate) fn run_first_pass(text: &str, options: Options) -> (Tree<Item>, Allocations<'_>) {
 
@@ -55,7 +53,6 @@ pub(crate) fn run_first_pass(text: &str, options: Options) -> (Tree<Item>, Alloc
 
 const MATH_BRACE_CONTEXT_MAX_NESTING: usize = 25;
 
-/// State for the first parsing pass.
 struct FirstPass<'a, 'b> {
     text: &'a str,
     tree: Tree<Item>,
@@ -64,7 +61,6 @@ struct FirstPass<'a, 'b> {
     allocs: Allocations<'a>,
     options: Options,
     lookup_table: &'b LookupTable,
-    /// Math environment brace nesting.
     brace_context_stack: Vec<u8>,
     brace_context_next: usize,
 }
@@ -85,7 +81,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         (self.tree, self.allocs)
     }
 
-    /// Returns offset after block.
     fn parse_block(&mut self, mut start_ix: usize) -> usize {
         let bytes = self.text.as_bytes();
         let mut line_start = LineStart::new(&bytes[start_ix..]);
@@ -148,11 +143,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             } {
                 ::core::option::Option::Some(()) => {
 
-                    let container_start = start_ix + line_start.bytes_scanned();
+                    let container_start = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
                     match self.parse_footnote(container_start) {
                         Some(bytecount) => {
-                            start_ix = container_start + bytecount;
+                            start_ix = ::core::primitive::usize::wrapping_add(container_start, bytecount);
 
                             match {
                                 let _explicit_decision = ::core::primitive::bool::then_some(self.options.contains(Options::ENABLE_OLD_FOOTNOTES), ());
@@ -161,10 +156,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 ::core::option::Option::Some(()) => {
 
 
-                                    start_ix += match scan_blank_line(&bytes[start_ix..]) {
+                                    match (match scan_blank_line(&bytes[start_ix..]) {
                                         ::core::option::Option::Some(option_value) => option_value,
                                         ::core::option::Option::None => 0,
-                                    };
+                                    }, &mut start_ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
                                 },
                                 ::core::option::Option::None => {},
                             }
@@ -178,14 +173,14 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            let container_start = start_ix + line_start.bytes_scanned();
+            let container_start = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
             match line_start.scan_list_marker_with_indent(outer_indent) {
                 Some((ch, index, indent)) => {
-                    let after_marker_index = start_ix + line_start.bytes_scanned();
-                    self.continue_list(container_start - outer_indent, ch, index);
+                    let after_marker_index = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
+                    self.continue_list((::core::num::Wrapping(container_start) - ::core::num::Wrapping(outer_indent)).0, ch, index);
                     self.tree.append(Item {
-                        start: container_start - outer_indent,
+                        start: (::core::num::Wrapping(container_start) - ::core::num::Wrapping(outer_indent)).0,
                         end: after_marker_index,
                         body: ItemBody::ListItem(indent),
                     });
@@ -193,8 +188,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
                     match scan_blank_line(&bytes[after_marker_index..]) {
                         Some(n) => {
-                            self.begin_list_item = Some(after_marker_index + n);
-                            return after_marker_index + n;
+                            self.begin_list_item = Some(::core::primitive::usize::wrapping_add(after_marker_index, n));
+                            return ::core::primitive::usize::wrapping_add(after_marker_index, n);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -207,7 +202,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             let task_list_marker =
                                 line_start.scan_task_list_marker().map(|is_checked| Item {
                                     start: after_marker_index,
-                                    end: start_ix + line_start.bytes_scanned(),
+                                    end: (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0,
                                     body: ItemBody::TaskListMarker(is_checked),
                                 });
 
@@ -217,12 +212,12 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                         Some(n) => {
                                             let end = task_list_marker_2.end;
                                             self.tree.append(task_list_marker_2);
-                                            self.begin_list_item = Some(end + n);
-                                            return end + n;
+                                            self.begin_list_item = Some(end.wrapping_add(n));
+                                            return end.wrapping_add(n);
                                         },
                                         ::core::option::Option::None => {
                                             line_start.scan_all_space();
-                                            let ix = start_ix + line_start.bytes_scanned();
+                                            let ix = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
                                             return self.parse_paragraph(ix, Some(task_list_marker_2));
                                         },
                                     }
@@ -255,9 +250,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         )
                     })
                     .and_then(|item| {
+                        let scan_definition_list_definition_marker_with_indent = line_start
+                            .scan_definition_list_definition_marker_with_indent(outer_indent)?;
+
                         Some((
-                            line_start
-                                .scan_definition_list_definition_marker_with_indent(outer_indent)?,
+                            scan_definition_list_definition_marker_with_indent,
                             item.0,
                             item.1,
                         ))
@@ -284,11 +281,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             _ => unreachable!(),
                         }
 
-                        let after_marker_index = start_ix + line_start.bytes_scanned();
+                        let after_marker_index = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
 
                         self.tree.append(Item {
-                            start: start_ix + save.bytes_scanned(),
+                            start: (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(save.bytes_scanned())).0,
                             end: after_marker_index,
                             body: ItemBody::DefinitionListDefinition(indent),
                         });
@@ -312,8 +309,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
                         match scan_blank_line(&bytes[after_marker_index..]) {
                             Some(n) => {
-                                self.begin_list_item = Some(after_marker_index + n);
-                                return after_marker_index + n;
+                                self.begin_list_item = Some(::core::primitive::usize::wrapping_add(after_marker_index, n));
+                                return ::core::primitive::usize::wrapping_add(after_marker_index, n);
                             },
                             ::core::option::Option::None => {},
                         }
@@ -347,7 +344,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
 
 
-                                    let ix = start_ix + line_start.bytes_scanned();
+                                    let ix = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
                                     let mut lazy_line_start = LineStart::new(&bytes[ix..]);
                                     let tree_position =
                                         scan_containers(&self.tree, &mut lazy_line_start, self.options, false);
@@ -356,7 +353,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                     match {
                                         let _explicit_decision = ::core::primitive::bool::then_some(!lazy_line_start.scan_space(4)
                                         && self.scan_paragraph_interrupt(
-                                            &self.text[ix + lazy_line_start.bytes_scanned()..],
+                                            &self.text[(::core::num::Wrapping(ix) + ::core::num::Wrapping(lazy_line_start.bytes_scanned())).0..],
                                             current_container,
                                             tree_position,
                                         ), ());
@@ -387,7 +384,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             }
         }
 
-        let ix = start_ix + line_start.bytes_scanned();
+        let ix = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
         match scan_blank_line(&bytes[ix..]) {
             Some(n) => {
@@ -415,7 +412,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     },
                 }
 
-                return ix + n;
+                return ::core::primitive::usize::wrapping_add(ix, n);
             },
             ::core::option::Option::None => {},
         }
@@ -428,14 +425,14 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         match indent {
             4 => {
                 self.finish_list(start_ix);
-                let ix_2 = start_ix + line_start.bytes_scanned();
+                let ix_2 = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
                 let remaining_space_2 = line_start.remaining_space();
                 return self.parse_indented_code_block(ix_2, remaining_space_2);
             },
             _ => {},
         }
 
-        let ix_3 = start_ix + line_start.bytes_scanned();
+        let ix_3 = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
 
         match indent {
@@ -465,7 +462,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::Some(()) => {
 
 
-                match get_html_end_tag(&bytes[(ix_3 + 1)..]) {
+                match get_html_end_tag(&bytes[::core::primitive::usize::wrapping_add(ix_3, 1)..]) {
                     Some(html_end_tag) => {
                         self.finish_list(start_ix);
                         return self.parse_html_block_type_1_to_5(
@@ -480,7 +477,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(starts_html_block_type_6(&bytes[(ix_3 + 1)..]), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(starts_html_block_type_6(&bytes[::core::primitive::usize::wrapping_add(ix_3, 1)..]), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
@@ -528,11 +525,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
 
         while let Some((bytecount, label, link_def)) =
-            self.parse_refdef_total(start_ix + line_start.bytes_scanned())
+            self.parse_refdef_total((::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0)
         {
             self.allocs.refdefs.0.entry(label).or_insert(link_def);
-            let container_start = start_ix + line_start.bytes_scanned();
-            let mut ix_4 = container_start + bytecount;
+            let container_start = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
+            let mut ix_4 = ::core::primitive::usize::wrapping_add(container_start, bytecount);
 
 
 
@@ -550,7 +547,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
             match scan_blank_line(&bytes[ix_4..]) {
                 Some(nl) => {
-                    ix_4 += nl;
+                    match (nl, &mut ix_4) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {
                     self.finish_list(start_ix);
@@ -570,16 +567,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             }
         }
 
-        let ix_5 = start_ix + line_start.bytes_scanned();
+        let ix_5 = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
 
         self.parse_paragraph(ix_5, None)
     }
 
-    /// footnote definitions and GFM quote markers can be "interrupted"
-    /// like paragraphs, but otherwise can't have other blocks after them.
-    ///
-    /// Call this at the end of the line to parse that. If it succeeeds,
-    /// this returns the LineStart for the new line.
     fn scan_next_line_or_lazy_continuation<'input>(
         &mut self,
         bytes: &'input [u8],
@@ -591,7 +583,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         match {
             let _explicit_decision = ::core::primitive::bool::then_some((!line_start.scan_space(4)
             && self.scan_paragraph_interrupt(
-                &self.text[self.text.len() - bytes.len() + line_start.bytes_scanned()..],
+                &self.text[self.text.len().wrapping_sub(bytes.len()).wrapping_add(line_start.bytes_scanned())..],
                 current_container,
                 tree_position,
             ))
@@ -608,9 +600,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
     }
 
-    /// Returns the offset of the first line after the table.
-    /// Assumptions: current focus is a table element and the table header
-    /// matches the separator line (same number of columns).
     fn parse_table(
         &mut self,
         table_cols: usize,
@@ -638,8 +627,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         Some(ix)
     }
 
-    /// Call this when containers are taken care of.
-    /// Returns bytes scanned, row_ix
     fn parse_table_row_inner(
         &mut self,
         mut ix: usize,
@@ -662,13 +649,16 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         self.tree.push();
 
         loop {
-            ix += scan_ch(&bytes[ix..], b'|');
+            match (scan_ch(&bytes[ix..], b'|'), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
             let start_ix = ix;
-            ix += scan_whitespace_no_nl(&bytes[ix..]);
+
+            match (scan_whitespace_no_nl(&bytes[ix..]), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
             match scan_eol(&bytes[ix..]) {
                 Some(eol_bytes) => {
-                    ix += eol_bytes;
+                    match (eol_bytes, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                     break;
                 },
                 ::core::option::Option::None => {},
@@ -686,7 +676,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             self.tree.pop();
 
             ix = next_ix;
-            cells += 1;
+            cells = ::core::primitive::usize::wrapping_add(cells, 1);
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(cells == row_cells, ());
@@ -719,7 +709,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            *missing_empty_cells += 1;
+            match (1, &mut *missing_empty_cells) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.tree.append(Item {
                 start: ix,
                 end: ix,
@@ -740,7 +731,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         Some((ix, row_ix))
     }
 
-    /// Returns first offset after the row and the tree index of the row.
     fn parse_table_row(
         &mut self,
         mut ix: usize,
@@ -763,7 +753,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
 
         line_start.scan_all_space();
-        ix += line_start.bytes_scanned();
+
+        match (line_start.bytes_scanned(), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(scan_paragraph_interrupt_no_table(
@@ -786,7 +777,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         Some((ix_2, row_ix))
     }
 
-    /// Returns offset of line start after paragraph.
     fn parse_paragraph(&mut self, start_ix: usize, tasklist_marker: Option<Item>) -> usize {
         let body = if let Some(ItemBody::DefinitionList(_)) =
             self.tree.peek_up().map(|idx| &self.tree[idx].item.body)
@@ -896,7 +886,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    let ix_new = ix + line_start.bytes_scanned();
+                    let ix_new = ix.wrapping_add(line_start.bytes_scanned());
 
                     match ::core::primitive::bool::then_some(current_container, ()) {
                         ::core::option::Option::Some(()) => {
@@ -904,7 +894,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 Some(ix_setext) => {
                                     match trailing_backslash_pos {
                                         Some(pos) => {
-                                            self.tree.append_text(pos, pos + 1, false);
+                                            self.tree.append_text(pos, ::core::primitive::usize::wrapping_add(pos, 1), false);
                                         },
                                         ::core::option::Option::None => {},
                                     }
@@ -939,7 +929,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         ::core::option::Option::Some(()) => {
                             match trailing_backslash_pos {
                                 Some(pos) => {
-                                    self.tree.append_text(pos, pos + 1, false);
+                                    self.tree.append_text(pos, ::core::primitive::usize::wrapping_add(pos, 1), false);
                                 },
                                 ::core::option::Option::None => {},
                             }
@@ -961,7 +951,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::Some(()) => {
                     match trailing_backslash_pos {
                         Some(pos) => {
-                            self.tree.append_text(pos, pos + 1, false);
+                            self.tree.append_text(pos, ::core::primitive::usize::wrapping_add(pos, 1), false);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -971,7 +961,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            ix = next_ix + line_start.bytes_scanned();
+            ix = next_ix.wrapping_add(line_start.bytes_scanned());
 
             match brk {
                 Some(item) => {
@@ -985,7 +975,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         ix
     }
 
-    /// Returns end ix of setext_heading on success.
     fn parse_setext_heading(
         &mut self,
         ix: usize,
@@ -1022,7 +1011,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             ::core::option::Option::Some(_) => {
                                 loop {
                                     let next_line_start =
-                                        last_line_start + scan_nextline(&bytes[last_line_start..content_end]);
+                                        last_line_start.wrapping_add(scan_nextline(&bytes[last_line_start..content_end]));
 
                                     match {
                                         let _explicit_decision = ::core::primitive::bool::then_some(next_line_start >= content_end, ());
@@ -1047,7 +1036,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                         ::core::option::Option::None => {},
                                     }
 
-                                    last_line_start = next_line_start + line_start.bytes_scanned();
+                                    last_line_start = next_line_start.wrapping_add(line_start.bytes_scanned());
                                 }
                             },
                             ::core::option::Option::None => {},
@@ -1057,7 +1046,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             &bytes[last_line_start..content_end],
                             is_ascii_whitespace_no_nl,
                         );
-                        content_end - trailing_ws
+                        (::core::num::Wrapping(content_end) - ::core::num::Wrapping(trailing_ws)).0
                     },
                 };
 
@@ -1084,12 +1073,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             attrs.map(|attrs_2| self.allocs.allocate_heading(attrs_2)),
         );
 
-        Some(ix + n)
+        Some((::core::num::Wrapping(ix) + ::core::num::Wrapping(n)).0)
     }
 
-    /// Parse a line of input, appending text and items to tree.
-    ///
-    /// Returns: index after line and an item representing the break.
     fn parse_line(
         &mut self,
         start: usize,
@@ -1120,7 +1106,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     let mut i = ix;
                     let eol_bytes = scan_eol(&bytes_2[ix..]).unwrap();
 
-                    let end_ix = ix + eol_bytes;
+                    let end_ix = ::core::primitive::usize::wrapping_add(ix, eol_bytes);
                     let trailing_backslashes = scan_rev_while(&bytes_2[..ix], |b| b == b'\\');
 
                     match {
@@ -1128,7 +1114,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            i -= 1;
+                            i = ::core::primitive::usize::wrapping_sub(i, 1);
                             self.tree.append_text(begin_text, i, backslash_escaped);
                             backslash_escaped = false;
                             return LoopInstruction::BreakAtWith(
@@ -1149,7 +1135,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     } {
                         ::core::option::Option::Some(()) => {
 
-                            let next_line_ix = ix + eol_bytes;
+                            let next_line_ix = ::core::primitive::usize::wrapping_add(ix, eol_bytes);
                             let mut line_start = LineStart::new(&bytes_2[next_line_ix..]);
 
                             match {
@@ -1158,7 +1144,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 _explicit_decision
                             } {
                                 ::core::option::Option::Some(()) => {
-                                    let table_head_ix = next_line_ix + line_start.bytes_scanned();
+                                    let table_head_ix = next_line_ix.wrapping_add(line_start.bytes_scanned());
                                     let (table_head_bytes, alignment) =
                                         scan_table_head(&bytes_2[table_head_ix..]);
 
@@ -1178,7 +1164,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                             } {
                                                 ::core::option::Option::Some(()) => {
                                                     let alignment_ix = self.allocs.allocate_alignment(alignment);
-                                                    let end_ix_2 = table_head_ix + table_head_bytes;
+                                                    let end_ix_2 = table_head_ix.wrapping_add(table_head_bytes);
                                                     return LoopInstruction::BreakAtWith(
                                                         end_ix_2,
                                                         Some(Item {
@@ -1208,7 +1194,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            i -= trailing_whitespace;
+                            match (trailing_whitespace, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                             self.tree.append_text(begin_text, i, backslash_escaped);
                             backslash_escaped = false;
                             return LoopInstruction::BreakAtWith(
@@ -1224,7 +1211,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     }
 
                     self.tree
-                        .append_text(begin_text, ix - trailing_whitespace, backslash_escaped);
+                        .append_text(begin_text, (::core::num::Wrapping(ix) - ::core::num::Wrapping(trailing_whitespace)).0, backslash_escaped);
                     backslash_escaped = false;
 
                     LoopInstruction::BreakAtWith(
@@ -1238,29 +1225,29 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
                 b'\\' => {
                     match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(ix + 1 < bytes_len && is_ascii_punctuation(bytes_2[ix + 1]), ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(ix, 1) < bytes_len && is_ascii_punctuation(bytes_2[::core::primitive::usize::wrapping_add(ix, 1)]), ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
                             self.tree.append_text(begin_text, ix, backslash_escaped);
 
                             match {
-                                let _explicit_decision = ::core::primitive::bool::then_some(bytes_2[ix + 1] == b'`', ());
+                                let _explicit_decision = ::core::primitive::bool::then_some(bytes_2[::core::primitive::usize::wrapping_add(ix, 1)] == b'`', ());
                                 _explicit_decision
                             } {
                                 ::core::option::Option::Some(()) => {
-                                    let count = 1 + scan_ch_repeat(&bytes_2[(ix + 2)..], b'`');
+                                    let count = scan_ch_repeat(&bytes_2[::core::primitive::usize::wrapping_add(ix, 2)..], b'`').wrapping_add(1);
                                     self.tree.append(Item {
-                                        start: ix + 1,
-                                        end: ix + count + 1,
+                                        start: ::core::primitive::usize::wrapping_add(ix, 1),
+                                        end: (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0.wrapping_add(1),
                                         body: ItemBody::MaybeCode(count, true),
                                     });
-                                    begin_text = ix + 1 + count;
+                                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1).wrapping_add(count);
                                     backslash_escaped = false;
                                     LoopInstruction::ContinueAndSkip(count)
                                 },
                                 ::core::option::Option::None => match {
-                                    let _explicit_decision = ::core::primitive::bool::then_some(bytes_2[ix + 1] == b'|' && TableParseMode::Active == mode, ());
+                                    let _explicit_decision = ::core::primitive::bool::then_some(bytes_2[::core::primitive::usize::wrapping_add(ix, 1)] == b'|' && TableParseMode::Active == mode, ());
                                     _explicit_decision
                                 } {
                                     ::core::option::Option::Some(()) => {
@@ -1270,25 +1257,25 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
 
 
-                                        begin_text = ix + 1;
+                                        begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                                         backslash_escaped = false;
                                         LoopInstruction::ContinueAndSkip(1)
                                     },
                                     ::core::option::Option::None => match {
-                                        let _explicit_decision = ::core::primitive::bool::then_some(ix + 2 < bytes_len
-                                        && bytes_2[ix + 1] == b'\\'
-                                        && bytes_2[ix + 2] == b'|'
+                                        let _explicit_decision = ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(ix, 2) < bytes_len
+                                        && bytes_2[::core::primitive::usize::wrapping_add(ix, 1)] == b'\\'
+                                        && bytes_2[::core::primitive::usize::wrapping_add(ix, 2)] == b'|'
                                         && TableParseMode::Active == mode, ());
                                         _explicit_decision
                                     } {
                                         ::core::option::Option::Some(()) => {
 
-                                            begin_text = ix + 2;
+                                            begin_text = ::core::primitive::usize::wrapping_add(ix, 2);
                                             backslash_escaped = true;
                                             LoopInstruction::ContinueAndSkip(2)
                                         },
                                         ::core::option::Option::None => {
-                                            begin_text = ix + 1;
+                                            begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                                             backslash_escaped = true;
                                             LoopInstruction::ContinueAndSkip(1)
                                         },
@@ -1303,19 +1290,19 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
                 c @ b'*' | c @ b'_' | c @ b'~' | c @ b'^' => {
                     let string_suffix = &self.text[ix..];
-                    let count = 1 + scan_ch_repeat(&string_suffix.as_bytes()[1..], c);
+                    let count = scan_ch_repeat(&string_suffix.as_bytes()[1..], c).wrapping_add(1);
                     let can_open = delim_run_can_open(
                         &self.text[start..],
                         string_suffix,
                         self::DelimRunCanOpenArguments { run_len: count,
-                        ix: ix - start },
+                        ix: (::core::num::Wrapping(ix) - ::core::num::Wrapping(start)).0 },
                         mode,
                     );
                     let can_close = delim_run_can_close(
                         &self.text[start..],
                         string_suffix,
                         self::DelimRunCanCloseArguments { run_len: count,
-                        ix: ix - start },
+                        ix: (::core::num::Wrapping(ix) - ::core::num::Wrapping(start)).0 },
                         mode,
                     );
                     let is_valid_seq = (c != b'~' || count <= 2) || (c == b'~' && count == 2);
@@ -1330,18 +1317,18 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
                             for i in 0..count {
                                 self.tree.append(Item {
-                                    start: ix + i,
-                                    end: ix + i + 1,
-                                    body: ItemBody::MaybeEmphasis(count - i, can_open, can_close),
+                                    start: (::core::num::Wrapping(ix) + ::core::num::Wrapping(i)).0,
+                                    end: (::core::num::Wrapping(ix) + ::core::num::Wrapping(i)).0.wrapping_add(1),
+                                    body: ItemBody::MaybeEmphasis(count.wrapping_sub(i), can_open, can_close),
                                 });
                             }
 
-                            begin_text = ix + count;
+                            begin_text = (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0;
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    LoopInstruction::ContinueAndSkip(count - 1)
+                    LoopInstruction::ContinueAndSkip(count.wrapping_sub(1))
                 }
                 b'$' => {
                     let byte_suffix = &bytes_2[ix..];
@@ -1382,10 +1369,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     self.tree.append_text(begin_text, ix, backslash_escaped);
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + 1,
+                        end: ::core::primitive::usize::wrapping_add(ix, 1),
                         body: ItemBody::MaybeMath(can_open, can_close, brace_context),
                     });
-                    begin_text = ix + 1;
+                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                     LoopInstruction::ContinueAndSkip(0)
                 }
                 b'{' => {
@@ -1404,7 +1391,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             ::core::option::Option::Some(()) => {
 
 
-                                self.brace_context_next += 1;
+                                match (1, &mut self.brace_context_next) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                             },
                             ::core::option::Option::None => match {
                                 let _explicit_decision = ::core::primitive::bool::then_some(!self.brace_context_stack.is_empty(), ());
@@ -1413,7 +1400,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 ::core::option::Option::Some(()) => {
 
                                     self.brace_context_stack.push(self.brace_context_next as u8);
-                                    self.brace_context_next += 1;
+
+                                    match (1, &mut self.brace_context_next) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                                 },
                                 ::core::option::Option::None => {},
                             },
@@ -1451,7 +1439,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 self.brace_context_stack.pop();
                             },
                             ::core::option::Option::None => {
-                                self.brace_context_next -= 1;
+                                match (1, &mut self.brace_context_next) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                             },
                         }
                     } else {
@@ -1463,31 +1451,31 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 b'`' => {
                     self.tree.append_text(begin_text, ix, backslash_escaped);
                     backslash_escaped = false;
-                    let count = 1 + scan_ch_repeat(&bytes_2[(ix + 1)..], b'`');
+                    let count = scan_ch_repeat(&bytes_2[::core::primitive::usize::wrapping_add(ix, 1)..], b'`').wrapping_add(1);
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + count,
+                        end: (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0,
                         body: ItemBody::MaybeCode(count, false),
                     });
-                    begin_text = ix + count;
-                    LoopInstruction::ContinueAndSkip(count - 1)
+                    begin_text = (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0;
+                    LoopInstruction::ContinueAndSkip(count.wrapping_sub(1))
                 }
-                b'<' if bytes_2.get(ix + 1) != Some(&b'\\') => {
+                b'<' if bytes_2.get(::core::primitive::usize::wrapping_add(ix, 1)) != Some(&b'\\') => {
 
 
                     self.tree.append_text(begin_text, ix, backslash_escaped);
                     backslash_escaped = false;
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + 1,
+                        end: ::core::primitive::usize::wrapping_add(ix, 1),
                         body: ItemBody::MaybeHtml,
                     });
-                    begin_text = ix + 1;
+                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                     LoopInstruction::ContinueAndSkip(0)
                 }
                 b'!' => {
                     match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(ix + 1 < bytes_len && bytes_2[ix + 1] == b'[', ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(ix, 1) < bytes_len && bytes_2[::core::primitive::usize::wrapping_add(ix, 1)] == b'[', ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
@@ -1495,10 +1483,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             backslash_escaped = false;
                             self.tree.append(Item {
                                 start: ix,
-                                end: ix + 2,
+                                end: ::core::primitive::usize::wrapping_add(ix, 2),
                                 body: ItemBody::MaybeImage,
                             });
-                            begin_text = ix + 2;
+                            begin_text = ::core::primitive::usize::wrapping_add(ix, 2);
                             LoopInstruction::ContinueAndSkip(1)
                         },
                         ::core::option::Option::None => {
@@ -1511,10 +1499,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     backslash_escaped = false;
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + 1,
+                        end: ::core::primitive::usize::wrapping_add(ix, 1),
                         body: ItemBody::MaybeLinkOpen,
                     });
-                    begin_text = ix + 1;
+                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                     LoopInstruction::ContinueAndSkip(0)
                 }
                 b']' => {
@@ -1522,10 +1510,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     backslash_escaped = false;
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + 1,
+                        end: ::core::primitive::usize::wrapping_add(ix, 1),
                         body: ItemBody::MaybeLinkClose(true),
                     });
-                    begin_text = ix + 1;
+                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
                     LoopInstruction::ContinueAndSkip(0)
                 }
                 b'&' => match scan_entity(&bytes_2[ix..]) {
@@ -1534,17 +1522,17 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         backslash_escaped = false;
                         self.tree.append(Item {
                             start: ix,
-                            end: ix + n,
+                            end: ::core::primitive::usize::wrapping_add(ix, n),
                             body: ItemBody::SynthesizeText(self.allocs.allocate_cow(value)),
                         });
-                        begin_text = ix + n;
-                        LoopInstruction::ContinueAndSkip(n - 1)
+                        begin_text = ::core::primitive::usize::wrapping_add(ix, n);
+                        LoopInstruction::ContinueAndSkip(::core::primitive::usize::wrapping_sub(n, 1))
                     }
                     _ => LoopInstruction::ContinueAndSkip(0),
                 },
                 b'|' => {
                     match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(ix != 0 && bytes_2[ix - 1] == b'\\', ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(ix != 0 && bytes_2[::core::primitive::usize::wrapping_sub(ix, 1)] == b'\\', ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
@@ -1556,7 +1544,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             },
                             TableParseMode::Scan | TableParseMode::Disabled => {
                                 last_pipe_ix = ix;
-                                pipes += 1;
+                                pipes = ::core::primitive::usize::wrapping_add(pipes, 1);
                                 LoopInstruction::ContinueAndSkip(0)
                             },
                         },
@@ -1564,7 +1552,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
                 b'.' => {
                     match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(ix + 2 < bytes_2.len() && bytes_2[ix + 1] == b'.' && bytes_2[ix + 2] == b'.', ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(ix, 2) < bytes_2.len() && bytes_2[::core::primitive::usize::wrapping_add(ix, 1)] == b'.' && bytes_2[::core::primitive::usize::wrapping_add(ix, 2)] == b'.', ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
@@ -1572,10 +1560,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             backslash_escaped = false;
                             self.tree.append(Item {
                                 start: ix,
-                                end: ix + 3,
+                                end: ::core::primitive::usize::wrapping_add(ix, 3),
                                 body: ItemBody::SynthesizeChar('…'),
                             });
-                            begin_text = ix + 3;
+                            begin_text = ::core::primitive::usize::wrapping_add(ix, 3);
                             LoopInstruction::ContinueAndSkip(2)
                         },
                         ::core::option::Option::None => {
@@ -1584,7 +1572,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     }
                 }
                 b'-' => {
-                    let count = 1 + scan_ch_repeat(&bytes_2[(ix + 1)..], b'-');
+                    let count = scan_ch_repeat(&bytes_2[::core::primitive::usize::wrapping_add(ix, 1)..], b'-').wrapping_add(1);
 
                     match count {
                         1 => {
@@ -1603,11 +1591,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                         let (ems, ens) = match count.wrapping_rem(6) {
                                             0 | 3 => (count.wrapping_div(3), 0),
                                             2 | 4 => (0, count.wrapping_div(2)),
-                                            1 => (count.wrapping_div(3) - 1, 2),
+                                            1 => (count.wrapping_div(3).wrapping_sub(1), 2),
                                             _ => (count.wrapping_div(3), 1),
                                         };
 
-                                        let mut buf = String::with_capacity(3 * (ems + ens));
+                                        let mut buf = String::with_capacity(::core::primitive::usize::wrapping_add(ems, ens).wrapping_mul(3));
 
                                         for _ in 0..ems {
                                             buf.push('—');
@@ -1626,23 +1614,23 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             backslash_escaped = false;
                             self.tree.append(Item {
                                 start: ix,
-                                end: ix + count,
+                                end: (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0,
                                 body: itembody,
                             });
-                            begin_text = ix + count;
-                            LoopInstruction::ContinueAndSkip(count - 1)
+                            begin_text = (::core::num::Wrapping(ix) + ::core::num::Wrapping(count)).0;
+                            LoopInstruction::ContinueAndSkip(count.wrapping_sub(1))
                         },
                     }
                 }
                 c @ b'\'' | c @ b'"' => {
                     let string_suffix = &self.text[ix..];
                     let can_open =
-                        delim_run_can_open(&self.text[start..], string_suffix, self::DelimRunCanOpenArguments { run_len: 1, ix: ix - start }, mode);
+                        delim_run_can_open(&self.text[start..], string_suffix, self::DelimRunCanOpenArguments { run_len: 1, ix: (::core::num::Wrapping(ix) - ::core::num::Wrapping(start)).0 }, mode);
                     let can_close = delim_run_can_close(
                         &self.text[start..],
                         string_suffix,
                         self::DelimRunCanCloseArguments { run_len: 1,
-                        ix: ix - start },
+                        ix: (::core::num::Wrapping(ix) - ::core::num::Wrapping(start)).0 },
                         mode,
                     );
 
@@ -1650,10 +1638,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     backslash_escaped = false;
                     self.tree.append(Item {
                         start: ix,
-                        end: ix + 1,
+                        end: ::core::primitive::usize::wrapping_add(ix, 1),
                         body: ItemBody::MaybeSmartQuote(c, can_open, can_close),
                     });
-                    begin_text = ix + 1;
+                    begin_text = ::core::primitive::usize::wrapping_add(ix, 1);
 
                     LoopInstruction::ContinueAndSkip(0)
                 }
@@ -1668,7 +1656,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
                 self.tree.append_text(
                     begin_text,
-                    final_ix - trailing_whitespace,
+                    (::core::num::Wrapping(final_ix) - ::core::num::Wrapping(trailing_whitespace)).0,
                     backslash_escaped,
                 );
             },
@@ -1678,11 +1666,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         (final_ix, brk)
     }
 
-    /// When start_ix is at the beginning of an HTML block of type 1 to 5,
-    /// this will find the end of the block, adding the block itself to the
-    /// tree and also keeping track of the lines of HTML within the block.
-    ///
-    /// The html_end_tag is the tag that must be found on a line to end the block.
     fn parse_html_block_type_1_to_5(
         &mut self,
         start_ix: usize,
@@ -1703,7 +1686,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
         loop {
             let line_start_ix = ix;
-            ix += scan_nextline(&bytes[ix..]);
+
+            match (scan_nextline(&bytes[ix..]), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.append_html_line(remaining_space.max(indent), line_start_ix, ix);
 
             let mut line_start = LineStart::new(&bytes[ix..]);
@@ -1731,7 +1716,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            let next_line_ix = ix + line_start.bytes_scanned();
+            let next_line_ix = ix.wrapping_add(line_start.bytes_scanned());
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(next_line_ix == self.text.len(), ());
@@ -1753,9 +1738,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         ix
     }
 
-    /// When start_ix is at the beginning of an HTML block of type 6 or 7,
-    /// this will consume lines until there is a blank line and keep track of
-    /// the HTML within the block.
     fn parse_html_block_type_6_or_7(
         &mut self,
         start_ix: usize,
@@ -1775,7 +1757,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
         loop {
             let line_start_ix = ix;
-            ix += scan_nextline(&bytes[ix..]);
+
+            match (scan_nextline(&bytes[ix..]), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.append_html_line(remaining_space.max(indent), line_start_ix, ix);
 
             let mut line_start = LineStart::new(&bytes[ix..]);
@@ -1792,7 +1776,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            let next_line_ix = ix + line_start.bytes_scanned();
+            let next_line_ix = ix.wrapping_add(line_start.bytes_scanned());
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(next_line_ix == self.text.len() || scan_blank_line(&bytes[next_line_ix..]).is_some(), ());
@@ -1831,7 +1815,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
         loop {
             let line_start_ix = ix;
-            ix += scan_nextline(&bytes[ix..]);
+
+            match (scan_nextline(&bytes[ix..]), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.append_code_text(remaining_space, line_start_ix, ix);
 
 
@@ -1861,7 +1847,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            let next_line_ix = ix + line_start.bytes_scanned();
+            let next_line_ix = ix.wrapping_add(line_start.bytes_scanned());
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(next_line_ix == self.text.len(), ());
@@ -1899,12 +1885,13 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         n_fence_char: usize,
     ) -> usize {
         let bytes = self.text.as_bytes();
-        let mut info_start = start_ix + n_fence_char;
-        info_start += scan_whitespace_no_nl(&bytes[info_start..]);
+        let mut info_start = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(n_fence_char)).0;
+
+        match (scan_whitespace_no_nl(&bytes[info_start..]), &mut info_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
-        let mut ix = info_start + scan_nextline(&bytes[info_start..]);
-        let info_end = ix - scan_rev_while(&bytes[info_start..ix], is_ascii_whitespace);
+        let mut ix = (::core::num::Wrapping(info_start) + ::core::num::Wrapping(scan_nextline(&bytes[info_start..]))).0;
+        let info_end = ix.wrapping_sub(scan_rev_while(&bytes[info_start..ix], is_ascii_whitespace));
         let info_string = unescape(&self.text[info_start..info_end], self.tree.is_in_table());
         self.tree.append(Item {
             start: start_ix,
@@ -1934,21 +1921,21 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             let mut close_line_start = line_start.clone();
 
             match {
-                let _explicit_decision = ::core::primitive::bool::then_some(!close_line_start.scan_space(4 - indent), ());
+                let _explicit_decision = ::core::primitive::bool::then_some(!close_line_start.scan_space((::core::num::Wrapping(4) - ::core::num::Wrapping(indent)).0), ());
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    let close_ix = ix + close_line_start.bytes_scanned();
+                    let close_ix = ix.wrapping_add(close_line_start.bytes_scanned());
 
                     match scan_closing_code_fence(&bytes[close_ix..], fence_ch, n_fence_char) {
                         Some(n) => {
-                            ix = close_ix + n;
+                            ix = close_ix.wrapping_add(n);
                             self.pop(ix);
 
-                            return ix + match scan_blank_line(&bytes[ix..]) {
+                            return ix.wrapping_add(match scan_blank_line(&bytes[ix..]) {
                                 ::core::option::Option::Some(option_value) => option_value,
                                 ::core::option::Option::None => 0,
-                            };
+                            });
                         },
                         ::core::option::Option::None => {},
                     }
@@ -1957,8 +1944,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             }
 
             let remaining_space = line_start.remaining_space();
-            ix += line_start.bytes_scanned();
-            let next_ix = ix + scan_nextline(&bytes[ix..]);
+
+            match (line_start.bytes_scanned(), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let next_ix = ix.wrapping_add(scan_nextline(&bytes[ix..]));
             self.append_code_text(remaining_space, ix, next_ix);
             ix = next_ix;
         }
@@ -1972,7 +1961,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             _ => panic!("Erroneous metadata block character when parsing metadata block"),
         };
 
-        let mut ix = start_ix + 3 + scan_nextline(&bytes[start_ix + 3..]);
+        let mut ix = (::core::num::Wrapping((::core::num::Wrapping(start_ix) + ::core::num::Wrapping(3)).0) + ::core::num::Wrapping(scan_nextline(&bytes[(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(3)).0..]))).0;
         self.tree.append(Item {
             start: start_ix,
             end: 0,
@@ -1997,7 +1986,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             if let (_, 0) = calc_indent(&bytes[ix..], 4) {
                 match scan_closing_metadata_block(&bytes[ix..], metadata_block_ch) {
                     Some(n) => {
-                        ix += n;
+                        match (n, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         break;
                     },
                     ::core::option::Option::None => {},
@@ -2005,8 +1995,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             }
 
             let remaining_space = line_start.remaining_space();
-            ix += line_start.bytes_scanned();
-            let next_ix = ix + scan_nextline(&bytes[ix..]);
+
+            match (line_start.bytes_scanned(), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let next_ix = ix.wrapping_add(scan_nextline(&bytes[ix..]));
             self.append_code_text(remaining_space, ix, next_ix);
             ix = next_ix;
         }
@@ -2014,10 +2006,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         self.pop(ix);
 
 
-        ix + match scan_blank_line(&bytes[ix..]) {
+        ix.wrapping_add(match scan_blank_line(&bytes[ix..]) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
-        }
+        })
     }
 
     fn append_code_text(&mut self, remaining_space: usize, start: usize, end: usize) {
@@ -2037,13 +2029,13 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(self.text.as_bytes()[end - 2] == b'\r', ());
+            let _explicit_decision = ::core::primitive::bool::then_some(self.text.as_bytes()[(::core::num::Wrapping(end) - ::core::num::Wrapping(2)).0] == b'\r', ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
 
-                self.tree.append_text(start, end - 2, false);
-                self.tree.append_text(end - 1, end, false);
+                self.tree.append_text(start, (::core::num::Wrapping(end) - ::core::num::Wrapping(2)).0, false);
+                self.tree.append_text((::core::num::Wrapping(end) - ::core::num::Wrapping(1)).0, end, false);
             },
             ::core::option::Option::None => {
                 self.tree.append_text(start, end, false);
@@ -2051,7 +2043,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
     }
 
-    /// Appends a line of HTML to the tree.
     fn append_html_line(&mut self, remaining_space: usize, start: usize, end: usize) {
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(remaining_space > 0, ());
@@ -2069,18 +2060,18 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(self.text.as_bytes()[end - 2] == b'\r', ());
+            let _explicit_decision = ::core::primitive::bool::then_some(self.text.as_bytes()[(::core::num::Wrapping(end) - ::core::num::Wrapping(2)).0] == b'\r', ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
 
                 self.tree.append(Item {
                     start,
-                    end: end - 2,
+                    end: (::core::num::Wrapping(end) - ::core::num::Wrapping(2)).0,
                     body: ItemBody::Html,
                 });
                 self.tree.append(Item {
-                    start: end - 1,
+                    start: (::core::num::Wrapping(end) - ::core::num::Wrapping(1)).0,
                     end,
                     body: ItemBody::Html,
                 });
@@ -2095,7 +2086,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
     }
 
-    /// Pop a container, setting its end.
     fn pop(&mut self, ix: usize) {
         let cur_ix = self.tree.pop().unwrap();
         self.tree[cur_ix].item.end = ix;
@@ -2121,8 +2111,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
     }
 
-    /// Close a list if it's open. Also set loose if last line was blank
-    /// and end current list if it's a lone, empty item
     fn finish_list(&mut self, ix: usize) {
         self.finish_empty_list_item();
 
@@ -2188,8 +2176,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         self.begin_list_item = None;
     }
 
-    /// Continue an existing list or start a new one if there's not an open
-    /// list that matches.
     fn continue_list(&mut self, start: usize, ch: u8, index: u64) {
         self.finish_empty_list_item();
 
@@ -2233,21 +2219,15 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         self.last_line_blank = false;
     }
 
-    /// Parse a thematic break.
-    ///
-    /// Returns index of start of next line.
     fn parse_hrule(&mut self, hrule_size: usize, ix: usize) -> usize {
         self.tree.append(Item {
             start: ix,
-            end: ix + hrule_size,
+            end: (::core::num::Wrapping(ix) + ::core::num::Wrapping(hrule_size)).0,
             body: ItemBody::Rule,
         });
-        ix + hrule_size
+        (::core::num::Wrapping(ix) + ::core::num::Wrapping(hrule_size)).0
     }
 
-    /// Parse an ATX heading.
-    ///
-    /// Returns index of start of next line.
     fn parse_atx_heading(&mut self, start: usize, atx_level: HeadingLevel) -> usize {
         let mut ix = start;
         let heading_ix = self.tree.append(Item {
@@ -2255,22 +2235,24 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             end: 0,
             body: ItemBody::default(),
         });
-        ix += atx_level as usize;
+
+        match (atx_level as usize, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         let bytes = self.text.as_bytes();
 
         match scan_eol(&bytes[ix..]) {
             Some(eol_bytes) => {
-                self.tree[heading_ix].item.end = ix + eol_bytes;
+                self.tree[heading_ix].item.end = ix.wrapping_add(eol_bytes);
                 self.tree[heading_ix].item.body = ItemBody::Heading(atx_level, None);
-                return ix + eol_bytes;
+                return ix.wrapping_add(eol_bytes);
             },
             ::core::option::Option::None => {},
         }
 
 
         let skip_spaces = scan_whitespace_no_nl(&bytes[ix..]);
-        ix += skip_spaces;
+
+        match (skip_spaces, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
         let header_start = ix;
@@ -2284,7 +2266,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::Some(()) => {
 
 
-                let header_end = header_start + scan_nextline(&bytes[header_start..]);
+                let header_end = header_start.wrapping_add(scan_nextline(&bytes[header_start..]));
                 let (content_end, attrs) =
                     self.extract_and_parse_heading_attribute_block(header_start, header_end);
                 self.parse_line(ix, Some(content_end), TableParseMode::Disabled);
@@ -2318,11 +2300,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 let mut limit = header_text
                     .iter()
                     .rposition(|&b| !(b == b'\n' || b == b'\r' || b == b' '))
-                    .map_or(0, |i| i + 1);
+                    .map_or(0, |i| ::core::primitive::usize::wrapping_add(i, 1));
                 let closer = header_text[..limit]
                     .iter()
                     .rposition(|&b| b != b'#')
-                    .map_or(0, |i| i + 1);
+                    .map_or(0, |i| ::core::primitive::usize::wrapping_add(i, 1));
 
                 match closer {
                     0 => {
@@ -2336,7 +2318,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                limit = closer - spaces;
+                                limit = (::core::num::Wrapping(closer) - ::core::num::Wrapping(spaces)).0;
                             },
                             ::core::option::Option::None => {},
                         }
@@ -2344,7 +2326,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
 
 
-                self.tree[cur_ix].item.end = limit + header_start;
+                self.tree[cur_ix].item.end = (::core::num::Wrapping(limit) + ::core::num::Wrapping(header_start)).0;
 
 
                 match limit {
@@ -2374,7 +2356,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         end
     }
 
-    /// Returns the number of bytes scanned on success.
     fn parse_footnote(&mut self, start: usize) -> Option<usize> {
         let bytes = &self.text.as_bytes()[start..];
 
@@ -2396,10 +2377,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
 
 
-                scan_link_label_rest(&self.text[start + 2..], &|_| None, self.tree.is_in_table())?
+                scan_link_label_rest(&self.text[(::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0..], &|_| None, self.tree.is_in_table())?
             },
             ::core::option::Option::None => {
-                self.parse_refdef_label(start + 2)?
+                self.parse_refdef_label((::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0)?
             },
         };
 
@@ -2415,7 +2396,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::None => {},
         }
 
-        i += 2;
+        i = ::core::primitive::usize::wrapping_add(i, 2);
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(i) != Some(&b':'), ());
@@ -2427,7 +2408,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::None => {},
         }
 
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
         self.finish_list(start);
 
         match self.tree.peek_up() {
@@ -2445,7 +2426,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                i += scan_whitespace_no_nl(&bytes[i..]);
+                match (scan_whitespace_no_nl(&bytes[i..]), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::option::Option::None => {},
         }
@@ -2464,8 +2445,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         Some(i)
     }
 
-    /// Tries to parse a reference label, which can be interrupted by new blocks.
-    /// On success, returns the number of bytes of the label and the label itself.
     #[must_use]
     fn parse_refdef_label(&self, start: usize) -> Option<(usize, CowStr<'a>)> {
         scan_link_label_rest(
@@ -2487,7 +2466,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 }
 
                 let bytes_scanned = line_start.bytes_scanned();
-                let off = self.text.len() - bytes.len() + bytes_scanned;
+                let off = self.text.len().wrapping_sub(bytes.len()).wrapping_add(bytes_scanned);
                 let suffix = &self.text[off..];
 
                 match {
@@ -2507,7 +2486,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         )
     }
 
-    /// Returns number of bytes scanned, label and definition on success.
     fn parse_refdef_total(&mut self, start: usize) -> Option<(usize, LinkLabel<'a>, LinkDef<'a>)> {
         let bytes = &self.text.as_bytes()[start..];
 
@@ -2521,8 +2499,8 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::None => {},
         }
 
-        let (mut i, label) = self.parse_refdef_label(start + 1)?;
-        i += 1;
+        let (mut i, label) = self.parse_refdef_label((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0)?;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(i) != Some(&b':'), ());
@@ -2534,24 +2512,25 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::None => {},
         }
 
-        i += 1;
-        let (bytecount, link_def) = self.scan_refdef(start, start + i)?;
-        Some((bytecount + i, UniCase::new(label), link_def))
+        i = ::core::primitive::usize::wrapping_add(i, 1);
+        let (bytecount, link_def) = self.scan_refdef(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(i)).0)?;
+        Some((::core::primitive::usize::wrapping_add(bytecount, i), UniCase::new(label), link_def))
     }
 
-    /// Returns number of bytes and number of newlines
     #[must_use]
     fn scan_refdef_space(&self, bytes: &[u8], mut i: usize) -> Option<(usize, usize)> {
         let mut newlines = 0;
 
         loop {
             let whitespaces = scan_whitespace_no_nl(&bytes[i..]);
-            i += whitespaces;
+
+            match (whitespaces, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
             match scan_eol(&bytes[i..]) {
                 Some(eol_bytes) => {
-                    i += eol_bytes;
-                    newlines += 1;
+                    match (eol_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
+                    newlines = ::core::primitive::usize::wrapping_add(newlines, 1);
 
                     match {
                         let _explicit_decision = ::core::primitive::bool::then_some(newlines > 1, ());
@@ -2577,7 +2556,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    let suffix = &self.text[i + line_start.bytes_scanned()..];
+                    let suffix = &self.text[(::core::num::Wrapping(i) + ::core::num::Wrapping(line_start.bytes_scanned())).0..];
 
                     match {
                         let _explicit_decision = ::core::primitive::bool::then_some(self.scan_paragraph_interrupt(suffix, current_container, tree_position)
@@ -2593,7 +2572,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                 ::core::option::Option::None => {},
             }
 
-            i += line_start.bytes_scanned();
+            match (line_start.bytes_scanned(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
         }
 
         Some((i, newlines))
@@ -2643,14 +2622,14 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     linebuf_3.push_str(&text[linestart..bytecount]);
                     linebuf_3.push('\n');
 
-                    bytecount += 1;
+                    bytecount = ::core::primitive::usize::wrapping_add(bytecount, 1);
 
                     match {
                         let _explicit_decision = ::core::primitive::bool::then_some(c == b'\r' && bytes.get(bytecount) == Some(&b'\n'), ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            bytecount += 1;
+                            bytecount = ::core::primitive::usize::wrapping_add(bytecount, 1);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -2665,7 +2644,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            let suffix = &text[bytecount + line_start.bytes_scanned()..];
+                            let suffix = &text[(::core::num::Wrapping(bytecount) + ::core::num::Wrapping(line_start.bytes_scanned())).0..];
 
                             match {
                                 let _explicit_decision = ::core::primitive::bool::then_some(self.scan_paragraph_interrupt(suffix, current_container, tree_position)
@@ -2682,7 +2661,9 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     }
 
                     line_start.scan_all_space();
-                    bytecount += line_start.bytes_scanned();
+
+                    match (line_start.bytes_scanned(), &mut bytecount) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     linestart = bytecount;
 
                     match {
@@ -2697,7 +2678,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     }
                 }
                 b'\\' => {
-                    bytecount += 1;
+                    bytecount = ::core::primitive::usize::wrapping_add(bytecount, 1);
 
                     match bytes.get(bytecount) {
                         Some(c_2) => {
@@ -2706,7 +2687,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                                 _explicit_decision
                             } {
                                 ::core::option::Option::Some(()) => {
-                                    bytecount += 1;
+                                    bytecount = ::core::primitive::usize::wrapping_add(bytecount, 1);
                                 },
                                 ::core::option::Option::None => {},
                             }
@@ -2724,10 +2705,10 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                             CowStr::from(&text[linestart..bytecount])
                         },
                     };
-                    return Some((bytecount + 1, cow));
+                    return Some((::core::primitive::usize::wrapping_add(bytecount, 1), cow));
                 }
                 _ => {
-                    bytecount += 1;
+                    bytecount = ::core::primitive::usize::wrapping_add(bytecount, 1);
                 }
             }
         }
@@ -2735,8 +2716,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         None
     }
 
-    /// Returns # of bytes and definition.
-    /// Assumes the label of the reference including colon has already been scanned.
     #[must_use]
     fn scan_refdef(&self, span_start: usize, start: usize) -> Option<(usize, LinkDef<'a>)> {
         let bytes = self.text.as_bytes();
@@ -2755,11 +2734,12 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
 
         let dest_2 = unescape(dest, self.tree.is_in_table());
-        i += dest_length;
+
+        match (dest_length, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
         let mut backup = (
-            i - start,
+            (::core::num::Wrapping(i) - ::core::num::Wrapping(start)).0,
             LinkDef {
                 dest: dest_2,
                 title: None,
@@ -2776,7 +2756,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            newlines += 1;
+                            newlines = ::core::primitive::usize::wrapping_add(newlines, 1);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -2812,14 +2792,14 @@ impl<'a, 'b> FirstPass<'a, 'b> {
 
         match self.scan_refdef_title(&self.text[i_2..]) {
             Some((title_length, title)) => {
-                i_2 += title_length;
+                match (title_length, &mut i_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(scan_blank_line(&bytes[i_2..]).is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        backup.0 = i_2 - start;
+                        backup.0 = (::core::num::Wrapping(i_2) - ::core::num::Wrapping(start)).0;
                         backup.1.span = span_start..i_2;
                         backup.1.title = Some(unescape(title, self.tree.is_in_table()));
                         return Some(backup);
@@ -2843,7 +2823,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         }
     }
 
-    /// Checks whether we should break a paragraph on the given input.
     #[must_use]
     fn scan_paragraph_interrupt(
         &self,
@@ -2908,11 +2887,11 @@ impl<'a, 'b> FirstPass<'a, 'b> {
                     continue;
                 }
                 b'|' if !bsesc => {
-                    pipes += 1;
+                    pipes = ::core::primitive::usize::wrapping_add(pipes, 1);
                     last_pipe_ix = i;
                 }
                 b'\r' | b'\n' => {
-                    next_line_ix = i + scan_eol(&bytes[i..]).unwrap();
+                    next_line_ix = i.wrapping_add(scan_eol(&bytes[i..]).unwrap());
                     break;
                 }
                 _ => {}
@@ -2954,7 +2933,7 @@ impl<'a, 'b> FirstPass<'a, 'b> {
             ::core::option::Option::None => {},
         }
 
-        let table_head_ix = next_line_ix + line_start.bytes_scanned();
+        let table_head_ix = (::core::num::Wrapping(next_line_ix) + ::core::num::Wrapping(line_start.bytes_scanned())).0;
         let (table_head_bytes, alignment) = scan_table_head(&bytes[table_head_ix..]);
 
         match table_head_bytes {
@@ -2971,12 +2950,6 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         alignment.len() == header_count
     }
 
-    /// Extracts and parses a heading attribute block if exists.
-    ///
-    /// Returns `(end_offset_of_heading_content, (id, classes))`.
-    ///
-    /// If `header_end` is less than or equal to `header_start`, the given
-    /// input is considered as empty.
     fn extract_and_parse_heading_attribute_block(
         &mut self,
         header_start: usize,
@@ -2996,56 +2969,50 @@ impl<'a, 'b> FirstPass<'a, 'b> {
         let header_bytes = &self.text.as_bytes()[header_start..header_end];
         let (content_len, attr_block_range_rel) =
             extract_attribute_block_content_from_header_text(header_bytes);
-        let content_end = header_start + content_len;
+        let content_end = (::core::num::Wrapping(header_start) + ::core::num::Wrapping(content_len)).0;
         let attrs = attr_block_range_rel.and_then(|r| {
             parse_inside_attribute_block(
-                &self.text[(header_start + r.start)..(header_start + r.end)],
+                &self.text[(::core::num::Wrapping(header_start) + ::core::num::Wrapping(r.start)).0..(::core::num::Wrapping(header_start) + ::core::num::Wrapping(r.end)).0],
             )
         });
         (content_end, attrs)
     }
 }
 
-/// Scanning modes for `Parser`'s `parse_line` method.
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum TableParseMode {
-    /// Inside a paragraph, scanning for table headers.
     Scan,
-    /// Inside a table.
     Active,
-    /// Inside a paragraph, not scanning for table headers.
     Disabled,
 }
 
-/// Computes the number of header columns in a table line by computing the number of dividing pipes
-/// that aren't followed or preceded by whitespace.
 fn count_header_cols(
     bytes: &[u8],
     CountHeaderColsArguments { mut pipes, mut start, last_pipe_ix }: CountHeaderColsArguments,
 ) -> ::core::result::Result<usize, ::core::convert::Infallible> {
 
-    start += scan_whitespace_no_nl(&bytes[start..]);
+    match (scan_whitespace_no_nl(&bytes[start..]), &mut start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(bytes[start] == b'|', ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            pipes -= 1;
+            pipes = pipes.wrapping_sub(1);
         },
         ::core::option::Option::None => {},
     }
 
 
     ::core::result::Result::Ok(match {
-        let _explicit_decision = ::core::primitive::bool::then_some(scan_blank_line(&bytes[(last_pipe_ix + 1)..]).is_some(), ());
+        let _explicit_decision = ::core::primitive::bool::then_some(scan_blank_line(&bytes[last_pipe_ix.wrapping_add(1)..]).is_some(), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
             pipes
         },
         ::core::option::Option::None => {
-            pipes + 1
+            pipes.wrapping_add(1)
         },
     })
 }
@@ -3056,10 +3023,6 @@ struct CountHeaderColsArguments {
     last_pipe_ix: usize,
 }
 
-/// Checks whether we should break a paragraph on the given input.
-///
-/// Use `FirstPass::scan_paragraph_interrupt` in any context that allows
-/// tables to interrupt the paragraph.
 #[must_use]
 fn scan_paragraph_interrupt_no_table(
     text: &str,
@@ -3102,10 +3065,9 @@ fn scan_paragraph_interrupt_no_table(
         || (has_footnote
             && text.starts_with("[^")
             && scan_link_label_rest(&text[2..], &|_| None, tree.is_in_table())
-                .map_or(false, |(len, _)| bytes.get(2 + len) == Some(&b':')))
+                .map_or(false, |(len, _)| bytes.get(::core::primitive::usize::wrapping_add(2, len)) == Some(&b':')))
 }
 
-/// Assumes `text_bytes` is preceded by `<`.
 #[must_use]
 fn get_html_end_tag(text_bytes: &[u8]) -> Option<&'static str> {
     static BEGIN_TAGS: &[&[u8]; 4] = &[b"pre", b"style", b"script", b"textarea"];
@@ -3232,11 +3194,6 @@ fn fixup_end_of_definition_list(tree: &mut Tree<Item>, list_ix: TreeIndex) -> ::
     })
 }
 
-/// Determines whether the delimiter run starting at given index is
-/// left-flanking, as defined by the commonmark spec (and isn't intraword
-/// for _ delims).
-/// suffix is &s[ix..], which is passed in as an optimization, since taking
-/// a string subslice is O(n).
 #[must_use]
 fn delim_run_can_open(
     s: &str,
@@ -3338,9 +3295,6 @@ struct DelimRunCanOpenArguments {
     ix: usize,
 }
 
-/// Determines whether the delimiter run starting at given index is
-/// right-flanking, as defined by the commonmark spec (and isn't intraword
-/// for _ delims)
 #[must_use]
 fn delim_run_can_close(
     s: &str,
@@ -3501,24 +3455,12 @@ fn special_bytes(options: &Options) -> [bool; 256] {
 }
 
 enum LoopInstruction<T> {
-    /// Continue looking for more special bytes, but skip next few bytes.
     ContinueAndSkip(usize),
-    /// Break looping immediately, returning with the given index and value.
     BreakAtWith(usize, T),
 }
 
 type LookupTable = [bool; 256];
 
-/// This function walks the byte slices from the given index and
-/// calls the callback function on all bytes (and their indices) that are in the following set:
-/// `` ` ``, `\`, `&`, `*`, `_`, `~`, `!`, `<`, `[`, `]`, `|`, `\r`, `\n`
-/// It is guaranteed not call the callback on other bytes.
-/// Whenever `callback(ix, byte)` returns a `ContinueAndSkip(n)` value, the callback
-/// will not be called with an index that is less than `ix + n + 1`.
-/// When the callback returns a `BreakAtWith(end_ix, opt+val)`, no more callbacks will be
-/// called and the function returns immediately with the return value `(end_ix, opt_val)`.
-/// If `BreakAtWith(..)` is never returned, this function will return the first
-/// index that is outside the byteslice bound and a `None` value.
 #[must_use]
 fn iterate_special_bytes<F, T>(
     lut: &[bool; 256],
@@ -3539,7 +3481,7 @@ where
             ::core::option::Option::Some(()) => {
                 match callback(ix, b) {
                     LoopInstruction::ContinueAndSkip(skip) => {
-                        ix += skip;
+                        match (skip, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
                     }
                     LoopInstruction::BreakAtWith(ix_2, val) => {
                         return (ix_2, val);
@@ -3549,33 +3491,22 @@ where
             ::core::option::Option::None => {},
         }
 
-        ix += 1;
+        ix = (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0;
     }
 
     (ix, None)
 }
 
-/// Split the usual heading content range and the content inside the trailing attribute block.
-///
-/// Returns `(leading_content_len, Option<trailing_attr_block_range>)`.
-///
-/// Note that `trailing_attr_block_range` will be empty range when the block
-/// is `{}`, since the range is content inside the wrapping `{` and `}`.
-///
-/// The closing `}` of an attribute block can have trailing whitespaces.
-/// They are automatically trimmed when the attribute block is being searched.
-///
-/// However, this method does not trim the trailing whitespaces of heading content.
-/// It is callers' responsibility to trim them if necessary.
 #[must_use]
 fn extract_attribute_block_content_from_header_text(
     heading: &[u8],
 ) -> (usize, Option<Range<usize>>) {
     let heading_len = heading.len();
     let mut ix = heading_len;
-    ix -= scan_rev_while(heading, |b| {
+
+    match (scan_rev_while(heading, |b| {
         b == b'\n' || b == b'\r' || b == b' ' || b == b'\t'
-    });
+    }), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match ix {
         0 => {
@@ -3584,7 +3515,7 @@ fn extract_attribute_block_content_from_header_text(
         _ => {},
     }
 
-    let attr_block_close = ix - 1;
+    let attr_block_close = ix.wrapping_sub(1);
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(heading.get(attr_block_close) != Some(&b'}'), ());
@@ -3598,9 +3529,9 @@ fn extract_attribute_block_content_from_header_text(
     }
 
 
-    ix -= 1;
+    ix = ix.wrapping_sub(1);
 
-    ix -= scan_rev_while(&heading[..ix], |b| {
+    match (scan_rev_while(&heading[..ix], |b| {
 
 
 
@@ -3616,7 +3547,7 @@ fn extract_attribute_block_content_from_header_text(
 
 
         !matches!(b, b'{' | b'}' | b'<' | b'>' | b'\\' | b'\n' | b'\r')
-    });
+    }), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match ix {
         0 => {
@@ -3626,7 +3557,7 @@ fn extract_attribute_block_content_from_header_text(
         _ => {},
     }
 
-    let attr_block_open = ix - 1;
+    let attr_block_open = ix.wrapping_sub(1);
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(heading[attr_block_open] != b'{', ());
@@ -3642,25 +3573,6 @@ fn extract_attribute_block_content_from_header_text(
     (attr_block_open, Some(ix..attr_block_close))
 }
 
-/// Parses an attribute block content, such as `.class1 #id .class2`.
-///
-/// Returns `(id, classes)`.
-///
-/// It is callers' responsibility to find opening and closing characters of the attribute
-/// block. Usually [`extract_attribute_block_content_from_header_text`] function does it for you.
-///
-/// Note that this parsing requires explicit whitespace separators between
-/// attributes. This is intentional design with the reasons below:
-///
-/// * to keep conversion simple and easy to understand for any possible input,
-/// * to avoid adding less obvious conversion rule that can reduce compatibility
-///   with other implementations more, and
-/// * to follow the major design of implementations with the support for the
-///   attribute blocks extension (as of this writing).
-///
-/// See also: [`Options::ENABLE_HEADING_ATTRIBUTES`].
-///
-/// [`Options::ENABLE_HEADING_ATTRIBUTES`]: `crate::Options::ENABLE_HEADING_ATTRIBUTES`
 #[must_use]
 fn parse_inside_attribute_block(inside_attr_block: &str) -> Option<HeadingAttributes<'_>> {
     let mut id = None;

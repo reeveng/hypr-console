@@ -45,16 +45,22 @@ impl LaunchRules {
   }
 
   pub fn from_legacy(prefix: &str) -> Result<Self, Never> {
-    let rules = prefix.split(';').map(str::trim).filter(|rule| !rule.is_empty())
+    let rules = prefix
+      .split(';')
+      .map(str::trim)
+      .filter(|rule| !rule.is_empty())
       .map(|rule| match rule.split_once(' ') {
         Some((key, value)) => (key.to_owned(), Some(value.to_owned())),
         None => (rule.to_owned(), None),
-      }).collect();
+      })
+      .collect();
     Ok(Self(rules))
   }
 
   fn render(&self) -> Result<String, Never> {
-    let rendered: Vec<String> = self.0.iter()
+    let rendered: Vec<String> = self
+      .0
+      .iter()
       .map(|(key, value)| {
         let Ok(rendered_value) = match value {
           Some(text) => quote(text),
@@ -139,6 +145,51 @@ pub(crate) fn unbind(keys: &str) -> Result<String, Never> {
 
 pub fn window(address: &str) -> Result<String, Never> {
   quote(&format!("address:{address}"))
+}
+
+pub(crate) struct Anchor<'a>(pub(crate) &'a str);
+
+#[doc = "Moving to the current workspace is a no-op, so reinsert the tile at the preselected edge."]
+pub(crate) fn place_beside(
+  address: &str,
+  Anchor(anchor): Anchor<'_>,
+  side: crate::RequestedDirection,
+) -> Result<String, Never> {
+  use crate::RequestedDirection;
+
+  let Ok(moving) = window(address);
+  let Ok(target) = window(anchor);
+  let split = match side {
+    RequestedDirection::Left => "l",
+    RequestedDirection::Right => "r",
+    RequestedDirection::Up => "u",
+    RequestedDirection::Down => "d",
+  };
+
+  Ok(format!(
+    r#"do
+local moving = hl.get_window({moving})
+local target = hl.get_window({target})
+if not moving or not target or moving.address == target.address
+  or not moving.workspace or not target.workspace
+  or not moving.mapped or moving.hidden or moving.floating or moving.fullscreen ~= 0 or moving.group
+  or not target.mapped or target.hidden or target.floating or target.fullscreen ~= 0 then return end
+hl.dispatch(hl.dsp.focus({{ window = target }}))
+local focused = hl.get_active_window()
+if not focused or focused.address ~= target.address then return end
+if moving.workspace.id == target.workspace.id then
+  hl.dispatch(hl.dsp.window.float({{ window = moving, action = "set" }}))
+  if not moving.floating then return end
+  hl.dispatch(hl.dsp.layout("preselect {split}"))
+  hl.dispatch(hl.dsp.window.float({{ window = moving, action = "unset" }}))
+  hl.dispatch(hl.dsp.focus({{ window = moving }}))
+else
+  hl.dispatch(hl.dsp.layout("preselect {split}"))
+  hl.dispatch(hl.dsp.window.move({{ window = moving, workspace = tostring(target.workspace.id), follow = false }}))
+end
+hl.dispatch(hl.dsp.layout("preselect reset"))
+end"#
+  ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +329,15 @@ mod tests {
         r#"hl.exec_cmd("printf '%s\\n' \"first\"\nnext\007word", {["float"] = true})"#.to_owned()
       )
     );
+  }
+
+  #[test]
+  fn placement_quotes_both_selectors_and_resets_the_split() {
+    let Ok(script) = place_beside("a\"b", Anchor("c\\d"), crate::RequestedDirection::Left);
+    assert!(script.contains(r#"hl.get_window("address:a\"b")"#));
+    assert!(script.contains(r#"hl.get_window("address:c\\d")"#));
+    assert!(script.contains(r#"hl.dsp.layout("preselect l")"#));
+    assert!(script.ends_with("hl.dispatch(hl.dsp.layout(\"preselect reset\"))\nend"));
   }
 
   #[test]

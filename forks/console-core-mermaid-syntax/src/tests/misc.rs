@@ -172,7 +172,6 @@ graph TD;A-->B;"##;
     );
     assert_eq!(
         res.effective_config.get_str("themeVariables.mainBkg"),
-        // Forest initializes mainBkg independently; overriding primaryColor does not replace it.
         Some("#cde498")
     );
     assert_eq!(
@@ -440,7 +439,6 @@ fn parse_metadata_with_type_sync_uses_flowchart_legacy_init_special_case() {
     let meta = engine
         .parse_metadata_with_type_sync("flowchart-v2", input)
         .unwrap();
-    // Mermaid special-case: `flowchart-v2` config is stored under `flowchart`.
     assert_eq!(meta.config.get_bool("flowchart.htmlLabels"), Some(true));
 }
 
@@ -1184,10 +1182,6 @@ fn parse_matches_public_api_for_mismatched_indented_frontmatter() {
     .unwrap_err();
     assert!(err.to_string().contains("Malformed YAML front-matter"));
 
-    // Mermaid 12 mermaidAPI.parse passes DiagramCode directly to Diagram.fromText:
-    // a second preprocess no longer strips the indented opener. Upstream rejects
-    // this input in the sequence parser; metadata-only Merman retains its public
-    // MalformedFrontMatter boundary for an unconsumed leading delimiter.
     let err = block_on(engine.parse_metadata(
         "   ---\ntitle: mismatched YAML front-matter\n---\nsequenceDiagram\nAlice->Bob: Hi\n",
     ))

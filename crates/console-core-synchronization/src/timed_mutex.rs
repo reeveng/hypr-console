@@ -22,7 +22,15 @@ struct Guard<'a, T> {
 
 impl<T> Drop for Guard<'_, T> {
   fn drop(&mut self) {
-    *self.lock.value.lock() = self.value.take();
+    #[cfg_attr(
+      dylint_lib = "explicit112_blocking_scope",
+      expect(
+        explicit112_blocking_scope,
+        reason = "return the borrowed value even on unwind before waking waiters whose deadlines are still live"
+      )
+    )]
+    let previous = core::mem::replace(&mut *self.lock.value.lock(), self.value.take());
+    drop(previous);
     self.lock.available.notify_all();
   }
 }
@@ -76,7 +84,7 @@ impl<T> TimedMutex<T> {
           let (returned_slot, timeout) = unpoison(self.available.wait_timeout(slot, remaining));
           Ok(match WaitStatus::from(timeout.timed_out()) {
             WaitStatus::TimedOut => Step::Halt(None),
-            WaitStatus::Woken => Step::Again(returned_slot),
+            WaitStatus::Notified => Step::Again(returned_slot),
           })
         }
       }
@@ -91,14 +99,38 @@ impl<T> TimedMutex<T> {
 
 enum WaitStatus {
   TimedOut,
-  Woken,
+  Notified,
 }
 
 impl ::core::convert::From<bool> for WaitStatus {
   fn from(timed_out: bool) -> Self {
     match timed_out {
       true => Self::TimedOut,
-      false => Self::Woken,
+      false => Self::Notified,
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  #[cfg_attr(
+    dylint_lib = "explicit004_no_panic",
+    expect(
+      explicit004_no_panic,
+      reason = "the caught panic exercises the guard release path during unwinding"
+    )
+  )]
+  fn a_panicking_borrower_returns_the_value_for_the_next_waiter() {
+    let Ok(lock) = TimedMutex::new(1);
+    let value = lock.value.lock().take();
+    let failed = std::panic::catch_unwind(|| {
+      let _held = Guard { lock: &lock, value };
+      panic!("borrow interrupted");
+    });
+    assert!(matches!(failed, Err(_panic_payload)));
+    assert_eq!(*lock.value.lock(), Some(1));
   }
 }

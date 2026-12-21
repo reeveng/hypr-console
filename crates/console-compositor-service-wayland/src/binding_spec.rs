@@ -12,45 +12,45 @@ pub use console_compositor_commands::RequestedBinding;
 use console_compositor_commands::{BindingCommand, RequestedModifier};
 
 fn compile(command: BindingCommand, scripts: &Scripts) -> Result<Binding, InvalidBinding> {
-    let action = match command {
-      BindingCommand::SwitchWorkspace {
-        workspace: AbsoluteWorkspace(workspace),
-      } => DesktopAction::Switch(workspace),
-      BindingCommand::PreviousWorkspace => DesktopAction::Previous,
-      BindingCommand::ToggleSpecialWorkspace(workspace) => {
-        DesktopAction::ToggleSpecial(workspace.name)
-      }
-      BindingCommand::MoveWindowToWorkspace {
-        workspace: AbsoluteWorkspace(workspace),
-        visit,
-      } => DesktopAction::Move {
-        target: Target::Focused,
-        workspace,
-        visit: Visit::from(visit),
-      },
-      BindingCommand::FocusDirection { direction } => DesktopAction::Navigate {
-        direction: Direction::from(direction),
-        operation: Navigation::Focus,
-      },
-      BindingCommand::SwapDirection { direction } => DesktopAction::Navigate {
-        direction: Direction::from(direction),
-        operation: Navigation::Swap,
-      },
-      BindingCommand::CloseWindow => DesktopAction::Close(Target::Focused),
-      BindingCommand::ToggleFullscreen => DesktopAction::ToggleFullscreen(Target::Focused),
-      BindingCommand::ToggleFloating => DesktopAction::ToggleFloating(Target::Focused),
-      BindingCommand::TogglePinned => DesktopAction::TogglePinned(Target::Focused),
-      BindingCommand::Preselect { side } => DesktopAction::Preselect(side.map(Direction::from)),
-      BindingCommand::RunScript { name } => {
-        let Ok(found) = scripts.named(&name);
-        let id = found.ok_or(InvalidBinding::UnknownScript(name))?;
+  let action = match command {
+    BindingCommand::SwitchWorkspace {
+      workspace: AbsoluteWorkspace(workspace),
+    } => DesktopAction::Switch(workspace),
+    BindingCommand::PreviousWorkspace => DesktopAction::Previous,
+    BindingCommand::ToggleSpecialWorkspace(workspace) => {
+      DesktopAction::ToggleSpecial(workspace.name)
+    }
+    BindingCommand::MoveWindowToWorkspace {
+      workspace: AbsoluteWorkspace(workspace),
+      visit,
+    } => DesktopAction::Move {
+      target: Target::Focused,
+      workspace,
+      visit: Visit::from(visit),
+    },
+    BindingCommand::FocusDirection { direction } => DesktopAction::Navigate {
+      direction: Direction::from(direction),
+      operation: Navigation::Focus,
+    },
+    BindingCommand::SwapDirection { direction } => DesktopAction::Navigate {
+      direction: Direction::from(direction),
+      operation: Navigation::Swap,
+    },
+    BindingCommand::CloseWindow => DesktopAction::Close(Target::Focused),
+    BindingCommand::ToggleFullscreen => DesktopAction::ToggleFullscreen(Target::Focused),
+    BindingCommand::ToggleFloating => DesktopAction::ToggleFloating(Target::Focused),
+    BindingCommand::TogglePinned => DesktopAction::TogglePinned(Target::Focused),
+    BindingCommand::Preselect { side } => DesktopAction::Preselect(side.map(Direction::from)),
+    BindingCommand::RunScript { name } => {
+      let Ok(found) = scripts.named(&name);
+      let id = found.ok_or(InvalidBinding::UnknownScript(name))?;
 
-        return Ok(Binding::Script(id));
-      }
-    };
+      return Ok(Binding::Script(id));
+    }
+  };
 
-    Ok(Binding::Desktop(action))
-  }
+  Ok(Binding::Desktop(action))
+}
 
 #[derive(Debug)]
 pub enum InvalidBinding {

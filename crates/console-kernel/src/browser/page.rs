@@ -48,7 +48,7 @@ impl From<bool> for Character {
 pub(super) fn frame_bytes(size: Size<u32>) -> Result<ByteCount, HandleError> {
   (!(size.width == 0 || size.height == 0))
     .then_some(())
-    .ok_or_else(|| HandleError::BadState)?;
+    .ok_or(HandleError::BadState)?;
 
   FrameLayout::rgba(size)
     .map(|frame| ByteCount(frame.bytes))
@@ -63,7 +63,7 @@ pub(super) fn decode(address: &str) -> Result<Vec<u8>, HandleError> {
 
   (!(media_type != "text" || subtype != "plain"))
     .then_some(())
-    .ok_or_else(|| HandleError::BadState)?;
+    .ok_or(HandleError::BadState)?;
 
   let (body, _fragment) = url.decode_to_vec().map_err(|_| HandleError::BadState)?;
 
@@ -90,7 +90,7 @@ pub(super) fn paint(
 
   (width.checked_mul(height) == Some(length))
     .then_some(())
-    .ok_or_else(|| HandleError::BadState)?;
+    .ok_or(HandleError::BadState)?;
 
   pixels.fill(PAPER);
   let columns = width

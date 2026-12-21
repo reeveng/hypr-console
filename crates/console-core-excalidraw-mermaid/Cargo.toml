@@ -1,0 +1,19 @@
+[package]
+name = "console-core-excalidraw-mermaid"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-bytes.workspace = true
+console-core-geometry = { workspace = true, features = ["serde"] }
+console-core-mermaid.workspace = true
+console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

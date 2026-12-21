@@ -186,10 +186,7 @@ impl Avx512 {
   #[inline]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "This token also guarantees AVX2"
-    )
+    expect(explicit058_contain_unsafe, reason = "This token also guarantees AVX2")
   )]
   pub fn source_over_mask_bgra(
     self,

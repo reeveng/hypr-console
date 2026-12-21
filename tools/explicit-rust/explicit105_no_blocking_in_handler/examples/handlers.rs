@@ -85,3 +85,31 @@ impl SingleEffectMachine for Inline {
         Ok(SingleTransition { state: (), effect: None })
     }
 }
+
+use console_core_atomic_writes::LocalFiles;
+use console_core_parallel_execution::Worker;
+use console_core_synchronization::nonpoison;
+
+pub struct Background;
+
+impl SingleEffectMachine for Background {
+    type Input = ();
+    type State = ();
+    type Request = Worker;
+    type Effect = Never;
+
+    fn initialize(_: &(), _: Option<()>) -> Result<SingleTransition<(), Never>, Never> {
+        Ok(SingleTransition { state: (), effect: None })
+    }
+
+    fn handle(_: (), worker: Worker) -> Result<SingleTransition<(), Never>, Never> {
+        let lock = nonpoison::Mutex::new(());
+        drop(lock.try_lock());
+        drop(lock.lock());
+        let _ = worker.state();
+        let _ = worker.join();
+        let _ = LocalFiles::run(|_: &mut LocalFiles| Ok::<(), ()>(()));
+        let _ = std::fs::OpenOptions::new().read(true).open("settings");
+        Ok(SingleTransition { state: (), effect: None })
+    }
+}

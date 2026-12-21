@@ -174,7 +174,7 @@ fn checked_sort_work(item_count: usize, work_meter: &OperationWorkMeter) -> Resu
     }
 
     item_count
-        .checked_mul(item_count.ilog2() as usize + 1)
+        .checked_mul((::core::num::Wrapping(item_count.ilog2() as usize) + ::core::num::Wrapping(1)).0)
         .ok_or_else(|| <crate::Error as ::core::convert::From<crate::resources::OperationWorkError>>::from(work_meter.arithmetic_overflow()))
 }
 
@@ -511,7 +511,7 @@ fn squarify(
 
             work_meter.charge(1)?;
             sum_value = nodes[children[i1]].value;
-            i1 += 1;
+            i1 = i1.wrapping_add(1);
 
             if !::core::matches!(::core::primitive::f64::classify(sum_value), ::core::num::FpCategory::Zero) || i1 >= n {
                 break 'inner_loop_2;
@@ -589,7 +589,7 @@ fn position_node(
     let depth = nodes[idx].depth;
 
     if padding_stack.len() <= depth {
-        padding_stack.resize(depth + 1, 0.0);
+        padding_stack.resize(depth.wrapping_add(1), 0.0);
     }
 
     let mut p = padding_stack[depth];
@@ -619,11 +619,11 @@ fn position_node(
 
     p = padding_inner / 2.0;
 
-    if padding_stack.len() <= depth + 1 {
-        padding_stack.resize(depth + 2, 0.0);
+    if padding_stack.len() <= depth.wrapping_add(1) {
+        padding_stack.resize(depth.wrapping_add(2), 0.0);
     }
 
-    padding_stack[depth + 1] = p;
+    padding_stack[depth.wrapping_add(1)] = p;
 
     let padding_top = TREEMAP_SECTION_HEADER_HEIGHT_PX + TREEMAP_SECTION_INNER_PADDING_PX;
     let padding_lr = TREEMAP_SECTION_INNER_PADDING_PX;

@@ -214,7 +214,7 @@ impl<'a> FontShorthand<'a> {
             | "smaller"
         )))
         .then_some(())
-        .ok_or_else(|| Error::UnexpectedData(prev_pos))?;
+        .ok_or(Error::UnexpectedData(prev_pos))?;
       }
     }
 

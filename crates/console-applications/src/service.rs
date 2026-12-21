@@ -35,12 +35,12 @@ pub trait Trash {
   fn trash(&mut self, target: &Self::Target) -> Result<(), Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn available<Platform: Launcher>() -> impl Effect<Availability, Never, Platform> {
   Platform::available
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn launch<Platform: Launcher>(
   application: &Platform::Application,
   options: Option<&Platform::Options>,
@@ -48,7 +48,7 @@ pub fn launch<Platform: Launcher>(
   move |platform: &mut Platform| platform.launch(application, options)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn trash<Platform: Trash>(
   target: &Platform::Target,
 ) -> impl Effect<(), Platform::Error, Platform> {

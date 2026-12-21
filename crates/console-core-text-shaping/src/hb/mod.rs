@@ -1,28 +1,19 @@
-#![allow(non_camel_case_types)]
-#![allow(non_upper_case_globals)]
-#![allow(non_snake_case)]
-#![allow(clippy::collapsible_if)]
-#![allow(clippy::collapsible_else_if)]
-#![allow(clippy::comparison_chain)]
-#![allow(clippy::needless_range_loop)]
-#![allow(clippy::non_canonical_partial_ord_impl)]
-#![allow(clippy::upper_case_acronyms)]
-#![allow(clippy::too_many_arguments)]
-#![allow(clippy::wildcard_in_or_patterns)]
-#![allow(clippy::identity_op)]
-#![allow(clippy::inline_always)]
-#![allow(clippy::mut_range_bound)]
-#![allow(clippy::enum_variant_names)]
-#![allow(clippy::manual_range_patterns)]
-#![allow(clippy::type_complexity)]
-#![allow(clippy::wrong_self_convention)]
-#![allow(clippy::match_like_matches_macro)]
-#![allow(clippy::manual_range_contains)]
+#![allow(
+  non_camel_case_types,
+  reason = "the internal shaping engine retains HarfBuzz identifiers so the algorithms and Unicode tables can be compared"
+)]
+#![allow(
+  non_upper_case_globals,
+  reason = "the internal shaping engine retains HarfBuzz identifiers so the algorithms and Unicode tables can be compared"
+)]
+#![allow(
+  non_snake_case,
+  reason = "the internal shaping engine retains HarfBuzz identifiers so the algorithms and Unicode tables can be compared"
+)]
 
-mod algs;
-#[macro_use]
-pub mod buffer;
 mod aat;
+mod algs;
+pub mod buffer;
 mod cache;
 mod charmap;
 pub mod common;
@@ -52,6 +43,7 @@ mod ot_shaper_hangul;
 mod ot_shaper_hebrew;
 mod ot_shaper_indic;
 mod ot_shaper_indic_machine;
+mod syllable_machine;
 #[path = "../../../../generated/console-core-text-shaping/ot_shaper_indic_table.rs"]
 #[rustfmt::skip]
 mod ot_shaper_indic_table;
@@ -67,13 +59,11 @@ mod ot_shaper_use_machine;
 #[rustfmt::skip]
 mod ot_shaper_use_table;
 #[path = "../../../../generated/console-core-text-shaping/ot_shaper_vowel_constraints.rs"]
-#[allow(clippy::collapsible_match)]
 mod ot_shaper_vowel_constraints;
 pub(crate) mod set_digest;
 mod tables;
 mod tag;
 #[path = "../../../../generated/console-core-text-shaping/tag_table.rs"]
-#[allow(clippy::collapsible_match)]
 mod tag_table;
 mod text_parser;
 #[path = "../../../../generated/console-core-text-shaping/unicode_emoji_table.rs"]
@@ -83,6 +73,7 @@ mod unicode_emoji_table;
 #[rustfmt::skip]
 mod ucd_table;
 mod unicode;
+mod unicode_table;
 
 use console_core_font_reading::types::Tag;
 

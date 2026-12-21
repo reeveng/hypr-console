@@ -15,8 +15,8 @@ use crate::wire::{
     ThemeRadialGradientRepetitionWireV1, deserialize_optional_non_null,
 };
 
-// Derived Serde structs also accept positional sequences. Authoring objects are JSON maps;
-// delegate their field validation to the derive while excluding that alternate representation.
+
+
 macro_rules! object_deserialize {
     ($($ty:ty),+ $(,)?) => {$ (
         impl<'de> Deserialize<'de> for $ty {
@@ -47,30 +47,23 @@ macro_rules! object_serialize {
     )+};
 }
 
-/// A direct typed value or an exact, document-local token reference.
-///
-/// References never interpret dots as traversal, interpolate strings, or convert token types.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ThemeValueV1<T> {
-    /// A reference to a named value of the consumer's required type.
     Ref(ThemeReferenceV1),
-    /// A direct value with no shared binding.
     Literal(T),
 }
 
-/// A closed document-local reference object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeReferenceV1 {
-    /// The exact token identifier, including any literal dots.
     pub r#ref: String,
 }
 
 impl<'de> Deserialize<'de> for ThemeReferenceV1 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Serde also admits sequences for derived structs. In an untagged value that would
-        // misread a one-element palette/font stack as a reference instead of a literal list.
+
+
         struct ReferenceVisitor;
 
         impl<'de> serde::de::Visitor<'de> for ReferenceVisitor {
@@ -101,45 +94,31 @@ impl<'de> Deserialize<'de> for ThemeReferenceV1 {
     }
 }
 
-/// A general editable theme design with reusable typed values and semantic styles.
-///
-/// Omitted collections are empty. Explicit JSON `null` is rejected except at clearable style
-/// fields. Reference resolution and consumer-domain validation belong to the Rust materializer.
 #[derive(Debug, Default, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignV1 {
-    /// Named reusable values, keyed by stable document-local identifiers.
     #[serde(default)]
     pub tokens: BTreeMap<String, ThemeDesignTokenV1>,
-    /// Semantic defaults, applied in deterministic target-identifier order.
     #[serde(default)]
     pub styles: BTreeMap<String, ThemeDesignStyleV1>,
-    /// Scoped exceptions, applied after defaults in their authored order.
     #[serde(default)]
     pub rules: Vec<ThemeDesignRuleV1>,
-    /// Ordinal color palettes keyed by semantic target identifier.
     #[serde(default)]
     pub palettes: BTreeMap<String, ThemeValueV1<Vec<ThemeValueV1<String>>>>,
-    /// Optional authored canvas.
     #[serde(default, deserialize_with = "deserialize_optional_non_null")]
     pub canvas: Option<ThemeDesignCanvasV1>,
-    /// Optional default and family typography.
     #[serde(default, deserialize_with = "deserialize_optional_non_null")]
     pub typography: Option<ThemeDesignTypographyV1>,
-    /// Optional literal Mermaid compatibility settings.
     #[serde(default, deserialize_with = "deserialize_optional_non_null")]
     pub mermaid: Option<MermaidThemeCompatibilityWireV1>,
-    /// Optional embedded assets and font policy.
     #[serde(default, deserialize_with = "deserialize_optional_non_null")]
     pub assets: Option<ThemeAssetsWireV1>,
-    /// Optional declared capability requirements.
     #[serde(default, deserialize_with = "deserialize_optional_non_null")]
     pub requirements: Option<ThemeRequirementsWireV1>,
 }
 
 impl ThemeDesignV1 {
-    /// Serializes the editable design using RFC 8785 JSON Canonicalization Scheme.
     pub fn canonical_json_bytes(&self) -> Result<Vec<u8>, CanonicalJsonError> {
         match {
             ::core::primitive::bool::then_some(self.contains_non_finite_number(), ())
@@ -172,15 +151,7 @@ impl Serialize for ThemeDesignV1 {
             ::core::option::Option::None => {},
         }
 
-        let field_count = usize::from(!self.tokens.is_empty())
-            + usize::from(!self.styles.is_empty())
-            + usize::from(!self.rules.is_empty())
-            + usize::from(!self.palettes.is_empty())
-            + usize::from(self.canvas.is_some())
-            + usize::from(self.typography.is_some())
-            + usize::from(self.mermaid.is_some())
-            + usize::from(self.assets.is_some())
-            + usize::from(self.requirements.is_some());
+        let field_count = ::core::primitive::usize::wrapping_add(usize::from(!self.tokens.is_empty()), usize::from(!self.styles.is_empty())).wrapping_add(usize::from(!self.rules.is_empty())).wrapping_add(usize::from(!self.palettes.is_empty())).wrapping_add(usize::from(self.canvas.is_some())).wrapping_add(usize::from(self.typography.is_some())).wrapping_add(usize::from(self.mermaid.is_some())).wrapping_add(usize::from(self.assets.is_some())).wrapping_add(usize::from(self.requirements.is_some()));
         let mut state = serializer.serialize_struct("ThemeDesignV1", field_count)?;
 
         match {
@@ -258,48 +229,27 @@ impl Serialize for ThemeDesignV1 {
     }
 }
 
-/// A reusable typed value and optional editor presentation metadata.
-///
-/// The JSON shape places `type` and `value` alongside the metadata. Metadata does not affect
-/// materialization or confer a rendering capability.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeDesignTokenV1 {
-    /// Optional human-readable editor label.
     pub label: Option<String>,
-    /// Optional explanatory editor text.
     pub description: Option<String>,
-    /// Optional editor display group, independent of the token identifier.
     pub group: Option<String>,
-    /// The token's declared type and direct value or same-type alias.
     pub value: ThemeDesignTokenValueV1,
 }
 
-/// The finite vocabulary of reusable theme values.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ThemeDesignTokenValueV1 {
-    /// A color string.
     Color(ThemeValueV1<String>),
-    /// A dimensionless number, validated at each consumer.
     Number(ThemeValueV1<f32>),
-    /// A string, constrained to a consumer's accepted choices where applicable.
     String(ThemeValueV1<String>),
-    /// A pixel or percentage length, constrained by the consumer.
     Length(ThemeValueV1<ThemeLengthWireV1>),
-    /// Pixel insets in the compact or four-sided shape.
     Insets(ThemeValueV1<ThemeInsetsWireV1>),
-    /// A line-height keyword, multiplier, or pixel value.
     LineHeight(ThemeValueV1<ThemeLineHeightWireV1>),
-    /// An ordered font-family stack.
     FontStack(ThemeValueV1<Vec<String>>),
-    /// An ordered color palette whose entries may reference color tokens.
     Palette(ThemeValueV1<Vec<ThemeValueV1<String>>>),
-    /// A solid, gradient, or pattern paint.
     Paint(ThemeValueV1<ThemeDesignPaintV1>),
-    /// A stroke patch.
     Stroke(ThemeValueV1<ThemeDesignStrokeV1>),
-    /// A text-style patch.
     TextStyle(ThemeValueV1<ThemeDesignTextStyleV1>),
-    /// A shadow stack or explicit effect graph.
     Effect(ThemeValueV1<ThemeDesignEffectV1>),
 }
 
@@ -317,10 +267,7 @@ impl Serialize for ThemeDesignTokenV1 {
             ::core::option::Option::None => {},
         }
 
-        let field_count = 2
-            + usize::from(self.label.is_some())
-            + usize::from(self.description.is_some())
-            + usize::from(self.group.is_some());
+        let field_count = ::core::primitive::usize::wrapping_add(2, usize::from(self.label.is_some())).wrapping_add(usize::from(self.description.is_some())).wrapping_add(usize::from(self.group.is_some()));
         let mut state = serializer.serialize_struct("ThemeDesignTokenV1", field_count)?;
 
         match &self.label {
@@ -370,8 +317,8 @@ impl Serialize for ThemeDesignTokenV1 {
     }
 }
 
-// The tagged bridge keeps metadata and the typed payload closed without combining serde's
-// flattening and deny_unknown_fields attributes.
+
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 enum ThemeDesignTokenDecodeV1 {
@@ -434,190 +381,141 @@ impl<'de> Deserialize<'de> for ThemeDesignTokenV1 {
     }
 }
 
-/// A semantic target and optional existing family, variant, and ordinal selectors.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignRuleV1 {
-    /// Semantic target identifier.
     pub target: String,
-    /// Optional diagram-family identifier.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub family: Option<String>,
-    /// Optional semantic variant identifier.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub variant: Option<String>,
-    /// Optional exact or cyclic ordinal selector.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub ordinal: Option<ThemeOrdinalSelectorWireV1>,
-    /// The authored style patch.
     pub style: ThemeDesignStyleV1,
 }
 
-/// A reference-capable style patch with the existing omission and explicit-clear semantics.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignStyleV1 {
-    /// Fill paint.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub fill: SpecifiedWireV1<ThemeValueV1<ThemeDesignPaintV1>>,
-    /// Overall paint opacity.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub opacity: SpecifiedWireV1<ThemeValueV1<f32>>,
-    /// Fill-specific opacity.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub fill_opacity: SpecifiedWireV1<ThemeValueV1<f32>>,
-    /// Optional stroke patch or whole-stroke reference; `null` is rejected.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub stroke: Option<ThemeValueV1<ThemeDesignStrokeV1>>,
-    /// Geometry radius, constrained to pixel lengths by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub radius: SpecifiedWireV1<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Padding in pixels.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub padding: SpecifiedWireV1<ThemeValueV1<ThemeInsetsWireV1>>,
-    /// Optional text-style patch or whole-style reference; `null` is rejected.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub typography: Option<ThemeValueV1<ThemeDesignTextStyleV1>>,
-    /// Atomic effect value or reference.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub effect: SpecifiedWireV1<ThemeValueV1<ThemeDesignEffectV1>>,
 }
 
-/// A reference-capable stroke patch.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignStrokeV1 {
-    /// Stroke paint.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub paint: SpecifiedWireV1<ThemeValueV1<ThemeDesignPaintV1>>,
-    /// Stroke width, constrained to pixel lengths by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub width: SpecifiedWireV1<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Stroke dash lengths in pixels.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub dasharray: SpecifiedWireV1<Vec<ThemeValueV1<f32>>>,
-    /// Stroke line-cap identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub linecap: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Stroke line-join identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub linejoin: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Stroke-specific opacity.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub opacity: SpecifiedWireV1<ThemeValueV1<f32>>,
 }
 
-/// A reference-capable text-style patch.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignTextStyleV1 {
-    /// Font-family stack.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub font_stack: SpecifiedWireV1<ThemeValueV1<Vec<String>>>,
-    /// Font size, constrained to pixel lengths by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub font_size_px: SpecifiedWireV1<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Numeric font weight, constrained to the supported integer domain by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub font_weight: SpecifiedWireV1<ThemeValueV1<f32>>,
-    /// Font-style identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub font_style: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Line-height keyword, unitless multiplier, or pixel value.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub line_height: SpecifiedWireV1<ThemeValueV1<ThemeLineHeightWireV1>>,
-    /// Letter spacing, constrained to pixel lengths by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub letter_spacing_px: SpecifiedWireV1<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Word spacing, constrained to pixel lengths by its consumers.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub word_spacing_px: SpecifiedWireV1<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Text-transform identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub transform: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Text-decoration identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub decoration: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Text-alignment identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub text_align: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// White-space identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub white_space: SpecifiedWireV1<ThemeValueV1<String>>,
-    /// Text-wrap identifier.
     #[serde(default, skip_serializing_if = "SpecifiedWireV1::is_unspecified")]
     pub wrap: SpecifiedWireV1<ThemeValueV1<String>>,
 }
 
-/// Default and family-specific authored typography.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignTypographyV1 {
-    /// Optional default text-style patch or reference.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub default: Option<ThemeValueV1<ThemeDesignTextStyleV1>>,
-    /// Family-specific text-style patches or references.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub families: BTreeMap<String, ThemeValueV1<ThemeDesignTextStyleV1>>,
 }
 
-/// A compact color or a structured authored paint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ThemeDesignPaintV1 {
-    /// Compact literal color, including `"transparent"`.
     Color(String),
-    /// Structured paint with reference-capable fields.
     Structured(ThemeDesignPaintObjectV1),
 }
 
-/// Structured paints accepted by the design contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ThemeDesignPaintObjectV1 {
-    /// Fully transparent paint.
     Transparent,
-    /// Solid paint with a color value or reference.
     Solid {
-        /// Solid color.
         color: ThemeValueV1<String>,
     },
-    /// A linear gradient.
     LinearGradient {
-        /// Gradient angle in degrees.
         angle_degrees: ThemeValueV1<f32>,
-        /// Color stops in source order.
         stops: Vec<ThemeDesignGradientStopV1>,
-        /// Optional existing literal repetition configuration.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
@@ -625,17 +523,11 @@ pub enum ThemeDesignPaintObjectV1 {
         )]
         repetition: Option<ThemeLinearGradientRepetitionWireV1>,
     },
-    /// A radial gradient.
     RadialGradient {
-        /// Horizontal center.
         center_x: ThemeValueV1<ThemeLengthWireV1>,
-        /// Vertical center.
         center_y: ThemeValueV1<ThemeLengthWireV1>,
-        /// Gradient radius.
         radius: ThemeValueV1<ThemeLengthWireV1>,
-        /// Color stops in source order.
         stops: Vec<ThemeDesignGradientStopV1>,
-        /// Optional existing literal repetition configuration.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
@@ -643,24 +535,17 @@ pub enum ThemeDesignPaintObjectV1 {
         )]
         repetition: Option<ThemeRadialGradientRepetitionWireV1>,
     },
-    /// A typed pattern request; acceptance does not establish renderer support.
     Pattern {
-        /// Existing pattern-kind identifier.
         pattern: String,
-        /// Pattern cell width, constrained to pixels by its consumers.
         cell_width: ThemeValueV1<ThemeLengthWireV1>,
-        /// Pattern cell height, constrained to pixels by its consumers.
         cell_height: ThemeValueV1<ThemeLengthWireV1>,
-        /// Foreground color.
         foreground: ThemeValueV1<String>,
-        /// Optional background color.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
             skip_serializing_if = "Option::is_none"
         )]
         background: Option<ThemeValueV1<String>>,
-        /// Optional pattern angle in degrees.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
@@ -670,16 +555,12 @@ pub enum ThemeDesignPaintObjectV1 {
     },
 }
 
-/// A reference-capable color stop in an authored gradient.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignGradientStopV1 {
-    /// Stop position in the supported unit interval.
     pub offset: ThemeValueV1<f32>,
-    /// Stop color.
     pub color: ThemeValueV1<String>,
-    /// Optional multiplier applied to the resolved color's alpha.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
@@ -688,22 +569,18 @@ pub struct ThemeDesignGradientStopV1 {
     pub opacity: Option<ThemeValueV1<f32>>,
 }
 
-/// Authored canvas paint, ordered layers, and bleed.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignCanvasV1 {
-    /// Optional canvas base paint or reference.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub base: Option<ThemeValueV1<ThemeDesignPaintV1>>,
-    /// Canvas layers from back to front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<ThemeDesignCanvasLayerV1>,
-    /// Optional pixel bleed.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
@@ -712,35 +589,29 @@ pub struct ThemeDesignCanvasV1 {
     pub bleed: Option<ThemeValueV1<ThemeInsetsWireV1>>,
 }
 
-/// An ordered authored canvas layer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignCanvasLayerV1 {
-    /// Layer paint or reference.
     pub paint: ThemeValueV1<ThemeDesignPaintV1>,
-    /// Optional layer opacity.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub opacity: Option<ThemeValueV1<f32>>,
-    /// Optional existing blend-mode identifier.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub blend_mode: Option<String>,
-    /// Optional horizontal offset, constrained to pixels by its consumers.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub offset_x: Option<ThemeValueV1<ThemeLengthWireV1>>,
-    /// Optional vertical offset, constrained to pixels by its consumers.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
@@ -749,62 +620,45 @@ pub struct ThemeDesignCanvasLayerV1 {
     pub offset_y: Option<ThemeValueV1<ThemeLengthWireV1>>,
 }
 
-/// Explicit composition of the shadows in an authored stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeShadowCompositionV1 {
-    /// Every shadow reads the original terminal; shadows paint in order below the source.
     Independent,
-    /// Each shadow reads the previous complete result, matching sequential drop shadows.
     Cascade,
 }
 
-/// An authored shadow stack or an advanced literal graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ThemeDesignEffectV1 {
-    /// Common hard shadows, soft shadows, and glows with explicit composition.
     ShadowStack {
-        /// Whether shadows read the original or accumulated terminal.
         composition: ThemeShadowCompositionV1,
-        /// Optional interpolation space; the new convenience defaults to sRGB.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
             skip_serializing_if = "Option::is_none"
         )]
         color_space: Option<String>,
-        /// Shadows in authored paint order.
         shadows: Vec<ThemeDesignShadowV1>,
     },
-    /// An explicit existing effect graph, without a public lowered graph identifier.
     Graph {
-        /// Optional existing graph interpolation space.
         #[serde(
             default,
             deserialize_with = "deserialize_optional_non_null",
             skip_serializing_if = "Option::is_none"
         )]
         color_space: Option<String>,
-        /// Existing literal primitives in authored order.
         primitives: Vec<ThemeEffectPrimitiveWireV1>,
     },
 }
 
-/// One authored shadow; inset and spread are deliberately unsupported convenience fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignShadowV1 {
-    /// Signed horizontal diagram-space pixel offset.
     pub offset_x: ThemeValueV1<ThemeLengthWireV1>,
-    /// Signed vertical diagram-space pixel offset.
     pub offset_y: ThemeValueV1<ThemeLengthWireV1>,
-    /// Gaussian standard deviation in pixels; zero produces a hard shadow.
     pub std_deviation: ThemeValueV1<ThemeLengthWireV1>,
-    /// Shadow color.
     pub color: ThemeValueV1<String>,
-    /// Optional multiplier applied to the resolved color's alpha.
     #[serde(
         default,
         deserialize_with = "deserialize_optional_non_null",
@@ -996,43 +850,31 @@ impl ContainsNonFiniteNumber for ThemeDesignShadowV1 {
     }
 }
 
-/// The finite consumer domain for a reusable authoring value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignValueDomain {
-    /// Expected reusable-value type.
     pub value_type: String,
-    /// Admitted finite string choices, when constrained.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
-    /// Admitted length units.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub units: Vec<String>,
-    /// Inclusive numeric minimum, when constrained.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<f32>,
-    /// Inclusive numeric maximum, when constrained.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<f32>,
 }
 
-/// One authored reference, independent of which rule wins at execution time.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignReferenceUse {
-    /// Exact document-local token identifier.
     pub token: String,
-    /// JSON Pointer to the authored consumer.
     pub path: String,
-    /// Consumer-owned units, choices, and bounds.
     pub domain: ThemeDesignValueDomain,
 }
 
-/// On-demand inspection of declared authoring bindings.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 #[serde(remote = "Self")]
 pub struct ThemeDesignInspection {
-    /// Declared references and consumer domains in deterministic traversal order.
     pub references: Vec<ThemeDesignReferenceUse>,
 }
 

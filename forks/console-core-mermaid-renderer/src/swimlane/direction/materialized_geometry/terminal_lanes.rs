@@ -91,7 +91,7 @@ fn terminal_lane_for(
     let adjacent = if at_start {
         &points[1]
     } else {
-        &points[points.len() - 2]
+        &points[points.len().wrapping_sub(2)]
     };
     let boundary = rect_intersection(node, endpoint);
     let rail_end = if orthogonally_aligned(adjacent, &boundary) {
@@ -259,11 +259,11 @@ fn shifted_candidate(
         return Some(candidate);
     }
 
-    let rail_end_is_adjacent = same_point(&points[points.len() - 2], &lane.rail_end, EPSILON);
+    let rail_end_is_adjacent = same_point(&points[points.len().wrapping_sub(2)], &lane.rail_end, EPSILON);
     let before_end = if rail_end_is_adjacent {
-        points.len() - 2
+        points.len().wrapping_sub(2)
     } else {
-        points.len() - 1
+        points.len().wrapping_sub(1)
     };
     let before = &points[..before_end];
 
@@ -353,7 +353,7 @@ pub(in crate::swimlane::direction) fn separate_shared_rendered_terminal_lanes(
         let mut replacement = None;
 
         'pairs: for first_index in 0..lanes.len() {
-            'over_second_index_3: for second_index in first_index + 1..lanes.len() {
+            'over_second_index_3: for second_index in first_index.wrapping_add(1)..lanes.len() {
                 work_budget.charge(1)?;
                 let first = &lanes[first_index];
                 let second = &lanes[second_index];

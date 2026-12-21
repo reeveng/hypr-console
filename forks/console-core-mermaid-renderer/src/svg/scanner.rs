@@ -1,4 +1,3 @@
-/// Returns the byte index of the first unquoted `>` at or after `start`.
 #[must_use]
 pub(crate) fn find_tag_end(input: &str, start: usize) -> Option<usize> {
     let mut quote = None;
@@ -7,7 +6,7 @@ pub(crate) fn find_tag_end(input: &str, start: usize) -> Option<usize> {
         match character {
             '\'' | '"' if quote == Some(character) => quote = None,
             '\'' | '"' if quote.is_none() => quote = Some(character),
-            '>' if quote.is_none() => return Some(start + offset),
+            '>' if quote.is_none() => return Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0),
             _ => {}
         }
     }

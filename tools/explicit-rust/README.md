@@ -19,6 +19,7 @@ which stable cannot do; `rust-toolchain.toml` pins the nightly and the
 
     just explicit        the rules, by kind, by count
     just explicit-gate   run the merge audit
+    just explicit-test   check lint configuration and compiler fixtures
     just explicit-fix PACKAGE   apply automatic fixes to one package
     just explicit-fix-branches -p PACKAGE --all-targets   apply the enum match rewrites
     just explicit-rust fix-all  apply and recheck fixes across the workspace and the UEFI kernel
@@ -99,7 +100,135 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   Exercise the normal driver entry point when the change depends on how a
   request arrives or how an effect runs.
 
+### Checking effect contracts
+
+Use [`verify`](../../crates/console-core-state-machine/src/transcript.rs)
+when a property must hold after every request. Its callback sees initialization
+and each transition, including silent ones, with both states and the ordered
+effects. Return a typed error to stop at the first violation. Only this test
+path clones the prior state. The [Downloads search tests](../../crates/console-application-downloads/tests/the_async_searches.rs)
+check the same contract over each FIFO interleaving. A stale completion must
+leave state unchanged and emit nothing, even when a later completion would
+make the final state look correct.
+
+Declare the services each effect may use in `EffectDependencies::services`.
+For example, Downloads needs both `Process` and `Panels` to launch a search
+and request a redraw. Keeping the result requires `FileSystem` even when
+the user has no cache directory.
+
+[EXPLICIT111](explicit111_undeclared_service/src/lib.rs) reports an error when an effect
+arm or its match guard reaches a recognized operation missing from its declaration. It follows
+statically resolved local helpers and reports the call chain. It reads literal
+service slices shared by an enum or returned by a match on its variants.
+The checks cover selected filesystem, process, clock and panel calls.
+
+Put a service limit on a module or function using a separate documentation
+line. The spelling and final period are significant.
+
+```rust
+#[doc = "Uses no services."]
+mod lifecycle;
+
+#[doc = "Uses services `FileSystem`, `Clock`."]
+mod cache;
+```
+
+Each function must respect its own limit and every enclosing module limit.
+On a function, the line also exports the complete set of services callers
+must declare. Rust carries it in crate metadata even when the caller cannot
+inspect the body. See [LocalFiles::run](../../crates/console-core-atomic-writes/src/lib.rs)
+and [frames::tell](../../crates/console-panel-user-interface/src/frames.rs).
+The lint cannot infer the work of dynamic calls, deferred closures, external
+helpers without summaries, or payload-dependent service declarations.
+
+For permissions that depend on the request, capture the allowed operation
+before moving the old state. Call `Transition::authorize` on the proposed
+transition. The callback sees the resulting state and each effect in order.
+Keep the callback free of side effects. Run the returned batch only after
+every check passes. The [Downloads driver](../../crates/console-application-downloads/src/searches.rs)
+checks the operation, search identity, kind and job status. It closes the
+workers on a violation.
+
+### Locks and cleanup
+
+[EXPLICIT112](explicit112_blocking_scope/src/lib.rs) reports an error for a
+recognized wait or I/O operation in a `Drop` implementation. It also checks
+for waits while a local standard mutex or read/write guard can still be held.
+Drop guards before joining workers. A condition variable may consume the
+guard it releases while waiting. Other guards must already be released.
+
+Prefer one lock at a time. If nesting is required, put a line such as
+`#[doc = "Lock rank 1."]` on the type **inside** the first lock and a higher
+rank on the type inside the second. Every held guard must have a lower rank
+than every acquisition reached directly or through a local helper. Unknown
+and equal ranks are rejected. For a leaf lock protecting a plain value,
+the rank can go on the lock field. Use a named payload when the guard
+itself needs to remain live across another acquisition. The
+[AV1 scheduler](../../crates/console-core-video-decoding-aomedia-video-1/src/internal.rs)
+uses both forms.
+[Music](../../crates/console-music-service/src/sounding.rs) takes the
+playback state lock before the sleep inhibitor lock and releases both
+before requesting an inhibitor. The [compiler fixtures](explicit112_blocking_scope/examples/critical.rs)
+exercise moves, branches, explicit release, and reversed acquisitions.
+
+Run cleanup explicitly after the last user of a resource finishes. Save the
+operation's result, run the release effect on both success and failure, then
+return the result. For example, [WorkQueue::drain](../../crates/console-concurrency/src/host/work_queue.rs)
+joins workers through the executor after the caller releases any queue lock.
+The effect runs synchronously on the caller. Consume the owner or take its
+handles so a later destructor cannot repeat the work. Keep a fallback for
+unwinding and for cancellation before the release effect runs.
+
+For a fallback that must finish synchronously, call
+[`portable::run_on_drop`](../../crates/console-core-state-machine/src/portable.rs)
+directly in `Drop`. Pass the release effect, `self`, and a nonempty
+literal explaining the lifetime guarantee. A method taking `&mut self` and
+returning a `Result` already implements the portable effect interface, as in
+the [camera stream](../../crates/console-operating-system-linux/src/camera.rs).
+The runner returns the effect's result to the owner. EXPLICIT112 still
+checks other calls in the destructor, indirect calls to the runner, and
+waits under a guard.
+
+Use [TemporaryPath](../../crates/console-core-atomic-writes/src/filesystem/temporary_path.rs)
+for an exclusively owned file or scratch directory. Call `moved` immediately
+after a successful rename. Run `cleanup()` with the filesystem to report
+failures through the owner's callback, or call `remove` to handle a deletion
+error directly. Scope exit removes an unreleased path synchronously.
+
+The guard check uses whole local variables in compiler MIR. It skips test
+functions and test modules, where a lock often serializes a shared fixture.
+Guards stored in containers, deferred work and indirect calls can escape
+analysis. The destructor check follows statically resolved local helpers.
+For intrinsic destructor work such as returning a timed mutex's value,
+document the invariant at the operation with a local `expect`.
+These checks do not prove deadlock freedom.
+
+The [resource proof](../../crates/console-program-lifetime/proofs/resource.rs)
+checks one acquisition across all modeled body and release outcomes. The
+host tests cover actual unwinding, including failure during cleanup.
+
+```sh
+just explicit-gate --package console-application-downloads \
+  --rules explicit111_undeclared_service,explicit112_blocking_scope --selected-rules-only
+cargo kani -p console-program-lifetime --no-default-features --lib --harness release_obligation
+cargo test -p console-program-lifetime --lib
+```
+
 ## CI
+
+`just explicit-test [BASE]` checks the lint configuration and runs the compiler
+fixtures for rules changed since BASE (default HEAD), including new local rules.
+It always runs EXPLICIT018, 105, 111 and 112. These tests check that invalid
+examples still produce the expected diagnostics and valid examples stay clean.
+The blocking fixtures compile against our real locks, workers and filesystem
+runner. When a method moves, check the operation table and the fixture together.
+A missing diagnostic can otherwise go unnoticed in both revisions of an audit.
+
+The configuration tests require every root workspace member to inherit the
+workspace lints. They check literal `dylint_lib` predicates against the lint
+workspace's Cargo metadata, including in code disabled on this target. They also
+check that a gated Explicit Rust `allow` or `expect` names the corresponding
+rule. Clippy attributes can be written directly with a reason.
 
 The Rust checks workflow compares Explicit Rust findings in changed workspace
 packages and owned forks against the base revision. It uses the same default
@@ -242,6 +371,8 @@ process, and login boundaries.
     EXPLICIT108  host operations go through the packages that own them
     EXPLICIT109  use the duration owned by console-core-time
     EXPLICIT110  store operation outcomes as named states or typed results
+    EXPLICIT111  a service missing from an effect declaration or outside a declared limit
+    EXPLICIT112  a blocking destructor, a wait under a guard, or an unordered lock acquisition
 
 EXPLICIT110 checks boolean fields and bindings named for operation outcomes,
 including atomic flags. It also checks bindings, assignments, and struct

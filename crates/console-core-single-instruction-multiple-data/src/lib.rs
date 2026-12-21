@@ -434,7 +434,9 @@ mod tests {
 
   fn div_255_exact(value: u16) -> Result<u8, core::convert::Infallible> {
     let rounded = value.saturating_add(128);
-    let shifted = rounded.saturating_add(rounded.wrapping_shr(8)).wrapping_shr(8);
+    let shifted = rounded
+      .saturating_add(rounded.wrapping_shr(8))
+      .wrapping_shr(8);
     let [low, _] = shifted.to_le_bytes();
 
     Ok(low)
@@ -471,11 +473,7 @@ mod tests {
         for (actual_pixel, original_pixel) in written.iter().zip(&base) {
           let mut expected = [0_u8; 4];
 
-          for ((out, dst), src) in expected
-            .iter_mut()
-            .zip(original_pixel)
-            .zip(pixel)
-          {
+          for ((out, dst), src) in expected.iter_mut().zip(original_pixel).zip(pixel) {
             let Ok(blended) = div_255_exact(
               u16::from(src)
                 .saturating_mul(alpha)
@@ -488,7 +486,10 @@ mod tests {
         }
 
         for (actual_tail, original_tail) in tail.iter().zip(base.iter().skip(count)) {
-          assert_eq!(actual_tail, original_tail, "{simd:?} tail coverage {coverage}");
+          assert_eq!(
+            actual_tail, original_tail,
+            "{simd:?} tail coverage {coverage}"
+          );
         }
       }
     }
@@ -565,9 +566,7 @@ mod tests {
           .split_at_checked(count)
           .ok_or(FixtureError::RowPrefix)?;
 
-        for ((actual_pixel, original_pixel), &alpha) in
-          written.iter().zip(&base).zip(cov_slice)
-        {
+        for ((actual_pixel, original_pixel), &alpha) in written.iter().zip(&base).zip(cov_slice) {
           let Ok(expected) = expected_mask_pixel(*original_pixel, tint, alpha);
           assert_eq!(*actual_pixel, expected, "{simd:?} len {len} alpha {alpha}");
         }

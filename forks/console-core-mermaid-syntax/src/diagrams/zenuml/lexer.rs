@@ -240,7 +240,9 @@ impl<'a> Lexer<'a> {
 
     fn bump_char(&mut self) -> Option<char> {
         let ch = self.rest().chars().next()?;
-        self.offset += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(ch)
     }
 
@@ -302,7 +304,9 @@ impl<'a> Lexer<'a> {
 
         if self.starts_with(".") {
             has_dot = true;
-            self.offset += 1;
+
+            match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.offset = scan_ascii_digits(self.source, self.offset);
         }
 
@@ -336,7 +340,7 @@ impl<'a> Lexer<'a> {
 
     fn dot_or_number(&mut self) -> Token {
         let start = self.offset;
-        let digit_start = start + 1;
+        let digit_start = start.wrapping_add(1);
         let digits_end = scan_ascii_digits(self.source, digit_start);
 
         if digits_end == digit_start {
@@ -375,15 +379,15 @@ impl<'a> Lexer<'a> {
 
     fn money(&mut self) -> Option<Token> {
         let start = self.offset;
-        let number_start = start + 1;
+        let number_start = start.wrapping_add(1);
         let mut end = scan_ascii_digits(self.source, number_start);
 
         if end > number_start {
             if self.source[end..].starts_with('.') {
-                end = scan_ascii_digits(self.source, end + 1);
+                end = scan_ascii_digits(self.source, end.wrapping_add(1));
             }
         } else if self.source[number_start..].starts_with('.') {
-            let digits_start = number_start + 1;
+            let digits_start = number_start.wrapping_add(1);
             end = scan_ascii_digits(self.source, digits_start);
 
             if end == digits_start {
@@ -404,14 +408,18 @@ impl<'a> Lexer<'a> {
 
     fn string(&mut self) -> Token {
         let start = self.offset;
-        self.offset += 1;
+
+        match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let mut value = String::new();
         let mut closed = false;
 
         while self.offset < self.source.len() {
             if self.starts_with("\"\"") {
                 value.push('"');
-                self.offset += 2;
+
+                match (2, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -426,7 +434,8 @@ impl<'a> Lexer<'a> {
 
             match ch {
                 '"' => {
-                    self.offset += 1;
+                    match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     closed = true;
                     break;
                 },
@@ -438,7 +447,8 @@ impl<'a> Lexer<'a> {
             }
 
             value.push(ch);
-            self.offset += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         self.title_allowed = false;
@@ -451,7 +461,8 @@ impl<'a> Lexer<'a> {
 
     fn annotation(&mut self) -> Token {
         let start = self.offset;
-        self.offset += 1;
+
+        match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         while self
             .rest()
@@ -459,7 +470,7 @@ impl<'a> Lexer<'a> {
             .next()
             .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         {
-            self.offset += 1;
+            match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let value = &self.source[start..self.offset];
@@ -476,7 +487,8 @@ impl<'a> Lexer<'a> {
 
     fn color(&mut self) -> Option<Token> {
         let start = self.offset;
-        self.offset += 1;
+
+        match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         while self
             .rest()
@@ -484,10 +496,10 @@ impl<'a> Lexer<'a> {
             .next()
             .is_some_and(|byte| byte.is_ascii_hexdigit())
         {
-            self.offset += 1;
+            match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
-        if self.offset == start + 1 {
+        if self.offset == start.wrapping_add(1) {
             self.offset = start;
             return None;
         }
@@ -502,7 +514,9 @@ impl<'a> Lexer<'a> {
 
     fn comment(&mut self) -> Token {
         let start = self.offset;
-        self.offset += 2;
+
+        match (2, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let body_start = self.offset;
 
         while self
@@ -588,7 +602,9 @@ impl<'a> Lexer<'a> {
 
     fn fixed(&mut self, width: usize, kind: TokenKind) -> Token {
         let start = self.offset;
-        self.offset += width;
+
+        match (width, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.title_allowed = false;
         Token::new(kind, start, self.offset)
     }
@@ -653,7 +669,7 @@ impl Iterator for Lexer<'_> {
 
         if matches!(ch, '\r' | '\n') {
             if ch == '\r' && self.starts_with("\r\n") {
-                self.offset += 2;
+                match (2, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else {
                 self.bump_char();
             }
@@ -791,7 +807,7 @@ fn scan_ascii_digits(source: &str, mut offset: usize) -> usize {
         .get(offset)
         .is_some_and(u8::is_ascii_digit)
     {
-        offset += 1;
+        offset = (::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0;
     }
 
     offset
@@ -805,14 +821,14 @@ fn digit_leading_name_end(source: &str, digits_end: usize) -> Option<usize> {
         return None;
     }
 
-    let mut end = digits_end + first.len_utf8();
+    let mut end = (::core::num::Wrapping(digits_end) + ::core::num::Wrapping(first.len_utf8())).0;
 
     while let Some(ch) = source[end..].chars().next() {
         if !is_identifier_continue(ch) {
             break;
         }
 
-        end += ch.len_utf8();
+        match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     Some(end)
@@ -824,7 +840,7 @@ fn known_unit_end(source: &str, number_end: usize) -> Option<usize> {
         .iter()
         .filter(|unit| source[number_end..].starts_with(**unit))
         .max_by_key(|unit| unit.len())
-        .map(|unit| number_end + unit.len())
+        .map(|unit| (::core::num::Wrapping(number_end) + ::core::num::Wrapping(unit.len())).0)
 }
 
 #[must_use]
@@ -863,7 +879,7 @@ fn title_right_edge_is_directive(source: &str, mut offset: usize) -> bool {
         .next()
         .is_some_and(|ch| matches!(ch, ' ' | '\t'))
     {
-        offset += source[offset..].chars().next().map_or(0, char::len_utf8);
+        match (source[offset..].chars().next().map_or(0, char::len_utf8), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
     }
 
     !source[offset..]

@@ -26,10 +26,15 @@ fn main() -> ExitCode {
     .split_first()
     .and_then(|(first, rest)| first.to_str().map(|name| (name, rest)))
   {
-    Some(("--desktop", options)) => report(desktop::start(options)),
-    Some((switching_compositor::REQUEST, [])) => {
-      report(switching_compositor::request().map_err(Into::into))
-    }
+    Some(("--desktop", options)) => report(desktop::start(options).run(&mut LocalPlaces)),
+    Some((switching_compositor::REQUEST, [])) => report(
+      switching_compositor::request()
+        .run(&mut (
+          LocalPlaces,
+          console_operating_system_linux::unix_stream::LocalSocket,
+        ))
+        .map_err(Into::into),
+    ),
     Some(_) => report(rust_compositor::start(&arguments)),
     None => match arguments.as_slice() {
       [] => legacy_startup(),

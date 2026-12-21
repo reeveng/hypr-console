@@ -211,7 +211,7 @@ pub fn encoded(bytes: &[u8]) -> Result<Option<Code>, Never> {
   let Ok(many) = fitted::<_, u32>(bytes.len());
 
   let chosen = SIZES.iter().zip(1_u32..).find(|(size, version)| {
-    let counted = match ::core::cmp::PartialOrd::partial_cmp(&(*version), &(10)) {
+    let counted = match ::core::cmp::PartialOrd::partial_cmp(version, &(10)) {
       Some(::core::cmp::Ordering::Less) => 8,
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 16,
     };

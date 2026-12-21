@@ -13,9 +13,6 @@ mod spotless;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
-/// Alpha selection handle for a built-in diagram theme preset.
-///
-/// Use [`theme_preset_descriptors`] for discovery so callers also observe each preset's maturity.
 pub enum ThemePreset {
     #[default]
     EditorLight,
@@ -63,11 +60,6 @@ impl ThemePresetParseError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-/// One scoped catalog qualification declaration for a preset recipe revision.
-///
-/// This is metadata, not a proof receipt. A catalog owner must obtain fresh execution evidence
-/// before publishing a cell. The profile identifies the tested scenario and resource conditions;
-/// the admission status must not be inferred from the cell's presence.
 pub struct ThemePresetQualifiedCell {
     family_id: &'static str,
     output_id: &'static str,
@@ -76,10 +68,6 @@ pub struct ThemePresetQualifiedCell {
 }
 
 impl ThemePresetQualifiedCell {
-    /// Describes a declared scope; construction does not grant qualification.
-    ///
-    /// IDs are open strings. Consumers must understand the profile and admission status before
-    /// relying on the claim; an unknown value is never equivalent to portable support.
     #[must_use]
     pub const fn new(
         family_id: &'static str,
@@ -95,25 +83,21 @@ impl ThemePresetQualifiedCell {
         }
     }
 
-    /// Returns the stable diagram-family identifier.
     #[must_use]
     pub const fn family_id(self) -> &'static str {
         self.family_id
     }
 
-    /// Returns the stable render-output identifier.
     #[must_use]
     pub const fn output_id(self) -> &'static str {
         self.output_id
     }
 
-    /// Identifies the qualification scenario and its required resource conditions.
     #[must_use]
     pub const fn profile_id(self) -> &'static str {
         self.profile_id
     }
 
-    /// Returns the observed target admission class, such as `portable` or `host_dependent`.
     #[must_use]
     pub const fn admission_status(self) -> &'static str {
         self.admission_status
@@ -136,7 +120,6 @@ impl ThemePresetDescriptor {
         catalog::entry_at(self.catalog_index as usize)
     }
 
-    /// Describes this recipe under the effective compiler policy without granting qualification.
     #[must_use]
     pub fn describe(self, compiler: &DiagramThemeCompiler) -> ThemePresetMetadataV1 {
         let availability_reason_ids = match compiler
@@ -190,11 +173,6 @@ impl ThemePresetDescriptor {
         self.entry().is_dark()
     }
 
-    /// Returns the open-string maturity reported by discovery surfaces.
-    ///
-    /// Built-in presets are usable alpha inventory, not stable compatibility promises. A future
-    /// maturity promotion is backed by a different qualified descriptor revision rather than by
-    /// the preset's presence in this catalog alone.
     #[must_use]
     pub const fn maturity(self) -> &'static str {
         self.entry().maturity()
@@ -231,10 +209,6 @@ pub const fn theme_preset_descriptors() -> &'static [ThemePresetDescriptor] {
     catalog::descriptors()
 }
 
-/// Describes built-in presets using this artifact's effective recipe compiler policy.
-///
-/// Availability uses recipe validation under the compiler's resource policy. Maturity and scoped
-/// qualification declarations come directly from the catalog and are not promoted by validation.
 #[must_use]
 pub fn describe_theme_presets(compiler: &DiagramThemeCompiler) -> Vec<ThemePresetMetadataV1> {
     theme_preset_descriptors()

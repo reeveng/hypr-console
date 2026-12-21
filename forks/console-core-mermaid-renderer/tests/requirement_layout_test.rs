@@ -392,8 +392,6 @@ fn requirement_elk_line_hops_change_only_crossing_paths() {
                 assert_eq!(values[0], 0.0);
                 assert_eq!(values[1], 0.0);
                 assert!(values[2] > 0.0);
-                // afterPaint preserves the fourth number of the original style, even
-                // for a repeated dashed pattern, and replaces every dash declaration.
                 assert_eq!(
                     values[3],
                     if relationship == "contains" { 0.0 } else { 2.0 }

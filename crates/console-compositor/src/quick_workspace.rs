@@ -20,6 +20,8 @@ use crate::{
   Window, ask_together, lua, request,
 };
 
+type WorkspaceRecord<'a> = (&'a str, &'a str, Vec<String>);
+
 pub const MUSIC: &str = "console-music.desktop";
 pub const NAME: &str = "console-quick";
 pub const TOGGLE_NAMED: &str = "special-workspace";
@@ -90,7 +92,7 @@ impl WorkspaceServices for LocalWorkspace {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(folder) = Base::Configuration.ours().run(places);
@@ -98,7 +100,7 @@ pub fn path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Applications, io::Error, Dependency> {
   move |files: &mut Dependency| {
     let mut workspaces = load_workspaces(at).run(files)?;
@@ -110,7 +112,7 @@ pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Applications, io::Erro
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_workspaces<Dependency: Reader>(
   at: &Path,
 ) -> impl Effect<Workspaces, io::Error, Dependency> {
@@ -148,7 +150,7 @@ fn token(word: &str) -> Result<Option<&str>, Never> {
 }
 
 #[must_use]
-fn record(line: &str) -> Result<Option<(&str, &str, Vec<String>)>, Never> {
+fn record(line: &str) -> Result<Option<WorkspaceRecord<'_>>, Never> {
   let (workspace, entry) = match line.split_once('\t') {
     Some((WORKSPACE_RECORD, rest)) => match rest.split_once('\t') {
       Some(named) => named,
@@ -194,7 +196,7 @@ pub struct Assignment {
   pub selection: AppSelection,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save_assignment<'assignment, Dependency: Reader + Writer + FileSystem>(
   at: &'assignment Path,
   assignment: &'assignment Assignment,
@@ -294,7 +296,7 @@ fn serialize(workspaces: &Workspaces) -> Result<String, Never> {
   Ok(saved)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reload<Dependency: Connection>() -> impl Effect<DispatchResult, Never, Dependency> {
   crate::reload_configuration()
 }
@@ -316,7 +318,7 @@ impl std::fmt::Display for AssignmentError {
 
 impl std::error::Error for AssignmentError {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save_and_reload<Dependency: WorkspaceServices<Files: Writer + FileSystem>>(
   assignment: &Assignment,
 ) -> impl Effect<DispatchResult, AssignmentError, Dependency> {
@@ -332,12 +334,12 @@ pub fn save_and_reload<Dependency: WorkspaceServices<Files: Writer + FileSystem>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn toggle<Dependency: WorkspaceServices>() -> impl Effect<DispatchResult, Never, Dependency> {
   toggle_named(NAME)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn toggle_named<Dependency: WorkspaceServices>(
   name: &str,
 ) -> impl Effect<DispatchResult, Never, Dependency> {
@@ -586,7 +588,7 @@ fn configured(services: &mut impl WorkspaceServices) -> io::Result<Workspaces> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn rules<Dependency: WorkspaceServices>() -> impl Effect<String, io::Error, Dependency> {
   |services: &mut Dependency| {
     let saved = configured(services)?;
@@ -633,6 +635,101 @@ fn literal_pattern(class: &str) -> Result<String, Never> {
   }
 
   Ok(escaped)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn music<Dependency: Connection>(
+  command: &str,
+) -> impl Effect<DispatchResult, Never, Dependency> {
+  move |compositor: &mut Dependency| toggle_music(command, compositor)
+}
+
+fn toggle_music(
+  command: &str,
+  compositor: &mut impl Connection,
+) -> Result<DispatchResult, Never> {
+  let Ok(native) = compositor.native_control();
+
+  match native {
+    Some(at) => return native_music(&at, command),
+    None => {}
+  }
+
+  let Ok(command_2) = console_core_external_programs::shell::join([command]);
+  let Ok(command_3) = lua::quote(&command_2);
+
+  request(
+    Request::Script,
+    &format!(
+      r#"
+local target = 'special:{NAME}'
+local music = hl.get_window('class:^music$')
+if not music then
+    hl.exec_cmd({command}, {{ workspace = target }})
+    return
+end
+
+local visible = hl.get_active_special_workspace()
+local focused = hl.get_active_window()
+if visible and visible.name == target and focused and focused.address == music.address then
+    hl.dispatch(hl.dsp.workspace.toggle_special('{NAME}'))
+    return
+end
+
+if music.workspace and music.workspace.name ~= target then
+    hl.dispatch(hl.dsp.window.move({{ window = music, workspace = target, follow = false }}))
+end
+if not visible or visible.name ~= target then
+    hl.dispatch(hl.dsp.workspace.toggle_special('{NAME}'))
+end
+hl.dispatch(hl.dsp.focus({{ window = music }}))
+"#,
+      command = command_3
+    ),
+  )
+  .run(compositor)
+}
+
+fn native_music(at: &Path, command: &str) -> Result<DispatchResult, Never> {
+  use crate::native::{self, Step};
+  let (shell, _) = match native::snapshot(at) {
+    Ok(value) => value,
+    Err(fault) => return native::result(Err(fault)),
+  };
+  let target = format!("special:{NAME}");
+  let Ok(current) = shell.special();
+  let visible = current.as_deref() == Some(&target);
+  let music = shell.windows.iter().find(|window| window.app_id == "music");
+  let mut steps = Vec::new();
+
+  match music {
+    Some(window) => {
+      match (visible, shell.focused == Some(window.id)) {
+        (true, true) => steps.push(Step::Special(NAME.to_owned())),
+        _ => {
+          steps.push(Step::Move(window.identifier.clone(), target));
+          steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
+          steps.push(Step::Window(
+            window.identifier.clone(),
+            crate::WindowAction::Focus,
+          ));
+        }
+      }
+
+      native::result(native::run_steps(at, &steps))
+    }
+    None => {
+      steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
+
+      match native::run_steps(at, &steps) {
+        Err(fault) => native::result(Err(fault)),
+        Ok(()) => {
+          let Ok(program) = console_core_external_programs::command_for(Path::new(command));
+          native::start(program)
+        }
+      }
+    }
+  }
 }
 
 #[cfg(test)]
@@ -877,100 +974,5 @@ mod tests {
     assert!(!script.contains("notes.desktop"));
 
     Ok(())
-  }
-}
-
-#[must_use]
-pub fn music<Dependency: Connection>(
-  command: &str,
-) -> impl Effect<DispatchResult, Never, Dependency> {
-  move |compositor: &mut Dependency| toggle_music(command, compositor)
-}
-
-fn toggle_music(
-  command: &str,
-  compositor: &mut impl Connection,
-) -> Result<DispatchResult, Never> {
-  let Ok(native) = compositor.native_control();
-
-  match native {
-    Some(at) => return native_music(&at, command),
-    None => {}
-  }
-
-  let Ok(command_2) = console_core_external_programs::shell::join([command]);
-  let Ok(command_3) = lua::quote(&command_2);
-
-  request(
-    Request::Script,
-    &format!(
-      r#"
-local target = 'special:{NAME}'
-local music = hl.get_window('class:^music$')
-if not music then
-    hl.exec_cmd({command}, {{ workspace = target }})
-    return
-end
-
-local visible = hl.get_active_special_workspace()
-local focused = hl.get_active_window()
-if visible and visible.name == target and focused and focused.address == music.address then
-    hl.dispatch(hl.dsp.workspace.toggle_special('{NAME}'))
-    return
-end
-
-if music.workspace and music.workspace.name ~= target then
-    hl.dispatch(hl.dsp.window.move({{ window = music, workspace = target, follow = false }}))
-end
-if not visible or visible.name ~= target then
-    hl.dispatch(hl.dsp.workspace.toggle_special('{NAME}'))
-end
-hl.dispatch(hl.dsp.focus({{ window = music }}))
-"#,
-      command = command_3
-    ),
-  )
-  .run(compositor)
-}
-
-fn native_music(at: &Path, command: &str) -> Result<DispatchResult, Never> {
-  use crate::native::{self, Step};
-  let (shell, _) = match native::snapshot(at) {
-    Ok(value) => value,
-    Err(fault) => return native::result(Err(fault)),
-  };
-  let target = format!("special:{NAME}");
-  let Ok(current) = shell.special();
-  let visible = current.as_deref() == Some(&target);
-  let music = shell.windows.iter().find(|window| window.app_id == "music");
-  let mut steps = Vec::new();
-
-  match music {
-    Some(window) => {
-      match (visible, shell.focused == Some(window.id)) {
-        (true, true) => steps.push(Step::Special(NAME.to_owned())),
-        _ => {
-          steps.push(Step::Move(window.identifier.clone(), target));
-          steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
-          steps.push(Step::Window(
-            window.identifier.clone(),
-            crate::WindowAction::Focus,
-          ));
-        }
-      }
-
-      native::result(native::run_steps(at, &steps))
-    }
-    None => {
-      steps.extend((!visible).then(|| Step::Special(NAME.to_owned())));
-
-      match native::run_steps(at, &steps) {
-        Err(fault) => native::result(Err(fault)),
-        Ok(()) => {
-          let Ok(program) = console_core_external_programs::command_for(Path::new(command));
-          native::start(program)
-        }
-      }
-    }
   }
 }

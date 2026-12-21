@@ -394,9 +394,6 @@ fn state_start_and_end_use_source_defined_nominal_diameter() {
     let (sw, sh) = by_id["root_start"];
     let (ew, eh) = by_id["root_end"];
 
-    // Mermaid 11.16 `stateStart.ts` and `stateEnd.ts` both normalize their source geometry to a
-    // 14px diameter. Browser-specific RoughJS path `getBBox()` floats are a bounded SVG residual,
-    // not a stable layout constant.
     const STATE_MARKER_DIAMETER_PX: f64 = 14.0;
 
     assert!(

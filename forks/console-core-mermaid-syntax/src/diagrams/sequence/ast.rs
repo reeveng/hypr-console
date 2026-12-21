@@ -95,7 +95,6 @@ struct ActionRecord {
     next: Option<usize>,
 }
 
-/// Each event stays in one record as grammar reductions splice list endpoints.
 #[derive(Default)]
 pub(super) struct ActionArena {
     records: Vec<ActionRecord>,

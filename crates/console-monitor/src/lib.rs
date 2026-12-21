@@ -18,14 +18,6 @@ pub use output::{DisplayScale, ModePreference, OutputId};
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the versioned event client limits the complete snapshot frame before deserializing this record"
-)]
 pub struct Monitor {
   pub named: String,
   pub size: Option<(i64, i64)>,

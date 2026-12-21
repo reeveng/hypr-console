@@ -4,6 +4,7 @@
 //! the daemon cannot find the emulated devices or publish its virtual pointer.
 
 mod live;
+mod workspace;
 
 use console_core_time::Duration;
 use console_operating_system_linux::input::{Device, LocalInput, run_shared};

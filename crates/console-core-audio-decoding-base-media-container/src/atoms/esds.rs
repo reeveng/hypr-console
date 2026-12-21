@@ -146,7 +146,7 @@ fn read_es_descriptor<B: ReadBytes>(reader: &mut B, len: u32) -> Result<DecoderC
   let scope = u64::from(len).checked_sub(3).ok_or(OVERFLOW)?;
   let Ok(mut scoped) = ScopedStream::new(reader, scope);
   let mut dec_config = None;
-  let mut sl_config = Required::Missing;
+  let mut sl_config = Required::Absent;
   let Ok(limit) = descriptors_at_most(scoped.bytes_available());
 
   for _ in 0..limit {

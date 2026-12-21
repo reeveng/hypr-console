@@ -64,7 +64,6 @@ fn state_html_entity_break_spelling_remains_one_visible_line() {
         .ancestors()
         .find(|node| node.has_tag_name("foreignObject"))
         .expect("State HTML label box");
-    // Seven literal characters occupy one 16px * 1.5 HTML line box.
     assert_eq!(foreign_object.attribute("width"), Some("210"));
     assert_eq!(foreign_object.attribute("height"), Some("24"));
     let node = projection["layout"]["StateDiagramV2"]["nodes"]
@@ -73,7 +72,6 @@ fn state_html_entity_break_spelling_remains_one_visible_line() {
         .iter()
         .find(|node| node["id"] == "S")
         .expect("State layout node");
-    // StateDB assigns this rounded node 8px padding, ahead of the config fallback.
     assert_eq!(
         node["width"].as_f64(),
         Some(226.0),

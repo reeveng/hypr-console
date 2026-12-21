@@ -23,7 +23,7 @@ use rustix::io::{self, Errno};
 
 pub use console_operating_system_file_watching::Effect;
 mod tree;
-pub use tree::{Listening, TreeWatch, WatchRound};
+pub use tree::{TreeWatch, WatchControl, WatchRound};
 
 const BUFFER: u32 = 16 << 10;
 const RECORDS_PER_BUFFER: u32 = BUFFER / 16;
@@ -58,7 +58,7 @@ impl Watcher {
 enum Notice {
   Overflow,
   Ignored,
-  Changed {
+  Modified {
     directory: i32,
     name: Option<OsString>,
     flags: ReadFlags,
@@ -90,7 +90,7 @@ fn next(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<Notice> {
     ) {
       (true, _) => Notice::Overflow,
       (false, true) => Notice::Ignored,
-      (false, false) => Notice::Changed {
+      (false, false) => Notice::Modified {
         directory: record.wd(),
         name: record
           .file_name()
@@ -216,7 +216,7 @@ impl DirectoryWatch for Directories {
         }
         Ok(Notice::Ignored) => {}
         Err(Errno::INTR) => continue,
-        Ok(Notice::Changed {
+        Ok(Notice::Modified {
           directory, name, ..
         }) => {
           let directories = watched.get(&directory);
@@ -259,7 +259,7 @@ impl WatchScope<'_> {
       match relevant.then_some(changed) {
         Some(at) => {
           let Ok(path) = file_paths::encode(&at);
-          let notice = FileInvalidation::Changed(path);
+          let notice = FileInvalidation::Modified(path);
           let Ok(turn) = InvalidationBatch::handle(change, notice);
           change = turn.state;
         }

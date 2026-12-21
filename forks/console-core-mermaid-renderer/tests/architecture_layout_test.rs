@@ -283,7 +283,6 @@ fn architecture_layout_handles_deep_group_chain() {
         let engine = MermaidEngine::new();
         let handle = std::thread::Builder::new()
             .name("architecture-deep-group-layout".to_string())
-            // Exercise both fixed preparation overhead and input-depth-dependent traversal.
             .stack_size(DEEP_GROUP_LAYOUT_STACK_SIZE)
             .spawn(move || layout_architecture_with_engine(&engine, &source))
             .expect("spawn architecture deep group layout test");
@@ -448,10 +447,6 @@ fn architecture_fcose_rerun_resets_repulsion_deduplication_scratch() {
         .map(|node| node.x)
         .fold(f64::NEG_INFINITY, f64::max);
 
-    // The bundled Mermaid 11.16 SVG places the outer services at
-    // x=-277.2026220743501 and x=277.2026220743501. Reusing the first run's FR-grid
-    // visit markers in the second run silently drops compound repulsion pairs and
-    // contracts this span by about 135px.
     let span_millipixels = ((max_x - min_x) * 1000.0).round() as i64;
     assert_eq!(span_millipixels, 554_405);
 }

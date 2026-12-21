@@ -27,7 +27,7 @@ impl Setting {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn preferred<Dependency: Connector>() -> impl Effect<Appearance, Never, Dependency> {
   |connector: &mut Dependency| {
     let Ok(scheme_reply) = setting(Setting::Scheme, connector);

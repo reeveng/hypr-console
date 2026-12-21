@@ -1001,7 +1001,6 @@ fn tree_view_zero_sized_labels_do_not_certify_text_fill_or_font_stack() {
                     ),
             )
             .unwrap();
-        // Source presentation accepts CSS values; declaration priority is a host capability.
         for (owner, size, expected_css) in [
             ("site", serde_json::json!(0), "0"),
             ("source", serde_json::json!(0), "0"),

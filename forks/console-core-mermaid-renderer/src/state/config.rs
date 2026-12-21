@@ -89,14 +89,14 @@ pub(super) fn decode_html_entities_once(text: &str) -> std::borrow::Cow<'_, str>
     let mut i = 0usize;
 
     while let Some(rel) = text[i..].find('&') {
-        let amp = i + rel;
+        let amp = i.wrapping_add(rel);
         out.push_str(&text[i..amp]);
-        let tail = &text[amp + 1..];
+        let tail = &text[amp.wrapping_add(1)..];
 
         match tail.find(';') {
             Some(semi_rel) => {
-                let semi = amp + 1 + semi_rel;
-                let entity = &text[amp + 1..semi];
+                let semi = amp.wrapping_add(1).wrapping_add(semi_rel);
+                let entity = &text[amp.wrapping_add(1)..semi];
 
                 if let Some(decoded) = decode_html_entity(entity) {
                     out.push(decoded);
@@ -104,14 +104,14 @@ pub(super) fn decode_html_entities_once(text: &str) -> std::borrow::Cow<'_, str>
                     out.push_str(&text[amp..=semi]);
                 }
 
-                i = semi + 1;
+                i = semi.wrapping_add(1);
                 continue;
             },
             ::core::option::Option::None => {},
         }
 
         out.push('&');
-        i = amp + 1;
+        i = amp.wrapping_add(1);
     }
 
     out.push_str(&text[i..]);

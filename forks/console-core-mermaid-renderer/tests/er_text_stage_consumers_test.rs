@@ -51,8 +51,6 @@ fn number(node: roxmltree::Node<'_, '_>, attribute: &str) -> f64 {
 
 #[test]
 fn er_generic_html_entity_name_measures_its_literal_terminal() {
-    // Pinned erBox.ts:addText restores generic angle brackets through textContent, then
-    // measures that plain terminal. The escaped source control reaches the same visible text.
     for (generic, escaped, expected) in [
         ("A~br~B", "A&lt;br&gt;B", "A<br>B"),
         ("*A~br~B*", "A&lt;br&gt;B", "A<br>B"),
@@ -94,7 +92,6 @@ fn er_generic_html_entity_name_measures_its_literal_terminal() {
             ));
         }
         let (generic, escaped) = (dimensions[0], dimensions[1]);
-        // The rich HTML planner rounds widths to 1/64px; literal host line probes retain precision.
         assert!(
             (generic.0 - escaped.0).abs() <= 1.0 / 64.0,
             "{generic:?} != {escaped:?}"
@@ -118,7 +115,6 @@ fn er_attribute_free_entity_uses_draw_rect_generic_source_semantics() {
     };
     let svg_ink_height =
         DeterministicTextMeasurer::default().measure_svg_tspan_text_bbox_height_px("A", &style);
-    // drawRect/labelHelper bypasses erBox.addText and its generic textContent workaround.
     for html_labels in [false, true] {
         for (label, expected, emphasis) in [
             ("A~br~B", "A~br~B", false),

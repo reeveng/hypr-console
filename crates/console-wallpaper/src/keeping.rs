@@ -143,14 +143,14 @@ enum WeatherTask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PinnedFile {
   Available,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for PinnedFile {
   fn from(available: bool) -> Self {
     match available {
       true => Self::Available,
-      false => Self::Missing,
+      false => Self::Absent,
     }
   }
 }
@@ -454,7 +454,7 @@ fn observe(
     (PinnedFile::Available, Selection::Still | Selection::Live(_)) => {
       Some(reading.wanted.picture.as_str())
     }
-    (PinnedFile::Available, Selection::Following) | (PinnedFile::Missing, _) => {
+    (PinnedFile::Available, Selection::Following) | (PinnedFile::Absent, _) => {
       let Ok(pinned) = choose::pinned(state.pictures, &reading.wanted);
       pinned.map(|picture| picture.name.as_str())
     }

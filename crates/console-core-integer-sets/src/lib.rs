@@ -657,9 +657,9 @@ impl<'de, T: Domain> serde::Deserialize<'de> for IntSet<T> {
 
 #[cfg(test)]
 mod test {
-  use core::cmp::Ordering;
   #[cfg(feature = "font-types")]
   use console_core_font_types::{GlyphId, GlyphId16, Tag};
+  use core::cmp::Ordering;
   use std::{collections::HashSet, hash::Hash};
 
   use super::*;

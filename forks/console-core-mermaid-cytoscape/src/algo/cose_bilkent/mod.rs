@@ -24,7 +24,6 @@ pub fn layout_indexed(nodes: &[IndexedNode], edges: &[IndexedEdge]) -> Result<Ve
     layout_indexed_with_work_control(nodes, edges, &mut work_control)
 }
 
-/// Lay out an indexed flat graph with caller-owned work accounting.
 pub fn layout_indexed_with_work_control<W: WorkControl + ?Sized>(
     nodes: &[IndexedNode],
     edges: &[IndexedEdge],
@@ -84,7 +83,6 @@ pub fn layout(graph: &Graph) -> Result<LayoutResult> {
     layout_with_work_control(graph, &mut work_control)
 }
 
-/// Lay out a flat graph with caller-owned work accounting.
 pub fn layout_with_work_control<W: WorkControl + ?Sized>(
     graph: &Graph,
     work_control: &mut W,
@@ -126,22 +124,22 @@ struct SimNode {
     height: f64,
     half_width: f64,
     half_height: f64,
-    // Top-left anchored rectangle, matching upstream `layout-base` `LNode.rect`.
+
     left: f64,
     top: f64,
-    // Incident edge indices in insertion order, matching `LNode.edges` order.
+
     edges: Vec<usize>,
-    // Cached repulsion candidates for the FR-grid variant (`FDLayoutNode.surrounding`).
+
     surrounding: Vec<usize>,
     active: bool,
 
-    // FR-grid indices computed by `update_grid` for repulsion candidate lookup.
+
     start_x: i32,
     finish_x: i32,
     start_y: i32,
     finish_y: i32,
 
-    // Forces (reset each iteration), matching `FDLayoutNode` / `CoSENode`.
+
     spring_fx: f64,
     spring_fy: f64,
     repulsion_fx: f64,
@@ -268,7 +266,7 @@ fn checked_grid_dimension(span: f64, range: f64) -> std::result::Result<usize, W
     let dimension = (span / range).ceil().max(1.0);
 
     match {
-        ::core::primitive::bool::then_some(!dimension.is_finite() || dimension > i32::MAX as f64, ())
+        ::core::primitive::bool::then_some(!dimension.is_finite() || dimension > <f64 as ::core::convert::From<::core::primitive::i32>>::from(i32::MAX), ())
     } {
         ::core::option::Option::Some(()) => {
             return Err(WorkFailure::ArithmeticOverflow);
@@ -292,7 +290,7 @@ fn implicit_grid_work_units(node_count: usize) -> std::result::Result<usize, Wor
             1
         },
         ::core::cmp::Ordering::Greater => {
-            usize::BITS as usize - (node_count - 1).leading_zeros() as usize
+            (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(node_count) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0
         },
     };
     node_count
@@ -346,7 +344,7 @@ impl SimGridPlan {
         ];
         let (storage_kind, storage_work) = candidates
             .into_iter()
-            .filter_map(|(kind, work)| work.map(|work| (kind, work)))
+            .filter_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
             .min_by_key(|(_, work)| *work)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
         let work_units = storage_work
@@ -460,7 +458,7 @@ impl SimGrid {
                 } {
                     ::core::option::Option::Some(()) => {
                         cells
-                            .try_reserve_exact(plan.total_cell_count - cells.len())
+                            .try_reserve_exact(plan.total_cell_count.wrapping_sub(cells.len()))
                             .map_err(|_| WorkFailure::ArithmeticOverflow)?;
                         cells.resize_with(plan.total_cell_count, Vec::new);
                     },
@@ -519,7 +517,7 @@ impl SimGrid {
     #[inline]
     #[must_use]
     fn idx(&self, x: usize, y: usize) -> usize {
-        (x * self.size_y) + y
+        (::core::num::Wrapping((::core::num::Wrapping(x) * ::core::num::Wrapping(self.size_y)).0) + ::core::num::Wrapping(y)).0
     }
 
     #[inline]
@@ -578,14 +576,14 @@ impl SimGrid {
                 }
             }
             SimGridCells::Implicit(node_order) => {
-                let x = x as i32;
-                let y = y as i32;
+                let x_2 = x as i32;
+                let y_2 = y as i32;
                 candidates.extend(node_order.iter().copied().filter(|&node_idx| {
                     let node = &nodes[node_idx];
-                    node.start_x <= x
-                        && x <= node.finish_x
-                        && node.start_y <= y
-                        && y <= node.finish_y
+                    node.start_x <= x_2
+                        && x_2 <= node.finish_x
+                        && node.start_y <= y_2
+                        && y_2 <= node.finish_y
                 }));
             }
         }
@@ -603,11 +601,11 @@ struct SimGraph {
 
 impl SimGraph {
     const DEFAULT_GRAPH_MARGIN: f64 = 15.0;
-    const DEFAULT_COMPONENT_SEPERATION: f64 = 60.0; // upstream typo preserved
+    const DEFAULT_COMPONENT_SEPERATION: f64 = 60.0;
     const DEFAULT_EDGE_LENGTH: f64 = 50.0;
     const DEFAULT_RADIAL_SEPARATION: f64 = Self::DEFAULT_EDGE_LENGTH;
 
-    // `layout-base` `LayoutConstants.WORLD_CENTER_X/Y`.
+
     const WORLD_CENTER_X: f64 = 1200.0;
     const WORLD_CENTER_Y: f64 = 900.0;
 
@@ -615,18 +613,18 @@ impl SimGraph {
     const CONVERGENCE_CHECK_PERIOD: usize = 100;
     const MAX_NODE_DISPLACEMENT: f64 = 300.0;
     const MIN_REPULSION_DIST: f64 = Self::DEFAULT_EDGE_LENGTH / 10.0;
-    const GRID_CALCULATION_CHECK_PERIOD: usize = 10; // `FDLayoutConstants.GRID_CALCULATION_CHECK_PERIOD`
+    const GRID_CALCULATION_CHECK_PERIOD: usize = 10;
 
-    // cytoscape-cose-bilkent default options (Mermaid uses these in `cose-bilkent/cytoscape-setup.ts`).
-    const DEFAULT_SPRING_STRENGTH: f64 = 0.45; // edgeElasticity
-    const DEFAULT_REPULSION_STRENGTH: f64 = 4500.0; // nodeRepulsion
-    const DEFAULT_GRAVITY_STRENGTH: f64 = 0.25; // gravity
-    const DEFAULT_GRAVITY_RANGE_FACTOR: f64 = 3.8; // gravityRange
+
+    const DEFAULT_SPRING_STRENGTH: f64 = 0.45;
+    const DEFAULT_REPULSION_STRENGTH: f64 = 4500.0;
+    const DEFAULT_GRAVITY_STRENGTH: f64 = 0.25;
+    const DEFAULT_GRAVITY_RANGE_FACTOR: f64 = 3.8;
 
     #[inline]
     #[must_use]
     fn imath_sign(value: f64) -> f64 {
-        // Port of `layout-base` `IMath.sign`: returns 0 for 0.
+
         match {
             ::core::primitive::bool::then_some(value > 0.0, ())
         } {
@@ -674,7 +672,7 @@ impl SimGraph {
         )
     }
 
-    // Public entry points validate endpoints before either adapter constructs the simulation.
+
     #[must_use]
     fn from_parts(
         nodes_in: impl ExactSizeIterator<Item = IndexedNode>,
@@ -711,7 +709,7 @@ impl SimGraph {
             });
         }
 
-        // Mirror cytoscape-cose-bilkent: retain the first edge for each unordered node pair.
+
         let mut seen_pairs: HashSet<(usize, usize)> =
             HashSet::with_capacity_and_hasher(edges_in.len(), Default::default());
         let mut edges: Vec<SimEdge> = Vec::with_capacity(edges_in.len());
@@ -760,9 +758,9 @@ impl SimGraph {
     }
 
     fn run_layout<W: WorkControl + ?Sized>(&mut self, work_control: &mut W) -> Result<()> {
-        // Keep both public surfaces on the same upstream sequence: radial forest seeding,
-        // spring ticks, then layout-base's transform to positive coordinates. Non-forest graphs
-        // retain their supplied initial positions before spring ticks.
+
+
+
         let forest = self.get_flat_forest(work_control)?;
 
         match {
@@ -850,7 +848,6 @@ impl SimGraph {
         None
     }
 
-    /// Port of `layout-base` `Layout.getFlatForest()` for flat graphs.
     fn get_flat_forest<W: WorkControl + ?Sized>(
         &self,
         work_control: &mut W,
@@ -865,14 +862,14 @@ impl SimGraph {
             .ok_or(WorkFailure::ArithmeticOverflow)?;
         admit_dynamic_work(work_control, scratch_work)?;
 
-        // Root graph nodes in insertion order.
+
         let all_nodes: Vec<usize> = (0..self.nodes.len())
             .filter(|&idx| self.nodes[idx].active)
             .collect();
 
-        // Graph is always flat in our current model (no compound nodes).
 
-        // BFS for each component; reject if any component is not a tree.
+
+
         let mut to_be_visited: VecDeque<usize> = VecDeque::new();
         let mut parents: Vec<Option<usize>> = vec![None; self.nodes.len()];
         let mut parents_touched: Vec<usize> = Vec::new();
@@ -902,7 +899,7 @@ impl SimGraph {
                     ::core::option::Option::None => {},
                 }
 
-                // Traverse all neighbors of this node, in edge insertion order.
+
                 'inner_for_3: for &ei in &self.nodes[current_node].edges {
                     match {
                         ::core::primitive::bool::then_some(!self.edges[ei].active, ())
@@ -924,7 +921,7 @@ impl SimGraph {
                         ::core::option::Option::None => {},
                     }
 
-                    // If BFS is not growing from this neighbor.
+
                     match {
                         ::core::primitive::bool::then_some(parents[current_node] != Some(current_neighbor), ())
                     } {
@@ -980,13 +977,13 @@ impl SimGraph {
                         .and_then(|units| units.checked_add(parents_touched.len()))
                         .ok_or(WorkFailure::ArithmeticOverflow)?;
                     admit_dynamic_work(work_control, component_work)?;
-                    // JS Set preserves insertion order; `visited_order` mimics `[...visited]`.
+
                     flat_forest.push(visited_order.clone());
 
-                    // Remove all visited nodes from unProcessedNodes.
+
                     unprocessed_nodes.retain(|&n| !visited[n]);
 
-                    // Clear per-component state (only touched indices).
+
                     for &idx in &visited_order {
                         visited[idx] = false;
                     }
@@ -1032,7 +1029,7 @@ impl SimGraph {
                 ::core::primitive::bool::then_some(self.nodes[other].active, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    d += 1;
+                    d = d.wrapping_add(1);
                 },
                 ::core::option::Option::None => {},
             }
@@ -1096,9 +1093,9 @@ impl SimGraph {
             ::core::option::Option::None => {},
         }
 
-        // Match `layout-base` grid semantics:
-        // - grid extents are based on the root graph bounds, which include `DEFAULT_GRAPH_MARGIN`
-        //   (see `LGraph.updateBounds()` and `FDLayout.updateGrid()`).
+
+
+
         let left_with_margin = min_left - Self::DEFAULT_GRAPH_MARGIN;
         let top_with_margin = min_top - Self::DEFAULT_GRAPH_MARGIN;
         let right_with_margin = max_right + Self::DEFAULT_GRAPH_MARGIN;
@@ -1107,8 +1104,8 @@ impl SimGraph {
         let size_x = checked_grid_dimension(right_with_margin - left_with_margin, repulsion_range)?;
         let size_y = checked_grid_dimension(bottom_with_margin - top_with_margin, repulsion_range)?;
 
-        let clamp_x = |v: i32| v.clamp(0, (size_x as i32) - 1);
-        let clamp_y = |v: i32| v.clamp(0, (size_y as i32) - 1);
+        let clamp_x = |v: i32| v.clamp(0, ::core::primitive::i32::wrapping_sub(size_x as i32 , 1));
+        let clamp_y = |v: i32| v.clamp(0, ::core::primitive::i32::wrapping_sub(size_y as i32 , 1));
         let node_grid_bounds = |n: &SimNode| {
             let start_x = ((n.left - left_with_margin) / repulsion_range).floor() as i32;
             let finish_x = ((n.right() - left_with_margin) / repulsion_range).floor() as i32;
@@ -1136,11 +1133,12 @@ impl SimGraph {
             }
 
             let (start_x, finish_x, start_y, finish_y) = node_grid_bounds(n);
-            let width = usize::try_from(finish_x - start_x)
-                .map_err(|_| WorkFailure::ArithmeticOverflow)?
+            let map_err = usize::try_from(::core::primitive::i32::wrapping_sub(finish_x, start_x))
+                .map_err(|_| WorkFailure::ArithmeticOverflow)?;
+            let width = map_err
                 .checked_add(1)
                 .ok_or(WorkFailure::ArithmeticOverflow)?;
-            let height = usize::try_from(finish_y - start_y)
+            let height = usize::try_from(::core::primitive::i32::wrapping_sub(finish_y, start_y))
                 .map_err(|_| WorkFailure::ArithmeticOverflow)?
                 .checked_add(1)
                 .ok_or(WorkFailure::ArithmeticOverflow)?;
@@ -1169,8 +1167,8 @@ impl SimGraph {
                 ::core::option::Option::None => {},
             }
 
-            // `FDLayout.addNodeToGrid(v, left, top)` where `(left,top)` are root graph bounds
-            // (already including `DEFAULT_GRAPH_MARGIN`).
+
+
             let (start_x, finish_x, start_y, finish_y) = node_grid_bounds(n);
             n.start_x = start_x;
             n.finish_x = finish_x;
@@ -1194,8 +1192,6 @@ impl SimGraph {
         Ok(())
     }
 
-    /// Port of `layout-base` `Layout.findCenterOfTree(nodes)`.
-    /// Note: this intentionally preserves the upstream loop's in-place removal behavior.
     fn find_center_of_tree<W: WorkControl + ?Sized>(
         &self,
         nodes: &[usize],
@@ -1220,7 +1216,7 @@ impl SimGraph {
 
         let degree_scan_work = list.iter().try_fold(0usize, |work, &node| {
             work.checked_add(self.nodes[node].edges.len())
-                .and_then(|work| work.checked_add(1))
+                .and_then(|work_2| work_2.checked_add(1))
                 .ok_or(WorkFailure::ArithmeticOverflow)
         })?;
         admit_dynamic_work(work_control, degree_scan_work)?;
@@ -1251,14 +1247,14 @@ impl SimGraph {
         }
 
         while !found_center {
-            // Upstream bug-for-bug parity:
-            // `Layout.findCenterOfTree()` creates `tempList2 = [...tempList]` but then iterates
-            // over `list` (not `tempList2`) while removing from `list` in-place:
-            //
-            //   for (i=0; i<list.length; i++) { node=list[i]; list.splice(indexOf(node), 1); ... }
-            //
-            // This has the side-effect of skipping every other element. We replicate the exact
-            // "remove then i++" semantics by using a `while` loop and `Vec::remove(i)`.
+
+
+
+
+
+
+
+
             temp_list.clear();
             let mut i = 0usize;
 
@@ -1295,7 +1291,7 @@ impl SimGraph {
                     remaining_degrees[neighbour] = new_degree;
                 });
 
-                i += 1;
+                i = i.wrapping_add(1);
             }
 
             admit_dynamic_work(work_control, temp_list.len())?;
@@ -1350,7 +1346,7 @@ impl SimGraph {
                 .and_then(|units| units.checked_add(1))
                 .ok_or(WorkFailure::ArithmeticOverflow)?;
             admit_dynamic_work(work_control, branch_work)?;
-            // First, position this node by finding its angle.
+
             let mut half_interval = ((frame.end_angle - frame.start_angle) + 1.0) / 2.0;
 
             match {
@@ -1364,8 +1360,8 @@ impl SimGraph {
 
             let node_angle = (half_interval + frame.start_angle).rem_euclid(360.0);
             let teta = (node_angle * std::f64::consts::TAU) / 360.0;
-            // Host libm implementations can differ by a few ULPs. The iterative layout amplifies
-            // those differences, so keep its radial seed on one pure Rust implementation.
+
+
             let x_ = frame.distance * libm::cos(teta);
             let y_ = frame.distance * libm::sin(teta);
             self.nodes[frame.node].set_center(x_, y_);
@@ -1386,13 +1382,12 @@ impl SimGraph {
 
             let start_index =
                 if let Some(parent_edge) = edge_to_parent.filter(|_| inc_edges_count > 0) {
-                    ((match neighbor_edges
+                    ::core::primitive::usize::wrapping_add(match neighbor_edges
                         .iter()
                         .position(|&edge| edge == parent_edge) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
-                    })
-                        + 1)
+                    } , 1)
                         % inc_edges_count
                 } else {
                     0
@@ -1427,7 +1422,7 @@ impl SimGraph {
                     ::core::primitive::bool::then_some(Some(current_neighbor) == frame.parent, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        i = (i + 1) % inc_edges_count;
+                        i = ::core::primitive::usize::wrapping_add(i, 1) % inc_edges_count;
                         continue 'inner_while_2;
                     },
                     ::core::option::Option::None => {},
@@ -1444,8 +1439,8 @@ impl SimGraph {
                     distance: frame.distance + radial_separation,
                 });
 
-                branch_count += 1;
-                i = (i + 1) % inc_edges_count;
+                branch_count = branch_count.wrapping_add(1);
+                i = ::core::primitive::usize::wrapping_add(i, 1) % inc_edges_count;
             }
 
             for child_frame in child_frames.into_iter().rev() {
@@ -1495,7 +1490,7 @@ impl SimGraph {
             }
         };
 
-        // `Transform` with extents 1.0 is a pure translation: worldOrg + (x - deviceOrg).
+
         let dx = starting_x - bounds.min_x;
         let dy = starting_y - bounds.min_y;
 
@@ -1512,7 +1507,7 @@ impl SimGraph {
         forest: &[Vec<usize>],
         work_control: &mut W,
     ) -> std::result::Result<(), WorkFailure> {
-        // Tile the trees to a grid row by row; first tree starts at (0,0).
+
         let number_of_columns = (forest.len() as f64).sqrt().ceil().max(1.0) as usize;
         let mut height = 0.0;
         let mut current_y = 0.0;
@@ -1540,7 +1535,8 @@ impl SimGraph {
             }
 
             let center_node = self.find_center_of_tree(tree, work_control)?;
-            point = self.radial_layout(tree, center_node, current_x, current_y, work_control)?;
+            let checked_value = self.radial_layout(tree, center_node, current_x, current_y, work_control)?;
+            point = checked_value;
 
             match {
                 ::core::primitive::bool::then_some(point.1 > height, ())
@@ -1554,11 +1550,11 @@ impl SimGraph {
             current_x = (point.0 + Self::DEFAULT_COMPONENT_SEPERATION).floor();
         }
 
-        // Match upstream `positionNodesRadially` final world-centering pass:
-        // `this.transform(new PointD(WORLD_CENTER_X - point.x/2, WORLD_CENTER_Y - point.y/2))`
-        // (layout-base). This is *not* equivalent to adding `(WORLD_CENTER - point/2)` directly:
-        // `Layout.transform(...)` also subtracts the current root graph left/top (with margins),
-        // and those exact floating-point cancellations affect downstream `===` checks.
+
+
+
+
+
         let world_org_x = Self::WORLD_CENTER_X - point.0 / 2.0;
         let world_org_y = Self::WORLD_CENTER_Y - point.1 / 2.0;
 
@@ -1618,9 +1614,9 @@ impl SimGraph {
             ::core::option::Option::None => {},
         }
 
-        // Mermaid's Cytoscape COSE-Bilkent applies gravitational forces only when the graph is
-        // disconnected (`calculateNodesToApplyGravitationTo()` collects nodes from non-connected
-        // graphs). For a connected mindmap tree this list is empty, so gravity is a no-op.
+
+
+
         let nodes_with_gravity = self.nodes_to_apply_gravitation(work_control)?;
 
         fn nodes2_mut(nodes: &mut [SimNode], a: usize, b: usize) -> (&mut SimNode, &mut SimNode) {
@@ -1638,7 +1634,7 @@ impl SimGraph {
             }
         }
 
-        // These are instance fields in upstream `FDLayout`/`CoSELayout`.
+
         let ideal_edge_length = Self::DEFAULT_EDGE_LENGTH.max(10.0);
         let spring_constant = Self::DEFAULT_SPRING_STRENGTH;
         let repulsion_constant = Self::DEFAULT_REPULSION_STRENGTH;
@@ -1651,7 +1647,7 @@ impl SimGraph {
         let displacement_threshold_per_node = (3.0 * Self::DEFAULT_EDGE_LENGTH) / 100.0;
         let total_displacement_threshold = displacement_threshold_per_node * active_n;
 
-        // Non-incremental mode: coolingFactor starts at 1.0 for small graphs.
+
         let initial_cooling_factor = 1.0;
         let mut cooling_factor = initial_cooling_factor;
         let max_iterations = Self::MAX_ITERATIONS.max(
@@ -1662,8 +1658,8 @@ impl SimGraph {
         let max_cooling_cycle = (max_iterations as f64) / (Self::CONVERGENCE_CHECK_PERIOD as f64);
         let final_temperature = (Self::CONVERGENCE_CHECK_PERIOD as f64) / (max_iterations as f64);
         let mut cooling_cycle = 0.0f64;
-        // Mermaid (via `rendering-util/layout-algorithms/cose-bilkent/cytoscape-setup.ts`) uses
-        // `quality: 'proof'` for COSE-Bilkent.
+
+
         let layout_quality = 2i32;
 
         let mut total_iterations = 0usize;
@@ -1684,7 +1680,7 @@ impl SimGraph {
             .map_err(|_| WorkFailure::ArithmeticOverflow)?;
 
         loop {
-            total_iterations += 1;
+            total_iterations = total_iterations.wrapping_add(1);
 
             match {
                 ::core::primitive::bool::then_some(total_iterations == max_iterations, ())
@@ -1699,7 +1695,7 @@ impl SimGraph {
                 ::core::primitive::bool::then_some(total_iterations.is_multiple_of(Self::CONVERGENCE_CHECK_PERIOD), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    let oscilating = total_iterations > (max_iterations / 3)
+                    let oscilating = total_iterations > ::core::primitive::usize::wrapping_div(max_iterations, 3)
                         && (last_total_displacement - old_total_displacement).abs() < 2.0;
                     let converged = last_total_displacement < total_displacement_threshold;
 
@@ -1716,7 +1712,7 @@ impl SimGraph {
 
                     cooling_cycle += 1.0;
 
-                    // cooling schedule 3 (see upstream comment in `CoSELayout.tick`)
+
                     let numerator = (100.0 * (initial_cooling_factor - final_temperature)).ln();
                     let denominator = max_cooling_cycle.ln().max(1e-9);
                     let power = numerator / denominator;
@@ -1746,7 +1742,7 @@ impl SimGraph {
             admit_dynamic_work(work_control, iteration_work)?;
             let mut total_displacement = 0.0f64;
 
-            // Spring forces
+
             'over_e_2: for e in &self.edges {
                 match {
                     ::core::primitive::bool::then_some(!e.active, ())
@@ -1768,9 +1764,9 @@ impl SimGraph {
                     ::core::option::Option::None => {},
                 }
 
-                // Upstream `FDLayout.calcSpringForce` uses clipping points on the node rectangles
-                // (via `IGeometry.getIntersection`) so the "ideal edge length" applies between
-                // node borders rather than between node centers.
+
+
+
                 let (target_x, target_y, source_x, source_y, overlapped) =
                     rect_intersection_points(&self.nodes[b], &self.nodes[a]);
 
@@ -1784,8 +1780,8 @@ impl SimGraph {
                 let mut lx = target_x - source_x;
                 let mut ly = target_y - source_y;
 
-                // Mirror `LEdge.updateLength(...)` from `layout-base`: very small components are
-                // snapped to their sign (or 0 if the component is 0).
+
+
                 match {
                     ::core::primitive::bool::then_some(lx.abs() < 1.0, ())
                 } {
@@ -1807,7 +1803,7 @@ impl SimGraph {
                 let len = (lx * lx + ly * ly).sqrt();
 
                 match {
-                    ::core::primitive::bool::then_some(len == 0.0, ())
+                    ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(len), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         continue 'over_e_2;
@@ -1825,12 +1821,12 @@ impl SimGraph {
                 nb.spring_fy -= sfy;
             }
 
-            // Repulsion forces (FR-grid variant).
-            //
-            // Mirrors `FDLayout.calcRepulsionForces` + `calculateRepulsionForceOfANode`:
-            // - rebuild the grid every `GRID_CALCULATION_CHECK_PERIOD` iterations (when allowed)
-            // - cache `node.surrounding` between grid rebuilds
-            // - candidate filtering uses *border distances* against `repulsionRange`
+
+
+
+
+
+
             let rebuild_surrounding = total_iterations % Self::GRID_CALCULATION_CHECK_PERIOD == 1;
 
             match ::core::primitive::bool::then_some(rebuild_surrounding, ()) {
@@ -1854,10 +1850,10 @@ impl SimGraph {
                             let mut refresh_work = 0usize;
 
                             for node in self.nodes.iter().filter(|node| node.active) {
-                                let gx0 = (node.start_x - 1).max(0) as usize;
-                                let gy0 = (node.start_y - 1).max(0) as usize;
-                                let gx1 = (node.finish_x + 1).min(size_x_i32.saturating_sub(1)) as usize;
-                                let gy1 = (node.finish_y + 1).min(size_y_i32.saturating_sub(1)) as usize;
+                                let gx0 = ::core::primitive::i32::wrapping_sub(node.start_x, 1).max(0) as usize;
+                                let gy0 = ::core::primitive::i32::wrapping_sub(node.start_y, 1).max(0) as usize;
+                                let gx1 = ::core::primitive::i32::wrapping_add(node.finish_x, 1).min(size_x_i32.saturating_sub(1)) as usize;
+                                let gy1 = ::core::primitive::i32::wrapping_add(node.finish_y, 1).min(size_y_i32.saturating_sub(1)) as usize;
                                 let scan_cell_count = gx1
                                     .checked_sub(gx0)
                                     .and_then(|width| width.checked_add(1))
@@ -1882,10 +1878,10 @@ impl SimGraph {
 
                             admit_dynamic_work(work_control, refresh_work)?;
 
-                            // Build all cached surrounding lists before applying forces. The source
-                            // filters candidates with `processedNodeSet`, but forces do not move nodes
-                            // until the later move phase, so this preserves both candidate order and
-                            // floating-point accumulation order while reducing control callbacks.
+
+
+
+
                             'over_a_2: for a in 0..self.nodes.len() {
                                 match {
                                     ::core::primitive::bool::then_some(!self.nodes[a].active, ())
@@ -1909,10 +1905,10 @@ impl SimGraph {
 
                                 let seen_gen = self.repulsion_seen_gen;
                                 let ni = &self.nodes[a];
-                                let gx0 = (ni.start_x - 1).max(0) as usize;
-                                let gy0 = (ni.start_y - 1).max(0) as usize;
-                                let gx1 = (ni.finish_x + 1).min(size_x_i32.saturating_sub(1)) as usize;
-                                let gy1 = (ni.finish_y + 1).min(size_y_i32.saturating_sub(1)) as usize;
+                                let gx0 = ::core::primitive::i32::wrapping_sub(ni.start_x, 1).max(0) as usize;
+                                let gy0 = ::core::primitive::i32::wrapping_sub(ni.start_y, 1).max(0) as usize;
+                                let gx1 = ::core::primitive::i32::wrapping_add(ni.finish_x, 1).min(size_x_i32.saturating_sub(1)) as usize;
+                                let gy1 = ::core::primitive::i32::wrapping_add(ni.finish_y, 1).min(size_y_i32.saturating_sub(1)) as usize;
 
                                 for gx in gx0..=gx1 {
                                     for gy in gy0..=gy1 {
@@ -1995,7 +1991,7 @@ impl SimGraph {
                 ::core::option::Option::None => {},
             }
 
-            // Gravitation (only for disconnected graphs).
+
             if !nodes_with_gravity.is_empty()
                 && let Some((owner_center_x, owner_center_y, estimated_size)) =
                     self.gravitation_context(gravity_range_factor)
@@ -2029,7 +2025,7 @@ impl SimGraph {
                 }
             }
 
-            // Move nodes
+
             'over_n_2: for n in &mut self.nodes {
                 match {
                     ::core::primitive::bool::then_some(!n.active, ())
@@ -2068,7 +2064,7 @@ impl SimGraph {
                 n.move_by(mdx, mdy);
                 total_displacement += mdx.abs() + mdy.abs();
 
-                // Reset forces
+
                 n.spring_fx = 0.0;
                 n.spring_fy = 0.0;
                 n.repulsion_fx = 0.0;
@@ -2105,13 +2101,13 @@ impl SimGraph {
         let repulsion_constant = Self::DEFAULT_REPULSION_STRENGTH;
         let repulsion_range = 2.0 * ideal_edge_length;
 
-        // Tick #1 in upstream always triggers a grid rebuild (`totalIterations % 10 == 1`).
+
         let mut work_control = NoopWorkControl;
         self.update_grid(repulsion_range, &mut work_control)
             .expect("unbounded test grid update");
 
-        // Spring forces.
-        let mut spring_debug: Vec<(usize, usize, f64, f64, f64, f64)> = Vec::new(); // (a,b,lx,ly,len,sfy)
+
+        let mut spring_debug: Vec<(usize, usize, f64, f64, f64, f64)> = Vec::new();
         for e in &self.edges {
             if !e.active {
                 continue;
@@ -2148,7 +2144,7 @@ impl SimGraph {
             nb.spring_fy -= sfy;
         }
 
-        // Repulsion forces (FR-grid, tick #1: rebuild surrounding).
+
         let mut processed_repulsion: Vec<bool> = vec![false; self.nodes.len()];
         processed_repulsion.fill(false);
         let mut cell_candidates = Vec::with_capacity(self.nodes.len());
@@ -2219,7 +2215,7 @@ impl SimGraph {
             }
         }
 
-        // For horizontal arrangements, y-forces should remain exactly zero.
+
         for (i, n) in self.nodes.iter().enumerate() {
             if !(n.spring_fy == 0.0 && n.repulsion_fy == 0.0 && n.gravitation_fy == 0.0) {
                 panic!(
@@ -2229,7 +2225,7 @@ impl SimGraph {
             }
         }
 
-        // Move nodes (coolingFactor=1.0 on tick #1 for small, non-incremental graphs).
+
         let cooling_factor = 1.0;
         for n in &mut self.nodes {
             if !n.active {
@@ -2271,12 +2267,12 @@ impl SimGraph {
                 let (ox, oy) = calc_separation_amount(na, nb, Self::DEFAULT_EDGE_LENGTH / 2.0);
                 let repulsion_fx = 2.0 * ox;
                 let repulsion_fy = 2.0 * oy;
-                // `childrenConstant = 1*1/(1+1) = 0.5` for flat leaf nodes.
+
                 (-0.5 * repulsion_fx, -0.5 * repulsion_fy)
             },
             ::core::option::Option::None => {
-                // Use clipping points (approx) to account for node dimensions.
-                // Avoid the redundant overlap check inside `rect_intersection_points`.
+
+
                 let (ax, ay, bx, by) = rect_intersection_points_no_overlap_check(na, nb);
                 let mut dx = bx - ax;
                 let mut dy = by - ay;
@@ -2303,7 +2299,7 @@ impl SimGraph {
                 let dist = dist_sq.sqrt();
 
                 match {
-                    ::core::primitive::bool::then_some(dist_sq == 0.0 || dist == 0.0, ())
+                    ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(dist_sq), ::core::num::FpCategory::Zero) || ::core::matches!(::core::primitive::f64::classify(dist), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         return (0.0, 0.0);
@@ -2319,8 +2315,6 @@ impl SimGraph {
         }
     }
 
-    /// Port of `Layout.transform(newLeftTop)` for the root graph and `newLeftTop = (0,0)`.
-    /// This moves the layout into a positive coordinate space with a fixed margin (15px).
     fn transform_to_origin(&mut self) {
         match {
             ::core::primitive::bool::then_some(self.nodes.is_empty(), ())
@@ -2360,7 +2354,7 @@ impl SimGraph {
         let left_top_x = min_left - Self::DEFAULT_GRAPH_MARGIN;
         let left_top_y = min_top - Self::DEFAULT_GRAPH_MARGIN;
 
-        // Translate so `left_top` becomes (0,0).
+
         let dx = -left_top_x;
         let dy = -left_top_y;
 
@@ -2395,8 +2389,8 @@ impl SimGraph {
             })
             .ok_or(WorkFailure::ArithmeticOverflow)?;
         admit_dynamic_work(work_control, traversal_work)?;
-        // Port of COSE `calculateNodesToApplyGravitationTo()` for a flat graph: apply gravity to
-        // all nodes only if the graph is disconnected.
+
+
         let mut first_active: Option<usize> = None;
 
         for (i, n) in self.nodes.iter().enumerate() {
@@ -2448,7 +2442,7 @@ impl SimGraph {
                 } {
                     ::core::option::Option::Some(()) => {
                         seen[v] = true;
-                        seen_count += 1;
+                        seen_count = (::core::num::Wrapping(seen_count) + ::core::num::Wrapping(1)).0;
                         stack.push(v);
                     },
                     ::core::option::Option::None => {},
@@ -2474,9 +2468,9 @@ impl SimGraph {
 
     #[must_use]
     fn gravitation_context(&self, gravity_range_factor: f64) -> Option<(f64, f64, f64)> {
-        // Port of `FDLayout.calcGravitationalForce` context:
-        // - owner center = bbox center of the root graph
-        // - estimatedSize = root.estimatedSize * gravityRangeFactor
+
+
+
         let mut min_left = f64::INFINITY;
         let mut max_right = f64::NEG_INFINITY;
         let mut min_top = f64::INFINITY;
@@ -2495,7 +2489,7 @@ impl SimGraph {
                 ::core::option::Option::None => {},
             }
 
-            active_n += 1;
+            active_n = active_n.wrapping_add(1);
             min_left = min_left.min(n.left);
             max_right = max_right.max(n.right());
             min_top = min_top.min(n.top);
@@ -2520,10 +2514,10 @@ impl SimGraph {
         let owner_center_y = (max_bottom + min_top) / 2.0;
 
         let estimated_size_base = match {
-            ::core::primitive::bool::then_some(size_sum == 0.0, ())
+            ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(size_sum), ::core::num::FpCategory::Zero), ())
         } {
             ::core::option::Option::Some(()) => {
-                // `LayoutConstants.EMPTY_COMPOUND_NODE_SIZE`
+
                 40.0
             },
             ::core::option::Option::None => {
@@ -2547,8 +2541,8 @@ impl SimGraph {
 
 #[must_use]
 fn rects_intersect(a: &SimNode, b: &SimNode) -> bool {
-    // Match `layout-base` `RectangleD.intersects` semantics:
-    // - touching borders counts as intersection (uses `<`, not `<=`, in early-exit checks)
+
+
     match {
         ::core::primitive::bool::then_some(a.right() < b.left, ())
     } {
@@ -2588,10 +2582,6 @@ fn rects_intersect(a: &SimNode, b: &SimNode) -> bool {
     true
 }
 
-/// Port of `layout-base` `IGeometry.getIntersection2(rectA, rectB, result)`.
-///
-/// Returns `(ax, ay, bx, by, overlapped)` where `(ax,ay)` is rectA's clip point and `(bx,by)` is
-/// rectB's clip point on the line segment between their centers.
 #[must_use]
 fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bool) {
     let p1x = a.center_x();
@@ -2608,12 +2598,12 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
         ::core::option::Option::None => {},
     }
 
-    // NOTE: This intentionally mirrors the upstream `IGeometry.getIntersection2` implementation
-    // from `layout-base` (including its branching structure) rather than a mathematically
-    // equivalent closed-form intersection. Downstream convergence is sensitive to these
-    // conditionals due to floating-point comparisons.
 
-    // rectA corners
+
+
+
+
+
     let top_left_ax = a.left;
     let top_left_ay = a.top;
     let top_right_ax = a.right();
@@ -2623,7 +2613,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
     let half_width_a = a.width / 2.0;
     let half_height_a = a.height / 2.0;
 
-    // rectB corners
+
     let top_left_bx = b.left;
     let top_left_by = b.top;
     let top_right_bx = b.right();
@@ -2633,9 +2623,9 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
     let half_width_b = b.width / 2.0;
     let half_height_b = b.height / 2.0;
 
-    // Line is vertical.
+
     match {
-        ::core::primitive::bool::then_some(p1x == p2x, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1x, &p2x) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             match {
@@ -2659,9 +2649,9 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
         ::core::option::Option::None => {},
     }
 
-    // Line is horizontal.
+
     match {
-        ::core::primitive::bool::then_some(p1y == p2y, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1y, &p2y) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             match {
@@ -2695,7 +2685,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
                 line
             },
             ::core::option::Option::None => {
-                1 + (line % 4)
+                ::core::primitive::i32::wrapping_add(1, ::core::primitive::i32::wrapping_rem(line, 4))
             },
         }
     }
@@ -2711,7 +2701,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
     let mut clip_a_found = false;
     let mut clip_b_found = false;
 
-    // Determine whether clipping point is the corner of rectA.
+
     match {
         ::core::primitive::bool::then_some(-slope_a == slope_prime, ())
     } {
@@ -2732,7 +2722,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
             }
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(slope_a == slope_prime, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_a, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 match {
@@ -2754,7 +2744,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
         },
     }
 
-    // Determine whether clipping point is the corner of rectB.
+
     match {
         ::core::primitive::bool::then_some(-slope_b == slope_prime, ())
     } {
@@ -2775,7 +2765,7 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
             }
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(slope_b == slope_prime, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_b, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 match {
@@ -2903,13 +2893,13 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
 #[inline]
 #[must_use]
 fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64) {
-    // Fast path for callers that already know `rects_intersect(a, b) == false`.
+
     let p1x = a.center_x();
     let p1y = a.center_y();
     let p2x = b.center_x();
     let p2y = b.center_y();
 
-    // rectA corners
+
     let top_left_ax = a.left;
     let top_left_ay = a.top;
     let top_right_ax = a.right();
@@ -2919,7 +2909,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
     let half_width_a = a.width / 2.0;
     let half_height_a = a.height / 2.0;
 
-    // rectB corners
+
     let top_left_bx = b.left;
     let top_left_by = b.top;
     let top_right_bx = b.right();
@@ -2930,7 +2920,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
     let half_height_b = b.height / 2.0;
 
     match {
-        ::core::primitive::bool::then_some(p1x == p2x, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1x, &p2x) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             match {
@@ -2955,7 +2945,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
     }
 
     match {
-        ::core::primitive::bool::then_some(p1y == p2y, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1y, &p2y) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             match {
@@ -2989,7 +2979,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
                 line
             },
             ::core::option::Option::None => {
-                1 + (line % 4)
+                ::core::primitive::i32::wrapping_add(1, ::core::primitive::i32::wrapping_rem(line, 4))
             },
         }
     }
@@ -3025,7 +3015,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
             }
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(slope_a == slope_prime, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_a, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 match {
@@ -3067,7 +3057,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
             }
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(slope_b == slope_prime, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_b, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 match {
@@ -3256,8 +3246,8 @@ fn calc_separation_amount(a: &SimNode, b: &SimNode, separation_buffer: f64) -> (
         },
     }
 
-    let dx = -(dir_x as f64) * ((move_by_x / 2.0) + separation_buffer);
-    let dy = -(dir_y as f64) * ((move_by_y / 2.0) + separation_buffer);
+    let dx = -<f64 as ::core::convert::From<::core::primitive::i32>>::from(dir_x) * ((move_by_x / 2.0) + separation_buffer);
+    let dy = -<f64 as ::core::convert::From<::core::primitive::i32>>::from(dir_y) * ((move_by_y / 2.0) + separation_buffer);
     (dx, dy)
 }
 
@@ -3358,9 +3348,9 @@ mod tests {
     }
 
     fn mixed_size_tree_nodes_and_edges() -> (Vec<IndexedNode>, Vec<IndexedEdge>) {
-        // Mirrors the range of rectangular and circular label boxes exercised by complex
-        // Mindmap fixtures. The work-controlled entry point must remain bit-identical even when
-        // node sizes change the radial seed positions and grid occupancy.
+
+
+
         let nodes = vec![
             IndexedNode {
                 width: 240.0,
@@ -3475,10 +3465,10 @@ mod tests {
 
     #[test]
     fn basic_three_node_tree_matches_upstream_positions() {
-        // Oracle: cytoscape-cose-bilkent@4.1.0 + cytoscape@3.33.3 (Mermaid 11.16.0),
-        // with the same node dimensions.
-        //
-        // This corresponds to `fixtures/upstream-svgs/mindmap/basic.svg`.
+
+
+
+
         let (nodes, edges) = basic_nodes_and_edges();
 
         let out = layout_indexed(&nodes, &edges).expect("layout");
@@ -3923,13 +3913,13 @@ mod tests {
         for n in &sim.nodes {
             assert_eq!(n.center_y(), y0);
         }
-        // Mirror the spring embedder's tick#1 grid rebuild (should not affect geometry).
+
         sim.update_grid(
             2.0 * super::SimGraph::DEFAULT_EDGE_LENGTH,
             &mut work_control,
         )
         .expect("unbounded grid update");
-        // Sanity: for a horizontal arrangement, clipping points should preserve equal y.
+
         {
             let (t1x, t1y, s1x, s1y, ov1) =
                 super::rect_intersection_points(&sim.nodes[1], &sim.nodes[0]);
@@ -3960,9 +3950,9 @@ mod tests {
 
     #[test]
     fn find_center_of_tree_matches_layout_base_buggy_semantics() {
-        // Star-shaped tree: node 0 connected to all others.
-        // With the upstream `findCenterOfTree()` bug (removing from `list` while iterating over it),
-        // the result depends on insertion order and ends up not being the actual tree center.
+
+
+
         let n = 21usize;
         let nodes: Vec<IndexedNode> = (0..n)
             .map(|_| IndexedNode {

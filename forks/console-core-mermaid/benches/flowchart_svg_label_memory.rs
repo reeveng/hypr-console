@@ -294,8 +294,6 @@ fn execute_probe() -> Result<ProbeResponse, ProbeError> {
         )
         .with_parse_options(ParseOptions::strict());
 
-    // Materialize parser/engine state before the measurement window. The retained signal must
-    // describe the operation-owned semantic artifact, not the renderer's first-use parser caches.
     renderer
         .presentation_engine()
         .parse_metadata_sync(&source)
@@ -309,14 +307,9 @@ fn execute_probe() -> Result<ProbeResponse, ProbeError> {
         Mode::Zero => None,
     };
 
-    // Keep the format-neutral artifact live until the allocator records the checkpoint. The
-    // response field retains its historical name so existing evidence readers remain compatible.
     let prepared_render_alive_at_checkpoint = std::hint::black_box(semantic.as_ref()).is_some();
     let metrics = ALLOCATOR.finish_measurement(snapshot_live_bytes);
 
-    // Inspect the public compatibility projection after the allocator checkpoint so the receipt
-    // proves the measured artifact contains the registered label workload without charging JSON
-    // materialization to the candidate's retained-memory result.
     let (
         metadata_diagram_type_matches,
         prepared_family_flowchart,

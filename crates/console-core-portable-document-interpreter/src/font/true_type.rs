@@ -149,7 +149,11 @@ impl TrueTypeFont {
       Kind::Embedded(e) => {
         let Ok(font_ref) = e.base_font.font_ref();
         let Ok(weight) = console_core_number_conversion::toward_zero_u32(f64::from(
-          font_ref.attributes().weight.value().round(),
+          ({
+            let Ok(explicit_value) = font_ref.attributes().weight.value();
+            explicit_value
+          })
+          .round(),
         ));
 
         ::core::primitive::bool::then_some(weight > 0, ()).map(|()| weight)
@@ -223,7 +227,10 @@ impl TrueTypeFont {
           None => {
             let Ok(font) = embedded.base_font.font_ref();
             let metrics = font.metrics(
-              console_core_font_metrics::instance::Size::unscaled(),
+              {
+                let Ok(explicit_value) = console_core_font_metrics::instance::Size::unscaled();
+                explicit_value
+              },
               console_core_font_metrics::instance::LocationRef::default(),
             );
             Ok(crate::Spacing::from(metrics.is_monospace))
@@ -621,9 +628,11 @@ impl EmbeddedKind {
           let Ok(glyph_metrics) = self.base_font.glyph_metrics();
           let Ok(map_code) = self.map_code(code);
 
-          match glyph_metrics
-            .advance_width(map_code)
-            .warn_none(&format!("failed to find advance width for code {code}"))
+          match ({
+            let Ok(explicit_value) = glyph_metrics.advance_width(map_code);
+            explicit_value
+          })
+          .warn_none(&format!("failed to find advance width for code {code}"))
           {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0.0,

@@ -27,7 +27,6 @@ use super::{
     StateTerminalPaintProperty, StateTerminalSurface, StateThemeOutcomes, StateThemeSurface,
 };
 
-/// One source-resolved font decision shared by State measurement and SVG emission.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedLabelTypography {
     text_style: TextStyle,
@@ -135,7 +134,6 @@ impl ResolvedLabelTypography {
     }
 }
 
-/// Inner inline declarations override the SVG Markdown word's presentation attributes.
 pub(super) struct StateLabelMeasurer<'a> {
     inner: &'a dyn TextMeasurer,
     typography: Option<&'a ResolvedLabelTypography>,
@@ -840,11 +838,6 @@ impl StateGeometrySupport {
 }
 
 impl StateStylePlan {
-    /// Resolves the compatibility-only plan used by parity helpers that do not install a theme.
-    ///
-    /// The themed production path must use [`Self::resolve_with_config`] so dynamic selector work
-    /// is charged to the render operation's cumulative meter, terminal effect lowering reads the
-    /// session-owned resource intersection, and compatibility provenance remains available.
     #[must_use]
     pub(crate) fn resolve_unthemed(
         model: &StateDiagramRenderModel,
@@ -1180,7 +1173,7 @@ impl StateStylePlan {
             let hidden = state_edge_is_hidden(edge, &hidden_prefixes)
                 || shadowed_self_loops.contains(&edge_index);
             let ordinal = (!hidden).then(|| {
-                transition_ordinal += 1;
+                transition_ordinal = transition_ordinal.wrapping_add(1);
                 transition_ordinal
             });
             let label_source = (resolved_theme.is_some() && html_labels && ordinal.is_some())
@@ -2645,7 +2638,7 @@ fn prepare_node(
         label_ordinal,
         work_meter,
     )?;
-    let semantic_composite_header = (target == ThemeTarget::Composite)
+    let transpose = (target == ThemeTarget::Composite)
         .then(|| {
             resolve_theme_style(
                 resolved_theme,
@@ -2655,9 +2648,10 @@ fn prepare_node(
                 work_meter,
             )
         })
-        .transpose()?
+        .transpose()?;
+    let semantic_composite_header = transpose
         .flatten();
-    let semantic_special_state_inner = (node.shape == "stateEnd")
+    let then_transpose = (node.shape == "stateEnd")
         .then(|| {
             resolve_theme_style(
                 resolved_theme,
@@ -2667,7 +2661,8 @@ fn prepare_node(
                 work_meter,
             )
         })
-        .transpose()?
+        .transpose()?;
+    let semantic_special_state_inner = then_transpose
         .flatten();
     let geometry_support = state_geometry_support(node);
     let shape_use = ordinal.zip(semantic_shape.as_ref()).map(|(_, style)| {
@@ -3085,17 +3080,20 @@ fn prepare_node(
             continue;
         }
 
-        // A malformed later declaration must not erase a valid earlier winner.
-        if let Err(reason) = apply_source_shape_property(
-            declaration,
-            &mut fill_override,
-            &mut stroke_override,
-            &mut stroke_width_override,
-            &mut radius_override,
-            &mut padding_override,
-        ) {
-            residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
-            continue;
+
+        match apply_source_shape_property(
+                declaration,
+                &mut fill_override,
+                &mut stroke_override,
+                &mut stroke_width_override,
+                &mut radius_override,
+                &mut padding_override,
+            ) {
+            Err(reason) => {
+                residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
+                continue;
+            },
+            ::core::result::Result::Ok(_) => {},
         }
 
         if let Some(kind) = source_style_theme_property(declaration.property())
@@ -3151,6 +3149,7 @@ fn prepare_node(
         .then(|| {
             let mut typography = ResolvedLabelTypography::new(semantic_text_style.clone())
                 .with_config_typography(base_text_style, compatibility);
+
             for declaration in &label_declarations {
                 if declaration.provenance().origin() == SourceStyleOrigin::AssignedClass {
                     let _recorded_in_label_emission =
@@ -3174,11 +3173,12 @@ fn prepare_node(
             continue;
         }
 
-        if let Err(reason) =
-            apply_source_text_property(declaration, base_text_style, &mut label_typography)
-        {
-            residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
-            continue;
+        match apply_source_text_property(declaration, base_text_style, &mut label_typography) {
+            Err(reason) => {
+                residuals.push(SourceStyleResidual::from_declaration(declaration, reason));
+                continue;
+            },
+            ::core::result::Result::Ok(_) => {},
         }
 
         if target == ThemeTarget::Composite {
@@ -3764,7 +3764,9 @@ fn participates_in_ordinal(node: &StateDiagramRenderNode) -> bool {
 
 fn next_target_ordinal(ordinals: &mut BTreeMap<ThemeTarget, usize>, target: ThemeTarget) -> usize {
     let ordinal = ordinals.entry(target).or_default();
-    *ordinal += 1;
+
+    match (1, &mut *ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     *ordinal
 }
 

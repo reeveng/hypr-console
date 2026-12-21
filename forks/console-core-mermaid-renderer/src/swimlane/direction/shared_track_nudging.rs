@@ -44,7 +44,7 @@ fn segments_for(edge_index: usize, points: &[LayoutPoint]) -> Vec<Segment> {
         .into_iter()
         .map(|geometry| Segment {
             edge_index,
-            interior: geometry.index >= 1 && geometry.index + 3 <= points.len(),
+            interior: geometry.index >= 1 && geometry.index.wrapping_add(3) <= points.len(),
             geometry,
         })
         .collect()
@@ -182,21 +182,21 @@ fn shifted_candidate(
     let mut candidate = dedupe_consecutive_points(&edge.points, EPSILON);
     let index = segment.geometry.index;
 
-    if candidate.len() < 4 || index >= candidate.len() - 1 {
+    if candidate.len() < 4 || index >= candidate.len().wrapping_sub(1) {
         return None;
     }
 
     if segment.geometry.horizontal {
         candidate[index].y += shift;
-        candidate[index + 1].y += shift;
+        candidate[index.wrapping_add(1)].y += shift;
     } else if segment.geometry.vertical {
         candidate[index].x += shift;
-        candidate[index + 1].x += shift;
+        candidate[index.wrapping_add(1)].x += shift;
     } else {
         return None;
     }
 
-    (segments_for(segment.edge_index, &candidate).len() == candidate.len() - 1).then_some(candidate)
+    (segments_for(segment.edge_index, &candidate).len() == candidate.len().wrapping_sub(1)).then_some(candidate)
 }
 
 #[must_use]
@@ -219,7 +219,7 @@ fn source_detour_context_for(
     let target = layout.nodes.get(&edge.to)?;
     let source_rect = rect_of_node_bounds(source)?;
     rect_of_node_bounds(target)?;
-    let tail = points[segment.geometry.index + 2..].to_vec();
+    let tail = points[segment.geometry.index.wrapping_add(2)..].to_vec();
 
     if tail.is_empty() {
         return None;
@@ -362,7 +362,7 @@ fn first_safe_rewrite(
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<Option<(usize, Vec<LayoutPoint>)>> {
     for (first_index, first) in segments.iter().enumerate() {
-        'over_second_2: for second in &segments[first_index + 1..] {
+        'over_second_2: for second in &segments[first_index.wrapping_add(1)..] {
             work_budget.charge(1)?;
 
             if first.edge_index == second.edge_index || !has_crowded_parallel_track(first, second) {

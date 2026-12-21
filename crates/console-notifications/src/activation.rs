@@ -43,7 +43,7 @@ impl Origin {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<SessionBus: Connector, Compositor: Connection>(
     &self,
   ) -> impl Effect<Opened, HyprctlError, (SessionBus, Compositor)> {

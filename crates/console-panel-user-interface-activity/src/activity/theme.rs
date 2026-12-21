@@ -58,7 +58,7 @@ impl Theme {
     Ok(match Equality::from(*self == next) {
       Equality::Unequal => {
         *self = next;
-        Refresh::Changed
+        Refresh::Modified
       }
       Equality::Equal => Refresh::Unchanged,
     })

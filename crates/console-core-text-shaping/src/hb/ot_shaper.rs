@@ -6,29 +6,18 @@ use super::ot_shape_normalize::*;
 use super::ot_shape_plan::ShapePlan;
 use super::unicode::Codepoint;
 use super::{Direction, Script, Tag, script};
+use crate::explicit_answers::Alternatives;
 use alloc::boxed::Box;
 use core::any::Any;
 
 impl GlyphInfo {
-  declare_buffer_var!(
-    u8,
-    2,
-    2,
-    OT_SHAPER_VAR_U8_CATEGORY_VAR,
-    ot_shaper_var_u8_category,
-    set_ot_shaper_var_u8_category
-  );
-  declare_buffer_var!(
-    u8,
-    2,
-    3,
-    OT_SHAPER_VAR_U8_AUXILIARY_VAR,
-    ot_shaper_var_u8_auxiliary,
-    set_ot_shaper_var_u8_auxiliary
-  );
+  pub(crate) const OT_SHAPER_VAR_U8_CATEGORY_VAR: super::buffer::GlyphStorage =
+    super::buffer::GlyphStorage(0b0100_0000);
+  pub(crate) const OT_SHAPER_VAR_U8_AUXILIARY_VAR: super::buffer::GlyphStorage =
+    super::buffer::GlyphStorage(0b1000_0000);
 }
 
-pub const MAX_COMBINING_MARKS: usize = 32;
+pub const MAX_COMBINING_MARKS: u64 = 32;
 
 pub type hb_ot_shape_zero_width_marks_type_t = u32;
 pub const HB_OT_SHAPE_ZERO_WIDTH_MARKS_NONE: u32 = 0;
@@ -38,7 +27,7 @@ pub const HB_OT_SHAPE_ZERO_WIDTH_MARKS_BY_GDEF_LATE: u32 = 2;
 pub type DecomposeFn =
   fn(&hb_ot_shape_normalize_context_t, Codepoint) -> Option<(Codepoint, Codepoint)>;
 pub type ComposeFn =
-  fn(&hb_ot_shape_normalize_context_t, Codepoint, Codepoint) -> Option<Codepoint>;
+  fn(&hb_ot_shape_normalize_context_t, crate::arguments::Composition) -> Option<Codepoint>;
 
 pub const DEFAULT_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   collect_features: None,
@@ -56,54 +45,63 @@ pub const DEFAULT_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   fallback_position: true,
 };
 
+type CreateData = fn(&ShapePlan) -> Box<dyn Any + Send + Sync>;
+
+#[cfg_attr(
+  dylint_lib = "explicit048_no_unreal_state",
+  expect(
+    explicit048_no_unreal_state,
+    reason = "Script shapers independently select their callbacks, positioning tag and fallback positioning policy"
+  )
+)]
 pub struct hb_ot_shaper_t {
-  /// Called during `shape_plan()`.
-  /// Shapers should use plan.map to add their features and callbacks.
+  #[doc = " Called during `shape_plan()`."]
+  #[doc = " Shapers should use plan.map to add their features and callbacks."]
   pub collect_features: Option<fn(&mut hb_ot_shape_planner_t)>,
 
-  /// Called during `shape_plan()`.
-  /// Shapers should use plan.map to override features and add callbacks after
-  /// common features are added.
+  #[doc = " Called during `shape_plan()`."]
+  #[doc = " Shapers should use plan.map to override features and add callbacks after"]
+  #[doc = " common features are added."]
   pub override_features: Option<fn(&mut hb_ot_shape_planner_t)>,
 
-  /// Called at the end of `shape_plan()`.
-  /// Whatever shapers return will be accessible through `plan.data()` later.
-  pub create_data: Option<fn(&ShapePlan) -> Box<dyn Any + Send + Sync>>,
+  #[doc = " Called at the end of `shape_plan()`."]
+  #[doc = " Whatever shapers return will be accessible through `plan.data()` later."]
+  pub create_data: Option<CreateData>,
 
-  /// Called during `shape()`.
-  /// Shapers can use to modify text before shaping starts.
+  #[doc = " Called during `shape()`."]
+  #[doc = " Shapers can use to modify text before shaping starts."]
   pub preprocess_text: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
-  /// Called during `shape()`.
-  /// Shapers can use to modify text before shaping starts.
+  #[doc = " Called during `shape()`."]
+  #[doc = " Shapers can use to modify text before shaping starts."]
   pub postprocess_glyphs: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
-  /// How to normalize.
+  #[doc = " How to normalize."]
   pub normalization_preference: hb_ot_shape_normalization_mode_t,
 
-  /// Called during `shape()`'s normalization.
+  #[doc = " Called during `shape()`'s normalization."]
   pub decompose: Option<DecomposeFn>,
 
-  /// Called during `shape()`'s normalization.
+  #[doc = " Called during `shape()`'s normalization."]
   pub compose: Option<ComposeFn>,
 
-  /// Called during `shape()`.
-  /// Shapers should use map to get feature masks and set on buffer.
-  /// Shapers may NOT modify characters.
+  #[doc = " Called during `shape()`."]
+  #[doc = " Shapers should use map to get feature masks and set on buffer."]
+  #[doc = " Shapers may NOT modify characters."]
   pub setup_masks: Option<fn(&ShapePlan, &mut FontFuncsDispatch, &mut hb_buffer_t)>,
 
-  /// If not `None`, then must match found GPOS script tag for
-  /// GPOS to be applied.  Otherwise, fallback positioning will be used.
+  #[doc = " If not `None`, then must match found GPOS script tag for"]
+  #[doc = " GPOS to be applied.  Otherwise, fallback positioning will be used."]
   pub gpos_tag: Option<Tag>,
 
-  /// Called during `shape()`.
-  /// Shapers can use to modify ordering of combining marks.
-  pub reorder_marks: Option<fn(&ShapePlan, &mut hb_buffer_t, usize, usize)>,
+  #[doc = " Called during `shape()`."]
+  #[doc = " Shapers can use to modify ordering of combining marks."]
+  pub reorder_marks: Option<fn(&ShapePlan, &mut hb_buffer_t, u64, u64)>,
 
-  /// If and when to zero-width marks.
+  #[doc = " If and when to zero-width marks."]
   pub zero_width_marks: hb_ot_shape_zero_width_marks_type_t,
 
-  /// Whether to use fallback mark positioning.
+  #[doc = " Whether to use fallback mark positioning."]
   pub fallback_position: bool,
 }
 
@@ -123,18 +121,26 @@ pub const DUMBER_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
   fallback_position: false,
 };
 
+#[must_use]
 pub fn hb_ot_shape_complex_categorize(
   script: Script,
   direction: Direction,
   gsub_script: Option<Tag>,
-) -> &'static hb_ot_shaper_t {
-  match script {
+) -> Result<&'static hb_ot_shaper_t, console_core_never::Never> {
+  Ok(match script {
     script::ARABIC | script::SYRIAC => {
-      match (gsub_script != Some(Tag::default_script()) || script == script::ARABIC)
-        && direction.is_horizontal()
-      {
-        true => &crate::hb::ot_shaper_arabic::ARABIC_SHAPER,
-        false => &DEFAULT_SHAPER,
+      match crate::explicit_answers::Requirements::from(
+        (gsub_script != Some(Tag::default_script()) || script == script::ARABIC)
+          && matches!(
+            {
+              let Ok(explicit_value) = direction.is_horizontal();
+              explicit_value
+            },
+            crate::explicit_answers::Orientation::Horizontal
+          ),
+      ) {
+        crate::explicit_answers::Requirements::Met => &crate::hb::ot_shaper_arabic::ARABIC_SHAPER,
+        crate::explicit_answers::Requirements::Unmet => &DEFAULT_SHAPER,
       }
     }
 
@@ -152,46 +158,48 @@ pub fn hb_ot_shape_complex_categorize(
     | script::MALAYALAM
     | script::ORIYA
     | script::TAMIL
-    | script::TELUGU => {
-      if gsub_script == Some(Tag::default_script())
+    | script::TELUGU => match Alternatives::from(
+      gsub_script == Some(Tag::default_script())
         || gsub_script
           == Some({
             let Ok(value) = Tag::new(b"latn");
             value
-          })
-      {
-        &DEFAULT_SHAPER
-      } else if gsub_script.is_some_and(|tag| {
-        ({
-          let Ok(value) = tag.to_be_bytes();
-          value
-        })[3]
-          == b'3'
-      }) {
-        &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER
-      } else {
-        &crate::hb::ot_shaper_indic::INDIC_SHAPER
+          }),
+    ) {
+      Alternatives::Any => &DEFAULT_SHAPER,
+      Alternatives::None => {
+        match crate::explicit_answers::PatternMatch::from(gsub_script.is_some_and(|tag| {
+          let Ok([_, _, _, version]) = tag.to_be_bytes();
+          version == b'3'
+        })) {
+          crate::explicit_answers::PatternMatch::Matched => {
+            &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER
+          }
+          crate::explicit_answers::PatternMatch::Mismatched => {
+            &crate::hb::ot_shaper_indic::INDIC_SHAPER
+          }
+        }
       }
-    }
+    },
 
     script::KHMER => &crate::hb::ot_shaper_khmer::KHMER_SHAPER,
 
     script::MYANMAR => {
-      if gsub_script == Some(Tag::default_script())
-        || gsub_script
-          == Some({
-            let Ok(value) = Tag::new(b"latn");
-            value
-          })
-        || gsub_script
-          == Some({
-            let Ok(value) = Tag::new(b"mymr");
-            value
-          })
-      {
-        &DEFAULT_SHAPER
-      } else {
-        &crate::hb::ot_shaper_myanmar::MYANMAR_SHAPER
+      match Alternatives::from(
+        gsub_script == Some(Tag::default_script())
+          || gsub_script
+            == Some({
+              let Ok(value) = Tag::new(b"latn");
+              value
+            })
+          || gsub_script
+            == Some({
+              let Ok(value) = Tag::new(b"mymr");
+              value
+            }),
+      ) {
+        Alternatives::Any => &DEFAULT_SHAPER,
+        Alternatives::None => &crate::hb::ot_shaper_myanmar::MYANMAR_SHAPER,
       }
     }
 
@@ -285,19 +293,19 @@ pub fn hb_ot_shape_complex_categorize(
     | script::SIDETIC
     | script::TAI_YO
     | script::TOLONG_SIKI => {
-      if gsub_script == Some(Tag::default_script())
-        || gsub_script
-          == Some({
-            let Ok(value) = Tag::new(b"latn");
-            value
-          })
-      {
-        &DEFAULT_SHAPER
-      } else {
-        &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER
+      match Alternatives::from(
+        gsub_script == Some(Tag::default_script())
+          || gsub_script
+            == Some({
+              let Ok(value) = Tag::new(b"latn");
+              value
+            }),
+      ) {
+        Alternatives::Any => &DEFAULT_SHAPER,
+        Alternatives::None => &crate::hb::ot_shaper_use::UNIVERSAL_SHAPER,
       }
     }
 
     _ => &DEFAULT_SHAPER,
-  }
+  })
 }

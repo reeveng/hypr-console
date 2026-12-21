@@ -33,15 +33,14 @@ fn group_depth(layout: &WorkingLayout, id: &str) -> usize {
             break;
         }
 
-        depth += 1;
+        depth = ::core::primitive::usize::wrapping_add(depth, 1);
         current = node.parent_id.as_deref();
     }
 
     depth
 }
 
-#[must_use]
-fn child_bounds(layout: &WorkingLayout, group_id: &str, include_label_width: bool) -> Option<Rect> {
+fn child_bounds(layout: &WorkingLayout, group_id: &str, include_label_width: bool) -> ::core::result::Result<Option<Rect>, ::core::convert::Infallible> {
     let mut bounds: Option<Rect> = None;
     let mut label_top = f64::INFINITY;
     let mut label_bottom = f64::NEG_INFINITY;
@@ -73,7 +72,7 @@ fn child_bounds(layout: &WorkingLayout, group_id: &str, include_label_width: boo
         ::core::option::Option::None => {},
     }
 
-    bounds
+    ::core::result::Result::Ok(bounds)
 }
 
 fn assign_title_rect(layout: &mut WorkingLayout, id: &str) {
@@ -121,7 +120,7 @@ pub(super) fn assign_canonical_group_bounds(layout: &mut WorkingLayout) {
 
     for id in &group_ids {
         let bounds = {
-            let optional_bounds = child_bounds(layout, id, false);
+            let ::core::result::Result::Ok(optional_bounds) = child_bounds(layout, id, false);
 
             match optional_bounds {
                 Some(matched_bounds) => matched_bounds,
@@ -243,7 +242,7 @@ pub(super) fn assign_canonical_group_bounds(layout: &mut WorkingLayout) {
         let mut offsets = vec![0.0; sorted.len()];
 
         for (index, distances_element) in <[_]>::iter(&distances).enumerate() {
-            offsets[index + 1] = 2.0 * *distances_element - offsets[index];
+            offsets[index.wrapping_add(1)] = 2.0 * *distances_element - offsets[index];
         }
 
         let mut lower: f64 = 0.0;
@@ -292,7 +291,7 @@ pub(super) fn recompute_nested_group_bounds(layout: &mut WorkingLayout) {
 
     for id in group_ids {
         let bounds = {
-            let optional_bounds = child_bounds(layout, &id, true);
+            let ::core::result::Result::Ok(optional_bounds) = child_bounds(layout, &id, true);
 
             match optional_bounds {
                 Some(matched_bounds) => matched_bounds,

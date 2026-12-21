@@ -1,7 +1,5 @@
 pub(crate) use merman_model::text::is_ecmascript_whitespace;
 
-/// One rule dispatch. A skipped rule must consume input or leave its lexical state.
-/// Empty tokens are valid when they drain pending output or complete a state transition.
 pub(crate) enum ScanStep<T> {
     Emit(T),
     Skip,
@@ -57,9 +55,11 @@ pub(crate) fn strip_line_ending(segment: &str) -> &str {
 
 #[must_use]
 pub(crate) fn consume_line_ending(source: &str, offset: usize) -> Option<usize> {
-    match source.as_bytes().get(offset).copied()? {
-        b'\r' if source.as_bytes().get(offset + 1) == Some(&b'\n') => Some(offset + 2),
-        b'\r' | b'\n' => Some(offset + 1),
+    let byte = source.as_bytes().get(offset).copied()?;
+
+    match byte {
+        b'\r' if source.as_bytes().get((::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0) == Some(&b'\n') => Some((::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0),
+        b'\r' | b'\n' => Some((::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0),
         _ => None,
     }
 }
@@ -92,22 +92,19 @@ impl<'a> LineCursor<'a> {
 
         let segment = self.segments.next()?;
         let line_start = self.offset;
-        self.offset += segment.len();
+
+        match (segment.len(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some((strip_line_ending(segment), line_start))
     }
 
-    /// Replays the unconsumed suffix of the current physical line before advancing to the next.
-    ///
-    /// Stateful lexers resume their default mode immediately after a closing delimiter. Manual
-    /// line parsers use this operation to preserve the same source-backed behavior without
-    /// rescanning or manufacturing a synthetic line.
     pub(crate) fn resume_same_line_at(&mut self, start: usize) {
         debug_assert!(self.same_line_remainder.is_none());
         debug_assert!(start <= self.source.len());
         debug_assert!(self.source.is_char_boundary(start));
         let end = self.source[start..]
             .find('\n')
-            .map_or(self.source.len(), |relative| start + relative);
+            .map_or(self.source.len(), |relative| (::core::num::Wrapping(start) + ::core::num::Wrapping(relative)).0);
         self.same_line_remainder = Some((start, end));
     }
 
@@ -121,7 +118,7 @@ impl<'a> LineCursor<'a> {
 pub(crate) fn physical_line_at(source: &str, offset: usize) -> (&str, usize) {
     let rest = &source[offset..];
     let (segment, next_offset) = match rest.find('\n') {
-        Some(relative_newline) => (&rest[..=relative_newline], offset + relative_newline + 1),
+        Some(relative_newline) => (&rest[..=relative_newline], ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative_newline)).0, 1)),
         None => (rest, source.len()),
     };
     (strip_line_ending(segment), next_offset)
@@ -156,7 +153,7 @@ where
 
     for (idx, ch) in line.char_indices() {
         if is_indent_char(ch) {
-            indent_chars += 1;
+            indent_chars = indent_chars.wrapping_add(1);
             continue;
         }
 

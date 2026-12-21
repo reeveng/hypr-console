@@ -65,7 +65,7 @@ fn until_word(heard: &Receiver<Received>, word: &str) -> Result<Delivered, Never
 
 fn deaf(at: &Path) -> Result<UnixStream, Failure> {
   let stream = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at),
   )?;
   let asked = wire::encoded(&Message::Subscribe(EventGroup::Sound))?;
   let mut asking = stream.try_clone()?;

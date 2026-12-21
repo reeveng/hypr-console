@@ -12,10 +12,6 @@ use crate::family::{
 };
 use crate::text::TextStyle;
 
-/// Class separates Mermaid's wrapping probe from the font inherited by displayed labels.
-///
-/// The probe reads root `fontFamily` first; final measurement follows the stylesheet's
-/// `themeVariables.fontFamily` winner. A directly owned FontStack replaces both families.
 #[derive(Debug)]
 pub(crate) struct ClassTextThemePlan {
     css_binding: super::ClassCssThemeBinding,
@@ -64,7 +60,6 @@ pub(crate) struct ClassTextTerminalFacts {
     unverified_size_runs: usize,
 }
 
-/// Text facts accumulated at the writers that already know visibility and source ownership.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClassTextOutcomes {
     css_emitted: bool,
@@ -76,7 +71,6 @@ pub(crate) struct ClassTextOutcomes {
     paint_outcomes: BTreeMap<usize, (bool, bool)>,
 }
 
-/// A selected generic Text fill shared by a writer and its existing text checkpoint.
 #[derive(Debug, Clone)]
 pub(crate) struct ClassTextPaint {
     rule_index: usize,
@@ -454,7 +448,6 @@ impl ClassTextThemePlan {
         }
     }
 
-    /// Source-owned font sizes need portability evidence even without a typed theme.
     pub(crate) fn root_dependent_source_residuals(
         model: &merman_model::families::class::ClassDiagram,
         diagram_use_html_labels: bool,
@@ -486,10 +479,12 @@ impl ClassTextThemePlan {
 
             for styles in scopes {
                 {
-                    match crate::mermaid_style::root_dependent_font_size(
+                    let root_dependent_font_size = crate::mermaid_style::root_dependent_font_size(
                             styles.iter().map(String::as_str),
                             control,
-                        )? {
+                        )?;
+
+                    match root_dependent_font_size {
                         Some((ordinal, raw)) => {
                             let provenance =
                                 SourceStyleProvenance::label_style(id, SourceStyleChannel::Label, ordinal);

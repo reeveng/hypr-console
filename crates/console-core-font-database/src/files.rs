@@ -142,7 +142,7 @@ impl FontSources for LocalFontSources {
 }
 
 impl Database {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load_font_file<Dependency: FontSources>(
     &mut self,
     path: impl AsRef<Path>,
@@ -156,7 +156,7 @@ impl Database {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load_fonts_dir<Dependency: FontSources>(
     &mut self,
     dir: impl AsRef<Path>,
@@ -239,7 +239,7 @@ impl Database {
   }
 
   #[cfg(feature = "memmap")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn make_shared_face_data<Dependency: FontSources>(
     &mut self,
     id: crate::ID,
@@ -513,7 +513,7 @@ fn followed(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn with_file_data<Value, Dependency: FileSystem>(
   path: &Path,
   use_data: impl FnOnce(&[u8]) -> Value,

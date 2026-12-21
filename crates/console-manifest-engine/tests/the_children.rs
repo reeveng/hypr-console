@@ -28,6 +28,8 @@
 //! answered for, and keeping one means naming the type.
 //! The bounded command provider owns temporary child handles for the duration
 //! of the command and its timeout cleanup.
+//! Login workers must outlive a command timeout along with their sessions.
+//! The greeter's final acknowledgement after authentication may still time out.
 
 mod reading;
 
@@ -79,6 +81,22 @@ fn the_lifetime_types_still_declare_their_guarantees() -> Result<(), Failure> {
     native.contains("PR_SET_PDEATHSIG"),
     "the kernel's half is gone, and the drop is alone again"
   );
+
+  Ok(())
+}
+
+#[test]
+fn login_workers_and_their_sessions_have_no_command_deadline() -> Result<(), Failure> {
+  let login = read("crates/console-login-window/src/bin/login-window.rs")?;
+
+  for name in ["desktop", "desktop_session", "greeter_session"] {
+    let (_, rest) = login.split_once(&format!("fn {name}(")).ok_or(name)?;
+    let (body, _) = rest.split_once("\n}").ok_or(name)?;
+    assert!(
+      body.contains("run_session(") && !body.contains(".wait("),
+      "{name} must supervise its child until logout"
+    );
+  }
 
   Ok(())
 }

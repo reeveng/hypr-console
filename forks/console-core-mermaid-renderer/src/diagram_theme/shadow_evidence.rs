@@ -18,8 +18,6 @@ impl Default for SvgShadowEvidenceState {
     }
 }
 
-/// Records drop-shadow applications only after a family writer appended both the definition and
-/// the matching `filter` reference.
 #[derive(Debug, Default)]
 pub(crate) struct SvgShadowEvidenceRecorder {
     state: RefCell<SvgShadowEvidenceState>,
@@ -64,9 +62,10 @@ impl SvgShadowEvidenceRecorder {
         });
 
         let mut state = self.state.borrow_mut();
+
         match (&mut *state, application) {
-            (SvgShadowEvidenceState::Recording(applications), Some(application)) => {
-                applications.push(application);
+            (SvgShadowEvidenceState::Recording(applications), Some(application_2)) => {
+                applications.push(application_2);
             }
             (SvgShadowEvidenceState::Recording(_), None) => *state = SvgShadowEvidenceState::Invalid,
             (SvgShadowEvidenceState::Invalid, _) => {}

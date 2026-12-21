@@ -223,11 +223,11 @@ mod tests {
   impl PartialEq<[F2Dot14; 2]> for AxisValueMap {
     fn eq(&self, other: &[F2Dot14; 2]) -> bool {
       self.from_coordinate
-        == *match &*other {
+        == *match other {
           [element, ..] => element,
         }
         && self.to_coordinate
-          == *match &*other {
+          == *match other {
             [_, element, ..] => element,
           }
     }
@@ -340,7 +340,7 @@ mod tests {
     assert_eq!(fixture_value.axis_value_maps, segment_one_maps,);
     assert_eq!(
       {
-        let second_axis_map = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           match ({
             let Ok(explicit_value) = avar.axis_segment_maps();
             explicit_value
@@ -353,8 +353,7 @@ mod tests {
             }
           },
           "fixture value",
-        )?;
-        second_axis_map
+        )?
       }
       .axis_value_maps,
       segment_two_maps,
@@ -380,7 +379,7 @@ mod tests {
     let expected_result = [-1.0, -0.375, 0.0, 0.600006103515625, 1.0];
     assert_eq!(
       {
-        let [_explicit_part @ ..] = &expected_result;
+        let _explicit_part = &expected_result;
         let _explicit_slice: &[_] = _explicit_part;
         _explicit_slice
       },
@@ -407,14 +406,8 @@ mod tests {
     assert_eq!(avar.version(), Ok(MajorMinor::VERSION_2_0));
     assert!(matches!(avar.axis_index_map_offset(), Ok(Some(_))));
     assert!(matches!(avar.var_store_offset(), Ok(Some(_))));
-    assert!(
-      match avar.var_store() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .is_some()
-    );
+    let sample = avar.var_store()?;
+    assert!(sample.is_some());
     ::core::result::Result::Ok(())
   }
 

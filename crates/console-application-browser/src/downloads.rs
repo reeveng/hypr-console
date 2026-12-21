@@ -68,14 +68,14 @@ impl DownloadActions for LocalDownloadActions {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn open_in_desktop<Dependency: DownloadActions>(
   path: PathBuf,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |actions: &mut Dependency| actions.open(&path)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn reveal<'download, Dependency: DownloadActions>(
   root: &'download Path,
   id: &'download Id,
@@ -95,7 +95,7 @@ fn reveal_download(root: &Path, id: &Id, actions: &mut impl DownloadActions) -> 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn trash<'download, Dependency: DownloadActions>(
   root: &'download Path,
   id: &'download Id,

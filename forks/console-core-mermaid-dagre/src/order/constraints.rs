@@ -31,10 +31,10 @@ pub fn add_subgraph_constraints<N, E, G, CN, CE, CG>(
                 },
             };
 
-            if let Some(prev_child) = prev_child
-                && prev_child != c
+            if let Some(prev_child_2) = prev_child
+                && prev_child_2 != c
             {
-                cg.set_edge(prev_child, c);
+                cg.set_edge(prev_child_2, c);
                 break 'inner_while_2;
             }
 

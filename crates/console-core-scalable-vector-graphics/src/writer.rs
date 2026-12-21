@@ -109,14 +109,15 @@ pub(crate) fn convert(
   xml.write_svg_attribute(AId::Height, &height)?;
   xml.write_attribute("xmlns", "http://www.w3.org/2000/svg")?;
 
-  match {
+  {
     let Ok(explicit_value) = has_xlink(&tree.root);
-    explicit_value
-  } {
-    crate::HasXlinkAnswer::Yes => {
-      xml.write_attribute("xmlns:xlink", "http://www.w3.org/1999/xlink")?;
+
+    match explicit_value {
+      crate::HasXlinkAnswer::Yes => {
+        xml.write_attribute("xmlns:xlink", "http://www.w3.org/1999/xlink")?;
+      }
+      crate::HasXlinkAnswer::No => {}
     }
-    crate::HasXlinkAnswer::No => {}
   }
 
   let Ok(definitions) = text_path_definitions(&tree.root);

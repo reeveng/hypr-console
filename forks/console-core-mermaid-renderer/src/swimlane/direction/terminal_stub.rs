@@ -115,10 +115,10 @@ fn rewrite_for_edge(
         return Ok(None);
     }
 
-    let last = points.len() - 1;
+    let last = points.len().wrapping_sub(1);
     let end = &points[last];
-    let penultimate = &points[last - 1];
-    let previous = &points[last - 2];
+    let penultimate = &points[last.wrapping_sub(1)];
+    let previous = &points[last.wrapping_sub(2)];
     let last_delta_x = end.x - penultimate.x;
     let last_delta_y = end.y - penultimate.y;
     let last_length = last_delta_x.hypot(last_delta_y);
@@ -238,7 +238,7 @@ fn rewrite_for_edge(
         return Ok(None);
     }
 
-    let before_previous = &points[last - 3];
+    let before_previous = &points[last.wrapping_sub(3)];
     let endpoint_ids = [edge.from.as_str(), edge.to.as_str()];
     work_budget.charge(real_node_rects.len())?;
 
@@ -263,7 +263,7 @@ fn rewrite_for_edge(
         return Ok(None);
     }
 
-    let mut rewritten = points[..last - 2].to_vec();
+    let mut rewritten = points[..last.wrapping_sub(2)].to_vec();
     rewritten.push(new_previous);
     rewritten.push(new_end);
     let label_anchor = label_anchor_for_rewrite(

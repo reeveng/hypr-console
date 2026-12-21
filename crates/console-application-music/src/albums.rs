@@ -109,6 +109,20 @@ pub fn paths(album: &Album<'_>) -> Result<Vec<PathBuf>, Never> {
   Ok(album.tracks.iter().map(|song| song.path.clone()).collect())
 }
 
+enum ReleaseIdPart {
+  Valid,
+  Invalid,
+}
+
+impl From<bool> for ReleaseIdPart {
+  fn from(valid: bool) -> Self {
+    match valid {
+      true => Self::Valid,
+      false => Self::Invalid,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -148,20 +162,6 @@ mod tests {
         assert_eq!(artists, ["C", "B", "A"]);
       }
       _ => assert_eq!(albums.len(), 1),
-    }
-  }
-}
-
-enum ReleaseIdPart {
-  Valid,
-  Invalid,
-}
-
-impl From<bool> for ReleaseIdPart {
-  fn from(valid: bool) -> Self {
-    match valid {
-      true => Self::Valid,
-      false => Self::Invalid,
     }
   }
 }

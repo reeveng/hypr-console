@@ -119,7 +119,7 @@ pub fn homeward() -> Result<PathBuf, Error> {
   socket().run(&mut LocalPlaces)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
   |places: &mut Places| {
     let runtime = crate::application_runtime().run(places)?;
@@ -230,7 +230,7 @@ pub fn set_awake(awake: WakeState) -> Result<(), Error> {
   publish_wake(awake).run(&mut (LocalPlaces, LocalFiles))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish_wake<Places: Locations, Files: FileSystem + Writer>(
   awake: WakeState,
 ) -> impl Effect<(), Error, (Places, Files)> {
@@ -265,7 +265,7 @@ pub fn set_hand(hand: Hand) -> Result<(), Error> {
   publish_hand(hand).run(&mut (LocalPlaces, LocalFiles))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish_hand<Places: Locations, Files: FileSystem + Writer>(
   hand: Hand,
 ) -> impl Effect<(), Error, (Places, Files)> {

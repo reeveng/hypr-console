@@ -1,10 +1,5 @@
 //! Pure text value helpers shared by family data and consumers.
 
-/// Decodes the exact minimal entity subset used by Mermaid's visible class text.
-///
-/// Replacement is deliberately split into two stages to preserve the historical order:
-/// `&lt;`, `&gt;`, and `&amp;` first, followed by `&quot;` and `&#39;`. As a result,
-/// `&amp;quot;` decodes fully while `&amp;lt;` stops at `&lt;`.
 #[must_use]
 pub fn decode_entities_minimal(text: &str) -> String {
     match {

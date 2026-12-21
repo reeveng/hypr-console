@@ -36,10 +36,10 @@ pub fn model_complexity_from_kanban_semantic(model: &KanbanDiagramModel) -> Mode
 
         match &node.metadata {
             Some(metadata) => {
-                let metadata = json_value_complexity(metadata.as_value(), 0);
-                complexity.items = complexity.items.saturating_add(metadata.items);
-                complexity.text_bytes = complexity.text_bytes.saturating_add(metadata.text_bytes);
-                complexity.nesting_depth = complexity.nesting_depth.max(metadata.nesting_depth);
+                let metadata_2 = json_value_complexity(metadata.as_value(), 0);
+                complexity.items = complexity.items.saturating_add(metadata_2.items);
+                complexity.text_bytes = complexity.text_bytes.saturating_add(metadata_2.text_bytes);
+                complexity.nesting_depth = complexity.nesting_depth.max(metadata_2.nesting_depth);
             },
             ::core::option::Option::None => {},
         }
@@ -86,7 +86,7 @@ fn kanban_nesting_depth<'a>(
         .map(|(index, (id, _))| (id, index))
         .collect::<std::collections::HashMap<_, _>>();
     let parents = nodes
-        .map(|(_, parent)| parent.and_then(|parent| indices.get(parent).copied()))
+        .map(|(_, parent)| parent.and_then(|parent_2| indices.get(parent_2).copied()))
         .collect::<Vec<_>>();
     let mut depths = vec![0usize; parents.len()];
     let mut completed = vec![false; parents.len()];
@@ -105,12 +105,12 @@ fn kanban_nesting_depth<'a>(
         let mut positions = std::collections::HashMap::new();
         let mut cursor = Some(start);
 
-        while let Some(index) = cursor {
+        'inner_while_2: while let Some(index) = cursor {
             match {
                 ::core::primitive::bool::then_some(completed[index] || positions.contains_key(&index), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    break;
+                    break 'inner_while_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -120,10 +120,12 @@ fn kanban_nesting_depth<'a>(
             cursor = parents[index];
         }
 
-        let mut depth = cursor
+        let mut depth = match cursor
             .filter(|index| completed[*index])
-            .map(|index| depths[index])
-            .unwrap_or(0);
+            .map(|index| depths[index]) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => 0,
+        };
 
         for index in path.into_iter().rev() {
             depth = depth.saturating_add(1);
@@ -132,5 +134,8 @@ fn kanban_nesting_depth<'a>(
         }
     }
 
-    depths.into_iter().max().unwrap_or(0)
+    match depths.into_iter().max() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 0,
+    }
 }

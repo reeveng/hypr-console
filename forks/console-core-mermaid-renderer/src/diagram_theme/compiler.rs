@@ -13,7 +13,6 @@ use super::spec::DiagramThemeSpec;
 use super::typography::Specified;
 use super::{ThemeCompileValidationError, ThemeRecipeFingerprint, ThemeRecipeReport};
 
-/// Resource-bounded compiler for one complete typed theme recipe.
 #[derive(Debug, Clone, Default)]
 pub struct DiagramThemeCompiler {
     resources: ThemeResourcePolicy,
@@ -36,7 +35,6 @@ impl DiagramThemeCompiler {
         &self.resources
     }
 
-    /// Rejects an encoded theme input before its typed object graph is allocated.
     pub fn check_encoded_input_bytes(
         &self,
         actual: usize,
@@ -44,7 +42,6 @@ impl DiagramThemeCompiler {
         self.resources.check_theme_encoded_bytes(actual)
     }
 
-    /// Checks bounded editable-design JSON before a host normalizes its object graph.
     pub fn check_design_json_input(
         &self,
         bytes: &[u8],
@@ -116,10 +113,6 @@ impl DiagramThemeCompiler {
         Ok(())
     }
 
-    /// Decodes and compiles one closed version 1 complete-spec wire under this compiler's policy.
-    ///
-    /// Encoded-byte admission counts the compact JSON payload, without a recipe or transport
-    /// envelope. Hosts accepting raw JSON must also admit their full encoded input before decoding.
     pub fn compile_spec_wire(
         &self,
         spec: super::DiagramThemeSpecWireV1,
@@ -153,7 +146,9 @@ impl DiagramThemeCompiler {
         preset: super::ThemePreset,
     ) -> Result<super::DiagramTheme, super::ThemeDesignCompileError> {
         let spec = super::presets::materialize_spec_wire(preset, &self.resources)?;
-        Ok(self.compile_spec_wire_with_sources(spec, super::source::ThemeWireSources::None)?)
+        let compile_spec_wire_with_sources = self.compile_spec_wire_with_sources(spec, super::source::ThemeWireSources::None)?;
+
+        Ok(compile_spec_wire_with_sources)
     }
 
     pub(super) fn validate_preset(
@@ -179,7 +174,6 @@ impl DiagramThemeCompiler {
         self.validate_spec(&spec_2)
     }
 
-    /// Compiles a saved recipe through the same authoring and complete-spec admission paths.
     pub fn compile_recipe(
         &self,
         recipe: merman_theme_contract::ThemeRecipeV1,
@@ -197,8 +191,6 @@ impl DiagramThemeCompiler {
         }
     }
 
-    /// Exports one built-in preset as a self-contained editable recipe under this compiler's
-    /// resource policy.
     pub fn export_preset(
         &self,
         preset: super::ThemePreset,

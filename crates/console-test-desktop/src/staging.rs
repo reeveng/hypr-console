@@ -363,8 +363,7 @@ fn set_staged_modes(here: &Path) -> Result<(), Unnested> {
       | rustix::fs::FileType::CharacterDevice
       | rustix::fs::FileType::BlockDevice
       | rustix::fs::FileType::Unknown => {
-        let contents = head_of(&path).map_err(|fault| Unnested::Read(path.clone(), fault))?;
-        contents
+        head_of(&path).map_err(|fault| Unnested::Read(path.clone(), fault))?
       }
     };
     let live = match path.strip_prefix(here) {

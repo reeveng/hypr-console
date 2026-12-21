@@ -1,39 +1,47 @@
 //! CFF hinting.
 
+use crate::explicit_answers::{
+  Alternatives, Flag, HintBit, HintEdge, HintPass, LowerBound, Minimum, PairClass, Requirements,
+  Synthesis, TopClass, UpperBound, Validity,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use console_core_font_reading::{
   ps::{cs::CommandSink, hinting::Blues},
   types::Fixed,
 };
 
-const ICF_TOP: Fixed = ({
+const ICF_TOP: Fixed = {
   let Ok(value) = Fixed::from_i32(880);
   value
-});
-const ICF_BOTTOM: Fixed = ({
+};
+const ICF_BOTTOM: Fixed = {
   let Ok(value) = Fixed::from_i32(-120);
   value
-});
+};
 
-const MAX_BLUES: usize = 7;
-const MAX_OTHER_BLUES: usize = 5;
-const MAX_BLUE_ZONES: usize = MAX_BLUES + MAX_OTHER_BLUES;
+const MAX_BLUES: u8 = 7;
+const MAX_OTHER_BLUES: u8 = 5;
+const MAX_BLUE_ZONES: u8 = MAX_BLUES + MAX_OTHER_BLUES;
 
-const MAX_HINTS: usize = 96;
+const MAX_HINTS: u8 = 96;
 
-const HINT_MASK_SIZE: usize = MAX_HINTS.div_ceil(8);
+const HINT_MASK_SIZE: u8 = MAX_HINTS.div_ceil(8);
 
-const MIN_COUNTER: Fixed = ({
+const MIN_COUNTER: Fixed = {
   let Ok(value) = Fixed::from_bits(0x8000);
   value
-});
+};
 
-const EPSILON: Fixed = ({
+const EPSILON: Fixed = {
   let Ok(value) = Fixed::from_bits(1);
   value
-});
+};
 
-/// Parameters used to generate the stem and counter zones for the hinting
-/// algorithm.
+#[doc = " Parameters used to generate the stem and counter zones for the hinting"]
+#[doc = " algorithm."]
 #[derive(Clone)]
 pub(crate) struct HintParams {
   pub blues: Blues,
@@ -68,7 +76,7 @@ impl Default for HintParams {
   }
 }
 
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.h#L129>
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.h#L129>"]
 #[derive(Copy, Clone, PartialEq, Default, Debug)]
 struct BlueZone {
   is_bottom: bool,
@@ -78,12 +86,19 @@ struct BlueZone {
   ds_flat_edge: Fixed,
 }
 
-/// Hinting state for a PostScript subfont.
-///
-/// Note that hinter states depend on the scale, subfont index and
-/// variation coordinates of a glyph. They can be retained and reused
-/// if those values remain the same.
+#[doc = " Hinting state for a PostScript subfont."]
+#[doc = ""]
+#[doc = " Note that hinter states depend on the scale, subfont index and"]
+#[doc = " variation coordinates of a glyph. They can be retained and reused"]
+#[doc = " if those values remain the same."]
 #[derive(Copy, Clone, PartialEq, Default)]
+#[cfg_attr(
+  dylint_lib = "explicit048_no_unreal_state",
+  expect(
+    explicit048_no_unreal_state,
+    reason = "Overshoot suppression is computed from scale and blue zones while em box hints depend on language and alignment zones"
+  )
+)]
 pub(crate) struct HintState {
   scale: Fixed,
   blue_scale: Fixed,
@@ -94,12 +109,15 @@ pub(crate) struct HintState {
   do_em_box_hints: bool,
   boost: Fixed,
   darken_y: Fixed,
-  zones: [BlueZone; MAX_BLUE_ZONES],
-  zone_count: usize,
+  zones: [BlueZone; match console_core_number_conversion::const_u8_index(MAX_BLUE_ZONES) {
+    Ok(size) => size,
+  }],
+  zone_count: u64,
 }
 
 impl HintState {
-  pub fn new(params: &HintParams, scale: Fixed) -> Self {
+  #[must_use]
+  pub fn new(params: &HintParams, scale: Fixed) -> Result<Self, Never> {
     let mut state = Self {
       scale,
       blue_scale: params.blue_scale,
@@ -110,316 +128,290 @@ impl HintState {
       do_em_box_hints: false,
       boost: Fixed::ZERO,
       darken_y: Fixed::ZERO,
-      zones: [BlueZone::default(); MAX_BLUE_ZONES],
+      zones: [BlueZone::default();
+        match console_core_number_conversion::const_u8_index(MAX_BLUE_ZONES) {
+          Ok(size) => size,
+        }],
       zone_count: 0,
     };
-    state.build_zones(params);
-    state
+    let Ok(()) = state.build_zones(params);
+
+    Ok(state)
   }
 
-  fn zones(&self) -> &[BlueZone] {
-    &self.zones[..self.zone_count]
+  #[must_use]
+  fn zones(&self) -> Result<&[BlueZone], Never> {
+    Ok(
+      match self.zones.get({
+        let Ok(range) = console_core_number_conversion::indices_to(..self.zone_count);
+        range
+      }) {
+        Some(element) => element,
+        None => return Ok(&[]),
+      },
+    )
   }
 
-  /// Initialize zones from the set of blues values.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.c#L66>
-  fn build_zones(&mut self, params: &HintParams) {
+  #[doc = " Initialize zones from the set of blues values."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.c#L66>"]
+  fn build_zones(&mut self, params: &HintParams) -> Result<(), Never> {
     self.do_em_box_hints = false;
 
-    match (self.language_group, params.blues.values().len()) {
-      (1, 2) => {
-        let blues = params.blues.values();
-        match blues[0].0 < ICF_BOTTOM
-          && blues[0].1 < ICF_BOTTOM
-          && blues[1].0 > ICF_TOP
-          && blues[1].1 > ICF_TOP
-        {
-          true => {
+    match (self.language_group, params.blues.values()) {
+      (1, [(bottom_min, bottom_max), (top_min, top_max)]) => {
+        match Requirements::from(
+          *bottom_min < ICF_BOTTOM
+            && *bottom_max < ICF_BOTTOM
+            && *top_min > ICF_TOP
+            && *top_max > ICF_TOP,
+        ) {
+          Requirements::Met => {
             self.do_em_box_hints = true;
-            return;
+            return Ok(());
           }
-          false => {}
+          Requirements::Unmet => {}
         }
       }
-      (1, 0) => {
+      (1, []) => {
         self.do_em_box_hints = true;
-        return;
+        return Ok(());
       }
       _ => {}
     }
-    let mut zones = [BlueZone::default(); MAX_BLUE_ZONES];
-    let mut max_zone_height = Fixed::ZERO;
-    let mut zone_ix = 0usize;
 
-    for blue in params.blues.values().iter().take(MAX_BLUES) {
+    let mut zones = [BlueZone::default();
+      match console_core_number_conversion::const_u8_index(MAX_BLUE_ZONES) {
+        Ok(size) => size,
+      }];
+    let mut max_zone_height = Fixed::ZERO;
+    let mut zone_ix = 0u64;
+
+    for blue in params.blues.values().iter().take({
+      let Ok(position) = console_core_number_conversion::index(MAX_BLUES);
+      position
+    }) {
       let (bottom, top) = *blue;
       let zone_height = top - bottom;
-      match zone_height < Fixed::ZERO {
-        true => {
-          continue;
-        }
-        false => {}
+
+      match LowerBound::from(zone_height < Fixed::ZERO) {
+        LowerBound::Below => continue,
+        LowerBound::NotBelow => {}
       }
+
       max_zone_height = max_zone_height.max(zone_height);
-      let zone = &mut zones[zone_ix];
+      let zone = match zones.font_record_mut(zone_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
       zone.cs_bottom_edge = bottom;
       zone.cs_top_edge = top;
-      match zone_ix == 0 {
-        true => {
+
+      match zone_ix {
+        0 => {
           zone.is_bottom = true;
           zone.cs_flat_edge = top;
         }
-        false => {
+        _ => {
           zone.is_bottom = false;
 
-          zone.cs_top_edge += twice(self.darken_y);
-          zone.cs_bottom_edge += twice(self.darken_y);
+          let Ok(twice_2) = twice(self.darken_y);
+          zone.cs_top_edge += twice_2;
+          let Ok(twice_3) = twice(self.darken_y);
+          zone.cs_bottom_edge += twice_3;
           zone.cs_flat_edge = zone.cs_bottom_edge;
         }
       }
-      zone_ix += 1;
+
+      zone_ix = zone_ix.wrapping_add(1);
     }
-    for blue in params.other_blues.values().iter().take(MAX_OTHER_BLUES) {
+
+    for blue in params.other_blues.values().iter().take({
+      let Ok(position) = console_core_number_conversion::index(MAX_OTHER_BLUES);
+      position
+    }) {
       let (bottom, top) = *blue;
       let zone_height = top - bottom;
-      match zone_height < Fixed::ZERO {
-        true => {
-          continue;
-        }
-        false => {}
+
+      match LowerBound::from(zone_height < Fixed::ZERO) {
+        LowerBound::Below => continue,
+        LowerBound::NotBelow => {}
       }
+
       max_zone_height = max_zone_height.max(zone_height);
-      let zone = &mut zones[zone_ix];
+      let zone = match zones.font_record_mut(zone_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
 
       zone.is_bottom = true;
       zone.cs_bottom_edge = bottom;
       zone.cs_top_edge = top;
       zone.cs_flat_edge = top;
-      zone_ix += 1;
+      zone_ix = zone_ix.wrapping_add(1);
     }
 
-    let units_per_pixel = Fixed::ONE / self.scale;
-    for zone in &mut zones[..zone_ix] {
-      let flat = zone.cs_flat_edge;
-      let mut min_diff = Fixed::MAX;
-      match zone.is_bottom {
-        true => {
-          for blue in params.family_other_blues.values() {
-            let family_flat = blue.1;
-            let Ok(diff) = (flat - family_flat).abs();
-            match diff < min_diff && diff < units_per_pixel {
-              true => {
-                zone.cs_flat_edge = family_flat;
-                min_diff = diff;
-                match diff == Fixed::ZERO {
-                  true => {
-                    break;
-                  }
-                  false => {}
-                }
-              }
-              false => {}
-            }
-          }
+    let Ok(prefix) = console_core_number_conversion::indices_to(..zone_ix);
+    let active = match zones.get_mut(prefix) {
+      Some(values) => values,
+      None => return Ok(()),
+    };
+    let Ok(()) = self.align_family_zones(params, active);
 
-          match !params.family_blues.values().is_empty() {
-            true => {
-              let family_flat = params.family_blues.values()[0].1;
-              let Ok(diff) = (flat - family_flat).abs();
-              match diff < min_diff && diff < units_per_pixel {
-                true => {
-                  zone.cs_flat_edge = family_flat;
-                }
-                false => {}
-              }
-            }
-            false => {}
-          }
-        }
-        false => {
-          for blue in params.family_blues.values().iter().skip(1) {
-            let family_flat = blue.0 + twice(self.darken_y);
-            let Ok(diff) = (flat - family_flat).abs();
-            match diff < min_diff && diff < units_per_pixel {
-              true => {
-                zone.cs_flat_edge = family_flat;
-                min_diff = diff;
-                match diff == Fixed::ZERO {
-                  true => {
-                    break;
-                  }
-                  false => {}
-                }
-              }
-              false => {}
-            }
-          }
-        }
-      }
-    }
-    match max_zone_height > Fixed::ZERO && self.blue_scale > (Fixed::ONE / max_zone_height) {
-      true => {
+    match Requirements::from(
+      max_zone_height > Fixed::ZERO && self.blue_scale > (Fixed::ONE / max_zone_height),
+    ) {
+      Requirements::Met => {
         self.blue_scale = Fixed::ONE / max_zone_height;
       }
-      false => {}
+      Requirements::Unmet => {}
     }
 
-    match self.scale < self.blue_scale {
-      true => {
+    match LowerBound::from(self.scale < self.blue_scale) {
+      LowerBound::Below => {
         self.suppress_overshoot = true;
-        self.boost = ({
-          let Ok(value) = Fixed::from_f64(0.6);
-          value
-        }) - ({
-          let Ok(value) = ({
-            let Ok(value) = Fixed::from_f64(0.6);
+        let Ok(fixed_value) = Fixed::from_f64(0.6);
+        self.boost = fixed_value
+          - ({
+            let Ok(fixed_value_2) = Fixed::from_f64(0.6);
+            let Ok(value) = fixed_value_2.mul_div(self.scale, self.blue_scale);
             value
-          })
-          .mul_div(self.scale, self.blue_scale);
-          value
-        });
+          });
 
-        self.boost = self.boost.min({
-          let Ok(value) = Fixed::from_bits(0x7FFF);
-          value
-        });
+        let Ok(fixed_value_3) = Fixed::from_bits(0x7FFF);
+        self.boost = self.boost.min(fixed_value_3);
       }
-      false => {}
+      LowerBound::NotBelow => {}
     }
-    match self.darken_y != Fixed::ZERO {
-      true => {
+
+    match Equality::from(self.darken_y == Fixed::ZERO) {
+      Equality::Unequal => {
         self.boost = Fixed::ZERO;
       }
-      false => {}
+      Equality::Equal => {}
     }
 
-    let scale = self.scale;
-    let boost = self.boost;
-    for zone in &mut zones[..zone_ix] {
-      let boost = match zone.is_bottom {
-        true => -boost,
-        false => boost,
+    for zone in active {
+      let adjust = match Flag::from(zone.is_bottom) {
+        Flag::Set => -self.boost,
+        Flag::Clear => self.boost,
       };
-      zone.ds_flat_edge = ({
-        let Ok(value) = (zone.cs_flat_edge * scale + boost).round();
-        value
-      });
+      let Ok(rounded) = (zone.cs_flat_edge * self.scale + adjust).round();
+      zone.ds_flat_edge = rounded;
     }
+
     self.zones = zones;
     self.zone_count = zone_ix;
+
+    Ok(())
   }
 
-  /// Check whether a hint is captured by one of the blue zones.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.c#L465>
-  fn capture(&self, bottom_edge: &mut Hint, top_edge: &mut Hint) -> bool {
+  #[doc = " Check whether a hint is captured by one of the blue zones."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.c#L465>"]
+  fn capture(
+    &self,
+    bottom_edge: &mut Hint,
+    top_edge: &mut Hint,
+  ) -> Result<crate::explicit_answers::HintCapture, Never> {
     let fuzz = self.blue_fuzz;
     let mut captured = false;
     let mut adjustment = Fixed::ZERO;
-    for zone in self.zones() {
-      if zone.is_bottom
-        && bottom_edge.is_bottom()
-        && ({
-          let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
-          value
-        }) <= bottom_edge.cs_coord
-        && bottom_edge.cs_coord
-          <= ({
-            let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
-            value
-          })
-      {
-        adjustment = match self.suppress_overshoot {
-          true => zone.ds_flat_edge,
-          false => {
-            if ({
-              let Ok(value) = zone.cs_top_edge.wrapping_sub(bottom_edge.cs_coord);
-              value
-            }) >= self.blue_shift
+
+    for zone in {
+      let Ok(explicit_value) = self.zones();
+      explicit_value
+    } {
+      match Requirements::from(
+        zone.is_bottom
+          && matches!(
             {
-              ({
-                let Ok(value) = bottom_edge.ds_coord.round();
-                value
-              })
-              .min(zone.ds_flat_edge - Fixed::ONE)
-            } else {
-              ({
-                let Ok(value) = bottom_edge.ds_coord.round();
-                value
-              })
-            }
-          }
-        };
-        adjustment -= bottom_edge.ds_coord;
-        captured = true;
-        break;
+              let Ok(explicit_value) = bottom_edge.is_bottom();
+              explicit_value
+            },
+            crate::explicit_answers::BottomClass::Bottom
+          )
+          && ({
+            let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
+            value
+          }) <= bottom_edge.cs_coord
+          && bottom_edge.cs_coord
+            <= ({
+              let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
+              value
+            }),
+      ) {
+        Requirements::Met => {
+          let Ok(offset) = self.capture_adjustment(zone, bottom_edge);
+          adjustment = offset;
+          captured = true;
+          break;
+        }
+        Requirements::Unmet => {}
       }
-      if !zone.is_bottom
-        && top_edge.is_top()
-        && ({
-          let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
-          value
-        }) <= top_edge.cs_coord
-        && top_edge.cs_coord
-          <= ({
-            let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
-            value
-          })
-      {
-        adjustment = match self.suppress_overshoot {
-          true => zone.ds_flat_edge,
-          false => {
-            if ({
-              let Ok(value) = top_edge.cs_coord.wrapping_sub(zone.cs_bottom_edge);
-              value
-            }) >= self.blue_shift
+
+      match Requirements::from(
+        !zone.is_bottom
+          && matches!(
             {
-              ({
-                let Ok(value) = top_edge.ds_coord.round();
-                value
-              })
-              .max(zone.ds_flat_edge + Fixed::ONE)
-            } else {
-              ({
-                let Ok(value) = top_edge.ds_coord.round();
-                value
-              })
-            }
-          }
-        };
-        adjustment -= top_edge.ds_coord;
-        captured = true;
-        break;
+              let Ok(explicit_value) = top_edge.is_top();
+              explicit_value
+            },
+            TopClass::Top
+          )
+          && ({
+            let Ok(value) = zone.cs_bottom_edge.wrapping_sub(fuzz);
+            value
+          }) <= top_edge.cs_coord
+          && top_edge.cs_coord
+            <= ({
+              let Ok(value) = zone.cs_top_edge.wrapping_add(fuzz);
+              value
+            }),
+      ) {
+        Requirements::Met => {
+          let Ok(offset) = self.capture_adjustment(zone, top_edge);
+          adjustment = offset;
+          captured = true;
+          break;
+        }
+        Requirements::Unmet => {}
       }
     }
-    match captured {
-      true => {
-        match bottom_edge.is_valid() {
-          true => {
+
+    match Flag::from(captured) {
+      Flag::Set => {
+        let Ok(is_valid) = bottom_edge.is_valid();
+
+        match is_valid {
+          Validity::Valid => {
             bottom_edge.ds_coord += adjustment;
-            bottom_edge.lock();
+            let Ok(()) = bottom_edge.lock();
           }
-          false => {}
+          Validity::Invalid => {}
         }
-        match top_edge.is_valid() {
-          true => {
+
+        let Ok(top_edge_is_valid) = top_edge.is_valid();
+
+        match top_edge_is_valid {
+          Validity::Valid => {
             top_edge.ds_coord += adjustment;
-            top_edge.lock();
+            let Ok(()) = top_edge.lock();
           }
-          false => {}
+          Validity::Invalid => {}
         }
       }
-      false => {}
+      Flag::Clear => {}
     }
-    captured
+
+    Ok(crate::explicit_answers::HintCapture::from(captured))
   }
 }
 
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L85>
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L85>"]
 #[derive(Copy, Clone, Default)]
 struct StemHint {
-  /// If true, device space position is valid
+  #[doc = " If true, device space position is valid"]
   is_used: bool,
 
   min: Fixed,
@@ -436,11 +428,11 @@ const PAIR_TOP: u8 = 0x8;
 const LOCKED: u8 = 0x10;
 const SYNTHETIC: u8 = 0x20;
 
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.h#L118>
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/psblues.h#L118>"]
 #[derive(Copy, Clone, PartialEq, Default, Debug)]
 struct Hint {
   flags: u8,
-  /// Index in original stem hint array (if not synthetic)
+  #[doc = " Index in original stem hint array (if not synthetic)"]
   index: u8,
   cs_coord: Fixed,
   ds_coord: Fixed,
@@ -448,41 +440,55 @@ struct Hint {
 }
 
 impl Hint {
-  fn is_valid(&self) -> bool {
-    self.flags != 0
+  #[must_use]
+  fn is_valid(&self) -> Result<Validity, Never> {
+    Ok(Validity::from(self.flags != 0))
   }
 
-  fn is_bottom(&self) -> bool {
-    self.flags & (GHOST_BOTTOM | PAIR_BOTTOM) != 0
+  #[must_use]
+  fn is_bottom(&self) -> Result<crate::explicit_answers::BottomClass, Never> {
+    Ok(crate::explicit_answers::BottomClass::from(
+      self.flags & (GHOST_BOTTOM | PAIR_BOTTOM) != 0,
+    ))
   }
 
-  fn is_top(&self) -> bool {
-    self.flags & (GHOST_TOP | PAIR_TOP) != 0
+  #[must_use]
+  fn is_top(&self) -> Result<TopClass, Never> {
+    Ok(TopClass::from(self.flags & (GHOST_TOP | PAIR_TOP) != 0))
   }
 
-  fn is_pair(&self) -> bool {
-    self.flags & (PAIR_BOTTOM | PAIR_TOP) != 0
+  #[must_use]
+  fn is_pair(&self) -> Result<PairClass, Never> {
+    Ok(PairClass::from(self.flags & (PAIR_BOTTOM | PAIR_TOP) != 0))
   }
 
-  fn is_pair_top(&self) -> bool {
-    self.flags & PAIR_TOP != 0
+  #[must_use]
+  fn is_pair_top(&self) -> Result<crate::explicit_answers::PairTopClass, Never> {
+    Ok(crate::explicit_answers::PairTopClass::from(
+      self.flags & PAIR_TOP != 0,
+    ))
   }
 
-  fn is_locked(&self) -> bool {
-    self.flags & LOCKED != 0
+  #[must_use]
+  fn is_locked(&self) -> Result<crate::explicit_answers::LockState, Never> {
+    Ok(crate::explicit_answers::LockState::from(
+      self.flags & LOCKED != 0,
+    ))
   }
 
-  fn is_synthetic(&self) -> bool {
-    self.flags & SYNTHETIC != 0
+  #[must_use]
+  fn is_synthetic(&self) -> Result<Synthesis, Never> {
+    Ok(Synthesis::from(self.flags & SYNTHETIC != 0))
   }
 
-  fn lock(&mut self) {
-    self.flags |= LOCKED
+  fn lock(&mut self) -> Result<(), Never> {
+    self.flags |= LOCKED;
+    Ok(())
   }
 
-  /// Hint initialization from an incoming stem hint.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L89>
+  #[doc = " Hint initialization from an incoming stem hint."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L89>"]
   fn setup(
     &mut self,
     stem: &StemHint,
@@ -490,54 +496,57 @@ impl Hint {
     origin: Fixed,
     scale: Fixed,
     darken_y: Fixed,
-    is_bottom: bool,
-  ) {
-    const GHOST_BOTTOM_WIDTH: Fixed = ({
+    hint_edge: HintEdge,
+  ) -> Result<(), Never> {
+    let is_bottom = matches!(hint_edge, HintEdge::Bottom);
+
+    const GHOST_BOTTOM_WIDTH: Fixed = {
       let Ok(value) = Fixed::from_i32(-21);
       value
-    });
-    const GHOST_TOP_WIDTH: Fixed = ({
+    };
+    const GHOST_TOP_WIDTH: Fixed = {
       let Ok(value) = Fixed::from_i32(-20);
       value
-    });
+    };
     let width = stem.max - stem.min;
-    match width == GHOST_BOTTOM_WIDTH {
-      true => match is_bottom {
-        true => {
+
+    match Equality::from(width == GHOST_BOTTOM_WIDTH) {
+      Equality::Equal => match Flag::from(is_bottom) {
+        Flag::Set => {
           self.cs_coord = stem.max;
           self.flags = GHOST_BOTTOM;
         }
-        false => {
+        Flag::Clear => {
           self.flags = 0;
         }
       },
-      false => match width == GHOST_TOP_WIDTH {
-        true => match !is_bottom {
-          true => {
+      Equality::Unequal => match Equality::from(width == GHOST_TOP_WIDTH) {
+        Equality::Equal => match Flag::from(is_bottom) {
+          Flag::Clear => {
             self.cs_coord = stem.min;
             self.flags = GHOST_TOP;
           }
-          false => {
+          Flag::Set => {
             self.flags = 0;
           }
         },
-        false => match width < Fixed::ZERO {
-          true => match is_bottom {
-            true => {
+        Equality::Unequal => match LowerBound::from(width < Fixed::ZERO) {
+          LowerBound::Below => match Flag::from(is_bottom) {
+            Flag::Set => {
               self.cs_coord = stem.max;
               self.flags = PAIR_BOTTOM;
             }
-            false => {
+            Flag::Clear => {
               self.cs_coord = stem.min;
               self.flags = PAIR_TOP;
             }
           },
-          false => match is_bottom {
-            true => {
+          LowerBound::NotBelow => match Flag::from(is_bottom) {
+            Flag::Set => {
               self.cs_coord = stem.min;
               self.flags = PAIR_BOTTOM;
             }
-            false => {
+            Flag::Clear => {
               self.cs_coord = stem.max;
               self.flags = PAIR_TOP;
             }
@@ -545,32 +554,44 @@ impl Hint {
         },
       },
     }
-    match self.is_top() {
-      true => {
-        self.cs_coord += twice(darken_y);
+
+    let Ok(is_top) = self.is_top();
+
+    match is_top {
+      TopClass::Top => {
+        self.cs_coord += {
+          let Ok(explicit_value) = twice(darken_y);
+          explicit_value
+        };
       }
-      false => {}
+      TopClass::Other => {}
     }
+
     self.cs_coord += origin;
     self.scale = scale;
     self.index = index;
 
-    match self.flags != 0 && stem.is_used {
-      true => {
-        match self.is_top() {
-          true => {
+    match Requirements::from(self.flags != 0 && stem.is_used) {
+      Requirements::Met => {
+        let Ok(own_is_top) = self.is_top();
+
+        match own_is_top {
+          TopClass::Top => {
             self.ds_coord = stem.ds_max;
           }
-          false => {
+          TopClass::Other => {
             self.ds_coord = stem.ds_min;
           }
         }
-        self.lock();
+
+        let Ok(()) = self.lock();
       }
-      false => {
+      Requirements::Unmet => {
         self.ds_coord = self.cs_coord * scale;
       }
     }
+
+    Ok(())
   }
 }
 
@@ -580,316 +601,323 @@ enum HintMapState {
   Built,
 }
 
-/// Collection of adjusted hint edges.
-///
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L126>
+#[doc = " Collection of adjusted hint edges."]
+#[doc = ""]
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L126>"]
 #[derive(Copy, Clone)]
 struct HintMap {
-  edges: [Hint; MAX_HINTS],
-  len: usize,
+  edges: [Hint; match console_core_number_conversion::const_u8_index(MAX_HINTS) {
+    Ok(size) => size,
+  }],
+  len: u64,
   state: HintMapState,
   scale: Fixed,
 }
 
 impl HintMap {
-  fn new(scale: Fixed) -> Self {
-    Self {
-      edges: [Hint::default(); MAX_HINTS],
+  #[must_use]
+  fn new(scale: Fixed) -> Result<Self, Never> {
+    Ok(Self {
+      edges: [Hint::default(); match console_core_number_conversion::const_u8_index(MAX_HINTS) {
+        Ok(size) => size,
+      }],
       len: 0,
       state: HintMapState::NeedsBuild,
       scale,
-    }
+    })
   }
 
-  fn clear(&mut self) {
+  fn clear(&mut self) -> Result<(), Never> {
     self.len = 0;
+    self.invalidate()
+  }
+
+  fn invalidate(&mut self) -> Result<(), Never> {
     self.state = HintMapState::NeedsBuild;
+
+    Ok(())
   }
 
-  /// Transform character space coordinate to device space.
-  ///
-  /// Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L331>
-  fn transform(&self, coord: Fixed) -> Fixed {
-    match self.len == 0 {
-      true => {
-        return coord * self.scale;
+  #[doc = " Transform character space coordinate to device space."]
+  #[doc = ""]
+  #[doc = " Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L331>"]
+  #[must_use]
+  fn transform(&self, coord: Fixed) -> Result<Fixed, Never> {
+    match self.len {
+      0 => {
+        return Ok(coord * self.scale);
       }
-      false => {}
+      _ => {}
     }
-    let limit = self.len - 1;
+
+    let limit = self.len.wrapping_sub(1);
     let mut i = 0;
-    while i < limit && coord >= self.edges[i + 1].cs_coord {
-      i += 1;
-    }
-    while i > 0 && coord < self.edges[i].cs_coord {
-      i -= 1;
-    }
-    let first_edge = &self.edges[0];
-    match i == 0 && coord < first_edge.cs_coord {
-      true => ((coord - first_edge.cs_coord) * self.scale) + first_edge.ds_coord,
-      false => {
-        let edge = &self.edges[i];
-        ((coord - edge.cs_coord) * edge.scale) + edge.ds_coord
+
+    let i_steps = i..limit;
+
+    for _i_step in i_steps {
+      match Requirements::from(
+        coord
+          >= match self.edges.font_record(u64::wrapping_add(i, 1)) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(coord * self.scale),
+          }
+          .cs_coord,
+      ) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
       }
+
+      i = u64::wrapping_add(i, 1);
     }
+
+    let i_steps_2 = 0..i;
+
+    for _i_step in i_steps_2 {
+      match Requirements::from(
+        coord
+          < match self.edges.font_record(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(coord * self.scale),
+          }
+          .cs_coord,
+      ) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
+      }
+
+      i = u64::wrapping_sub(i, 1);
+    }
+
+    let first_edge = {
+      let [_explicit_part, ..] = &self.edges;
+      _explicit_part
+    };
+
+    Ok(
+      match Requirements::from(i == 0 && coord < first_edge.cs_coord) {
+        Requirements::Met => ((coord - first_edge.cs_coord) * self.scale) + first_edge.ds_coord,
+        Requirements::Unmet => {
+          let edge = match self.edges.font_record(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(coord * self.scale),
+          };
+          ((coord - edge.cs_coord) * edge.scale) + edge.ds_coord
+        }
+      },
+    )
   }
 
-  /// Insert hint edges into map, sorted by character space coordinate.
-  ///
-  /// Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L606>
-  fn insert(&mut self, bottom: &Hint, top: &Hint, initial: Option<&HintMap>) {
-    let (is_pair, mut first_edge) = match !bottom.is_valid() {
-      true => (false, *top),
-      false => match !top.is_valid() {
-        true => (false, *bottom),
-        false => (true, *bottom),
-      },
+  #[doc = " Insert hint edges into map, sorted by character space coordinate."]
+  #[doc = ""]
+  #[doc = " Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L606>"]
+  fn insert(
+    &mut self,
+    bottom: &Hint,
+    top: &Hint,
+    initial: Option<&HintMap>,
+  ) -> Result<(), Never> {
+    let Ok(is_valid) = bottom.is_valid();
+    let (is_pair, mut first_edge) = match is_valid {
+      Validity::Invalid => (false, *top),
+      Validity::Valid => {
+        let Ok(top_is_valid) = top.is_valid();
+
+        match top_is_valid {
+          Validity::Invalid => (false, *bottom),
+          Validity::Valid => (true, *bottom),
+        }
+      }
     };
     let mut second_edge = *top;
-    match is_pair && top.cs_coord < bottom.cs_coord {
-      true => {
-        return;
-      }
-      false => {}
+
+    match Requirements::from(is_pair && top.cs_coord < bottom.cs_coord) {
+      Requirements::Met => return Ok(()),
+      Requirements::Unmet => {}
     }
-    let edge_count = match is_pair {
-      true => 2,
-      false => 1,
+
+    let edge_count = match Flag::from(is_pair) {
+      Flag::Set => 2,
+      Flag::Clear => 1,
     };
-    match self.len + edge_count > MAX_HINTS {
-      true => {
-        return;
-      }
-      false => {}
+
+    match UpperBound::from(
+      self.len.wrapping_add({
+        let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(edge_count);
+        native_position
+      }) > u64::from(MAX_HINTS),
+    ) {
+      UpperBound::Above => return Ok(()),
+      UpperBound::NotAbove => {}
     }
 
     let mut insert_ix = 0;
-    while insert_ix < self.len {
-      match self.edges[insert_ix].cs_coord >= first_edge.cs_coord {
-        true => {
-          break;
+
+    for _ in (::core::ops::Range {
+      start: insert_ix,
+      end: self.len,
+    }) {
+      match Minimum::from(
+        match self.edges.font_record(insert_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
         }
-        false => {}
+        .cs_coord
+          >= first_edge.cs_coord,
+      ) {
+        Minimum::Reached => break,
+        Minimum::NotReached => {}
       }
-      insert_ix += 1;
+
+      insert_ix = (::core::num::Wrapping(insert_ix) + ::core::num::Wrapping(1)).0;
     }
 
-    match insert_ix < self.len {
-      true => {
-        let current = &self.edges[insert_ix];
+    match LowerBound::from(insert_ix < self.len) {
+      LowerBound::Below => {
+        let current = match self.edges.font_record(insert_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        };
 
-        match (current.cs_coord == first_edge.cs_coord)
-          || (is_pair && current.cs_coord <= second_edge.cs_coord)
-          || current.is_pair_top()
-        {
-          true => {
-            return;
-          }
-          false => {}
+        match Alternatives::from(
+          (current.cs_coord == first_edge.cs_coord)
+            || (is_pair && current.cs_coord <= second_edge.cs_coord)
+            || matches!(
+              {
+                let Ok(explicit_value) = current.is_pair_top();
+                explicit_value
+              },
+              crate::explicit_answers::PairTopClass::PairTop
+            ),
+        ) {
+          Alternatives::Any => return Ok(()),
+          Alternatives::None => {}
         }
       }
-      false => {}
+      LowerBound::NotBelow => {}
     }
 
-    match !first_edge.is_locked() {
-      true => match initial {
-        Some(initial) => match is_pair {
-          true => {
-            let mid = initial.transform(midpoint(first_edge.cs_coord, second_edge.cs_coord));
-            let half_width = half(second_edge.cs_coord - first_edge.cs_coord) * self.scale;
+    let Ok(is_locked) = first_edge.is_locked();
+
+    match is_locked {
+      crate::explicit_answers::LockState::Unlocked => match initial {
+        Some(initial_2) => match Flag::from(is_pair) {
+          Flag::Set => {
+            let Ok(mid) = initial_2.transform({
+              let Ok(explicit_value) = midpoint(first_edge.cs_coord, second_edge.cs_coord);
+              explicit_value
+            });
+            let half_width = ({
+              let Ok(explicit_value) = half(second_edge.cs_coord - first_edge.cs_coord);
+              explicit_value
+            }) * self.scale;
             first_edge.ds_coord = mid - half_width;
             second_edge.ds_coord = mid + half_width;
           }
-          false => {
-            first_edge.ds_coord = initial.transform(first_edge.cs_coord);
+          Flag::Clear => {
+            first_edge.ds_coord = {
+              let Ok(explicit_value) = initial_2.transform(first_edge.cs_coord);
+              explicit_value
+            };
           }
         },
         None => {}
       },
-      false => {}
+      crate::explicit_answers::LockState::Locked => {}
     }
 
-    match insert_ix > 0 && first_edge.ds_coord < self.edges[insert_ix - 1].ds_coord {
-      true => {
-        return;
-      }
-      false => {}
-    }
-    match insert_ix < self.len
-      && ((is_pair && second_edge.ds_coord > self.edges[insert_ix].ds_coord)
-        || first_edge.ds_coord > self.edges[insert_ix].ds_coord)
-    {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    match insert_ix != self.len {
-      true => {
-        let mut src_index = self.len - 1;
-        let mut dst_index = self.len + edge_count - 1;
-        loop {
-          self.edges[dst_index] = self.edges[src_index];
-          match src_index == insert_ix {
-            true => {
-              break;
-            }
-            false => {}
+    match Requirements::from(
+      insert_ix > 0
+        && first_edge.ds_coord
+          < match self.edges.font_record(u64::wrapping_sub(insert_ix, 1)) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(()),
           }
-          src_index -= 1;
-          dst_index -= 1;
+          .ds_coord,
+    ) {
+      Requirements::Met => return Ok(()),
+      Requirements::Unmet => {}
+    }
+
+    match Requirements::from(
+      insert_ix < self.len
+        && ((is_pair
+          && second_edge.ds_coord
+            > match self.edges.font_record(insert_ix) {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Ok(()),
+            }
+            .ds_coord)
+          || first_edge.ds_coord
+            > match self.edges.font_record(insert_ix) {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Ok(()),
+            }
+            .ds_coord),
+    ) {
+      Requirements::Met => return Ok(()),
+      Requirements::Unmet => {}
+    }
+
+    match Equality::from(insert_ix == self.len) {
+      Equality::Unequal => {
+        let Ok(shift) = console_core_number_conversion::fitted::<_, u64>(edge_count);
+
+        for src_index in (insert_ix..self.len).rev() {
+          let dst_index = src_index.wrapping_add(shift);
+          let source = match self.edges.font_record(src_index) {
+            Ok(edge) => *edge,
+            Err(_missing_source) => return Ok(()),
+          };
+
+          match self.edges.font_record_mut(dst_index) {
+            Ok(destination) => *destination = source,
+            Err(_missing_destination) => return Ok(()),
+          }
         }
       }
-      false => {}
+      Equality::Equal => {}
     }
-    self.edges[insert_ix] = first_edge;
-    match is_pair {
-      true => {
-        self.edges[insert_ix + 1] = second_edge;
+
+    *match self.edges.font_record_mut(insert_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    } = first_edge;
+
+    match Flag::from(is_pair) {
+      Flag::Set => {
+        *match self.edges.font_record_mut(u64::wrapping_add(insert_ix, 1)) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        } = second_edge;
       }
-      false => {}
+      Flag::Clear => {}
     }
-    self.len += edge_count;
+
+    self.len = self.len.wrapping_add({
+      let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(edge_count);
+      native_position
+    });
+
+    Ok(())
   }
 
-  /// Adjust hint pairs so that one of the two edges is on a pixel boundary.
-  ///
-  /// Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L396>
-  fn adjust(&mut self) {
-    let mut saved = [(0usize, Fixed::ZERO); MAX_HINTS];
-    let mut saved_count = 0usize;
-    let mut i = 0;
-
-    let limit = self.len;
-    while i < limit {
-      let is_pair = self.edges[i].is_pair();
-      let j = match is_pair {
-        true => i + 1,
-        false => i,
-      };
-      match !self.edges[i].is_locked() {
-        true => {
-          let Ok(frac_down) = self.edges[i].ds_coord.fract();
-          let Ok(frac_up) = self.edges[j].ds_coord.fract();
-
-          let down_move_down = Fixed::ZERO - frac_down;
-          let up_move_down = Fixed::ZERO - frac_up;
-          let down_move_up = match frac_down == Fixed::ZERO {
-            true => Fixed::ZERO,
-            false => Fixed::ONE - frac_down,
-          };
-          let up_move_up = match frac_up == Fixed::ZERO {
-            true => Fixed::ZERO,
-            false => Fixed::ONE - frac_up,
-          };
-
-          let move_up = down_move_up.min(up_move_up);
-
-          let move_down = down_move_down.max(up_move_down);
-          let mut save_edge = false;
-          let adjustment;
-
-          match j >= self.len - 1
-            || self.edges[j + 1].ds_coord >= (self.edges[j].ds_coord + move_up + MIN_COUNTER)
-          {
-            true => {
-              match i == 0
-                || self.edges[i - 1].ds_coord
-                  <= (self.edges[i].ds_coord + move_down - MIN_COUNTER)
-              {
-                true => {
-                  adjustment = match -move_down < move_up {
-                    true => move_down,
-                    false => move_up,
-                  };
-                }
-                false => {
-                  adjustment = move_up;
-                }
-              }
-            }
-            false => match i == 0
-              || self.edges[i - 1].ds_coord <= (self.edges[i].ds_coord + move_down - MIN_COUNTER)
-            {
-              true => {
-                adjustment = move_down;
-
-                save_edge = move_up < -move_down;
-              }
-              false => {
-                adjustment = Fixed::ZERO;
-                save_edge = true;
-              }
-            },
-          }
-
-          match save_edge && j < self.len - 1 && !self.edges[j + 1].is_locked() {
-            true => {
-              saved[saved_count] = (j, move_up - adjustment);
-              saved_count += 1;
-            }
-            false => {}
-          }
-
-          self.edges[i].ds_coord += adjustment;
-          match is_pair {
-            true => {
-              self.edges[j].ds_coord += adjustment;
-            }
-            false => {}
-          }
-        }
-        false => {}
-      }
-
-      match i > 0 && self.edges[i].cs_coord != self.edges[i - 1].cs_coord {
-        true => {
-          let a = self.edges[i];
-          let b = self.edges[i - 1];
-          self.edges[i - 1].scale = (a.ds_coord - b.ds_coord) / (a.cs_coord - b.cs_coord);
-        }
-        false => {}
-      }
-      match is_pair {
-        true => {
-          match self.edges[j].cs_coord != self.edges[j - 1].cs_coord {
-            true => {
-              let a = self.edges[j];
-              let b = self.edges[j - 1];
-              self.edges[j - 1].scale = (a.ds_coord - b.ds_coord) / (a.cs_coord - b.cs_coord);
-            }
-            false => {}
-          }
-          i += 1;
-        }
-        false => {}
-      }
-      i += 1;
-    }
-
-    for (j, adjustment) in saved[..saved_count].iter().copied().rev() {
-      match self.edges[j + 1].ds_coord >= (self.edges[j].ds_coord + adjustment + MIN_COUNTER) {
-        true => {
-          self.edges[j].ds_coord += adjustment;
-          match self.edges[j].is_pair() {
-            true => {
-              self.edges[j - 1].ds_coord += adjustment;
-            }
-            false => {}
-          }
-        }
-        false => {}
-      }
+  #[doc = " Adjust hint pairs so that one of the two edges is on a pixel boundary."]
+  #[doc = ""]
+  #[doc = " Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L396>"]
+  fn adjust(&mut self) -> Result<(), Never> {
+    match self.adjust_checked() {
+      Ok(()) => Ok(()),
+      Err(_invalid_hint_index) => Ok(()),
     }
   }
 
-  /// Builds a hintmap from hints and mask.
-  ///
-  /// If `initial_map` is invalid, this recurses one level to initialize
-  /// it. If `is_initial` is true, simply build the initial map.
-  ///
-  /// Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L814>
+  #[doc = " Builds a hintmap from hints and mask."]
+  #[doc = ""]
+  #[doc = " If `initial_map` is invalid, first run a separate pass to initialize"]
+  #[doc = " it. If `is_initial` is true, simply build the initial map."]
+  #[doc = ""]
+  #[doc = " Based on <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.c#L814>"]
   fn build(
     &mut self,
     state: &HintState,
@@ -897,28 +925,63 @@ impl HintMap {
     mut initial_map: Option<&mut HintMap>,
     stems: &mut [StemHint],
     origin: Fixed,
-    is_initial: bool,
-  ) {
-    let scale = state.scale;
-    let darken_y = Fixed::ZERO;
-    match !is_initial {
-      true => match &mut initial_map {
-        Some(initial_map) => match initial_map.state {
+    hint_pass: HintPass,
+  ) -> Result<(), Never> {
+    let is_initial = matches!(hint_pass, HintPass::Initial);
+
+    match Flag::from(is_initial) {
+      Flag::Clear => match &mut initial_map {
+        Some(initial_map_2) => match initial_map_2.state {
           HintMapState::NeedsBuild => {
-            initial_map.build(state, Some(HintMask::all()), None, stems, origin, true);
+            let Ok(()) = initial_map_2.build_pass(
+              state,
+              Some({
+                let Ok(explicit_value) = HintMask::all();
+                explicit_value
+              }),
+              None,
+              stems,
+              origin,
+              HintPass::Initial,
+            );
           }
           HintMapState::Built => {}
         },
         None => {}
       },
-      false => {}
+      Flag::Set => {}
     }
-    let initial_map = initial_map.map(|x| x as &HintMap);
-    self.clear();
 
-    let mut mask = mask.unwrap_or_else(HintMask::all);
-    match state.do_em_box_hints {
-      true => {
+    self.build_pass(state, mask, initial_map, stems, origin, hint_pass)
+  }
+
+  fn build_pass(
+    &mut self,
+    state: &HintState,
+    mask: Option<HintMask>,
+    initial_map: Option<&mut HintMap>,
+    stems: &mut [StemHint],
+    origin: Fixed,
+    hint_pass: HintPass,
+  ) -> Result<(), Never> {
+    let is_initial = matches!(hint_pass, HintPass::Initial);
+
+    let scale = state.scale;
+    let darken_y = Fixed::ZERO;
+
+    let initial_map_3 = initial_map.as_deref();
+    let Ok(()) = self.clear();
+
+    let mask_2 = match mask {
+      Some(option_value) => option_value,
+      None => {
+        let Ok(explicit_value) = HintMask::all();
+        explicit_value
+      }
+    };
+
+    match Flag::from(state.do_em_box_hints) {
+      Flag::Set => {
         let mut bottom = Hint::default();
         bottom.cs_coord = ICF_BOTTOM - EPSILON;
         bottom.ds_coord = ({
@@ -928,7 +991,12 @@ impl HintMap {
         bottom.scale = scale;
         bottom.flags = GHOST_BOTTOM | LOCKED | SYNTHETIC;
         let mut top = Hint::default();
-        top.cs_coord = ICF_TOP + EPSILON + twice(state.darken_y);
+        top.cs_coord = ICF_TOP
+          + EPSILON
+          + ({
+            let Ok(explicit_value) = twice(state.darken_y);
+            explicit_value
+          });
         top.ds_coord = ({
           let Ok(value) = (top.cs_coord * scale).round();
           value
@@ -936,386 +1004,809 @@ impl HintMap {
         top.scale = scale;
         top.flags = GHOST_TOP | LOCKED | SYNTHETIC;
         let invalid = Hint::default();
-        self.insert(&bottom, &invalid, initial_map);
-        self.insert(&invalid, &top, initial_map);
+        let Ok(()) = self.insert(&bottom, &invalid, initial_map_3);
+        let Ok(()) = self.insert(&invalid, &top, initial_map_3);
       }
-      false => {}
+      Flag::Clear => {}
     }
-    let mut tmp_mask = mask;
+
+    let mut tmp_mask = mask_2;
 
     for (i, stem) in stems.iter().enumerate() {
-      match !(tmp_mask.get(i)) {
-        true => {
-          continue;
+      {
+        let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
+        let Ok(explicit_value) = tmp_mask.get(fixed_index);
+
+        match explicit_value {
+          HintBit::Clear => continue,
+          HintBit::Set => {}
         }
-        false => {}
       }
-      let hint_ix = ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(i);
-        migrated_value
-      });
+
+      let Ok(hint_ix) = console_core_number_conversion::wrapped::<_, u8>(i);
       let mut bottom = Hint::default();
       let mut top = Hint::default();
-      bottom.setup(stem, hint_ix, origin, scale, darken_y, true);
-      top.setup(stem, hint_ix, origin, scale, darken_y, false);
+      let Ok(()) = bottom.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Bottom);
+      let Ok(()) = top.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Top);
 
-      match bottom.is_locked() || top.is_locked() || state.capture(&mut bottom, &mut top) {
-        true => {
-          match is_initial {
-            true => {
-              self.insert(&bottom, &top, None);
+      let Ok(is_locked) = bottom.is_locked();
+
+      match Alternatives::from(
+        matches!(is_locked, crate::explicit_answers::LockState::Locked)
+          || matches!(
+            {
+              let Ok(explicit_value) = top.is_locked();
+              explicit_value
+            },
+            crate::explicit_answers::LockState::Locked
+          )
+          || matches!(
+            {
+              let Ok(explicit_value) = state.capture(&mut bottom, &mut top);
+              explicit_value
+            },
+            crate::explicit_answers::HintCapture::Captured
+          ),
+      ) {
+        Alternatives::Any => {
+          match Flag::from(is_initial) {
+            Flag::Set => {
+              let Ok(()) = self.insert(&bottom, &top, None);
             }
-            false => {
-              self.insert(&bottom, &top, initial_map);
+            Flag::Clear => {
+              let Ok(()) = self.insert(&bottom, &top, initial_map_3);
             }
           }
 
-          tmp_mask.clear(i);
+          ({
+            let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
+            let Ok(explicit_value) = tmp_mask.clear(fixed_index);
+            explicit_value
+          });
         }
-        false => {}
+        Alternatives::None => {}
       }
     }
-    match is_initial {
-      true => {
-        match self.len == 0
-          || self.edges[0].cs_coord > Fixed::ZERO
-          || self.edges[self.len - 1].cs_coord < Fixed::ZERO
-        {
-          true => {
+
+    match Flag::from(is_initial) {
+      Flag::Set => {
+        match Alternatives::from(
+          self.len == 0
+            || match &self.edges {
+              [element, ..] => element,
+            }
+            .cs_coord
+              > Fixed::ZERO
+            || match self.edges.font_record(self.len.wrapping_sub(1)) {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Ok(()),
+            }
+            .cs_coord
+              < Fixed::ZERO,
+        ) {
+          Alternatives::Any => {
             let edge = Hint {
               flags: GHOST_BOTTOM | LOCKED | SYNTHETIC,
               scale,
               ..Default::default()
             };
             let invalid = Hint::default();
-            self.insert(&edge, &invalid, None);
+            let Ok(()) = self.insert(&edge, &invalid, None);
           }
-          false => {}
+          Alternatives::None => {}
         }
       }
-      false => {
+      Flag::Clear => {
         for (i, stem) in stems.iter().enumerate() {
-          match !(tmp_mask.get(i)) {
-            true => {
-              continue;
-            }
-            false => {}
+          let Ok(fixed_index) = console_core_number_conversion::fixed_index(i);
+          let Ok(explicit_value) = tmp_mask.get(fixed_index);
+
+          match explicit_value {
+            HintBit::Clear => continue,
+            HintBit::Set => {}
           }
-          let hint_ix = ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(i);
-            migrated_value
-          });
+
+          let Ok(hint_ix) = console_core_number_conversion::wrapped::<_, u8>(i);
           let mut bottom = Hint::default();
           let mut top = Hint::default();
-          bottom.setup(stem, hint_ix, origin, scale, darken_y, true);
-          top.setup(stem, hint_ix, origin, scale, darken_y, false);
-          self.insert(&bottom, &top, initial_map);
+          let Ok(()) = bottom.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Bottom);
+          let Ok(()) = top.setup(stem, hint_ix, origin, scale, darken_y, HintEdge::Top);
+          let Ok(()) = self.insert(&bottom, &top, initial_map_3);
         }
       }
     }
 
-    self.adjust();
-    match !is_initial {
-      true => {
-        for edge in &self.edges[..self.len] {
-          match edge.is_synthetic() {
-            true => {
-              continue;
-            }
-            false => {}
+    let Ok(()) = self.adjust();
+
+    match Flag::from(is_initial) {
+      Flag::Clear => {
+        let Ok(len_prefix) = console_core_number_conversion::indices_to(..self.len);
+
+        for edge in match self.edges.get(len_prefix) {
+          Some(element) => element,
+          None => return Ok(()),
+        } {
+          let Ok(is_synthetic) = edge.is_synthetic();
+
+          match is_synthetic {
+            Synthesis::Synthesized => continue,
+            Synthesis::Original => {}
           }
-          let stem = &mut stems[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge.index);
-            migrated_value
-          })];
-          match edge.is_top() {
-            true => {
+
+          let Ok(index_u64) = console_core_number_conversion::wrapped::<_, u64>(edge.index);
+          let Ok(index) = console_core_number_conversion::index(index_u64);
+          let stem = match stems.get_mut(index) {
+            Some(element) => element,
+            None => return Ok(()),
+          };
+          let Ok(is_top) = edge.is_top();
+
+          match is_top {
+            TopClass::Top => {
               stem.ds_max = edge.ds_coord;
             }
-            false => {
+            TopClass::Other => {
               stem.ds_min = edge.ds_coord;
             }
           }
+
           stem.is_used = true;
         }
       }
-      false => {}
+      Flag::Set => {}
     }
+
     self.state = HintMapState::Built;
+
+    Ok(())
   }
 }
 
-/// Bitmask that specifies which hints are currently active.
-///
-/// "Each bit of the mask, starting with the most-significant bit of
-/// the first byte, represents the corresponding hint zone in the
-/// order in which the hints were declared at the beginning of
-/// the charstring."
-///
-/// See <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5177.Type2.pdf#page=24>
-/// Also <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L70>
+#[doc = " Bitmask that specifies which hints are currently active."]
+#[doc = ""]
+#[doc = " \"Each bit of the mask, starting with the most-significant bit of"]
+#[doc = " the first byte, represents the corresponding hint zone in the"]
+#[doc = " order in which the hints were declared at the beginning of"]
+#[doc = " the charstring.\""]
+#[doc = ""]
+#[doc = " See <https://adobe-type-tools.github.io/font-tech-notes/pdfs/5177.Type2.pdf#page=24>"]
+#[doc = " Also <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/psaux/pshints.h#L70>"]
 #[derive(Copy, Clone, PartialEq, Default)]
 struct HintMask {
-  mask: [u8; HINT_MASK_SIZE],
+  mask: [u8; match console_core_number_conversion::const_u8_index(HINT_MASK_SIZE) {
+    Ok(size) => size,
+  }],
 }
 
 impl HintMask {
-  fn new(bytes: &[u8]) -> Option<Self> {
-    let len = bytes.len();
-    match len > HINT_MASK_SIZE {
-      true => {
-        return None;
-      }
-      false => {}
+  #[must_use]
+  fn new(bytes: &[u8]) -> Result<Option<Self>, Never> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(bytes.len());
+    let len = fixed_index;
+
+    match UpperBound::from((len) > u64::from(HINT_MASK_SIZE)) {
+      UpperBound::Above => return Ok(None),
+      UpperBound::NotAbove => {}
     }
+
     let mut mask = Self::default();
-    mask.mask[..len].copy_from_slice(&bytes[..len]);
-    Some(mask)
-  }
 
-  fn all() -> Self {
-    Self {
-      mask: [0xFF; HINT_MASK_SIZE],
+    for (slot, &byte) in mask.mask.iter_mut().zip(bytes) {
+      *slot = byte;
     }
+
+    Ok(Some(mask))
   }
 
-  fn clear(&mut self, bit: usize) {
-    self.mask[bit >> 3] &= !msb_mask(bit);
+  #[must_use]
+  fn all() -> Result<Self, Never> {
+    Ok(Self {
+      mask: [0xFF; match console_core_number_conversion::const_u8_index(HINT_MASK_SIZE) {
+        Ok(size) => size,
+      }],
+    })
   }
 
-  fn get(&self, bit: usize) -> bool {
-    self.mask[bit >> 3] & msb_mask(bit) != 0
+  fn clear(&mut self, bit: u64) -> Result<(), Never> {
+    *match self.mask.font_record_mut(bit.wrapping_shr(3_u32)) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    } &= !({
+      let Ok(explicit_value) = msb_mask(bit);
+      explicit_value
+    });
+
+    Ok(())
+  }
+
+  #[must_use]
+  fn get(&self, bit: u64) -> Result<HintBit, Never> {
+    Ok(HintBit::from(
+      *match self.mask.font_record(bit.wrapping_shr(3_u32)) {
+        Ok(item) => item,
+        Err(_out_of_bounds) => return Ok(HintBit::Clear),
+      } & ({
+        let Ok(explicit_value) = msb_mask(bit);
+        explicit_value
+      }) != 0,
+    ))
   }
 }
 
-/// Returns a bit mask for the selected bit with the
-/// most significant bit at index 0.
-fn msb_mask(bit: usize) -> u8 {
-  1 << (7 - (bit & 0x7))
+#[doc = " Returns a bit mask for the selected bit with the"]
+#[doc = " most significant bit at index 0."]
+#[must_use]
+fn msb_mask(bit: u64) -> Result<u8, Never> {
+  Ok(u8::wrapping_shl(1, {
+    let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u32>(
+      (::core::num::Wrapping(7) - ::core::num::Wrapping(bit & 0x7)).0,
+    );
+    numeric_value
+  }))
 }
 
 pub(super) struct HintingSink<'a, S> {
   state: &'a HintState,
   sink: &'a mut S,
-  stem_hints: [StemHint; MAX_HINTS],
+  stem_hints: [StemHint; match console_core_number_conversion::const_u8_index(MAX_HINTS) {
+    Ok(size) => size,
+  }],
   stem_count: u8,
   mask: HintMask,
   initial_map: HintMap,
   map: HintMap,
-  /// Most recent move_to in character space.
+  #[doc = " Most recent move_to in character space."]
   start_point: Option<[Fixed; 2]>,
-  /// Most recent line_to. First two elements are coords in character
-  /// space and the last two are in device space.
+  #[doc = " Most recent line_to. First two elements are coords in character"]
+  #[doc = " space and the last two are in device space."]
   pending_line: Option<[Fixed; 4]>,
 }
 
 impl<'a, S: CommandSink> HintingSink<'a, S> {
-  pub fn new(state: &'a HintState, sink: &'a mut S) -> Self {
+  pub fn new(state: &'a HintState, sink: &'a mut S) -> Result<Self, Never> {
     let scale = state.scale;
-    Self {
+
+    Ok(Self {
       state,
       sink,
-      stem_hints: [StemHint::default(); MAX_HINTS],
+      stem_hints: [StemHint::default();
+        match console_core_number_conversion::const_u8_index(MAX_HINTS) {
+          Ok(size) => size,
+        }],
       stem_count: 0,
-      mask: HintMask::all(),
-      initial_map: HintMap::new(scale),
-      map: HintMap::new(scale),
+      mask: ({
+        let Ok(explicit_value) = HintMask::all();
+        explicit_value
+      }),
+      initial_map: ({
+        let Ok(explicit_value) = HintMap::new(scale);
+        explicit_value
+      }),
+      map: ({
+        let Ok(explicit_value) = HintMap::new(scale);
+        explicit_value
+      }),
       start_point: None,
       pending_line: None,
-    }
+    })
   }
 
-  fn maybe_close_subpath(&mut self) {
+  fn maybe_close_subpath(&mut self) -> Result<(), Never> {
     match (self.start_point.take(), self.pending_line.take()) {
       (Some(start), Some([cs_x, cs_y, ds_x, ds_y])) => {
-        match start != [cs_x, cs_y] {
-          true => {
+        match Equality::from(start == [cs_x, cs_y]) {
+          Equality::Unequal => {
             self.sink.line_to(ds_x, ds_y);
           }
-          false => {}
+          Equality::Equal => {}
         }
+
         self.sink.close();
       }
       (Some(_), _) => self.sink.close(),
       _ => {}
-    }
+    };
+
+    Ok(())
   }
 
-  fn flush_pending_line(&mut self) {
-    if let Some([_, _, x, y]) = self.pending_line.take() {
-      self.sink.line_to(x, y);
-    }
+  fn flush_pending_line(&mut self) -> Result<(), Never> {
+    match self.pending_line.take() {
+      Some([_, _, x, y]) => {
+        self.sink.line_to(x, y);
+      }
+      None => {}
+    };
+
+    Ok(())
   }
 
-  fn hint(&mut self, coord: Fixed) -> Fixed {
+  fn hint(&mut self, coord: Fixed) -> Result<Fixed, Never> {
     match self.map.state {
       HintMapState::NeedsBuild => {
-        self.build_hint_map(Some(self.mask), Fixed::ZERO);
+        let Ok(()) = self.build_hint_map(Some(self.mask), Fixed::ZERO);
       }
       HintMapState::Built => {}
     }
-    trunc(self.map.transform(coord))
+
+    trunc({
+      let Ok(explicit_value) = self.map.transform(coord);
+      explicit_value
+    })
   }
 
-  fn scale(&self, coord: Fixed) -> Fixed {
-    trunc(coord * self.state.scale)
+  #[must_use]
+  fn scale(&self, coord: Fixed) -> Result<Fixed, Never> {
+    let Ok(explicit_value) = trunc(coord * self.state.scale);
+
+    Ok(explicit_value)
   }
 
-  fn add_stem(&mut self, min: Fixed, max: Fixed) {
-    let index = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.stem_count);
+  fn add_stem(&mut self, min: Fixed, max: Fixed) -> Result<(), Never> {
+    let index = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.stem_count);
       migrated_value
-    });
-    match index >= MAX_HINTS || self.map.state == HintMapState::Built {
-      true => {
-        return;
-      }
-      false => {}
+    };
+
+    match Alternatives::from(
+      (index) >= u64::from(MAX_HINTS) || self.map.state == HintMapState::Built,
+    ) {
+      Alternatives::Any => return Ok(()),
+      Alternatives::None => {}
     }
-    let stem = &mut self.stem_hints[index];
+
+    let stem = match self.stem_hints.font_record_mut(index) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
     stem.min = min;
     stem.max = max;
     stem.is_used = false;
     stem.ds_min = Fixed::ZERO;
     stem.ds_max = Fixed::ZERO;
-    self.stem_count = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(index);
-      migrated_value
-    }) + 1;
+    self.stem_count = u8::wrapping_add(
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(index);
+        migrated_value
+      },
+      1,
+    );
+
+    Ok(())
   }
 
-  fn build_hint_map(&mut self, mask: Option<HintMask>, origin: Fixed) {
-    self.map.build(
+  fn build_hint_map(&mut self, mask: Option<HintMask>, origin: Fixed) -> Result<(), Never> {
+    let Ok(()) = self.map.build(
       self.state,
       mask,
       Some(&mut self.initial_map),
-      &mut self.stem_hints[..({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.stem_count);
-        migrated_value
-      })],
+      match self.stem_hints.get_mut({
+        let Ok(position) = console_core_number_conversion::indices_to(
+          ..({
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, u64>(self.stem_count);
+            migrated_value
+          }),
+        );
+        position
+      }) {
+        Some(element) => element,
+        None => return Ok(()),
+      },
       origin,
-      false,
+      HintPass::Subsequent,
     );
+
+    Ok(())
   }
 }
 
 impl<S: CommandSink> CommandSink for HintingSink<'_, S> {
   fn hstem(&mut self, min: Fixed, max: Fixed) {
-    self.add_stem(min, max);
+    let Ok(()) = self.add_stem(min, max);
   }
 
   fn hint_mask(&mut self, mask: &[u8]) {
-    let mask = HintMask::new(mask).unwrap_or_else(HintMask::all);
-    match mask != self.mask {
-      true => {
-        self.mask = mask;
-        self.map.state = HintMapState::NeedsBuild;
+    let mask_2 = {
+      let Ok(explicit_value) = HintMask::new(mask);
+
+      match explicit_value {
+        Some(option_value) => option_value,
+        None => {
+          let Ok(explicit_value_2) = HintMask::all();
+          explicit_value_2
+        }
       }
-      false => {}
+    };
+
+    match Equality::from(mask_2 == self.mask) {
+      Equality::Unequal => {
+        self.mask = mask_2;
+        let Ok(()) = self.map.invalidate();
+      }
+      Equality::Equal => {}
     }
   }
 
   fn counter_mask(&mut self, mask: &[u8]) {
-    let mask = HintMask::new(mask).unwrap_or_else(HintMask::all);
-    let mut map = HintMap::new(self.state.scale);
-    map.build(
+    let mask_2 = {
+      let Ok(explicit_value) = HintMask::new(mask);
+
+      match explicit_value {
+        Some(option_value) => option_value,
+        None => {
+          let Ok(explicit_value_2) = HintMask::all();
+          explicit_value_2
+        }
+      }
+    };
+    let Ok(count) = console_core_number_conversion::index(self.stem_count);
+    let stems = match self.stem_hints.get_mut(..count) {
+      Some(stems) => stems,
+      None => return,
+    };
+    let Ok(mut map) = HintMap::new(self.state.scale);
+    let Ok(()) = map.build(
       self.state,
-      Some(mask),
+      Some(mask_2),
       Some(&mut self.initial_map),
-      &mut self.stem_hints[..({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.stem_count);
-        migrated_value
-      })],
+      stems,
       Fixed::ZERO,
-      false,
+      HintPass::Subsequent,
     );
   }
 
   fn clear_hints(&mut self) {
     self.stem_count = 0;
-    self.map = HintMap::new(self.state.scale);
-    self.initial_map = HintMap::new(self.state.scale);
-    self.mask = HintMask::all();
+    self.map = {
+      let Ok(explicit_value) = HintMap::new(self.state.scale);
+      explicit_value
+    };
+    self.initial_map = {
+      let Ok(explicit_value) = HintMap::new(self.state.scale);
+      explicit_value
+    };
+    self.mask = {
+      let Ok(explicit_value) = HintMask::all();
+      explicit_value
+    };
   }
 
   fn move_to(&mut self, x: Fixed, y: Fixed) {
-    self.maybe_close_subpath();
+    let Ok(()) = self.maybe_close_subpath();
     self.start_point = Some([x, y]);
-    let x = self.scale(x);
-    let y = self.hint(y);
-    self.sink.move_to(x, y);
+    let Ok(x_2) = self.scale(x);
+    let Ok(y_2) = self.hint(y);
+    self.sink.move_to(x_2, y_2);
   }
 
   fn line_to(&mut self, x: Fixed, y: Fixed) {
-    self.flush_pending_line();
-    let ds_x = self.scale(x);
-    let ds_y = self.hint(y);
+    let Ok(()) = self.flush_pending_line();
+    let Ok(ds_x) = self.scale(x);
+    let Ok(ds_y) = self.hint(y);
     self.pending_line = Some([x, y, ds_x, ds_y]);
   }
 
   fn curve_to(&mut self, cx1: Fixed, cy1: Fixed, cx2: Fixed, cy2: Fixed, x: Fixed, y: Fixed) {
-    self.flush_pending_line();
-    let cx1 = self.scale(cx1);
-    let cy1 = self.hint(cy1);
-    let cx2 = self.scale(cx2);
-    let cy2 = self.hint(cy2);
-    let x = self.scale(x);
-    let y = self.hint(y);
-    self.sink.curve_to(cx1, cy1, cx2, cy2, x, y);
+    let Ok(()) = self.flush_pending_line();
+    let Ok(cx1_2) = self.scale(cx1);
+    let Ok(cy1_2) = self.hint(cy1);
+    let Ok(cx2_2) = self.scale(cx2);
+    let Ok(cy2_2) = self.hint(cy2);
+    let Ok(x_2) = self.scale(x);
+    let Ok(y_2) = self.hint(y);
+    self.sink.curve_to(cx1_2, cy1_2, cx2_2, cy2_2, x_2, y_2);
   }
 
   fn close(&mut self) {}
 
   fn finish(&mut self) {
-    self.maybe_close_subpath();
+    let Ok(()) = self.maybe_close_subpath();
     self.sink.finish();
   }
 }
 
-/// FreeType converts from 16.16 to 26.6 by truncation. We keep our
-/// values in 16.16 so simply zero the low 10 bits to match the
-/// precision when converting to f32.
-fn trunc(value: Fixed) -> Fixed {
-  ({
-    let Ok(value) = Fixed::from_bits(
-      {
-        let Ok(value) = value.to_bits();
-        value
-      } & !0x3FF,
-    );
-    value
-  })
+#[doc = " FreeType converts from 16.16 to 26.6 by truncation. We keep our"]
+#[doc = " values in 16.16 so simply zero the low 10 bits to match the"]
+#[doc = " precision when converting to f32."]
+#[must_use]
+fn trunc(value: Fixed) -> Result<Fixed, Never> {
+  let Ok(value_3) = Fixed::from_bits(
+    {
+      let Ok(value_2) = value.to_bits();
+      value_2
+    } & !0x3FF,
+  );
+
+  Ok(value_3)
 }
 
-fn half(value: Fixed) -> Fixed {
-  ({
-    let Ok(value) = Fixed::from_bits(
-      {
-        let Ok(value) = value.to_bits();
-        value
-      } / 2,
-    );
-    value
-  })
+#[must_use]
+fn half(value: Fixed) -> Result<Fixed, Never> {
+  let Ok(value_3) = Fixed::from_bits(i32::wrapping_div(
+    {
+      let Ok(value_2) = value.to_bits();
+      value_2
+    },
+    2,
+  ));
+
+  Ok(value_3)
 }
 
-fn twice(value: Fixed) -> Fixed {
-  ({
-    let Ok(value) = Fixed::from_bits(
-      {
-        let Ok(value) = value.to_bits();
-        value
+#[must_use]
+fn twice(value: Fixed) -> Result<Fixed, Never> {
+  let Ok(value_3) = Fixed::from_bits(
+    {
+      let Ok(value_2) = value.to_bits();
+      value_2
+    }
+    .wrapping_mul(2),
+  );
+
+  Ok(value_3)
+}
+
+#[doc = " Computes midpoint between `a` and `b`, avoiding overflow if the sum"]
+#[doc = " of the high 16 bits exceeds `i16::MAX`."]
+#[must_use]
+fn midpoint(a: Fixed, b: Fixed) -> Result<Fixed, Never> {
+  Ok(
+    a + ({
+      let Ok(explicit_value) = half(b - a);
+      explicit_value
+    }),
+  )
+}
+
+impl HintState {
+  fn align_family_zones(&self, params: &HintParams, zones: &mut [BlueZone]) -> Result<(), Never> {
+    let units_per_pixel = Fixed::ONE / self.scale;
+    let Ok(darkening) = twice(self.darken_y);
+    let family = params.family_blues.values();
+    let other = params.family_other_blues.values();
+
+    for zone in zones {
+      let limits = (zone.cs_flat_edge, units_per_pixel);
+      let Ok(nearest) = match Flag::from(zone.is_bottom) {
+        Flag::Set => nearest_family_edge(
+          limits,
+          other.iter().chain(family.first()).map(|blue| blue.1),
+        ),
+        Flag::Clear => {
+          nearest_family_edge(limits, family.iter().skip(1).map(|blue| blue.0 + darkening))
+        }
+      };
+      zone.cs_flat_edge = nearest;
+    }
+
+    Ok(())
+  }
+
+  fn capture_adjustment(&self, zone: &BlueZone, edge: &Hint) -> Result<Fixed, Never> {
+    match Flag::from(self.suppress_overshoot) {
+      Flag::Set => return Ok(zone.ds_flat_edge - edge.ds_coord),
+      Flag::Clear => {}
+    }
+
+    let Ok(rounded) = edge.ds_coord.round();
+    let desired = match Flag::from(zone.is_bottom) {
+      Flag::Set => {
+        let Ok(shift) = zone.cs_top_edge.wrapping_sub(edge.cs_coord);
+
+        match Minimum::from(shift >= self.blue_shift) {
+          Minimum::Reached => rounded.min(zone.ds_flat_edge - Fixed::ONE),
+          Minimum::NotReached => rounded,
+        }
       }
-      .wrapping_mul(2),
-    );
-    value
-  })
+      Flag::Clear => {
+        let Ok(shift) = edge.cs_coord.wrapping_sub(zone.cs_bottom_edge);
+
+        match Minimum::from(shift >= self.blue_shift) {
+          Minimum::Reached => rounded.max(zone.ds_flat_edge + Fixed::ONE),
+          Minimum::NotReached => rounded,
+        }
+      }
+    };
+    Ok(desired - edge.ds_coord)
+  }
 }
 
-/// Computes midpoint between `a` and `b`, avoiding overflow if the sum
-/// of the high 16 bits exceeds `i16::MAX`.
-fn midpoint(a: Fixed, b: Fixed) -> Fixed {
-  a + half(b - a)
+use console_core_font_reading::ReadError;
+
+impl HintMap {
+  fn adjust_checked(&mut self) -> Result<(), ReadError> {
+    let mut saved = [(0u64, Fixed::ZERO);
+      match console_core_number_conversion::const_u8_index(MAX_HINTS) {
+        Ok(size) => size,
+      }];
+    let mut saved_count = 0u64;
+    let mut i = 0;
+
+    let limit = self.len;
+
+    let i_steps = i..limit;
+
+    for _step in i_steps {
+      match Requirements::from(i < limit) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
+      }
+
+      let first = self.edges.font_record(i)?;
+      let Ok(pair) = first.is_pair();
+      let j = match pair {
+        PairClass::Pair => i.wrapping_add(1),
+        PairClass::Other => i,
+      };
+      let Ok(lock) = first.is_locked();
+
+      match lock {
+        crate::explicit_answers::LockState::Unlocked => {
+          let retry = self.adjust_pair(i..=j)?;
+
+          match retry {
+            Some(delta) => {
+              let slot = saved.font_record_mut(saved_count)?;
+              *slot = (j, delta);
+              saved_count = saved_count.wrapping_add(1);
+            }
+            None => {}
+          }
+        }
+        crate::explicit_answers::LockState::Locked => {}
+      }
+
+      self.update_hint_scale(i)?;
+
+      match pair {
+        PairClass::Pair => self.update_hint_scale(j)?,
+        PairClass::Other => {}
+      }
+
+      i = j.wrapping_add(1);
+    }
+
+    let Ok(prefix) = console_core_number_conversion::indices_to(..saved_count);
+    let deferred = saved.get(prefix).ok_or(ReadError::OutOfBounds)?;
+
+    for &(index, delta) in deferred.iter().rev() {
+      let next = self.edges.font_record(index.wrapping_add(1))?;
+      let limit_2 = next.ds_coord;
+      let hint = self.edges.font_record_mut(index)?;
+
+      match Minimum::from(limit_2 >= hint.ds_coord + delta + MIN_COUNTER) {
+        Minimum::Reached => {}
+        Minimum::NotReached => continue,
+      }
+
+      hint.ds_coord += delta;
+      let Ok(pair) = hint.is_pair();
+
+      match pair {
+        PairClass::Pair => {
+          let other = self.edges.font_record_mut(index.wrapping_sub(1))?;
+          other.ds_coord += delta;
+        }
+        PairClass::Other => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  fn update_hint_scale(&mut self, index: u64) -> Result<(), ReadError> {
+    let previous = match index.checked_sub(1) {
+      Some(previous) => previous,
+      None => return Ok(()),
+    };
+    let current = self.edges.font_record(index)?;
+    let a = *current;
+    let b = self.edges.font_record_mut(previous)?;
+
+    match Equality::from(a.cs_coord == b.cs_coord) {
+      Equality::Unequal => b.scale = (a.ds_coord - b.ds_coord) / (a.cs_coord - b.cs_coord),
+      Equality::Equal => {}
+    }
+
+    Ok(())
+  }
+
+  fn adjust_pair(
+    &mut self,
+    range: core::ops::RangeInclusive<u64>,
+  ) -> Result<Option<Fixed>, ReadError> {
+    let (i, j) = range.into_inner();
+    let first = self.edges.font_record(i)?;
+    let last = self.edges.font_record(j)?;
+    let Ok(frac_down) = first.ds_coord.fract();
+    let Ok(frac_up) = last.ds_coord.fract();
+    let down_move_down = Fixed::ZERO - frac_down;
+    let up_move_down = Fixed::ZERO - frac_up;
+    let down_move_up = match Equality::from(frac_down == Fixed::ZERO) {
+      Equality::Equal => Fixed::ZERO,
+      Equality::Unequal => Fixed::ONE - frac_down,
+    };
+    let up_move_up = match Equality::from(frac_up == Fixed::ZERO) {
+      Equality::Equal => Fixed::ZERO,
+      Equality::Unequal => Fixed::ONE - frac_up,
+    };
+
+    let move_up = down_move_up.min(up_move_up);
+    let move_down = down_move_down.max(up_move_down);
+    let next = match LowerBound::from(j < self.len.wrapping_sub(1)) {
+      LowerBound::Below => {
+        let following = self.edges.font_record(j.wrapping_add(1))?;
+        Some(following)
+      }
+      LowerBound::NotBelow => None,
+    };
+    let can_raise = match next {
+      Some(after) => after.ds_coord >= last.ds_coord + move_up + MIN_COUNTER,
+      None => true,
+    };
+    let can_lower = match i.checked_sub(1) {
+      Some(index) => {
+        let previous = self.edges.font_record(index)?;
+        previous.ds_coord <= first.ds_coord + move_down - MIN_COUNTER
+      }
+      None => true,
+    };
+    let (adjustment, save) = match (can_raise, can_lower) {
+      (true, true) => match LowerBound::from(-move_down < move_up) {
+        LowerBound::Below => (move_down, false),
+        LowerBound::NotBelow => (move_up, false),
+      },
+      (true, false) => (move_up, false),
+      (false, true) => (move_down, move_up < -move_down),
+      (false, false) => (Fixed::ZERO, true),
+    };
+    let retry = match (save, next) {
+      (true, Some(after)) => {
+        let Ok(locked) = after.is_locked();
+
+        match locked {
+          crate::explicit_answers::LockState::Unlocked => Some(move_up - adjustment),
+          crate::explicit_answers::LockState::Locked => None,
+        }
+      }
+      _ => None,
+    };
+    let bottom = self.edges.font_record_mut(i)?;
+    bottom.ds_coord += adjustment;
+
+    match Equality::from(i == j) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        let top = self.edges.font_record_mut(j)?;
+        top.ds_coord += adjustment;
+      }
+    }
+
+    Ok(retry)
+  }
+}
+
+fn nearest_family_edge(
+  (flat, units_per_pixel): (Fixed, Fixed),
+  candidates: impl Iterator<Item = Fixed>,
+) -> Result<Fixed, Never> {
+  let mut nearest = flat;
+  let mut min_diff = Fixed::MAX;
+
+  for family_flat in candidates {
+    let Ok(diff) = (flat - family_flat).abs();
+
+    match Requirements::from(diff < min_diff && diff < units_per_pixel) {
+      Requirements::Met => {
+        nearest = family_flat;
+        min_diff = diff;
+      }
+      Requirements::Unmet => {}
+    }
+  }
+
+  Ok(nearest)
 }
 
 #[cfg(test)]
@@ -1323,19 +1814,27 @@ mod tests {
   use super::*;
   use console_core_font_reading::{FontRef, types::F2Dot14};
 
-  fn make_hint_state() -> HintState {
-    fn make_blues(values: &[f64]) -> Blues {
-      Blues::new(values.iter().copied().map(|input| {
+  #[must_use]
+  fn make_hint_state() -> Result<HintState, Never> {
+    #[must_use]
+    fn make_blues(values: &[f64]) -> Result<Blues, Never> {
+      Ok(Blues::new(values.iter().copied().map(|input| {
         let Ok(value) = Fixed::from_f64(input);
         value
-      }))
+      })))
     }
 
     let params = HintParams {
-      blues: make_blues(&[
-        -15.0, 0.0, 536.0, 547.0, 571.0, 582.0, 714.0, 726.0, 760.0, 772.0,
-      ]),
-      other_blues: make_blues(&[-255.0, -240.0]),
+      blues: ({
+        let Ok(explicit_value) = make_blues(&[
+          -15.0, 0.0, 536.0, 547.0, 571.0, 582.0, 714.0, 726.0, 760.0, 772.0,
+        ]);
+        explicit_value
+      }),
+      other_blues: ({
+        let Ok(explicit_value) = make_blues(&[-255.0, -240.0]);
+        explicit_value
+      }),
       blue_scale: ({
         let Ok(value) = Fixed::from_f64(0.05);
         value
@@ -1347,6 +1846,7 @@ mod tests {
       blue_fuzz: Fixed::ZERO,
       ..Default::default()
     };
+
     HintState::new(
       &params,
       Fixed::ONE
@@ -1359,7 +1859,7 @@ mod tests {
 
   #[test]
   fn scaled_blue_zones() {
-    let state = make_hint_state();
+    let Ok(state) = make_hint_state();
     assert!(!state.do_em_box_hints);
     assert_eq!(state.zone_count, 6);
     assert_eq!(
@@ -1371,333 +1871,199 @@ mod tests {
     );
     assert!(state.suppress_overshoot);
 
-    let expected_zones = &[
+    let expected_zones = [
+      (-983040, 0, 0, 0, true),
+      (35127296, 35848192, 35127296, 589824, false),
+      (37421056, 38141952, 37421056, 589824, false),
+      (46792704, 47579136, 46792704, 786432, false),
+      (49807360, 50593792, 49807360, 786432, false),
+      (-16711680, -15728640, -15728640, -262144, true),
+    ]
+    .map(|(bottom, top, flat, scaled, is_bottom)| {
+      let Ok(cs_bottom_edge) = Fixed::from_bits(bottom);
+      let Ok(cs_top_edge) = Fixed::from_bits(top);
+      let Ok(cs_flat_edge) = Fixed::from_bits(flat);
+      let Ok(ds_flat_edge) = Fixed::from_bits(scaled);
       BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(-983040);
-          value
-        }),
-        is_bottom: true,
-        ..Default::default()
-      },
-      BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(35127296);
-          value
-        }),
-        cs_top_edge: ({
-          let Ok(value) = Fixed::from_bits(35848192);
-          value
-        }),
-        cs_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(35127296);
-          value
-        }),
-        ds_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(589824);
-          value
-        }),
-        is_bottom: false,
-      },
-      BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(37421056);
-          value
-        }),
-        cs_top_edge: ({
-          let Ok(value) = Fixed::from_bits(38141952);
-          value
-        }),
-        cs_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(37421056);
-          value
-        }),
-        ds_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(589824);
-          value
-        }),
-        is_bottom: false,
-      },
-      BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(46792704);
-          value
-        }),
-        cs_top_edge: ({
-          let Ok(value) = Fixed::from_bits(47579136);
-          value
-        }),
-        cs_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(46792704);
-          value
-        }),
-        ds_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(786432);
-          value
-        }),
-        is_bottom: false,
-      },
-      BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(49807360);
-          value
-        }),
-        cs_top_edge: ({
-          let Ok(value) = Fixed::from_bits(50593792);
-          value
-        }),
-        cs_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(49807360);
-          value
-        }),
-        ds_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(786432);
-          value
-        }),
-        is_bottom: false,
-      },
-      BlueZone {
-        cs_bottom_edge: ({
-          let Ok(value) = Fixed::from_bits(-16711680);
-          value
-        }),
-        cs_top_edge: ({
-          let Ok(value) = Fixed::from_bits(-15728640);
-          value
-        }),
-        cs_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(-15728640);
-          value
-        }),
-        ds_flat_edge: ({
-          let Ok(value) = Fixed::from_bits(-262144);
-          value
-        }),
-        is_bottom: true,
-      },
-    ];
-    assert_eq!(state.zones(), expected_zones);
+        cs_bottom_edge,
+        cs_top_edge,
+        cs_flat_edge,
+        ds_flat_edge,
+        is_bottom,
+      }
+    });
+    let Ok(zones) = state.zones();
+    assert_eq!(zones, &expected_zones);
   }
 
   #[test]
   fn blue_zone_capture() {
-    let state = make_hint_state();
-    let bottom_edge = Hint {
+    use crate::explicit_answers::{
+      HintCapture::{Captured, Missed},
+      LockState::{Locked, Unlocked},
+    };
+    let Ok(state) = make_hint_state();
+    let Ok(ds_coord) = Fixed::from_f64(2.3);
+    let Ok(cs_coord) = Fixed::from_bits(35127297);
+    let bottom = Hint {
       flags: PAIR_BOTTOM,
-      ds_coord: ({
-        let Ok(value) = Fixed::from_f64(2.3);
-        value
-      }),
+      ds_coord,
       ..Default::default()
     };
-    let top_edge = Hint {
+    let top = Hint {
       flags: PAIR_TOP,
-
-      cs_coord: ({
-        let Ok(value) = Fixed::from_bits(35127297);
-        value
-      }),
-      ds_coord: ({
-        let Ok(value) = Fixed::from_f64(2.3);
-        value
-      }),
+      cs_coord,
+      ds_coord,
       ..Default::default()
     };
 
-    {
-      let (mut bottom_edge, mut top_edge) = (bottom_edge, top_edge);
-      assert!(state.capture(&mut bottom_edge, &mut top_edge));
-      assert!(bottom_edge.is_locked());
-      assert!(top_edge.is_locked());
-    }
-
-    {
-      let min_cs_coord = Fixed::MIN;
-      let mut bottom_edge = Hint {
-        cs_coord: min_cs_coord,
-        ..bottom_edge
-      };
-      let mut top_edge = Hint {
-        cs_coord: min_cs_coord,
-        ..top_edge
-      };
-      assert!(!state.capture(&mut bottom_edge, &mut top_edge));
-      assert!(!bottom_edge.is_locked());
-      assert!(!top_edge.is_locked());
-    }
-
-    {
-      let mut bottom_edge = bottom_edge;
-      let mut top_edge = Hint {
-        flags: 0,
-        ..top_edge
-      };
-      assert!(state.capture(&mut bottom_edge, &mut top_edge));
-      assert!(bottom_edge.is_locked());
-      assert!(!top_edge.is_locked());
-    }
-
-    {
-      let mut bottom_edge = Hint {
-        flags: 0,
-        ..bottom_edge
-      };
-      let mut top_edge = top_edge;
-      assert!(state.capture(&mut bottom_edge, &mut top_edge));
-      assert!(!bottom_edge.is_locked());
-      assert!(top_edge.is_locked());
+    let cases = [
+      (bottom, top, Captured, Locked, Locked),
+      (
+        Hint {
+          cs_coord: Fixed::MIN,
+          ..bottom
+        },
+        Hint {
+          cs_coord: Fixed::MIN,
+          ..top
+        },
+        Missed,
+        Unlocked,
+        Unlocked,
+      ),
+      (bottom, Hint { flags: 0, ..top }, Captured, Locked, Unlocked),
+      (Hint { flags: 0, ..bottom }, top, Captured, Unlocked, Locked),
+    ];
+    for (mut lower, mut upper, expected, lower_lock, upper_lock) in cases {
+      let Ok(capture) = state.capture(&mut lower, &mut upper);
+      let Ok(lower_state) = lower.is_locked();
+      let Ok(upper_state) = upper.is_locked();
+      assert_eq!(capture, expected);
+      assert_eq!(lower_state, lower_lock);
+      assert_eq!(upper_state, upper_lock);
     }
   }
 
   #[test]
-  fn hint_mask_ops() {
-    const MAX_BITS: usize = HINT_MASK_SIZE * 8;
-    let all_bits = HintMask::all();
-    for i in 0..MAX_BITS {
-      assert!((all_bits.get(i)));
+  fn hint_mask_ops() -> Result<(), &'static str> {
+    let max_bits = u64::from(HINT_MASK_SIZE).wrapping_mul(8);
+    let Ok(all_bits) = HintMask::all();
+
+    for i in 0..max_bits {
+      let Ok(all_bit) = all_bits.get(i);
+      assert!(matches!(all_bit, HintBit::Set));
     }
-    let odd_bits = HintMask::new(&[0b01010101; HINT_MASK_SIZE]).unwrap();
-    for i in 0..MAX_BITS {
-      assert_eq!(i & 1 != 0, (odd_bits.get(i)));
+
+    let odd_bits = match HintMask::new(
+      &[0b01010101; match console_core_number_conversion::const_u8_index(HINT_MASK_SIZE) {
+        Ok(size) => size,
+      }],
+    ) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+
+    for i in 0..max_bits {
+      assert_eq!(
+        i & 1 != 0,
+        matches!(
+          {
+            let Ok(explicit_value) = odd_bits.get(i);
+            explicit_value
+          },
+          HintBit::Set
+        )
+      );
     }
+
     let mut cleared_bits = odd_bits;
-    for i in 0..MAX_BITS {
-      match i & 1 != 0 {
-        true => {
-          cleared_bits.clear(i);
+
+    for i in 0..max_bits {
+      match Equality::from(i & 1 == 0) {
+        Equality::Unequal => {
+          let Ok(()) = cleared_bits.clear(i);
         }
-        false => {}
+        Equality::Equal => {}
       }
     }
+
     assert_eq!(cleared_bits.mask, HintMask::default().mask);
+    Ok(())
+  }
+
+  fn expected_hint_edges() -> Result<[Hint; 4], console_core_never::Never> {
+    Ok(
+      [
+        (0, 0, 0, 526, GHOST_BOTTOM | LOCKED),
+        (1, 16318464, 131072, 524, PAIR_BOTTOM),
+        (1, 17563648, 141028, 592, PAIR_TOP),
+        (2, 45481984, 393216, 524, GHOST_TOP | LOCKED),
+      ]
+      .map(|(index, source, target, factor, flags)| {
+        let Ok(cs_coord) = Fixed::from_bits(source);
+        let Ok(ds_coord) = Fixed::from_bits(target);
+        let Ok(scale) = Fixed::from_bits(factor);
+        Hint {
+          index,
+          cs_coord,
+          ds_coord,
+          scale,
+          flags,
+        }
+      }),
+    )
   }
 
   #[test]
-  fn hint_mapping() {
-    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED).unwrap();
-    let cff_font = super::super::Outlines::new(&font).unwrap();
-    let state = cff_font
-      .subfont(
-        0,
-        Some(8.0),
-        &[({
-          let Ok(value) = F2Dot14::from_f32(-1.0);
-          value
-        }); 2],
-      )
-      .unwrap()
-      .hint_state;
-    let mut initial_map = HintMap::new(state.scale);
-    let mut map = HintMap::new(state.scale);
+  fn hint_mapping() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
+    let Ok(outlines_value) = super::super::Outlines::new(&font);
+    let cff_font = outlines_value.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing glyph fixture data",
+    ))?;
+    let Ok(coord) = F2Dot14::from_f32(-1.0);
+    let subfont = cff_font.subfont(0, Some(8.0), &[coord; 2])?;
+    let state = subfont.hint_state;
+    let Ok(mut initial_map) = HintMap::new(state.scale);
+    let Ok(mut map) = HintMap::new(state.scale);
 
-    let mut stems = [
-      StemHint {
-        min: ({
-          let Ok(value) = Fixed::from_bits(1376256);
-          value
-        }),
-        max: Fixed::ZERO,
-        ..Default::default()
-      },
-      StemHint {
-        min: ({
-          let Ok(value) = Fixed::from_bits(16318464);
-          value
-        }),
-        max: ({
-          let Ok(value) = Fixed::from_bits(17563648);
-          value
-        }),
-        ..Default::default()
-      },
-      StemHint {
-        min: ({
-          let Ok(value) = Fixed::from_bits(45481984);
-          value
-        }),
-        max: ({
-          let Ok(value) = Fixed::from_bits(44171264);
-          value
-        }),
-        ..Default::default()
-      },
-    ];
-    map.build(
+    let mut stems =
+      [(1376256, 0), (16318464, 17563648), (45481984, 44171264)].map(|(start, end)| {
+        let Ok(min) = Fixed::from_bits(start);
+        let Ok(max) = Fixed::from_bits(end);
+        StemHint {
+          min,
+          max,
+          ..Default::default()
+        }
+      });
+    let Ok(()) = map.build(
       &state,
-      Some(HintMask::all()),
+      Some({
+        let Ok(explicit_value) = HintMask::all();
+        explicit_value
+      }),
       Some(&mut initial_map),
       &mut stems,
       Fixed::ZERO,
-      false,
+      HintPass::Subsequent,
     );
 
-    let expected_edges = [
-      Hint {
-        index: 0,
-        cs_coord: ({
-          let Ok(value) = Fixed::from_f64(0.0);
-          value
-        }),
-        ds_coord: ({
-          let Ok(value) = Fixed::from_f64(0.0);
-          value
-        }),
-        scale: ({
-          let Ok(value) = Fixed::from_bits(526);
-          value
-        }),
-        flags: GHOST_BOTTOM | LOCKED,
-      },
-      Hint {
-        index: 1,
-        cs_coord: ({
-          let Ok(value) = Fixed::from_bits(16318464);
-          value
-        }),
-        ds_coord: ({
-          let Ok(value) = Fixed::from_bits(131072);
-          value
-        }),
-        scale: ({
-          let Ok(value) = Fixed::from_bits(524);
-          value
-        }),
-        flags: PAIR_BOTTOM,
-      },
-      Hint {
-        index: 1,
-        cs_coord: ({
-          let Ok(value) = Fixed::from_bits(17563648);
-          value
-        }),
-        ds_coord: ({
-          let Ok(value) = Fixed::from_bits(141028);
-          value
-        }),
-        scale: ({
-          let Ok(value) = Fixed::from_bits(592);
-          value
-        }),
-        flags: PAIR_TOP,
-      },
-      Hint {
-        index: 2,
-        cs_coord: ({
-          let Ok(value) = Fixed::from_bits(45481984);
-          value
-        }),
-        ds_coord: ({
-          let Ok(value) = Fixed::from_bits(393216);
-          value
-        }),
-        scale: ({
-          let Ok(value) = Fixed::from_bits(524);
-          value
-        }),
-        flags: GHOST_TOP | LOCKED,
-      },
-    ];
-    assert_eq!(expected_edges, &map.edges[..map.len]);
+    let Ok(expected_edges) = expected_hint_edges();
+    let Ok(range) = console_core_number_conversion::indices_to(..map.len);
+    let edges = map
+      .edges
+      .get(range)
+      .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+    assert_eq!(expected_edges, edges);
 
     let mappings = [
       (0, 0),
@@ -1710,58 +2076,52 @@ mod tests {
       (57868288, 492252),
       (50069504, 429896),
     ];
-    for (coord, expected) in mappings {
-      assert_eq!(
-        map.transform(
-          ({
-            let Ok(value) = Fixed::from_bits(coord);
-            value
-          })
-        ),
-        ({
-          let Ok(value) = Fixed::from_bits(expected);
-          value
-        })
-      );
+    for (coord_2, expected) in mappings {
+      let Ok(source) = Fixed::from_bits(coord_2);
+      let Ok(actual) = map.transform(source);
+      let Ok(target) = Fixed::from_bits(expected);
+      assert_eq!(actual, target);
     }
+
+    Ok(())
   }
 
   #[test]
   fn midpoint_avoids_overflow() {
-    let a = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(i16::MAX);
-      migrated_value
-    });
-    let b = a - 1;
+    let Ok(a) = console_core_number_conversion::wrapped::<_, i32>(i16::MAX);
+    let b = i32::wrapping_sub(a, 1);
     assert!(
-      a + b
+      i32::wrapping_add(a, b)
         > ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(i16::MAX);
           migrated_value
         })
     );
-    let mid = super::midpoint(
-      ({
+    let Ok(mid) = super::midpoint(
+      {
         let Ok(value) = Fixed::from_i32(a);
         value
-      }),
-      ({
+      },
+      {
         let Ok(value) = Fixed::from_i32(b);
         value
-      }),
+      },
     );
     assert_eq!(
-      (a + b) / 2,
-      ({
-        let Ok(value) = mid.to_bits();
-        value
-      }) >> 16
+      i32::wrapping_div(i32::wrapping_add(a, b), 2),
+      i32::wrapping_shr(
+        {
+          let Ok(value) = mid.to_bits();
+          value
+        },
+        16_u32
+      )
     );
   }
 
-  /// HintingSink is mostly pass-through. This test captures the logic
-  /// around omission of pending lines that match subpath start.
-  /// See HintingSink::maybe_close_subpath for details.
+  #[doc = " HintingSink is mostly pass-through. This test captures the logic"]
+  #[doc = " around omission of pending lines that match subpath start."]
+  #[doc = " See HintingSink::maybe_close_subpath for details."]
   #[test]
   fn hinting_sink_omits_closing_line_that_matches_start() {
     let state = HintState {
@@ -1769,85 +2129,27 @@ mod tests {
       ..Default::default()
     };
     let mut path = Path::default();
-    let mut sink = HintingSink::new(&state, &mut path);
-    let move1_2 = [
-      ({
-        let Ok(value) = Fixed::from_f64(1.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(2.0);
-        value
-      }),
-    ];
-    let line2_3 = [
-      ({
-        let Ok(value) = Fixed::from_f64(2.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(3.0);
-        value
-      }),
-    ];
-    let line1_2 = [
-      ({
-        let Ok(value) = Fixed::from_f64(1.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(2.0);
-        value
-      }),
-    ];
-    let line3_4 = [
-      ({
-        let Ok(value) = Fixed::from_f64(3.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(4.0);
-        value
-      }),
-    ];
-    let curve = [
-      ({
-        let Ok(value) = Fixed::from_f64(3.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(4.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(5.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(6.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(1.0);
-        value
-      }),
-      ({
-        let Ok(value) = Fixed::from_f64(2.0);
-        value
-      }),
-    ];
+    let Ok(mut sink) = HintingSink::new(&state, &mut path);
+    let [one, two, three, four, five, six] = [1., 2., 3., 4., 5., 6.].map(|n| {
+      let Ok(coord) = Fixed::from_f64(n);
+      coord
+    });
+    let move1_2 = [one, two];
+    let line2_3 = [two, three];
+    let line3_4 = [three, four];
+    let curve = [three, four, five, six, one, two];
 
-    sink.move_to(move1_2[0], move1_2[1]);
-    sink.line_to(line2_3[0], line2_3[1]);
-    sink.line_to(line1_2[0], line1_2[1]);
+    sink.move_to(one, two);
+    sink.line_to(two, three);
+    sink.line_to(one, two);
 
-    sink.move_to(move1_2[0], move1_2[1]);
-    sink.line_to(line2_3[0], line2_3[1]);
-    sink.line_to(line3_4[0], line3_4[1]);
+    sink.move_to(one, two);
+    sink.line_to(two, three);
+    sink.line_to(three, four);
 
-    sink.move_to(move1_2[0], move1_2[1]);
-    sink.line_to(line2_3[0], line2_3[1]);
-    sink.curve_to(curve[0], curve[1], curve[2], curve[3], curve[4], curve[5]);
+    sink.move_to(one, two);
+    sink.line_to(two, three);
+    sink.curve_to(three, four, five, six, one, two);
     sink.finish();
 
     assert_eq!(
@@ -1885,12 +2187,15 @@ mod tests {
     fn move_to(&mut self, x: Fixed, y: Fixed) {
       self.0.push(MoveTo([x, y]));
     }
+
     fn line_to(&mut self, x: Fixed, y: Fixed) {
       self.0.push(LineTo([x, y]));
     }
+
     fn curve_to(&mut self, cx0: Fixed, cy0: Fixed, cx1: Fixed, cy1: Fixed, x: Fixed, y: Fixed) {
       self.0.push(CurveTo([cx0, cy0, cx1, cy1, x, y]));
     }
+
     fn close(&mut self) {
       self.0.push(Close);
     }

@@ -180,7 +180,6 @@ fn label_dimensions(document: &roxmltree::Document<'_>, id: &str, style: &TextSt
         "the circle fixture must remain a single SVG row"
     );
     assert_eq!(rows[0].attribute("dy"), Some("1.1em"));
-    // The circle encloses literal glyph bounds, not createText's 1.1em row advance.
     let measurer = DeterministicTextMeasurer::default();
     (
         measurer.measure_svg_tspan_text_bbox_width_px(&visible, style),
@@ -287,8 +286,6 @@ fn assert_rough_ring(ring: roxmltree::Node<'_, '_>, stroke_width: f64) {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn hand_drawn_circle_fixture_preserves_pinned_rough_groups_and_ring_order() {
-    // This browser artifact is deliberately family-local: text wrapping, Rough control points,
-    // getBBox() and propagated ELK routes remain bounded browser residuals.
     let input = include_str!(
         "../../fixtures/_family_local/mermaid-12-2/flowchart/local_mermaid_12_2_handdrawn_circle_min_width.mmd"
     );
@@ -309,8 +306,6 @@ fn hand_drawn_circle_fixture_preserves_pinned_rough_groups_and_ring_order() {
         assert!(node(&minimum, id).width < 180.0);
     }
     assert!(node(&minimum, "R").width > node(&natural, "R").width);
-    // The existing roughr boundary stores stroke width as f32; the browser uses a JS Number.
-    // Assert each exact representation instead of accepting arbitrary numeric drift.
     for (svg, circle_stroke_width, canonical_ids) in [
         (svg.as_str(), f64::from(1.3_f32), true),
         (upstream, 1.3, false),

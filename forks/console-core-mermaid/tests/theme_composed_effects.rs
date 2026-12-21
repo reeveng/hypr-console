@@ -23,9 +23,6 @@ fn render_classic_effect(
     )
 }
 
-// Exact filter counts isolate typed effects on their admitted classic surfaces. The legacy
-// default palette also keeps source paint outside the red-shadow pixel oracle: Redux Color's
-// yellow note borders independently satisfy that threshold, even after a SourceGraphic reset.
 fn render_classic_effect_with_offsets(
     source: &str,
     target: ThemeTarget,
@@ -76,8 +73,6 @@ fn render_classic_effect_with_composition(
     .with_color_space(color_space)
     .with_composition(composition)
     .unwrap();
-    // Match the public recipe's 2px lifeline so both soft-shadow colors remain measurable.
-    // The default 0.5px line does not provide enough alpha for the shared pixel threshold.
     let styles = if target == ThemeTarget::Lifeline {
         use merman::svg::{ThemeRule, ThemeRuleSet, ThemeStylePatch};
         ThemeRuleSet::default().with_rule(ThemeRule::new(
@@ -757,8 +752,6 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
         ((info.width, info.height), pixels)
     };
     let (size, original) = decode(original.bytes());
-    // Judge opaque marker color separately from the translucent halo. Keep the original
-    // filtered render below as an independent witness that each marker still contributes paint.
     let without_message_filters = |svg: &str| {
         let xml = roxmltree::Document::parse(svg).unwrap();
         let mut ranges: Vec<_> = xml
@@ -791,7 +784,6 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
     };
     let unfiltered = without_message_filters(svg);
     let color_original = (unfiltered != svg).then(|| render_control(&unfiltered));
-    // Remove one reference at a time so a correct arrow cannot hide a gray sibling.
     for marker in markers {
         let marker_name = &svg[marker.clone()];
         let mut without_marker = svg.to_owned();
@@ -849,9 +841,6 @@ fn assert_sequence_marker_pixels(document: &merman::RenderedDocument, visible: b
             cyan += usize::from(is_cyan && pixel[3] > 200);
         }
         assert!(changed > 5, "missing {marker_name} pixels: {case}");
-        // Coverage-weight the color witness: thin diagonal markers have many partially
-        // covered cyan edge pixels, which must not be counted as non-cyan paint. Still
-        // require opaque cyan pixels so faint halos cannot certify the marker itself.
         assert!(
             cyan > 5 && cyan_alpha * 2 > painted_alpha,
             "expected cyan {marker_name}: opaque={cyan}, cyan alpha={cyan_alpha}/{painted_alpha}, changed={changed}: {case}"
@@ -871,7 +860,6 @@ fn composed_sequence_message_shadows_reach_png_and_localized_pdf() {
 
 #[test]
 fn composed_sequence_note_shadows_reach_png_and_localized_pdf() {
-    // Neutral note paint keeps linear-RGB antialiased corners outside the red-shadow oracle.
     assert_composed_shadows(
         "---\nconfig:\n  themeVariables:\n    noteBkgColor: '#ffffff'\n    noteBorderColor: '#000000'\n---\nsequenceDiagram\nNote left of A: Left\nNote right of B: Right\nNote over A,B: A long note spanning both participants",
         ThemeTarget::Note,
@@ -1026,7 +1014,6 @@ fn composed_sequence_actor_text_shadows_reach_translated_glyphs_and_visible_link
         3,
     );
 
-    // A distant label shadow must survive the Neo glyph's independent body decoration.
     for kind in ["boundary", "entity"] {
         let theme = DiagramThemeCompiler::new()
             .compile(
@@ -1117,8 +1104,6 @@ fn composed_sequence_lifeline_shadows_reach_glyph_and_rectangle_actors() {
 
 #[test]
 fn composed_sequence_control_shadows_reach_frame_lines_and_keyword_polygons() {
-    // Neutral source paint isolates the two shadow colors from the default blue box fill.
-    // Simple and sectioned frames provide enough thin dashed paint for the shared pixel oracle.
     let source = "---\nconfig:\n  themeVariables:\n    actorBkg: '#000000'\n    actorBorder: '#ffffff'\n    actorTextColor: '#ffffff'\n    signalColor: '#ffffff'\n    signalTextColor: '#ffffff'\n    labelBoxBkgColor: '#000000'\n    labelBoxBorderColor: '#ffffff'\n    labelTextColor: '#ffffff'\n    loopTextColor: '#ffffff'\n---\nsequenceDiagram\nparticipant A\nparticipant B\nalt First\nA->>B: One\nelse Second\nB-->>A: Two\nend\nloop Again\nA->>B: Next\nend";
     assert_composed_shadows(source, ThemeTarget::Loop, 9);
     assert_composed_shadows(source, ThemeTarget::LoopLabelBackground, 2);

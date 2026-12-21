@@ -266,7 +266,7 @@ fn stored_block(bits: &mut Bits<'_>, output: &mut Output) -> Result<(), DeflateE
 
   (long == !u16::from_le_bytes([check_low, check_high]))
     .then_some(())
-    .ok_or_else(|| DeflateError::Corrupt)?;
+    .ok_or(DeflateError::Corrupt)?;
 
   let Ok(taken) = index(long);
 
@@ -494,6 +494,60 @@ mod tests {
   use super::*;
   use alloc::boxed::Box;
   use core::error::Error;
+
+  #[test]
+  fn every_match_length_repeats_the_original_suffix() -> Result<(), Box<dyn Error>> {
+    let prefix: Vec<u8> = (0..=u8::MAX).chain([7, 9, 11]).collect();
+    let written = u32::try_from(prefix.len())?;
+
+    for distance in 1..=written {
+      let Ok(width) = index(distance);
+      let suffix = prefix.iter().rev().take(width).rev();
+
+      for length in 3..=258 {
+        let most = written.checked_add(length).ok_or(DeflateError::TooLarge)?;
+        let mut output = Output {
+          bytes: prefix.clone(),
+          written,
+          most,
+        };
+        output.copy_back(BackReference { distance, length })?;
+        assert_eq!(output.written, most);
+        let Ok(count) = index(length);
+        let repeated = (0..length).flat_map(|_| suffix.clone()).take(count);
+        assert!(
+          output.bytes.iter().eq(prefix.iter().chain(repeated)),
+          "distance {distance}, length {length}"
+        );
+      }
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn a_rejected_copy_never_publishes_partial_bytes() {
+    for (distance, most, expected) in [
+      (1, 260, DeflateError::OutputLimitExceeded),
+      (4, 261, DeflateError::Corrupt),
+      (4, 260, DeflateError::OutputLimitExceeded),
+    ] {
+      let mut output = Output {
+        bytes: b"abc".to_vec(),
+        written: 3,
+        most,
+      };
+      assert_eq!(
+        output.copy_back(BackReference {
+          distance,
+          length: 258
+        }),
+        Err(expected)
+      );
+      assert_eq!(output.written, 3);
+      assert_eq!(output.bytes, b"abc");
+    }
+  }
 
   #[test]
   fn a_stored_block_is_its_own_bytes() {

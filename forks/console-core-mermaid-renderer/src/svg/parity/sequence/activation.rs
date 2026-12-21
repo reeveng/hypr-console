@@ -90,12 +90,14 @@ impl<'a> SequenceActivationPlan<'a> {
                     .work_meter()
                     .charge(effect_2.stages().len().saturating_mul(3))?;
 
-                if let Some(shadow) = effect_2.materialize_rect(
+                let materialize_rect = effect_2.materialize_rect(
                     &options.theme_resource_policy(),
                     rect_2.width,
                     rect_2.height,
                     width,
-                )? {
+                )?;
+
+                if let Some(shadow) = materialize_rect {
                     let region = shadow.region();
                     let [x, y, w, h] = region.as_array().map(f64::from);
                     bounds = Bounds {

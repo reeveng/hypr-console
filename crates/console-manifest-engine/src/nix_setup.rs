@@ -10,7 +10,7 @@ use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Reader, Writer};
 use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_package_manager_nix::NixService;
+use console_package_manager::user::NixService;
 
 use crate::machine::{self, Ran};
 use crate::unapplied::Unapplied;
@@ -46,7 +46,7 @@ enum StatePath {
   Store,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn setup<
   Files: FileSystem + Reader + Writer,
   Commands: machine::Commands,
@@ -67,7 +67,7 @@ pub fn setup<
       commands,
     )?;
 
-    console_package_manager_nix::check_daemon_store()
+    console_package_manager::user::check_daemon_store()
       .run(nix)
       .map_err(|fault| Unapplied::NixSetup {
         command: String::from("nix --store daemon store info"),

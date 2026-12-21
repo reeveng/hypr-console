@@ -1,7 +1,5 @@
-//! What comes out of the machine, as pactl reports it.
-//!
-//! The current output and the applications playing audio. The processor's
-//! internal nodes are hidden from the device and application controls.
+//! Inputs, outputs and applications as pactl reports them. Playback monitors
+//! and internal processing nodes stay out of the microphone controls.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +14,13 @@ pub struct Channel {
   pub value_percent: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum SourceKind {
+  #[default]
+  Input,
+  Monitor,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Thing {
   pub index: i64,
@@ -25,10 +30,11 @@ pub struct Thing {
   pub properties: BTreeMap<String, serde_json::Value>,
   description: String,
   port: Option<String>,
+  source_kind: SourceKind,
 }
 
 #[derive(Debug, Clone, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum App {
+pub enum App {
   Identified(&'static str, String),
   Stream(i64),
 }
@@ -59,7 +65,7 @@ impl App {
 }
 
 #[derive(Clone)]
-pub(crate) enum VolumeTarget {
+pub enum VolumeTarget {
   Output(i64),
   App(App),
 }
@@ -184,17 +190,12 @@ impl Thing {
       match self
         .volume
         .values()
-        .filter_map(|channel| {
-          match {
-            let checked_value_2 = channel.value_percent.strip_suffix('%')?;
-            checked_value_2
-          }
-          .parse::<i32>()
-          {
+        .filter_map(
+          |channel| match { channel.value_percent.strip_suffix('%')? }.parse::<i32>() {
             ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
             ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-          }
-        })
+          },
+        )
         .max()
       {
         ::core::option::Option::Some(present) => present,
@@ -205,13 +206,18 @@ impl Thing {
 
   #[must_use]
   pub fn output_name(&self) -> Result<String, Never> {
+    self.device_name("Audio Output")
+  }
+
+  #[must_use]
+  pub(crate) fn device_name(&self, fallback: &str) -> Result<String, Never> {
     let label = [&self.description, &self.name]
       .into_iter()
       .map(String::as_str)
       .find(|label| !label.trim().is_empty());
     let description = match label {
       Some(named) => named,
-      None => "Audio Output",
+      None => fallback,
     };
 
     Ok(
@@ -301,6 +307,22 @@ impl<'de> Deserialize<'de> for Thing {
     let volume = field(&mut fields, "volume").map_err(D::Error::custom)?;
     let properties = field(&mut fields, "properties").map_err(D::Error::custom)?;
     let description = field(&mut fields, "description").map_err(D::Error::custom)?;
+    let source_kind = match fields
+      .get("monitor_of_sink")
+      .or_else(|| fields.get("monitor_source"))
+    {
+      Some(Value::String(sink)) => match sink.as_str() {
+        "" | "n/a" => SourceKind::Input,
+        _sink => SourceKind::Monitor,
+      },
+      Some(Value::Number(sink)) => match sink.as_u64().filter(|id| *id < u64::from(u32::MAX)) {
+        Some(_id) => SourceKind::Monitor,
+        None => SourceKind::Input,
+      },
+      Some(Value::Null | Value::Array(_) | Value::Object(_) | Value::Bool(_)) | None => {
+        SourceKind::Input
+      }
+    };
     let ports = fields.get("ports").and_then(Value::as_array);
     let port = fields
       .get("active_port")
@@ -323,22 +345,27 @@ impl<'de> Deserialize<'de> for Thing {
       properties,
       description,
       port,
+      source_kind,
     })
   }
 }
 
-pub fn read(json: &str) -> Result<Vec<Thing>, Never> {
+pub(crate) fn decode(json: &str) -> std::io::Result<Vec<Thing>> {
   let Ok(length) = console_core_number_conversion::fitted::<_, u64>(json.len());
 
   match length.cmp(&MAX_PACTL_BYTES) {
     std::cmp::Ordering::Greater => {
       console_core_logging::warn!("pactl output exceeded {MAX_PACTL_BYTES} bytes");
-      return Ok(Vec::new());
+      return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
     }
     std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
   }
 
-  Ok(match serde_json::from_str::<Vec<Thing>>(json) {
+  serde_json::from_str(json).map_err(std::io::Error::from)
+}
+
+pub fn read(json: &str) -> Result<Vec<Thing>, Never> {
+  Ok(match decode(json) {
     Ok(things) => things,
     Err(fault) => {
       console_core_logging::warn!("pactl output could not be decoded: {fault}");
@@ -347,13 +374,31 @@ pub fn read(json: &str) -> Result<Vec<Thing>, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 pub fn outputs(sinks: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
   Ok(sinks.iter().filter(|sink| {
     !sink.name.is_empty()
       && sink.name != "auto_null"
       && !sink.properties.contains_key("wireplumber.is-fallback")
       && !sink.properties.contains_key("console.balance.sink")
+  }))
+}
+
+#[must_use = "iterators are lazy and must be consumed"]
+pub(crate) fn microphones(sources: &[Thing]) -> Result<impl Iterator<Item = &Thing>, Never> {
+  Ok(sources.iter().filter(|source| {
+    !source.name.trim().is_empty()
+      && !source.name.ends_with(".monitor")
+      && source.name != "auto_null"
+      && source.source_kind == SourceKind::Input
+      && source
+        .properties
+        .get("device.class")
+        .and_then(Value::as_str)
+        != Some("monitor")
+      && source.properties.get("media.class").and_then(Value::as_str) != Some("Audio/Sink")
+      && !source.properties.contains_key("wireplumber.is-fallback")
+      && !source.properties.contains_key("console.balance.sink")
   }))
 }
 

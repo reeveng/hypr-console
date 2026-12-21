@@ -225,7 +225,7 @@ fn is_valid_color_value(value: &str) -> bool {
     }
 
     let function = &value[..open];
-    let parameters = &value[open + 1..value.len() - 1];
+    let parameters = &value[::core::primitive::usize::wrapping_add(open, 1)..value.len().wrapping_sub(1)];
     let valid_function = [
         "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
     ]
@@ -288,23 +288,23 @@ fn parse_js_float_prefix(text: &str) -> Option<f64> {
     let mut index = 0;
 
     if matches!(bytes.first(), Some(b'+' | b'-')) {
-        index += 1;
+        index = ::core::primitive::usize::wrapping_add(index, 1);
     }
 
     let integer_start = index;
 
     while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-        index += 1;
+        index = ::core::primitive::usize::wrapping_add(index, 1);
     }
 
     let mut has_digits = index > integer_start;
 
     if bytes.get(index) == Some(&b'.') {
-        index += 1;
+        index = ::core::primitive::usize::wrapping_add(index, 1);
         let fraction_start = index;
 
         while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
+            index = ::core::primitive::usize::wrapping_add(index, 1);
         }
 
         has_digits |= index > fraction_start;
@@ -317,16 +317,16 @@ fn parse_js_float_prefix(text: &str) -> Option<f64> {
     let mut end = index;
 
     if matches!(bytes.get(index), Some(b'e' | b'E')) {
-        let mut exponent_index = index + 1;
+        let mut exponent_index = ::core::primitive::usize::wrapping_add(index, 1);
 
         if matches!(bytes.get(exponent_index), Some(b'+' | b'-')) {
-            exponent_index += 1;
+            exponent_index = exponent_index.wrapping_add(1);
         }
 
         let exponent_start = exponent_index;
 
         while bytes.get(exponent_index).is_some_and(u8::is_ascii_digit) {
-            exponent_index += 1;
+            exponent_index = exponent_index.wrapping_add(1);
         }
 
         if exponent_index > exponent_start {
@@ -663,7 +663,7 @@ fn layout_sequence(
         child.render_node.set_transform(x, y);
         render_children.push(child.render_node);
 
-        if idx + 1 < elements.len() {
+        if idx.wrapping_add(1) < elements.len() {
             let line_x1 = x + child_width;
             let line_x2 = line_x1 + style.horizontal_separation;
             let path = railroad_path(

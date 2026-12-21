@@ -19,7 +19,6 @@ use crate::family::{
 use crate::model::RadarDiagramLayout;
 use crate::resources::OperationWorkMeter;
 
-/// Generic text paint owns inherited axis/legend fill and the unclaimed title fallback.
 #[derive(Debug)]
 pub(crate) struct RadarTextPaintPlan {
     text_color: Box<str>,
@@ -160,11 +159,11 @@ impl RadarTextPaintPlan {
                 continue;
             }
 
-            legend_occurrences.push((index + 1, ThemeVariant::Default));
+            legend_occurrences.push((index.wrapping_add(1), ThemeVariant::Default));
             let style = theme_2.style_with_work_meter(
                 ThemeTarget::Legend,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -238,7 +237,7 @@ impl RadarTextPaintPlan {
                 ordinal_style = { let checked_value = theme_2.style_with_work_meter(
                     ThemeTarget::Text,
                     ThemeVariant::Default,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work_meter,
                 )?; checked_value };
                 &ordinal_style
@@ -323,7 +322,7 @@ impl RadarTextPaintPlan {
 
             if let Some(reason) = observation.residual {
                 plan.evidence.mark_residual(key, reason);
-            } else if observation.incomplete { /* Unconsumed sibling facets stay incomplete. */
+            } else if observation.incomplete {
             } else if observation.pending {
                 plan.pending_rule = Some(index);
             } else {
@@ -370,7 +369,6 @@ impl RadarTextPaintPlan {
         self.needs_receipt() && receipt.proves(self) && self.terminal_receipt.set(()).is_ok()
     }
 
-    /// True only after a visible title consumed the winning Text fill in finalized SVG.
     #[must_use]
     pub(crate) fn has_verified_title_fallback(&self) -> bool {
         self.title_fallback_rule.is_some()

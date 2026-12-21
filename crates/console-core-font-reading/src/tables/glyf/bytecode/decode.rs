@@ -111,13 +111,12 @@ impl<'a> Decoder<'a> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
-    match (opcode_len_2, &mut self.pc) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (opcode_len_2, &mut self.pc);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Ok(Instruction {
@@ -136,7 +135,7 @@ impl<'a> Iterator for Decoder<'a> {
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(

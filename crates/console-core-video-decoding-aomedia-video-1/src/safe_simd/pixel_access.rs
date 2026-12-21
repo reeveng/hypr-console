@@ -39,95 +39,101 @@
 
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Ref};
 
-pub struct FlexSlice<'a, T>(pub &'a [T]);
+#[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
+pub use flexible::Flex;
 
-pub struct FlexSliceMut<'a, T>(pub &'a mut [T]);
+#[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
+mod flexible {
+  pub struct FlexSlice<'a, T>(pub &'a [T]);
 
-impl<'a, T> FlexSlice<'a, T> {
-  #[inline(always)]
-  pub fn as_slice(&self) -> core::result::Result<&'a [T], console_core_never::Never> {
-    Ok(self.0)
+  pub struct FlexSliceMut<'a, T>(pub &'a mut [T]);
+
+  impl<'a, T> FlexSlice<'a, T> {
+    #[inline(always)]
+    pub fn as_slice(&self) -> core::result::Result<&'a [T], console_core_never::Never> {
+      Ok(self.0)
+    }
+
+    #[inline(always)]
+    pub fn iter(
+      &self,
+    ) -> core::result::Result<core::slice::Iter<'a, T>, console_core_never::Never> {
+      Ok(self.0.iter())
+    }
   }
 
-  #[inline(always)]
-  pub fn iter(
-    &self,
-  ) -> core::result::Result<core::slice::Iter<'a, T>, console_core_never::Never> {
-    Ok(self.0.iter())
-  }
-}
+  impl<'a, T> FlexSliceMut<'a, T> {
+    #[inline(always)]
+    pub fn as_slice(&self) -> core::result::Result<&[T], console_core_never::Never> {
+      Ok(self.0)
+    }
 
-impl<'a, T> FlexSliceMut<'a, T> {
-  #[inline(always)]
-  pub fn as_slice(&self) -> core::result::Result<&[T], console_core_never::Never> {
-    Ok(self.0)
-  }
+    #[inline(always)]
+    pub fn as_mut_slice(&mut self) -> core::result::Result<&mut [T], console_core_never::Never> {
+      Ok(self.0)
+    }
 
-  #[inline(always)]
-  pub fn as_mut_slice(&mut self) -> core::result::Result<&mut [T], console_core_never::Never> {
-    Ok(self.0)
-  }
+    #[inline(always)]
+    pub fn iter(
+      &self,
+    ) -> core::result::Result<core::slice::Iter<'_, T>, console_core_never::Never> {
+      Ok(self.0.iter())
+    }
 
-  #[inline(always)]
-  pub fn iter(
-    &self,
-  ) -> core::result::Result<core::slice::Iter<'_, T>, console_core_never::Never> {
-    Ok(self.0.iter())
-  }
+    #[inline(always)]
+    pub fn iter_mut(
+      &mut self,
+    ) -> core::result::Result<core::slice::IterMut<'_, T>, console_core_never::Never> {
+      Ok(self.0.iter_mut())
+    }
 
-  #[inline(always)]
-  pub fn iter_mut(
-    &mut self,
-  ) -> core::result::Result<core::slice::IterMut<'_, T>, console_core_never::Never> {
-    Ok(self.0.iter_mut())
+    #[inline(always)]
+    pub fn flex(&self) -> core::result::Result<FlexSlice<'_, T>, console_core_never::Never> {
+      Ok(FlexSlice(self.0))
+    }
   }
 
-  #[inline(always)]
-  pub fn flex(&self) -> core::result::Result<FlexSlice<'_, T>, console_core_never::Never> {
-    Ok(FlexSlice(self.0))
-  }
-}
+  impl<'a, T> core::ops::Deref for FlexSlice<'a, T> {
+    type Target = [T];
 
-impl<'a, T> core::ops::Deref for FlexSlice<'a, T> {
-  type Target = [T];
-
-  #[inline(always)]
-  fn deref(&self) -> &[T] {
-    self.0
-  }
-}
-
-impl<'a, T> core::ops::Deref for FlexSliceMut<'a, T> {
-  type Target = [T];
-
-  #[inline(always)]
-  fn deref(&self) -> &[T] {
-    self.0
-  }
-}
-
-impl<'a, T> core::ops::DerefMut for FlexSliceMut<'a, T> {
-  #[inline(always)]
-  fn deref_mut(&mut self) -> &mut [T] {
-    self.0
-  }
-}
-
-pub trait Flex<T> {
-  fn flex(&self) -> FlexSlice<'_, T>;
-
-  fn flex_mut(&mut self) -> FlexSliceMut<'_, T>;
-}
-
-impl<T> Flex<T> for [T] {
-  #[inline(always)]
-  fn flex(&self) -> FlexSlice<'_, T> {
-    FlexSlice(self)
+    #[inline(always)]
+    fn deref(&self) -> &[T] {
+      self.0
+    }
   }
 
-  #[inline(always)]
-  fn flex_mut(&mut self) -> FlexSliceMut<'_, T> {
-    FlexSliceMut(self)
+  impl<'a, T> core::ops::Deref for FlexSliceMut<'a, T> {
+    type Target = [T];
+
+    #[inline(always)]
+    fn deref(&self) -> &[T] {
+      self.0
+    }
+  }
+
+  impl<'a, T> core::ops::DerefMut for FlexSliceMut<'a, T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [T] {
+      self.0
+    }
+  }
+
+  pub trait Flex<T> {
+    fn flex(&self) -> FlexSlice<'_, T>;
+
+    fn flex_mut(&mut self) -> FlexSliceMut<'_, T>;
+  }
+
+  impl<T> Flex<T> for [T] {
+    #[inline(always)]
+    fn flex(&self) -> FlexSlice<'_, T> {
+      FlexSlice(self)
+    }
+
+    #[inline(always)]
+    fn flex_mut(&mut self) -> FlexSliceMut<'_, T> {
+      FlexSliceMut(self)
+    }
   }
 }
 
@@ -141,6 +147,7 @@ pub fn reinterpret_slice<Src: IntoBytes + Immutable, Dst: FromBytes + KnownLayou
   })
 }
 
+#[cfg(target_arch = "wasm32")]
 #[inline(always)]
 pub fn reinterpret_ref<Src: IntoBytes + Immutable, Dst: FromBytes + KnownLayout + Immutable>(
   src: &Src,

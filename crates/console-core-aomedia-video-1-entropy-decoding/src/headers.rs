@@ -292,6 +292,10 @@ impl<'a> GetBits<'a> {
     }
   }
 
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "len reports the original input size. remaining_len reports how much is left to read"
+  )]
   pub const fn len(&self) -> Result<u64, Never> {
     Ok(self.length)
   }

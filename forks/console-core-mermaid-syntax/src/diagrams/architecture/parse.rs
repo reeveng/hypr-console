@@ -239,13 +239,15 @@ impl<'a> ArchitectureStatementParser<'a> {
             );
         }
         let in_group = if self.consume_keyword("in") {
-            Some(self.parse_reference(
+            let reference = self.parse_reference(
                 "invalid group parent id",
                 #[cfg(feature = "editor-facts")]
                 "architecture group parent",
                 #[cfg(feature = "editor-facts")]
                 EditorSemanticKind::Namespace,
-            )?)
+            )?;
+
+            Some(reference)
         } else {
             None
         };
@@ -307,13 +309,15 @@ impl<'a> ArchitectureStatementParser<'a> {
             );
         }
         let in_group = if self.consume_keyword("in") {
-            Some(self.parse_reference(
+            let reference = self.parse_reference(
                 "invalid service parent id",
                 #[cfg(feature = "editor-facts")]
                 "architecture service parent",
                 #[cfg(feature = "editor-facts")]
                 EditorSemanticKind::Namespace,
-            )?)
+            )?;
+
+            Some(reference)
         } else {
             None
         };
@@ -337,13 +341,15 @@ impl<'a> ArchitectureStatementParser<'a> {
             EditorSemanticKind::Object,
         )?;
         let in_group = if self.consume_keyword("in") {
-            Some(self.parse_reference(
+            let reference = self.parse_reference(
                 "invalid junction parent id",
                 #[cfg(feature = "editor-facts")]
                 "architecture junction parent",
                 #[cfg(feature = "editor-facts")]
                 EditorSemanticKind::Namespace,
-            )?)
+            )?;
+
+            Some(reference)
         } else {
             None
         };
@@ -376,13 +382,14 @@ impl<'a> ArchitectureStatementParser<'a> {
             self.skip_ws();
             !self.is_eof()
         } {
-            members.push(self.parse_reference(
+            let reference = self.parse_reference(
                 "invalid align member id",
                 #[cfg(feature = "editor-facts")]
                 "architecture alignment member",
                 #[cfg(feature = "editor-facts")]
                 EditorSemanticKind::Variable,
-            )?);
+            )?;
+            members.push(reference);
         }
 
         if members.len() < 2 {
@@ -417,10 +424,12 @@ impl<'a> ArchitectureStatementParser<'a> {
 
         self.skip_ws();
         let title = if self.remaining().starts_with("--") {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             None
         } else if self.remaining().starts_with('-') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let title = { let checked_value = self
                 .parse_title()?; checked_value }
                 .ok_or_else(|| self.insertion_error("expected edge title"))?;
@@ -613,7 +622,7 @@ impl<'a> ArchitectureStatementParser<'a> {
             return Err(self.insertion_error("unterminated quoted service icon text"));
         };
 
-        self.pos = start + parsed.consumed;
+        self.pos = start.wrapping_add(parsed.consumed);
         Ok(self.spanned(
             parsed.value,
             parsed.raw_span.start,
@@ -688,7 +697,7 @@ impl<'a> ArchitectureStatementParser<'a> {
                     return Err(self.exact_char_error("invalid architecture title", ch));
                 }
 
-                count += 1;
+                count = count.wrapping_add(1);
                 self.bump();
             }
 
@@ -738,7 +747,7 @@ impl<'a> ArchitectureStatementParser<'a> {
             return Err(Error::diagram_parse_exact(
                 "architecture",
                 invalid_message,
-                SourceSpan::new(self.base_offset + start, self.base_offset + self.pos),
+                SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos)),
             ));
         }
 
@@ -760,7 +769,8 @@ impl<'a> ArchitectureStatementParser<'a> {
         self.skip_ws();
 
         if self.remaining().starts_with("{group}") {
-            self.pos += "{group}".len();
+            match ("{group}".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Some(true)
         } else {
             None
@@ -862,7 +872,8 @@ impl<'a> ArchitectureStatementParser<'a> {
             return false;
         }
 
-        self.pos += keyword.len();
+        match (keyword.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         true
     }
 
@@ -897,7 +908,7 @@ impl<'a> ArchitectureStatementParser<'a> {
         Err(Error::diagram_parse_exact(
             "architecture",
             "unexpected trailing input",
-            SourceSpan::new(self.base_offset + start, self.base_offset + end),
+            SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(end)),
         ))
     }
 
@@ -915,15 +926,15 @@ impl<'a> ArchitectureStatementParser<'a> {
             #[cfg(feature = "editor-facts")]
             span: SourceSpan::new(self.base_offset + _span_start, self.base_offset + _span_end),
             selection: SourceSpan::new(
-                self.base_offset + selection_start,
-                self.base_offset + selection_end,
+                (::core::num::Wrapping(self.base_offset) + ::core::num::Wrapping(selection_start)).0,
+                (::core::num::Wrapping(self.base_offset) + ::core::num::Wrapping(selection_end)).0,
             ),
         }
     }
 
     #[must_use]
     fn insertion_error(&self, message: &str) -> Error {
-        Error::diagram_parse_insertion_point("architecture", message, self.base_offset + self.pos)
+        Error::diagram_parse_insertion_point("architecture", message, self.base_offset.wrapping_add(self.pos))
     }
 
     #[must_use]
@@ -932,8 +943,8 @@ impl<'a> ArchitectureStatementParser<'a> {
             "architecture",
             message,
             SourceSpan::new(
-                self.base_offset + self.pos,
-                self.base_offset + self.pos + ch.len_utf8(),
+                self.base_offset.wrapping_add(self.pos),
+                self.base_offset.wrapping_add(self.pos).wrapping_add(ch.len_utf8()),
             ),
         )
     }
@@ -955,7 +966,9 @@ impl<'a> ArchitectureStatementParser<'a> {
 
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek_char()?;
-        self.pos += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(ch)
     }
 
@@ -974,11 +987,11 @@ fn convert_architecture_title(raw: &str) -> String {
         return trimmed.to_string();
     };
 
-    if trimmed.len() < quote.len_utf8() * 2 || !trimmed.ends_with(quote) {
+    if trimmed.len() < quote.len_utf8().wrapping_mul(2) || !trimmed.ends_with(quote) {
         return trimmed.to_string();
     }
 
-    let inner = &trimmed[quote.len_utf8()..trimmed.len() - quote.len_utf8()];
+    let inner = &trimmed[quote.len_utf8()..trimmed.len().wrapping_sub(quote.len_utf8())];
     inner
         .replace("\\\"", "\"")
         .replace("\\'", "'")
@@ -1016,13 +1029,15 @@ pub(super) fn parse_model_controlled(
     diagram_type: &str,
     control: &OperationControl,
 ) -> OperationControlResult<Result<ArchitectureDiagramModel>> {
-    Ok(parse_semantic_model_controlled(
+    let semantic_model_controlled = parse_semantic_model_controlled(
         code,
         diagram_type,
         #[cfg(feature = "editor-facts")]
         EditorFactsDemand::Omit,
         control,
-    )?
+    )?;
+
+    Ok(semantic_model_controlled
     .model)
 }
 
@@ -1215,12 +1230,12 @@ fn parse_trace_controlled(
         }
 
         found_header = true;
-        let leading = rest_with_ws.len() - rest_with_ws.trim_start().len();
+        let leading = rest_with_ws.len().wrapping_sub(rest_with_ws.trim_start().len());
         let rest = rest_with_ws.trim_start();
 
         if !rest.is_empty() {
-            let common_start = trimmed_start + "architecture-beta".len();
-            let statement_start = common_start + leading;
+            let common_start = (::core::num::Wrapping(trimmed_start) + ::core::num::Wrapping("architecture-beta".len())).0;
+            let statement_start = common_start.wrapping_add(leading);
             let entry = match parse_trace_statement(
                 code,
                 &mut lines,
@@ -1295,7 +1310,7 @@ fn handle_header_error(
         Error::diagram_parse_exact(
             diagram_type.to_string(),
             "expected architecture-beta header",
-            SourceSpan::new(start, start + len),
+            SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(len)).0),
         )
     };
 
@@ -1327,7 +1342,7 @@ fn parse_trace_statement(
     #[cfg(feature = "editor-facts")] editor_demand: EditorFactsDemand,
 ) -> Result<ArchitectureTraceEntry> {
     let parsed = if let Some(common) = parse_langium_common(code, common_start) {
-        lines.offset = common_start + common.consumed;
+        lines.offset = (::core::num::Wrapping(common_start) + ::core::num::Wrapping(common.consumed)).0;
         architecture_common_trace_entry(
             common,
             #[cfg(feature = "editor-facts")]
@@ -1439,7 +1454,7 @@ fn extend_quoted_statement<'a>(
     let mut escaped = false;
 
     for (relative, ch) in code[statement_start..].char_indices() {
-        let offset = statement_start + relative;
+        let offset = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(relative)).0;
 
         if let Some(active_quote) = quote {
             if escaped {
@@ -1499,15 +1514,15 @@ fn open_quote_at_end(input: &str) -> Option<char> {
 fn next_physical_line_offset(code: &str, offset: usize) -> usize {
     code[offset..]
         .find('\n')
-        .map_or(code.len(), |relative| offset + relative + 1)
+        .map_or(code.len(), |relative| ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(relative)).0, 1))
 }
 
 #[must_use]
 fn line_ending_end(code: &str, offset: usize) -> usize {
     if code[offset..].starts_with("\r\n") {
-        offset + 2
+        (::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0
     } else {
-        offset + 1
+        (::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0
     }
 }
 

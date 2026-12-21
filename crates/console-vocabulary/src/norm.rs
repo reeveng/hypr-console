@@ -51,7 +51,7 @@ pub struct Norm {
 }
 
 impl Norm {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Norm, Unread, Dependency> {
     move |files: &mut Dependency| {
       let said = read_text(at)

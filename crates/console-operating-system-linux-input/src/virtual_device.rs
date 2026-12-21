@@ -100,7 +100,7 @@ pub struct VirtualDevice {
 }
 
 impl VirtualDevice {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn create<ServiceProvider: crate::Service>(
     setup: &Setup,
   ) -> impl crate::Effect<VirtualDevice, Unmade, ServiceProvider> {
@@ -235,7 +235,7 @@ impl VirtualDevice {
     check_step(step, told)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn emit(events: &[InputEvent]) -> impl crate::Effect<(), io::Error, Self> {
     move |device: &mut Self| device.write_events(events)
   }
@@ -252,7 +252,7 @@ impl VirtualDevice {
     self.file.write_all(&bytes)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn nodes<'dependency>() -> impl crate::Effect<Vec<PathBuf>, io::Error, &'dependency Self> {
     |device: &mut &'dependency Self| device.list_nodes()
   }
@@ -280,7 +280,7 @@ impl VirtualDevice {
           let child = ChildName::new(&name)?;
           nodes.push(Path::new(INPUT).join(child));
         }
-        PrefixMatch::Missing => {}
+        PrefixMatch::NotFound => {}
       }
     }
 
@@ -329,6 +329,20 @@ fn check_step(step: Step, told: io::Result<()>) -> Result<(), Unmade> {
   told.map_err(|why| Unmade::Rejected { step, why })
 }
 
+enum PrefixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -355,19 +369,5 @@ mod tests {
     assert_eq!(valid.as_ref().as_os_str(), name);
 
     Ok(())
-  }
-}
-
-enum PrefixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

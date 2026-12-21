@@ -8,7 +8,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use console_bus::connection::Bus;
-use console_bus::connection::{Effect, LocalBus};
+pub use console_bus::connection::LocalBus;
+use console_bus::connection::{Connector, Effect};
 use console_bus::messages::{Kind, Message, Value, Whom};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -40,7 +41,11 @@ impl Check {
     })
   }
 
-  fn start(self, person: &str) -> Result<Option<Worker>, Never> {
+  fn start(
+    self,
+    person: &str,
+    system: &mut impl crate::system::LoginResources,
+  ) -> Result<Option<Worker>, Never> {
     let Ok(service) = LocalAuthenticationFiles::run(SERVICE.availability());
 
     match service {
@@ -48,7 +53,7 @@ impl Check {
       Availability::Unavailable => return Ok(None),
     }
 
-    Ok(match self.spawn(person) {
+    Ok(match self.spawn(person, system) {
       Ok(worker) => Some(worker),
       Err(fault) => {
         console_core_logging::warn!("cannot start fingerprint check: {fault}");
@@ -57,8 +62,12 @@ impl Check {
     })
   }
 
-  fn spawn(self, person: &str) -> io::Result<Worker> {
-    let executable = crate::system::LocalLoginResources::run(worker_path())?;
+  fn spawn(
+    self,
+    person: &str,
+    system: &mut impl crate::system::LoginResources,
+  ) -> io::Result<Worker> {
+    let executable = worker_path().run(system)?;
     let Ok(operation) = self.argument();
     let Ok(mut command) = console_core_external_programs::command_for(executable);
     command
@@ -97,192 +106,192 @@ impl Worker {
       match console_program_lifetime::LocalChildren::run(self.child.try_wait()) {
         Ok(Some(status)) => match status.code() {
           Some(0) => Verification::Accepted,
-          Some(_) | None => Verification::Refused,
+          Some(_) | None => Verification::Denied,
         },
         Ok(None) => Verification::Pending,
         Err(fault) => {
           console_core_logging::warn!("cannot read authentication result: {fault}");
-          Verification::Refused
+          Verification::Denied
         }
       },
     )
   }
 }
 
-enum VerifierState {
-  Unavailable,
-  CheckingEnrollment(Worker),
-  Ready,
-  Scanning(Worker),
-}
+#[doc = "Uses no services."]
+mod lifecycle;
+use console_core_state_machine::SingleEffectMachine;
+use lifecycle::{Fingerprint, State, Work};
 
 pub struct Verifier {
   person: String,
-  state: VerifierState,
+  state: State,
+  worker: Option<(u64, Worker)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
   Available,
   Accepted,
-  Refused,
+  Denied,
 }
 
 impl Verifier {
   #[must_use]
   pub fn availability(&self) -> Result<Availability, Never> {
     Ok(match self.state {
-      VerifierState::Ready | VerifierState::Scanning(_) => Availability::Available,
-      VerifierState::Unavailable | VerifierState::CheckingEnrollment(_) => {
-        Availability::Unavailable
-      }
+      State::Ready(_) | State::Pending(Check::Verification, _) => Availability::Available,
+      State::Unavailable | State::Pending(Check::Enrollment, _) => Availability::Unavailable,
     })
   }
 
-  #[must_use]
-  pub fn for_session() -> Result<Self, Never> {
-    Self::new("")
-  }
-
-  #[must_use]
-  pub fn new(person: &str) -> Result<Self, Never> {
-    let Ok(enrollment) = Check::Enrollment.start(person);
-    let state = match enrollment {
-      Some(worker) => VerifierState::CheckingEnrollment(worker),
-      None => VerifierState::Unavailable,
-    };
-
-    Ok(Self {
-      person: person.to_owned(),
-      state,
-    })
-  }
-
-  #[must_use]
-  pub fn fd(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
-    Ok(match &self.state {
-      VerifierState::CheckingEnrollment(worker) | VerifierState::Scanning(worker) => {
-        Some(worker.as_fd())
-      }
-      VerifierState::Unavailable | VerifierState::Ready => None,
-    })
-  }
-
-  pub fn cancel_scan(&mut self) -> Result<(), Never> {
-    match self.state {
-      VerifierState::Scanning(_) => self.state = VerifierState::Ready,
-      VerifierState::CheckingEnrollment(_)
-      | VerifierState::Unavailable
-      | VerifierState::Ready => {}
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn new<System: crate::system::LoginResources>(
+    person: &str,
+  ) -> impl Effect<Self, Never, System> {
+    move |system: &mut System| {
+      let Ok(initial) = Fingerprint::initialize(&(), None);
+      let mut verifier = Self {
+        person: person.to_owned(),
+        state: initial.state,
+        worker: None,
+      };
+      let Ok(_) = verifier.advance_with(lifecycle::Request::Enroll, system);
+      Ok(verifier)
     }
-
-    Ok(())
   }
 
-  pub fn scan(&mut self) -> Result<Option<Event>, Never> {
-    Ok(match self.state {
-      VerifierState::Ready => {
-        let Ok(scan) = Check::Verification.start(&self.person);
+  pub fn fd(&self) -> Result<Option<BorrowedFd<'_>>, Never> {
+    Ok(self.worker.as_ref().map(|(_, worker)| worker.as_fd()))
+  }
 
-        match scan {
-          Some(worker) => {
-            self.state = VerifierState::Scanning(worker);
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn cancel_scan() -> impl Effect<(), Never, Self> {
+    |verifier: &mut Self| {
+      let Ok(_) = verifier.advance(lifecycle::Request::Cancel);
+      Ok(())
+    }
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn scan() -> impl Effect<Option<Event>, Never, Self> {
+    |verifier: &mut Self| verifier.advance(lifecycle::Request::Scan)
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn response() -> impl Effect<Option<Event>, Never, Self> {
+    |verifier: &mut Self| {
+      let (id, worker) = match &mut verifier.worker {
+        Some(pair) => pair,
+        None => return Ok(None),
+      };
+      let reply = *id;
+      let Ok(outcome) = worker.result();
+      verifier.advance(lifecycle::Request::Result(reply, outcome))
+    }
+  }
+
+  fn advance(&mut self, request: lifecycle::Request) -> Result<Option<Event>, Never> {
+    self.advance_with(request, &mut crate::system::LocalLoginResources)
+  }
+
+  fn advance_with(
+    &mut self,
+    request: lifecycle::Request,
+    system: &mut impl crate::system::LoginResources,
+  ) -> Result<Option<Event>, Never> {
+    let Ok(turn) = Fingerprint::handle(self.state, request);
+    self.state = turn.state;
+    let effect = match turn.effect {
+      Some(Work::Start(kind, id)) => {
+        let Ok(worker) = kind.start(&self.person, system);
+
+        match worker {
+          Some(child) => {
+            self.worker = Some((id, child));
             None
           }
-          None => Some(Event::Refused),
+          None => {
+            let Ok(failed) = Fingerprint::handle(
+              self.state,
+              lifecycle::Request::Result(id, Verification::Denied),
+            );
+            self.state = failed.state;
+            failed.effect
+          }
         }
       }
-      VerifierState::Unavailable => Some(Event::Refused),
-      VerifierState::CheckingEnrollment(_) | VerifierState::Scanning(_) => None,
-    })
-  }
-
-  pub fn response(&mut self) -> Result<Option<Event>, Never> {
-    let (check, outcome) = match &mut self.state {
-      VerifierState::CheckingEnrollment(worker) => {
-        let Ok(result) = worker.result();
-        (Check::Enrollment, result)
-      }
-      VerifierState::Scanning(worker) => {
-        let Ok(result) = worker.result();
-        (Check::Verification, result)
-      }
-      VerifierState::Unavailable | VerifierState::Ready => return Ok(None),
+      other @ (Some(Work::Release(_) | Work::Report(_)) | None) => other,
     };
 
-    Ok(match (check, outcome) {
-      (Check::Enrollment, Verification::Accepted) => {
-        self.state = VerifierState::Ready;
-        Some(Event::Available)
+    match effect {
+      Some(Work::Release(event)) => {
+        self.worker = None;
+        Ok(event)
       }
-      (Check::Enrollment, Verification::Refused) => {
-        self.state = VerifierState::Unavailable;
-        None
-      }
-      (Check::Verification, Verification::Accepted) => {
-        self.state = VerifierState::Ready;
-        Some(Event::Accepted)
-      }
-      (Check::Verification, Verification::Refused) => {
-        self.state = VerifierState::Ready;
-        Some(Event::Refused)
-      }
-      (Check::Verification | Check::Enrollment, Verification::Pending) => None,
-    })
+      Some(Work::Report(event)) => Ok(Some(event)),
+      Some(Work::Start(..)) | None => Ok(None),
+    }
   }
 }
 
-#[must_use]
-pub fn work(request: WorkerRequest<'_>, now: Instant) -> Result<ExitCode, Never> {
-  let Ok(service) = LocalAuthenticationFiles::run(SERVICE.availability());
+#[must_use = "this effect does nothing until it is run"]
+pub fn work<B: Connector, A: console_login_session::Authentication>(
+  request: WorkerRequest<'_>,
+  now: Instant,
+) -> impl Effect<ExitCode, Never, (B, A)> {
+  move |(connections, pam): &mut (B, A)| {
+    let Ok(service) = LocalAuthenticationFiles::run(SERVICE.availability());
 
-  match service {
-    Availability::Available => {}
-    Availability::Unavailable => return Ok(ExitCode::FAILURE),
+    match service {
+      Availability::Available => {}
+      Availability::Unavailable => return Ok(ExitCode::FAILURE),
+    }
+
+    let person = match request.person {
+      "" => {
+        let Ok(session) = session_account(request.login_name);
+
+        match session {
+          Some(account) => account,
+          None => {
+            console_core_logging::debug!("cannot identify the account for fingerprint unlock");
+            return Ok(ExitCode::FAILURE);
+          }
+        }
+      }
+      requested_person => requested_person,
+    };
+
+    Ok(match request.operation {
+      "enrollment" => {
+        let Ok(known) = enrolled(person, now, connections);
+
+        match known {
+          Enrollment::Present => ExitCode::SUCCESS,
+          Enrollment::Absent | Enrollment::Interrupted => ExitCode::FAILURE,
+        }
+      }
+      "verify" => {
+        let Ok(service_name) = SERVICE.name();
+        let result = authenticate_without_secret(Request {
+          service: service_name,
+          person,
+          rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
+        })
+        .run(pam);
+
+        match result {
+          Ok(_) => ExitCode::SUCCESS,
+          Err(fault) => {
+            console_core_logging::debug!("fingerprint verification did not succeed: {fault}");
+            ExitCode::FAILURE
+          }
+        }
+      }
+      _ => ExitCode::FAILURE,
+    })
   }
-
-  let person = match request.person {
-    "" => {
-      let Ok(session) = session_account(request.login_name);
-
-      match session {
-        Some(account) => account,
-        None => {
-          console_core_logging::debug!("cannot identify the account for fingerprint unlock");
-          return Ok(ExitCode::FAILURE);
-        }
-      }
-    }
-    requested_person => requested_person,
-  };
-
-  Ok(match request.operation {
-    "enrollment" => {
-      let Ok(known) = enrolled(person, now);
-
-      match known {
-        Enrollment::Present => ExitCode::SUCCESS,
-        Enrollment::Absent | Enrollment::Interrupted => ExitCode::FAILURE,
-      }
-    }
-    "verify" => {
-      let Ok(service_name) = SERVICE.name();
-      let result = authenticate_without_secret(Request {
-        service: service_name,
-        person,
-        rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
-      });
-
-      match result {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(fault) => {
-          console_core_logging::debug!("fingerprint verification did not succeed: {fault}");
-          ExitCode::FAILURE
-        }
-      }
-    }
-    _ => ExitCode::FAILURE,
-  })
 }
 
 pub struct WorkerRequest<'a> {
@@ -317,19 +326,28 @@ enum Enrollment {
   Interrupted,
 }
 
-fn enrolled(mut person: &str, now: Instant) -> Result<Enrollment, Never> {
-  retry_enrollment(now, &mut person, |account, deadline| {
-    enrollment_attempt(account, deadline)
+fn enrolled(
+  person: &str,
+  now: Instant,
+  connections: &mut impl Connector,
+) -> Result<Enrollment, Never> {
+  retry_enrollment(now, connections, |bus, deadline| {
+    enrollment_attempt(person, deadline, bus)
   })
 }
 
-#[must_use]
-pub fn enrolled_for(person: &str, now: Instant) -> Result<Availability, Never> {
-  let Ok(found) = enrolled(person, now);
-  Ok(match found {
-    Enrollment::Present => Availability::Available,
-    Enrollment::Absent | Enrollment::Interrupted => Availability::Unavailable,
-  })
+#[must_use = "this effect does nothing until it is run"]
+pub fn enrolled_for<B: Connector>(
+  person: &str,
+  now: Instant,
+) -> impl Effect<Availability, Never, B> {
+  move |connections: &mut B| {
+    let Ok(found) = enrolled(person, now, connections);
+    Ok(match found {
+      Enrollment::Present => Availability::Available,
+      Enrollment::Absent | Enrollment::Interrupted => Availability::Unavailable,
+    })
+  }
 }
 
 fn retry_enrollment<Context>(
@@ -352,8 +370,12 @@ fn retry_enrollment<Context>(
   }
 }
 
-fn enrollment_attempt(person: &str, deadline: Instant) -> Result<Enrollment, Never> {
-  let mut bus = match Bus::system().run(&mut LocalBus) {
+fn enrollment_attempt(
+  person: &str,
+  deadline: Instant,
+  connections: &mut impl Connector,
+) -> Result<Enrollment, Never> {
+  let mut bus = match Bus::system().run(connections) {
     Ok(connection) => connection,
     Err(fault) => {
       console_core_logging::debug!("cannot check fingerprint enrollment: {fault}");

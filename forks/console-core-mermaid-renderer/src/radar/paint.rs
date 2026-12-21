@@ -11,7 +11,6 @@ use crate::family::{
 };
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// The bounded scalar paint domain shared by Radar's series and legend label writers.
 #[must_use]
 pub(super) fn static_paint(
     theme: &ResolvedDiagramTheme,
@@ -64,7 +63,6 @@ struct RuleObservation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// Rule outcomes remain per rule, while winners and source ownership remain per property.
 #[derive(Debug)]
 pub(super) struct PaintRules {
     target: ThemeTarget,

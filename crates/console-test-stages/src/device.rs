@@ -105,7 +105,7 @@ pub fn host() -> Result<String, Error> {
   }
 }
 
-const PIECES: [&str; 20] = [
+const PIECES: [&str; 21] = [
   "console-input-controller",
   "console-input-keyboard",
   "console-bar",
@@ -125,10 +125,15 @@ const PIECES: [&str; 20] = [
   "console-light",
   "console-wifi",
   "console-stream-privacy",
+  "console-upload-errors-network",
   "syncthing",
 ];
 
-const BY_A_SWITCH: [&str; 2] = ["console-warm", "console-light"];
+const CONDITIONAL: [&str; 3] = [
+  "console-warm",
+  "console-light",
+  "console-upload-errors-network",
+];
 
 const SENDEVENT: &str = "InputPlumber's SendEvent panics on its own runtime rather than \
      emitting anything, so nothing here can hold a button down or pull a trigger; \
@@ -1405,7 +1410,7 @@ impl<'watch> Device<'watch> {
   pub fn services(&mut self) -> Result<Vec<String>, Never> {
     let asking: Vec<&str> = PIECES
       .into_iter()
-      .filter(|piece| !BY_A_SWITCH.contains(piece))
+      .filter(|piece| !CONDITIONAL.contains(piece))
       .collect();
     let Ok(said) = self.user(&format!("systemctl --user is-active {}", asking.join(" ")));
 
@@ -1647,14 +1652,14 @@ impl<'watch> Device<'watch> {
           }
         };
 
-        self.capture = Capture::Taken(picture);
+        self.capture = Capture::Success(picture);
         self.kept = Some(here);
       }
-      Capture::Taken(_) => {}
+      Capture::Success(_) => {}
     }
 
     match &self.capture {
-      Capture::Taken(picture) => Ok(picture),
+      Capture::Success(picture) => Ok(picture),
       Capture::Pending => Err(Error::DevicePictureGone),
     }
   }
@@ -1877,6 +1882,34 @@ fn read(said: &str) -> Result<Option<serde_json::Value>, Never> {
 
 fn calling(capabilities: &[String]) -> Result<Vec<String>, Never> {
   front::chord_arguments(capabilities)
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -2123,33 +2156,5 @@ mod tests {
       logins("ssh: connect to host the-handheld port 22: Connection timed out"),
       Ok(Vec::new())
     );
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

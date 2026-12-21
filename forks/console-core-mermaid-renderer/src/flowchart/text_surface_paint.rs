@@ -87,7 +87,6 @@ struct DocumentTitlePaint {
     config_owned: bool,
 }
 
-/// Shared CSS colors are resolved once; actual label writers own applicability and ordinals.
 #[derive(Debug)]
 pub(crate) struct FlowchartTextSurfacePaintPlan {
     pub(crate) background: crate::family::EdgeLabelBackgroundPlan,
@@ -341,7 +340,6 @@ impl FlowchartTextSurfacePaintPlan {
         Ok(())
     }
 
-    /// Emit the existing cluster selector declaration, preserving author CSS precedence.
     pub(crate) fn write_css(
         &self,
         out: &mut impl std::fmt::Write,
@@ -388,7 +386,7 @@ impl FlowchartTextSurfacePaintPlan {
         }
 
         let _ = id;
-        work.charge(1 + facts.visible_run_count())?;
+        work.charge(facts.visible_run_count().wrapping_add(1))?;
 
         if facts.parse_valid() && !facts.has_visible_runs() {
             return Ok(());
@@ -424,7 +422,8 @@ impl FlowchartTextSurfacePaintPlan {
             }
         };
 
-        terminal.ordinal += 1;
+        match (1, &mut terminal.ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let source_owned =
             self.config_owned || source == super::FlowchartSourceFacetStatus::Admitted;
         let unverified = !facts.parse_valid()

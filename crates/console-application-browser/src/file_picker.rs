@@ -140,7 +140,7 @@ fn list(folder: &Path, files: &mut impl FileSystem) -> io::Result<Vec<Entry>> {
 }
 
 impl Picker {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn new<Dependency: DownloadServices>(
     tab: u32,
     chooser: u64,
@@ -198,7 +198,7 @@ impl Picker {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn key<Dependency: FileSystem>(
     &mut self,
     key: Keysym,
@@ -231,7 +231,7 @@ impl Picker {
     Ok(Choice::Waiting)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn click<Dependency: FileSystem>(
     &mut self,
     offset: VerticalOffset,

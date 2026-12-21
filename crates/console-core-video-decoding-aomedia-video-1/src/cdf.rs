@@ -222,6 +222,7 @@ pub struct CdfModeInterContext {
     reason = "referencing frames retain the completed CDF while the decoder schedules more frames concurrently"
   )
 )]
+#[doc = "Lock rank 6."]
 pub enum CdfThreadContext {
   QCat(c_uint),
   Cdf(Arc<CdfThreadContextData>),

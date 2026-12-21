@@ -1504,7 +1504,7 @@ pub fn read(bytes: &[u8]) -> Result<Message, Error> {
 
   (version == VERSION)
     .then_some(())
-    .ok_or_else(|| Error::Version(version))?;
+    .ok_or(Error::Version(version))?;
 
   let Ok(kind) = Kind::of(code);
 

@@ -6,7 +6,6 @@ use std::num::NonZeroU64;
 const DETERMINISTIC_UNIX_MILLIS: i64 = 0;
 const DETERMINISTIC_OPERATION_SEED: u64 = 0x6D65_726D_616E_0001;
 
-/// Optional system adapters that a runtime policy can request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeCapability {
     SystemClock,
@@ -45,14 +44,11 @@ const COMPILED_SYSTEM_ADAPTER_IDS: &[&str] = &[
     RuntimeCapability::SystemTiming.id(),
 ];
 
-/// Returns the system adapters actually compiled by the owning model crate after Cargo feature
-/// unification.
 #[must_use]
 pub const fn compiled_system_adapter_ids() -> &'static [&'static str] {
     COMPILED_SYSTEM_ADAPTER_IDS
 }
 
-/// Failure to materialize an explicitly requested runtime policy.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimePolicyError {
     #[error("runtime capability `{}` is not compiled into this artifact", .0.id())]
@@ -109,10 +105,6 @@ struct SystemTimingAuthority;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SystemTimingAuthority {}
 
-/// Runtime choices used to create one immutable operation context.
-///
-/// The default policy is deterministic. System state is consulted only after callers explicitly
-/// select a system adapter, either individually or through [`RuntimePolicy::try_native`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimePolicy {
     clock: ClockPolicy,
@@ -129,17 +121,12 @@ impl Default for RuntimePolicy {
 }
 
 impl RuntimePolicy {
-    /// System adapters selected by [`Self::try_native`].
-    ///
-    /// This list is a policy contract, not a report of what Cargo compiled. Consumers that
-    /// advertise a `native` policy should intersect it with [`compiled_system_adapter_ids`].
     pub const NATIVE_SYSTEM_ADAPTER_IDS: &'static [&'static str] = &[
         RuntimeCapability::SystemClock.id(),
         RuntimeCapability::SystemTimeZone.id(),
         RuntimeCapability::SystemRandom.id(),
     ];
 
-    /// Returns the deterministic, target-independent runtime policy.
     #[must_use]
     pub fn deterministic() -> Self {
         Self {
@@ -151,18 +138,16 @@ impl RuntimePolicy {
         }
     }
 
-    /// Selects the native clock, complete local-time rules, and random source.
-    ///
-    /// Timing instrumentation remains opt-in through [`RuntimePolicy::try_with_system_timing`]
-    /// because enabling it changes observable diagnostics and adds work to every operation.
     pub fn try_native() -> Result<Self, RuntimePolicyError> {
-        Self::deterministic()
-            .try_with_system_clock()?
-            .try_with_system_time_zone()?
+        let with_system_clock = Self::deterministic()
+            .try_with_system_clock()?;
+        let with_system_time_zone = with_system_clock
+            .try_with_system_time_zone()?;
+
+        with_system_time_zone
             .try_with_system_random()
     }
 
-    /// Replays an already captured operation without consulting system state again.
     #[must_use]
     pub fn from_operation_context(context: OperationContext) -> Self {
         let timing = match {
@@ -199,10 +184,6 @@ impl RuntimePolicy {
         Ok(self)
     }
 
-    /// Selects the system clock without checking availability for source error-order tests.
-    ///
-    /// This hook is available only through the explicit `test-support` feature. Production
-    /// callers use [`Self::try_with_system_clock`] to check adapter availability immediately.
     #[cfg(feature = "test-support")]
     pub fn with_test_system_clock(mut self) -> Self {
         self.clock = ClockPolicy::System;
@@ -215,12 +196,6 @@ impl RuntimePolicy {
         self
     }
 
-    /// Freezes both the local calendar day and the operation clock at that day's local midnight.
-    ///
-    /// Use this when a host accepts a date-only configuration value such as `fixed_today`.
-    /// Resolving it through the selected time zone preserves target-date DST behavior and returns
-    /// a typed error when the date cannot be represented instead of overflowing at an offset
-    /// boundary.
     pub fn try_with_fixed_today_at_local_midnight(
         mut self,
         today: CivilDate,
@@ -234,7 +209,6 @@ impl RuntimePolicy {
         Ok(self)
     }
 
-    /// Selects a fixed UTC offset without overloading a sentinel value to mean "system".
     pub fn try_with_fixed_local_offset_minutes(
         mut self,
         offset_minutes: i32,
@@ -269,7 +243,6 @@ impl RuntimePolicy {
         Ok(self)
     }
 
-    /// Enables the compiled system timing adapter.
     pub fn try_with_system_timing(mut self) -> Result<Self, RuntimePolicyError> {
         require_system_adapter(
             RuntimeCapability::SystemTiming,
@@ -294,7 +267,6 @@ impl RuntimePolicy {
         &self.local_time_zone
     }
 
-    /// Freezes all selected adapters for one parse or render operation.
     pub fn begin_operation(&self) -> Result<OperationContext, RuntimePolicyError> {
         let (unix_millis, clock_source) = match self.clock {
             ClockPolicy::Fixed(unix_millis) => (unix_millis, RuntimeValueSource::Fixed),
@@ -329,7 +301,6 @@ impl RuntimePolicy {
     }
 }
 
-/// Immutable environment captured at the start of one operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationContext {
     unix_millis: i64,
@@ -342,16 +313,11 @@ pub struct OperationContext {
     timing: Option<SystemTimingAuthority>,
 }
 
-/// An operation-derived authority to read the monotonic system clock.
-///
-/// The token has no public constructor. Code can only obtain one from an operation whose policy
-/// explicitly enabled system timing.
 #[derive(Debug, Clone, Copy)]
 pub struct OperationTiming {
     authority: SystemTimingAuthority,
 }
 
-/// A monotonic timer started through [`OperationTiming`].
 #[derive(Debug)]
 pub struct OperationTimer {
     #[cfg(feature = "system-timing")]
@@ -360,12 +326,10 @@ pub struct OperationTimer {
     unavailable: std::convert::Infallible,
 }
 
-/// Failure to request timing authority from an operation that did not enable it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("operation timing was not enabled for this operation")]
 pub struct OperationTimingUnavailable;
 
-/// Provenance of a runtime value captured for one operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeValueSource {
     Fixed,
@@ -429,11 +393,6 @@ impl OperationContext {
         self.timing().ok_or(OperationTimingUnavailable)
     }
 
-    /// Derives a stable value from this operation's random key without sharing mutable PRNG state.
-    ///
-    /// Callers must use a durable, owner-qualified domain such as `block.generated-id`. The
-    /// ordinal is local to that domain, so adding random consumers in another family cannot shift
-    /// existing output.
     #[must_use]
     pub fn derive_u64(&self, domain: &str, ordinal: u64) -> u64 {
         derive_random_u64(self.seed, domain, ordinal)
@@ -441,7 +400,10 @@ impl OperationContext {
 
     #[must_use]
     pub fn derive_nonzero_u64(&self, domain: &str, ordinal: u64) -> NonZeroU64 {
-        NonZeroU64::new(self.derive_u64(domain, ordinal)).unwrap_or(NonZeroU64::MIN)
+        match NonZeroU64::new(self.derive_u64(domain, ordinal)) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => NonZeroU64::MIN,
+        }
     }
 
     #[must_use]
@@ -451,7 +413,6 @@ impl OperationContext {
 }
 
 impl OperationTiming {
-    /// Starts a timer using the system adapter authorized for this operation.
     #[must_use]
     pub fn start(self) -> OperationTimer {
         #[cfg(feature = "system-timing")]
@@ -470,7 +431,6 @@ impl OperationTiming {
 }
 
 impl OperationTimer {
-    /// Returns the time elapsed since this timer was started.
     #[must_use]
     pub fn elapsed(self) -> console_core_time::Duration {
         #[cfg(feature = "system-timing")]
@@ -568,18 +528,18 @@ fn derive_random_hex(seed: u64, domain: &str, ordinal: u64, len: usize) -> Strin
     while out.len() < len {
         state = splitmix64(state);
 
-        for shift in (0..16).rev() {
+        'over_shift_2: for shift in (0..16).rev() {
             match {
                 ::core::primitive::bool::then_some(out.len() == len, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    break;
+                    break 'over_shift_2;
                 },
                 ::core::option::Option::None => {},
             }
 
-            let idx = ((state >> (shift * 4)) & 0xF) as usize;
-            out.push(HEX[idx] as char);
+            let idx = (::core::primitive::u64::wrapping_shr(state, ::core::primitive::i32::cast_unsigned(::core::primitive::i32::wrapping_mul(shift, 4))) & 0xF) as usize;
+            out.push(<char as ::core::convert::From<::core::primitive::u8>>::from(HEX[idx]));
         }
     }
 
@@ -600,9 +560,9 @@ fn derive_random_u64(seed: u64, domain: &str, ordinal: u64) -> u64 {
 #[must_use]
 fn splitmix64(state: u64) -> u64 {
     let mut z = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
+    z = (z ^ ::core::primitive::u64::wrapping_shr(z, 30_u32)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ ::core::primitive::u64::wrapping_shr(z, 27_u32)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ ::core::primitive::u64::wrapping_shr(z, 31_u32)
 }
 
 #[cfg(test)]

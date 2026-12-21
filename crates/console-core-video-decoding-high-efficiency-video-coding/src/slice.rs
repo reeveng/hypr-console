@@ -69,7 +69,7 @@ impl NalHeader {
   pub fn parse(b: &[u8]) -> Result<NalHeader> {
     ensure(b.len() >= 2, || "NAL unit too short")?;
     ensure(
-      *match <[_]>::get(&*b, 0) {
+      *match <[_]>::get(b, 0) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::error::Error::Invalid(
@@ -80,7 +80,7 @@ impl NalHeader {
         == 0,
       || "forbidden_zero_bit set",
     )?;
-    let tid = *match <[_]>::get(&*b, 1) {
+    let tid = *match <[_]>::get(b, 1) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::error::Error::Invalid(
@@ -91,7 +91,7 @@ impl NalHeader {
     ensure(tid != 0, || "nuh_temporal_id_plus1 is 0")?;
     Ok(NalHeader {
       nal_type: u8::wrapping_shr(
-        *match <[_]>::get(&*b, 0) {
+        *match <[_]>::get(b, 0) {
           ::core::option::Option::Some(indexed_value) => indexed_value,
           ::core::option::Option::None => {
             return ::core::result::Result::Err(crate::error::Error::Invalid(
@@ -102,7 +102,7 @@ impl NalHeader {
         1_u32,
       ) & 0x3f,
       layer_id: u8::wrapping_shl(
-        *match <[_]>::get(&*b, 0) {
+        *match <[_]>::get(b, 0) {
           ::core::option::Option::Some(indexed_value) => indexed_value,
           ::core::option::Option::None => {
             return ::core::result::Result::Err(crate::error::Error::Invalid(
@@ -112,7 +112,7 @@ impl NalHeader {
         } & 1,
         5_u32,
       ) | u8::wrapping_shr(
-        *match <[_]>::get(&*b, 1) {
+        *match <[_]>::get(b, 1) {
           ::core::option::Option::Some(indexed_value) => indexed_value,
           ::core::option::Option::None => {
             return ::core::result::Result::Err(crate::error::Error::Invalid(
@@ -312,13 +312,7 @@ impl SliceHeader {
     let Ok(mut r) = BitReader::new(rbsp);
     let first = r.read_flag()?;
     let no_output_of_prior_pics = match nal.kind() {
-      NalKind::RandomAccess(_) => matches!(
-        {
-          let checked_value_6 = r.read_flag()?;
-          checked_value_6
-        },
-        Bit::One
-      ),
+      NalKind::RandomAccess(_) => matches!({ r.read_flag()? }, Bit::One),
       NalKind::Rasl | NalKind::Radl | NalKind::OtherVcl | NalKind::NonVcl => false,
     };
     let pps_id = r.read_ue()?;

@@ -5,7 +5,7 @@
 //! on the bus what is playing -- and a second reading of one file is the thing
 //! `CLAUDE.md` warns drifts quietly. So the reading is here, once, for both.
 //!
-//! `console-core-audio-metadata` reads the file. It used to be ffprobe, asked
+//! `console_core_audio_decoding::metadata` reads the file. It used to be ffprobe, asked
 //! once per song, which made a library of a thousand songs a thousand programs
 //! started and their JSON read back; this is the same answer in the same
 //! process, for every kind of file the player plays, from source this tree
@@ -26,7 +26,7 @@ use std::path::Path;
 
 use console_core_atomic_writes::Effect;
 use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_audio_metadata::{FileParseError, ItemKey, Tag, TaggedFile};
+use console_core_audio_decoding::metadata::{FileParseError, ItemKey, Tag, TaggedFile};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
@@ -116,7 +116,7 @@ impl std::fmt::Display for Unread {
 
 impl std::error::Error for Unread {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read_file<Files: FileSystem>(
   path: &Path,
 ) -> impl Effect<TaggedFile, FileParseError, Files> {
@@ -125,11 +125,11 @@ pub(crate) fn read_file<Files: FileSystem>(
       .run(files)
       .map_err(FileParseError::Open)?;
 
-    console_core_audio_metadata::read(&mut reader, path)
+    console_core_audio_decoding::metadata::read(&mut reader, path)
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn metadata<Files: FileSystem>(path: &Path) -> impl Effect<Metadata, Unread, Files> {
   move |files: &mut Files| {
     let file = read_file(path).run(files).map_err(Unread::File)?;
@@ -167,7 +167,7 @@ fn heard(path: &Path, files: &mut impl FileSystem) -> Result<Metadata, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn of<Files: FileSystem>(path: &Path) -> impl Effect<Tags, Never, Files> {
   move |files: &mut Files| {
     let Ok(heard) = heard(path, files);
@@ -176,7 +176,7 @@ pub fn of<Files: FileSystem>(path: &Path) -> impl Effect<Tags, Never, Files> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn playing<Files: FileSystem>(path: &Path) -> impl Effect<Playing, Never, Files> {
   move |files: &mut Files| {
     let Ok(heard) = heard(path, files);
@@ -364,7 +364,7 @@ fn cut(said: &str, to: u32) -> Result<String, Never> {
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
-  use console_core_audio_metadata::TagType;
+  use console_core_audio_decoding::metadata::TagType;
   use console_core_number_conversion::fitted;
 
   fn items(said: &[(&str, &str)]) -> Result<Vec<(String, String)>, Never> {
@@ -437,7 +437,7 @@ pub(crate) mod tests {
     let Ok(()) = tag.insert_text(ItemKey::TrackTitle, "Rain".to_string());
     let Ok(()) = tag.insert_text(ItemKey::TrackArtist, "Nujabes".to_string());
     let Ok(()) = tag.insert_text(ItemKey::AlbumTitle, "Modal Soul".to_string());
-    let tagged = console_core_audio_metadata::tagged_wave(&silence, &tag)?;
+    let tagged = console_core_audio_decoding::metadata::tagged_wave(&silence, &tag)?;
 
     console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
       &song, &tagged,

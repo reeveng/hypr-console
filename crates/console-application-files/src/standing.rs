@@ -494,7 +494,7 @@ fn viewed(
     SavedViewport::Current => {
       return Transition::without_effects(state);
     }
-    SavedViewport::Changed => {}
+    SavedViewport::Modified => {}
   }
 
   let _ = state.viewports.insert(current, position);
@@ -522,14 +522,14 @@ impl From<bool> for ScrollPosition {
 
 enum SavedViewport {
   Current,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for SavedViewport {
   fn from(already_saved: bool) -> Self {
     match already_saved {
       true => Self::Current,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }
@@ -654,42 +654,27 @@ fn walked(state: &Standing, tab: u32, steps: &[String], from: Line) -> Result<St
   })
 }
 
-fn with_typed(state: &Standing, tab: u32, word: &str) -> Result<Standing, Never> {
+fn replace_tab<T>(values: &mut [T], tab: u32, replacement: T) -> Result<(), Never> {
   let Ok(slot) = console_core_number_conversion::index(tab);
 
-  let typed = state
-    .typed
-    .iter()
-    .enumerate()
-    .map(|(at, was)| match at.cmp(&slot) {
-      core::cmp::Ordering::Equal => word.to_string(),
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => was.clone(),
-    })
-    .collect();
+  match values.get_mut(slot) {
+    Some(current) => *current = replacement,
+    None => {}
+  }
 
-  Ok(Standing {
-    typed,
-    ..state.clone()
-  })
+  Ok(())
+}
+
+fn with_typed(state: &Standing, tab: u32, word: &str) -> Result<Standing, Never> {
+  let mut next = state.clone();
+  let Ok(()) = replace_tab(&mut next.typed, tab, word.to_owned());
+  Ok(next)
 }
 
 fn with_onto(state: &Standing, tab: u32, onto: Destination) -> Result<Standing, Never> {
-  let Ok(slot) = console_core_number_conversion::index(tab);
-
-  let every = state
-    .onto
-    .iter()
-    .enumerate()
-    .map(|(at, was)| match at.cmp(&slot) {
-      core::cmp::Ordering::Equal => onto.clone(),
-      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => was.clone(),
-    })
-    .collect();
-
-  Ok(Standing {
-    onto: every,
-    ..state.clone()
-  })
+  let mut next = state.clone();
+  let Ok(()) = replace_tab(&mut next.onto, tab, onto);
+  Ok(next)
 }
 
 pub fn here(state: &Standing, tab: u32) -> Result<PathBuf, Never> {

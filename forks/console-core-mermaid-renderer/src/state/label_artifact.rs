@@ -118,7 +118,7 @@ impl StateLabelSidecarBuilder {
             measurer: measurer.as_measurer(),
             ..request
         };
-        let mut measurement = measure_label(request_2);
+        let ::core::result::Result::Ok(mut measurement) = measure_label(request_2);
 
         match StateNativeLabelGeometry::from_measurement(request_2, &measurement) {
             Some(geometry) => {
@@ -141,8 +141,7 @@ impl StateLabelSidecarBuilder {
     }
 }
 
-#[must_use]
-fn measure_label(request: StateLabelMetricsRequest<'_>) -> StateLabelMeasurement {
+fn measure_label(request: StateLabelMetricsRequest<'_>) -> ::core::result::Result<StateLabelMeasurement, ::core::convert::Infallible> {
     let style = if request.wrap_mode == WrapMode::HtmlLike {
         std::borrow::Cow::Borrowed(request.typography.text_style())
     } else {
@@ -152,7 +151,7 @@ fn measure_label(request: StateLabelMetricsRequest<'_>) -> StateLabelMeasurement
         )
     };
 
-    match request.source_kind {
+    ::core::result::Result::Ok(match request.source_kind {
         StateLabelSourceKind::Markdown => measure_state_markdown_label(
             request.text,
             request.measurer,
@@ -182,7 +181,7 @@ fn measure_label(request: StateLabelMetricsRequest<'_>) -> StateLabelMeasurement
                 uses_html_wrapping_table: false,
             }
         }
-    }
+    })
 }
 
 #[derive(Debug, Default)]

@@ -22,7 +22,7 @@ fn pair() -> io::Result<(UnixStream, File)> {
   Ok((socket, peer_file))
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
   expect(
@@ -53,7 +53,7 @@ fn start(
   Watch::start(
     Runtime::with_test_clock(clock.clone()),
     wake,
-    Trace::Quiet,
+    Trace::Disabled,
     Arc::clone(readiness),
     open,
   )
@@ -208,7 +208,7 @@ fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Res
   let readiness = shared_readiness()?;
   let watch = start(wake.saying, &clock, &readiness, sockets([socket]))?;
   next_request(&mut peer)?;
-  let reply = Reply::Fault(super::super::Fault::UnsupportedVersion).line(1)?;
+  let reply = Reply::Failure(super::super::ProtocolError::UnsupportedVersion).line(1)?;
   peer.write_all(reply.as_bytes())?;
   require_flags(&wake.waiting, LIMIT, PollFlags::IN)?;
   assert!(matches!(watch.take(), Ok(Some(Workspace::Stale))));
@@ -218,7 +218,7 @@ fn a_fatal_workspace_failure_publishes_stale_and_exits_without_retrying() -> Res
   assert!(matches!(
     watch.close(),
     Exit::Failure(Cause::Fail(Error::Remote(
-      super::super::Fault::UnsupportedVersion
+      super::super::ProtocolError::UnsupportedVersion
     )))
   ));
   Ok(())

@@ -894,13 +894,13 @@ impl<'i> AtRuleParser<'i> for ScopedRuleParser<'_, '_, '_> {
             ScopedAtRule::Group => validate_scoped_rule_list(
                 input,
                 self.root_id,
-                self.nesting + 1,
+                ::core::primitive::u8::wrapping_add(self.nesting, 1),
                 self.allow_discardable_animation,
                 self.root_dimension_limit,
                 self.control,
             ),
             ScopedAtRule::DiscardableAnimation => {
-                consume_scoped_css_tokens(input, self.nesting + 1, self.control)
+                consume_scoped_css_tokens(input, ::core::primitive::u8::wrapping_add(self.nesting, 1), self.control)
             }
         }
     }
@@ -1040,7 +1040,7 @@ fn validate_selector_list_scope(
                 }
 
                 input.parse_nested_block(|nested| {
-                    consume_scoped_css_tokens(nested, nesting + 1, control)
+                    consume_scoped_css_tokens(nested, ::core::primitive::u8::wrapping_add(nesting, 1), control)
                 })?;
             }
             _ if expects_root => {
@@ -1111,7 +1111,7 @@ fn validate_root_layout_declarations(
 
             if is_root_size_property(&normalized) {
                 let value_start = declaration.position();
-                consume_scoped_css_tokens(declaration, nesting + 1, control)?;
+                consume_scoped_css_tokens(declaration, ::core::primitive::u8::wrapping_add(nesting, 1), control)?;
                 css_parse_checkpoint(control)?;
                 let value = declaration.slice_from(value_start).trim().to_string();
                 css_parse_checkpoint(control)?;
@@ -1125,7 +1125,7 @@ fn validate_root_layout_declarations(
                     control,
                 )?;
             } else if is_allowed_root_presentation_property(&normalized) {
-                consume_scoped_css_tokens(declaration, nesting + 1, control)?;
+                consume_scoped_css_tokens(declaration, ::core::primitive::u8::wrapping_add(nesting, 1), control)?;
             } else {
                 return Err(ParseError::custom(format!(
                     "rendered SVG root layout cannot set {property}"
@@ -1170,7 +1170,9 @@ fn validate_usecase_root_font_value(
         while !input.is_exhausted() {
             css_parse_checkpoint(control)?;
 
-            match input.next()? {
+            let next = input.next()?;
+
+            match next {
                 Token::Ident(name)
                     if !quoted_family
                         && !["inherit", "initial", "unset", "revert", "revert-layer"]
@@ -1339,10 +1341,12 @@ fn validate_root_view_box(value: &str, limit: f64) -> std::result::Result<(), St
     let mut parsed = [0.0; 4];
 
     for slot in &mut parsed {
-        *slot = values
+        let next = values
             .next()
-            .ok_or_else(|| "rendered SVG root layout has an invalid viewBox".to_string())?
+            .ok_or_else(|| "rendered SVG root layout has an invalid viewBox".to_string())?;
+        let map_err = next
             .map_err(|_| "rendered SVG root layout has an invalid viewBox".to_string())?;
+        *slot = map_err;
     }
 
     if values.next().is_some()
@@ -1389,7 +1393,7 @@ fn consume_scoped_css_tokens(
                 | Token::CurlyBracketBlock
         ) {
             input.parse_nested_block(|nested| {
-                consume_scoped_css_tokens(nested, nesting + 1, control)
+                consume_scoped_css_tokens(nested, ::core::primitive::u8::wrapping_add(nesting, 1), control)
             })?;
         }
     }
@@ -1434,7 +1438,7 @@ fn validate_css_parser(
                         if is_url {
                             validate_quoted_css_url(nested, ids, !stylesheet, control)
                         } else {
-                            validate_css_parser(nested, ids, stylesheet, nesting + 1, control)
+                            validate_css_parser(nested, ids, stylesheet, ::core::primitive::u8::wrapping_add(nesting, 1), control)
                         }
                         .map_err(ParseError::<String>::custom)
                     })
@@ -1443,7 +1447,7 @@ fn validate_css_parser(
             Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
                 input
                     .parse_nested_block(|nested| {
-                        validate_css_parser(nested, ids, stylesheet, nesting + 1, control)
+                        validate_css_parser(nested, ids, stylesheet, ::core::primitive::u8::wrapping_add(nesting, 1), control)
                             .map_err(ParseError::<String>::custom)
                     })
                     .map_err(|error| nested_css_error(error, "block"))?;

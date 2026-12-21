@@ -72,7 +72,7 @@ impl Pool {
   fn remove_listener(&mut self, who: Who, event_group: &EventGroup) -> Result<(), Never> {
     enum Subscription {
       Retire,
-      Keep,
+      Retain,
     }
 
     let subscription = match self.listeners.get_mut(event_group) {
@@ -81,17 +81,17 @@ impl Pool {
 
         match listeners.len() {
           0 => Subscription::Retire,
-          1.. => Subscription::Keep,
+          1.. => Subscription::Retain,
         }
       }
-      None => Subscription::Keep,
+      None => Subscription::Retain,
     };
 
     match subscription {
       Subscription::Retire => {
         let _ = self.listeners.remove(event_group);
       }
-      Subscription::Keep => {}
+      Subscription::Retain => {}
     }
 
     Ok(())

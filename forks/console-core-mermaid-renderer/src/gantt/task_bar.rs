@@ -2,10 +2,6 @@ use merman_model::families::gantt::GanttRenderTask;
 
 use crate::diagram_theme::ThemeVariant;
 
-/// Canonical terminal state for one Gantt task bar.
-///
-/// Mermaid gives `active` precedence over `done`, then combines the selected state with `crit`.
-/// Milestone and vertical-marker geometry do not alter this paint state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GanttTaskBarState {
     Default,

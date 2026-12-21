@@ -3,8 +3,8 @@
 pub mod bytecode;
 
 use bytemuck::AnyBitPattern;
-use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
 use console_core_font_types::{F26Dot6, Point};
+use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
 
 include!("../../../../generated/console-core-font-reading/generated_glyf.rs");
 
@@ -354,7 +354,7 @@ impl<'a> SimpleGlyph<'a> {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -583,13 +583,12 @@ impl<'a> PointIter<'a> {
       _ => {}
     }
 
-    match (1, &mut self.flag_repeats) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.flag_repeats);
+      *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Ok(Some(()))
@@ -850,7 +849,7 @@ pub enum Anchor {
 }
 
 impl<'a> CompositeGlyph<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -876,7 +875,7 @@ impl<'a> CompositeGlyph<'a> {
     }
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -1457,9 +1456,7 @@ mod tests {
     let simple_glyph = match glyph {
       Glyph::Simple(simple) => simple,
       Glyph::Composite(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected simple glyph"
-        )));
+        return Err(crate::test_support::Failure::from("expected simple glyph"));
       }
     };
     assert_eq!(
@@ -1701,9 +1698,7 @@ mod tests {
     let simple_glyph = match glyph {
       Glyph::Simple(simple) => simple,
       Glyph::Composite(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected simple glyph"
-        )));
+        return Err(crate::test_support::Failure::from("expected simple glyph"));
       }
     };
     assert_eq!(
@@ -1747,8 +1742,7 @@ mod tests {
 
   #[test]
   fn simple_glyph_truncated_data() -> ::core::result::Result<(), crate::read::ReadError> {
-    let buf =
-      console_core_font_fixtures::be_buffer! { (100_i16), (0_i16), (0_i16), (0_i16), (0_i16), (0_u16) };
+    let buf = console_core_font_fixtures::be_buffer! { (100_i16), (0_i16), (0_i16), (0_i16), (0_i16), (0_u16) };
 
     let glyph = SimpleGlyph::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],

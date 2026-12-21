@@ -180,8 +180,6 @@ fn check_literal_rows(family: &str, body: &str) {
     }
     assert_eq!(heights[0], heights[1], "a literal BR cannot add a line");
     assert!((heights[2] - heights[1] - row_step).abs() < 1e-9);
-    // The deterministic single-tspan bbox is font-size * 1.1875, rounded to pixels.
-    // Family padding remains independent of the shared terminal measurement.
     let padding = if family == "FlowchartV2" { 30.0 } else { 20.0 };
     assert!((heights[1] - padding - 19.0).abs() < 1e-9);
 }

@@ -24,10 +24,6 @@ pub use merman_ascii::{
     ascii_resource_profile_value,
 };
 
-/// Reports terminal support for the source parsers available through this facade.
-///
-/// Independent model consumers can query `merman_ascii::ascii_capabilities` directly. The
-/// source workflow also requires a parser, even when another dependency selects more model data.
 pub fn ascii_capabilities() -> &'static [AsciiCapability] {
     static CAPABILITIES: std::sync::OnceLock<Vec<AsciiCapability>> = std::sync::OnceLock::new();
     CAPABILITIES.get_or_init(|| {
@@ -48,7 +44,6 @@ pub fn ascii_capabilities() -> &'static [AsciiCapability] {
     })
 }
 
-/// Returns source-to-terminal families with an available output projection.
 pub fn ascii_supported_diagram_types() -> &'static [&'static str] {
     static SUPPORTED: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     SUPPORTED.get_or_init(|| {
@@ -60,7 +55,6 @@ pub fn ascii_supported_diagram_types() -> &'static [&'static str] {
     })
 }
 
-/// Returns source-to-terminal families with a diagrammatic projection.
 pub fn ascii_diagrammatic_diagram_types() -> &'static [&'static str] {
     static DIAGRAMMATIC: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     DIAGRAMMATIC.get_or_init(|| {
@@ -77,12 +71,6 @@ pub fn ascii_diagrammatic_diagram_types() -> &'static [&'static str] {
     })
 }
 
-/// Terminal-safe projection for ASCII target errors and shared facade diagnostics.
-///
-/// The canonical [`crate::RenderError`] remains the operation error contract. This type exists
-/// for hosts that also need to project ASCII target-local failures. Parse failures use
-/// [`crate::TerminalDiagnostic`]; runtime-policy failures use
-/// [`crate::TerminalRuntimePolicyError`] so capability classification remains explicit.
 #[non_exhaustive]
 pub enum AsciiDiagnostic {
     Parse(crate::TerminalDiagnostic),
@@ -132,8 +120,6 @@ impl std::fmt::Display for AsciiDiagnostic {
     }
 }
 
-// The wrapped errors may retain authored source or host-adapter messages. This public display
-// boundary therefore intentionally does not expose them through `Error::source()`.
 impl std::error::Error for AsciiDiagnostic {}
 
 impl From<merman_core::Error> for AsciiDiagnostic {

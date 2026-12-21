@@ -97,7 +97,7 @@ pub(super) fn with_flowchart_paint_context<T>(
 
     let mut nodes_by_id: FixedMap<&str, &crate::flowchart::FlowNode> =
         FixedMap::with_capacity_and_hasher(
-            model_2.nodes.len() + extra_nodes.len(),
+            model_2.nodes.len().wrapping_add(extra_nodes.len()),
             Default::default(),
         );
 
@@ -355,7 +355,8 @@ pub(super) fn prepare_edge_routes(
 
     for edge in render_edges {
         let edge_2 = edge.as_ref();
-        let root = hierarchy.edge_root(edge_2.key)?.unwrap_or("");
+        let edge_root = hierarchy.edge_root(edge_2.key)?;
+        let root = edge_root.unwrap_or("");
         let offsets = match (hierarchy
             .root_offsets(root), FlowchartRootOffsets {
                 origin_x: 0.0,
@@ -562,7 +563,8 @@ impl FlowchartEdgeLabels {
                 }
             };
 
-            let root = hierarchy.edge_root(edge.key)?.unwrap_or("");
+            let edge_root = hierarchy.edge_root(edge.key)?;
+            let root = edge_root.unwrap_or("");
             let offsets = match (hierarchy
                 .root_offsets(root), FlowchartRootOffsets {
                     origin_x: 0.0,
@@ -750,7 +752,7 @@ fn prepare_query_rough_paths(
             }
         };
 
-        frames.push((root_id, origin_x, origin_y, true, next_node + 1));
+        frames.push((root_id, origin_x, origin_y, true, ::core::primitive::usize::wrapping_add(next_node, 1)));
 
         if ctx.swimlane_edge_label_edges_by_node_id.contains_key(id) {
             continue;

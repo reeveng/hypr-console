@@ -1,4 +1,4 @@
-use console_application_settings_controls::rows::turned_by;
+use console_application_settings_controls::rows::turned;
 use console_core_controls::Switch;
 use console_core_never::Never;
 use console_notifications::reading::DoNotDisturb;
@@ -9,14 +9,20 @@ const NOTIFICATIONS: &str = "Notifications";
 const BELL: &str = "Notification Center";
 
 pub fn notifications_rows(do_not_disturb: DoNotDisturb) -> Result<Vec<Row>, Never> {
+  notifications_rows_with::<console_application_settings_controls::Linux>(do_not_disturb)
+}
+
+pub(crate) fn notifications_rows_with<P: crate::Notifications>(
+  do_not_disturb: DoNotDisturb,
+) -> Result<Vec<Row>, Never> {
   let says = NOTIFICATIONS;
   let showing = match do_not_disturb {
     DoNotDisturb::On => Switch::Off,
     DoNotDisturb::Off => Switch::On,
   };
-  let Ok(quietening) = console_notifications::serving::quieten();
+  let Ok(quietening) = P::toggle();
 
-  let Ok(row) = turned_by(says, showing, quietening);
+  let Ok(row) = turned(says, showing, quietening);
 
   let Ok(bell) = Row::text(BELL, Aside("All, even silenced"));
 

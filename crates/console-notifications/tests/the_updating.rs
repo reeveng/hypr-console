@@ -17,10 +17,10 @@
 //! libnotify does.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_external_programs::{LocalPrograms, Programs};
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
 
 const UPDATING: &str = env!("CARGO_BIN_EXE_console-updating");
 
@@ -29,14 +29,17 @@ const ID: &str = "7";
 type Failure = Box<dyn Error>;
 
 struct Subscriber {
-  here: PathBuf,
+  here: TemporaryPath,
 }
 
 impl Subscriber {
   fn new(named: &str) -> Result<Self, Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(&format!("console-updating-{named}")),
     )?;
+    let Ok(here) = TemporaryPath::directory(location, |_, fault| {
+      eprintln!("removing test directory: {fault}")
+    });
 
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
       here.join("bin"),
@@ -93,14 +96,6 @@ impl Subscriber {
     LocalFiles::run(console_core_atomic_writes::text_or_empty(
       &self.here.join("run/console/updating"),
     ))
-  }
-}
-
-impl Drop for Subscriber {
-  fn drop(&mut self) {
-    let _cleanup_cannot_fail_the_update_test = LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.here),
-    );
   }
 }
 

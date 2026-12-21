@@ -23,6 +23,13 @@ struct StuckCleanup(Receiver<()>);
 
 impl Drop for StuckCleanup {
   fn drop(&mut self) {
+    #[cfg_attr(
+      dylint_lib = "explicit112_blocking_scope",
+      expect(
+        explicit112_blocking_scope,
+        reason = "this subprocess deliberately stalls in cleanup to exercise the shutdown watchdog"
+      )
+    )]
     let _timed_out = self.0.recv_timeout(Duration::from_secs(30));
   }
 }

@@ -1,12 +1,5 @@
+#![allow(clippy::unreadable_literal, reason = "the Unicode table generator emits uniform scalar expressions and the complete property set for every script")]
 
-
-
-#![allow(unused_parens)]
-#![allow(clippy::unnecessary_cast, clippy::unreadable_literal, clippy::double_parens)]
-
-use crate::hb::unicode::Codepoint;
-
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
 pub(crate) static _hb_emoji_u8: [u8; 624]=
 [
     1,  0,  0,  0, 50,  4,  5,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -50,32 +43,19 @@ pub(crate) static _hb_emoji_u8: [u8; 624]=
   191,255,255,255,255,255,255,255,  0,  0,  0,255,  0,192,255,255,
 ];
 
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix)]
-#[inline(always)]
-fn _hb_emoji_b4 (a: &[u8], i: usize) -> u8
-{
-  (a[i>>1]>>((i&1)<<2))&15
-}
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix)]
-#[inline(always)]
-fn _hb_emoji_b1 (a: &[u8], i: usize) -> u8
-{
-  (a[i>>3]>>((i&7)<<0))&1
-}
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix, missing_docs)]
-#[inline]
-pub(crate) fn _hb_emoji_is_Extended_Pictographic_u8 (u: usize) -> u8
-{
-
-  match u<131070usize { true => { ({ let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>((_hb_emoji_b1(&_hb_emoji_u8[224usize..],({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_emoji_u8[64usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_emoji_b4(&_hb_emoji_u8,({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((u)>>6))>>4)); migrated_value })); migrated_value })))); migrated_value })<<4)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((u)>>6))&15)); migrated_value }))); migrated_value })])); migrated_value })<<6)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((u)&63)); migrated_value })))); migrated_value }) }, false => { 0 } }
-}
+use crate::hb::unicode_table::{entry, nibble, MissingProperty};
+use crate::explicit_answers::LowerBound;
 
 #[inline]
-pub(crate) fn is_Extended_Pictographic (u: Codepoint) -> bool
-{
-  _hb_emoji_is_Extended_Pictographic_u8 (({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u); migrated_value })) != 0
+pub(crate) fn _hb_emoji_is_Extended_Pictographic_u8(u: u32) -> Result<u8, MissingProperty> {
+  match LowerBound::from(u < 131070) {
+    LowerBound::NotBelow => return Ok(0),
+    LowerBound::Below => {}
+  }
+
+  let level_1 = nibble(&_hb_emoji_u8, u.wrapping_shr(10))?;
+  let level_2 = entry(&_hb_emoji_u8, 64_u32.wrapping_add(u32::from(level_1).wrapping_shl(4).wrapping_add(u.wrapping_shr(6) & 15)))?;
+  let bit = 1792_u32.wrapping_add(u32::from(level_2).wrapping_shl(6).wrapping_add(u & 63));
+  let packed = entry(&_hb_emoji_u8, bit.wrapping_shr(3))?;
+  Ok(packed.wrapping_shr(bit & 7) & 1)
 }
-
-
-
-

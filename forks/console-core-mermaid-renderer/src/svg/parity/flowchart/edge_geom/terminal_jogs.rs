@@ -54,7 +54,6 @@ pub(in crate::svg::parity::flowchart) fn straighten_edge_terminals(
     })
 }
 
-/// Compare labels in absolute coordinates, then retain each owning route's local origin.
 pub(in crate::svg::parity::flowchart) fn separate_edge_labels<'a>(
     routes: &mut [ClippedEdgeRoute],
     endpoints: impl Iterator<Item = (&'a str, &'a str, bool)>,

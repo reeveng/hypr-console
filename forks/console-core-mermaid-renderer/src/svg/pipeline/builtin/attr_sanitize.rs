@@ -85,7 +85,7 @@ pub(crate) fn sanitize_element_attributes_cow_with_checkpoints<'a, E>(
                 scanner.cursor()
             } else {
                 find_with_checkpoints(&source[scanner.cursor()..], "</rect>", checkpoint)?
-                    .map(|rel_close| scanner.cursor() + rel_close + "</rect>".len())
+                    .map(|rel_close| scanner.cursor().wrapping_add(rel_close).wrapping_add("</rect>".len()))
                     .unwrap_or(scanner.cursor())
             };
             scanner.skip_to(copied_until);
@@ -632,10 +632,11 @@ fn close_tag_matches(tag: &str, expected: &str) -> bool {
     }
 
     let name_start = 2;
-    let name_end = name_start
-        + tag_2[name_start..]
-            .find(|ch: char| ch.is_whitespace() || ch == '>')
-            .unwrap_or(tag_2.len() - name_start);
+    let name_end = ::core::primitive::usize::wrapping_add(name_start, match (tag_2[name_start..]
+            .find(|ch: char| ch.is_whitespace() || ch == '>'), tag_2.len().wrapping_sub(name_start)) {
+        (::core::option::Option::Some(explicit_present), _) => explicit_present,
+        (::core::option::Option::None, alternate) => alternate,
+    });
 
     if name_start >= name_end {
         return false;
@@ -748,7 +749,8 @@ fn parse_css_declarations<E>(
     while !parser.is_exhausted() {
         checkpoint()?;
         let declaration = parser.parse_until_after(Delimiter::Semicolon, |declaration| {
-            let property = declaration.expect_ident_cloned()?.to_string();
+            let expect_ident_cloned = declaration.expect_ident_cloned()?;
+            let property = expect_ident_cloned.to_string();
             declaration.expect_colon()?;
             let value_start = declaration.position();
 
@@ -868,7 +870,7 @@ fn is_invalid_svg_transform(value: &str) -> bool {
             return true;
         }
 
-        remaining = &after_open[close + 1..];
+        remaining = &after_open[::core::primitive::usize::wrapping_add(close, 1)..];
     }
 
     false
@@ -896,7 +898,7 @@ fn contains_non_finite_numeric_token(value: &str) -> bool {
 fn contains_delimited_numeric_token(value: &str, token: &str) -> bool {
     value.match_indices(token).any(|(start, _)| {
         let before = value[..start].chars().next_back();
-        let after = value[start + token.len()..].chars().next();
+        let after = value[(::core::num::Wrapping(start) + ::core::num::Wrapping(token.len())).0..].chars().next();
         is_numeric_token_boundary(before) && is_numeric_token_boundary(after)
     })
 }

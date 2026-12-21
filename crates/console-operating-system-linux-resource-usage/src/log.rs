@@ -12,7 +12,7 @@ use console_core_number_conversion::fitted;
 use console_resource_usage::{MAX_RECORD_BYTES, Moment, of};
 
 #[doc = "Bound the work of opening Battery independently of the log lifetime."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn recent_sleep<Files: FileSystem>(
   at: &Path,
 ) -> impl Effect<Option<console_resource_usage::Sleep>, io::Error, Files> {
@@ -59,7 +59,7 @@ fn sleep_in_tail(
   Ok(sleep)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn read_log<Files: FileSystem>(
   at: &Path,
 ) -> impl Effect<Option<Vec<Moment>>, io::Error, Files> {

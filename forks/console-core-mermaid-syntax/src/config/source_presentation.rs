@@ -86,7 +86,7 @@ fn is_css_value(value: &str) -> bool {
 
     let terminated = format!("{value}\n;");
     let mut parser = Parser::new(&terminated);
-    components(&mut parser, 0, value.len() + 1).is_ok()
+    components(&mut parser, 0, value.len().wrapping_add(1)).is_ok()
 }
 
 fn components(
@@ -119,10 +119,10 @@ fn components(
             | Token::Comma
             | Token::Delim('+' | '-' | '*' | '/') => {}
             Token::Function(name) if depth < 32 && is_value_function(&name) => {
-                parser.parse_nested_block(|nested| components(nested, depth + 1, boundary))?;
+                parser.parse_nested_block(|nested| components(nested, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, boundary))?;
             }
             Token::ParenthesisBlock if depth > 0 && depth < 32 => {
-                parser.parse_nested_block(|nested| components(nested, depth + 1, boundary))?;
+                parser.parse_nested_block(|nested| components(nested, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, boundary))?;
             }
             _ => return Err(ParseError::custom(())),
         }

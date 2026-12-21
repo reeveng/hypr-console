@@ -69,7 +69,6 @@ struct Context {
     declaration_span: Option<SourceSpan>,
 }
 
-/// Parse the compatibility JSON path used by the public Mermaid facade.
 #[cfg(all(test, feature = "compat-json"))]
 pub(crate) fn parse_agentflow(code: &str, meta: &SourcePresentationMetadata) -> Result<Value> {
     let control = OperationControl::new();
@@ -385,14 +384,14 @@ impl<'a> Parser<'a> {
         if header_tokens.first().copied() != Some("agentflow-beta") {
             return Ok(Err(self.failure(
                 "expected agentflow-beta header",
-                SourceSpan::new(header_start, header_start + header.len()),
+                SourceSpan::new(header_start, (::core::num::Wrapping(header_start) + ::core::num::Wrapping(header.len())).0),
             )));
         }
 
         if header_tokens.len() > 2 {
             return Ok(Err(self.failure(
                 "unexpected content after agentflow header direction",
-                SourceSpan::new(header_start, header_start + header.len()),
+                SourceSpan::new(header_start, (::core::num::Wrapping(header_start) + ::core::num::Wrapping(header.len())).0),
             )));
         }
 
@@ -402,7 +401,7 @@ impl<'a> Parser<'a> {
                 None => {
                     return Ok(Err(self.failure(
                         "invalid agentflow direction",
-                        SourceSpan::new(header_start, header_start + header.len()),
+                        SourceSpan::new(header_start, (::core::num::Wrapping(header_start) + ::core::num::Wrapping(header.len())).0),
                     )));
                 }
             };
@@ -410,13 +409,13 @@ impl<'a> Parser<'a> {
             if self.direction == "TD" {
                 self.direction = "TB".to_string();
             }
-        } else if self.source[header_start + header.len()..]
+        } else if self.source[(::core::num::Wrapping(header_start) + ::core::num::Wrapping(header.len())).0..]
             .trim_start_matches([' ', '\t', '\r'])
             .starts_with(';')
         {
             return Ok(Err(self.failure(
                 "a semicolon after the agentflow header requires a direction",
-                SourceSpan::new(header_start, header_start + header.len()),
+                SourceSpan::new(header_start, (::core::num::Wrapping(header_start) + ::core::num::Wrapping(header.len())).0),
             )));
         }
 
@@ -544,10 +543,10 @@ impl<'a> Parser<'a> {
                 } else {
                     match parse_declaration(
                         rest,
-                        line_start + match line.find(trimmed) {
+                        ::core::primitive::usize::wrapping_add(line_start, match line.find(trimmed) {
                             ::core::option::Option::Some(option_value) => option_value,
                             ::core::option::Option::None => 0,
-                        } + "flow".len(),
+                        }).wrapping_add("flow".len()),
                         rest,
                         self.control,
                     ) {
@@ -584,10 +583,10 @@ impl<'a> Parser<'a> {
             {
                 let declaration = match parse_declaration(
                     rest,
-                    line_start + match line.find(trimmed) {
+                    ::core::primitive::usize::wrapping_add(line_start, match line.find(trimmed) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
-                    } + "connector".len(),
+                    }).wrapping_add("connector".len()),
                     rest,
                     self.control,
                 ) {
@@ -660,10 +659,10 @@ impl<'a> Parser<'a> {
             }
 
             match self
-                .parse_presentation_statement(trimmed, line_start + match line.find(trimmed) {
+                .parse_presentation_statement(trimmed, ::core::primitive::usize::wrapping_add(line_start, match line.find(trimmed) {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0,
-                })
+                }))
             {
                 Ok(true) => continue,
                 Ok(false) => {}
@@ -759,10 +758,10 @@ impl<'a> Parser<'a> {
         line_start: usize,
         line: &str,
     ) -> std::result::Result<(), ParseFailure> {
-        let start = line_start + match line.find(statement) {
+        let start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(match line.find(statement) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
-        };
+        })).0;
         let ids = self.parse_node_group(statement, start, false)?;
         self.record_members(ids);
         Ok(())
@@ -878,10 +877,10 @@ impl<'a> Parser<'a> {
             }
         };
 
-        let statement_start = line_start + match line.find(statement) {
+        let statement_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(match line.find(statement) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
-        };
+        })).0;
         let (source, mut edge_id) = split_edge_id(&statement[..operator.start]);
         let mut sources = self.parse_node_group(source, statement_start, true)?;
         let mut members = vec![sources.clone()];
@@ -900,7 +899,7 @@ impl<'a> Parser<'a> {
                     (raw_targets, None)
                 },
             };
-            let targets = self.parse_node_group(target, statement_start + operator.end, true)?;
+            let targets = self.parse_node_group(target, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(operator.end)).0, true)?;
             members.push(targets.clone());
 
 
@@ -921,7 +920,7 @@ impl<'a> Parser<'a> {
                     self.push_edge(
                         edge,
                         operator.label_type,
-                        SourceSpan::new(statement_start, statement_start + statement.len()),
+                        SourceSpan::new(statement_start, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement.len())).0),
                     )?;
                 }
             }
@@ -952,7 +951,7 @@ impl<'a> Parser<'a> {
                 self.control.checkpoint().map_err(ParseFailure::Cancelled)?;
             }
 
-            let start = source_start + offset;
+            let start = (::core::num::Wrapping(source_start) + ::core::num::Wrapping(offset)).0;
             let (id, metadata_call) = self.parse_node(
                 endpoint,
                 start,
@@ -986,7 +985,7 @@ impl<'a> Parser<'a> {
                 } else {
                     "expected node after &"
                 },
-                SourceSpan::new(source_start, source_start + group.len()),
+                SourceSpan::new(source_start, (::core::num::Wrapping(source_start) + ::core::num::Wrapping(group.len())).0),
             ));
         }
 
@@ -1037,7 +1036,7 @@ impl<'a> Parser<'a> {
                 .count();
             let counter = match count {
                 0 => { 0 },
-                _ => { count + 1 },
+                _ => { count.wrapping_add(1) },
             };
             edge.id = Some(format!("L_{}_{}_{counter}", edge.start, edge.end));
         }
@@ -1058,7 +1057,8 @@ impl<'a> Parser<'a> {
                 visuals
                     .entry(_id.to_string())
                     .or_insert(self.vertex_counter);
-                self.vertex_counter += 1;
+
+                match (1, &mut self.vertex_counter) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::option::Option::None => {},
         }
@@ -1180,7 +1180,8 @@ impl<'a> Parser<'a> {
         let id = context
             .id
             .unwrap_or_else(|| format!("subGraph{}", self.subgraph_count));
-        self.subgraph_count += 1;
+
+        match (1, &mut self.subgraph_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         match context.declaration_span {
             Some(span) => {
@@ -1435,13 +1436,13 @@ fn diagnostic_position(source: &str, span: SourceSpan) -> AgentflowDiagnosticPos
 
     if element.ends_with('}') && find_metadata_start(element).is_some() {
 
-        end -= 1;
+        end = ::core::primitive::usize::wrapping_sub(end, 1);
     }
 
     let line_column = |offset: usize| {
         let prefix = &source[..offset];
         (
-            prefix.bytes().filter(|byte| *byte == b'\n').count() + 1,
+            prefix.bytes().filter(|byte| *byte == b'\n').count().wrapping_add(1),
             prefix
                 .rsplit_once('\n')
                 .map_or(prefix, |(_, line)| line)
@@ -1483,15 +1484,16 @@ fn offset_diagnostic_position(
     column_offset: usize,
 ) {
     if position.start_line == 1 {
-        position.start_column += column_offset;
+        match (column_offset, &mut position.start_column) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if position.end_line == 1 {
-        position.end_column += column_offset;
+        match (column_offset, &mut position.end_column) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
-    position.start_line += line_offset;
-    position.end_line += line_offset;
+    match (line_offset, &mut position.start_line) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+    match (line_offset, &mut position.end_line) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 }
 
 #[must_use]
@@ -1515,7 +1517,6 @@ fn opens_quote(source: &str, index: usize) -> bool {
             .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_')
 }
 
-/// Yield borrowed statements without splitting quoted labels, shapes or metadata blocks.
 #[must_use]
 fn split_top_level<'a>(
     source: &'a str,
@@ -1544,7 +1545,7 @@ fn split_top_level<'a>(
 
             cursor = body
                 .find('}')
-                .map_or(source.len(), |end| source.len() - body.len() + end + 1);
+                .map_or(source.len(), |end| source.len().wrapping_sub(body.len()).wrapping_add(end).wrapping_add(1));
             return Some((start, &source[start..cursor]));
         }
 
@@ -1553,12 +1554,12 @@ fn split_top_level<'a>(
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(physical_line_end)); _explicit_ordering } {
                 ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-                    physical_line_end = start + tail.find('\n').unwrap_or(tail.len());
+                    physical_line_end = ::core::primitive::usize::wrapping_add(start, tail.find('\n').unwrap_or(tail.len()));
                 },
                 ::core::cmp::Ordering::Less => {},
             }
 
-            let line_end = physical_line_end - start;
+            let line_end = ::core::primitive::usize::wrapping_sub(physical_line_end, start);
             let line = &tail[..line_end];
             let trimmed = line.trim_start();
             let accessibility_line = ["accTitle", "accDescr"].into_iter().any(|keyword| {
@@ -1581,7 +1582,7 @@ fn split_top_level<'a>(
                 };
 
             if accessibility_line || direction_line {
-                cursor = start + line_end + usize::from(line_end < tail.len());
+                cursor = (::core::num::Wrapping(start) + ::core::num::Wrapping(line_end)).0.wrapping_add(usize::from(line_end < tail.len()));
                 return Some((start, line));
             }
 
@@ -1590,8 +1591,8 @@ fn split_top_level<'a>(
                     Some(suffix) => {
 
 
-                        let token_end = start + line.len() - trimmed.len() + "end".len();
-                        cursor = token_end + suffix.len() - suffix.trim_start_matches([' ', '\t']).len();
+                        let token_end = (::core::num::Wrapping(start) + ::core::num::Wrapping(line.len())).0.wrapping_sub(trimmed.len()).wrapping_add("end".len());
+                        cursor = token_end.wrapping_add(suffix.len()).wrapping_sub(suffix.trim_start_matches([' ', '\t']).len());
                         return Some((start, &source[start..token_end]));
                     },
                     ::core::option::Option::None => {},
@@ -1619,17 +1620,17 @@ fn split_top_level<'a>(
                 quote = Some(byte);
             } else if in_label
                 && source.as_bytes()[cursor..].starts_with(b"%%")
-                && source.as_bytes().get(cursor + 2) != Some(&b'{')
+                && source.as_bytes().get(::core::primitive::usize::wrapping_add(cursor, 2)) != Some(&b'{')
             {
                 cursor = source[cursor..]
                     .find('\n')
-                    .map_or(source.len(), |end| cursor + end);
+                    .map_or(source.len(), |end| ::core::primitive::usize::wrapping_add(cursor, end));
                 continue;
             } else if depth == 0 && source.as_bytes()[cursor..].starts_with(b"%%") {
                 let end = cursor;
                 cursor = source[cursor..]
                     .find('\n')
-                    .map_or(source.len(), |n| cursor + n + 1);
+                    .map_or(source.len(), |n| ::core::primitive::usize::wrapping_add(cursor, n).wrapping_add(1));
                 return Some((start, &source[start..end]));
             } else if matches!(byte, b'[' | b'(' | b'{') {
                 match depth {
@@ -1640,17 +1641,17 @@ fn split_top_level<'a>(
                     _ => {},
                 }
 
-                depth += 1;
+                depth = depth.wrapping_add(1);
             } else if matches!(byte, b']' | b')' | b'}') {
                 depth = depth.saturating_sub(1);
                 in_label &= depth > 0;
             } else if depth == 0 && separators.contains(&byte) {
                 let end = cursor;
-                cursor += 1;
+                cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
                 return Some((start, &source[start..end]));
             }
 
-            cursor += 1;
+            cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
         }
 
         Some((start, &source[start..]))
@@ -1670,10 +1671,10 @@ fn first_content_line(source: &str) -> Option<(usize, &str)> {
         }
 
         if !frontmatter && !trimmed.is_empty() {
-            return Some((offset + match line.find(trimmed) {
+            return Some((::core::primitive::usize::wrapping_add(offset, match line.find(trimmed) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
-            }, trimmed));
+            }), trimmed));
         }
     }
 
@@ -1686,7 +1687,7 @@ fn span_of(line_start: usize, line: &str, value: &str) -> SourceSpan {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 0,
     };
-    SourceSpan::new(line_start + start, line_start + start + value.len())
+    SourceSpan::new((::core::num::Wrapping(line_start) + ::core::num::Wrapping(start)).0, (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(start)).0) + ::core::num::Wrapping(value.len())).0)
 }
 
 #[must_use]
@@ -1711,7 +1712,7 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
                     quote = None;
                 }
 
-                index += 1;
+                index = index.wrapping_add(1);
                 continue;
             },
             ::core::option::Option::None => {},
@@ -1719,14 +1720,14 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
 
         if opens_quote(source, index) {
             quote = Some(ch);
-            index += 1;
+            index = index.wrapping_add(1);
             continue;
         }
 
-        if in_label && bytes[index..].starts_with(b"%%") && bytes.get(index + 2) != Some(&b'{') {
+        if in_label && bytes[index..].starts_with(b"%%") && bytes.get(index.wrapping_add(2)) != Some(&b'{') {
             index = source[index..]
                 .find('\n')
-                .map_or(source.len(), |end| index + end);
+                .map_or(source.len(), |end| index.wrapping_add(end));
             continue;
         }
 
@@ -1738,15 +1739,15 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
                 _ => {},
             }
 
-            depth += 1;
-            index += 1;
+            depth = depth.wrapping_add(1);
+            index = index.wrapping_add(1);
             continue;
         }
 
         if matches!(ch, ']' | ')' | '}') {
             depth = depth.saturating_sub(1);
             in_label &= depth > 0;
-            index += 1;
+            index = index.wrapping_add(1);
             continue;
         }
 
@@ -1754,16 +1755,16 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
             match link_at(source, index) {
                 Some(mut operator) => {
                     let end = operator.end;
-                    let label_start = end + source[end..].len() - source[end..].trim_start().len();
+                    let label_start = end.wrapping_add(source[end..].len()).wrapping_sub(source[end..].trim_start().len());
 
                     if source[label_start..].starts_with('|')
-                        && let Some(close) = source[label_start + 1..].find('|')
+                        && let Some(close) = source[label_start.wrapping_add(1)..].find('|')
                     {
-                        let close_2 = label_start + 1 + close;
-                        let (label, label_type) = parse_label_text(&source[label_start + 1..close_2]);
+                        let close_2 = label_start.wrapping_add(1).wrapping_add(close);
+                        let (label, label_type) = parse_label_text(&source[label_start.wrapping_add(1)..close_2]);
                         operator.label = Some(label);
                         operator.label_type = Some(label_type);
-                        operator.end = close_2 + 1;
+                        operator.end = close_2.wrapping_add(1);
                     }
 
                     return Some(operator);
@@ -1772,7 +1773,7 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
             }
 
             if source[index..].starts_with("--") {
-                let label_start = index + 2;
+                let label_start = index.wrapping_add(2);
 
                 {
                     match find_labeled_arrow(source, label_start) {
@@ -1793,7 +1794,7 @@ fn find_operator(source: &str, from: usize) -> Option<Operator> {
             }
         }
 
-        index += 1;
+        index = index.wrapping_add(1);
     }
 
     None
@@ -1809,21 +1810,21 @@ fn link_at(source: &str, start: usize) -> Option<Operator> {
             Some(b'x') => AgentflowEdgeSemantic::Failure,
             _ => return None,
         };
-        (dashes + 1, semantic, dashes - 1)
+        (dashes.wrapping_add(1), semantic, dashes.wrapping_sub(1))
     } else if bytes.starts_with(b"-.") {
         let dots = bytes[1..].iter().take_while(|&&byte| byte == b'.').count();
 
-        if bytes.get(dots + 1) != Some(&b'-') {
+        if bytes.get(dots.wrapping_add(1)) != Some(&b'-') {
             return None;
         }
 
-        (dots + 2, AgentflowEdgeSemantic::Reference, dots)
+        (dots.wrapping_add(2), AgentflowEdgeSemantic::Reference, dots)
     } else {
         return None;
     };
     Some(Operator {
         start,
-        end: start + width,
+        end: (::core::num::Wrapping(start) + ::core::num::Wrapping(width)).0,
         semantic,
         length: length.min(10),
         label: None,
@@ -1837,7 +1838,7 @@ fn find_labeled_arrow(source: &str, from: usize) -> Option<Operator> {
         .char_indices()
         .filter(|(_, ch)| *ch == '-')
         .find_map(|(offset, _)| {
-            link_at(source, from + offset)
+            link_at(source, (::core::num::Wrapping(from) + ::core::num::Wrapping(offset)).0)
                 .filter(|operator| operator.semantic != AgentflowEdgeSemantic::Reference)
         })
 }
@@ -1922,7 +1923,7 @@ fn parse_declaration(
             metadata_span = Some(span_of(line_start, line, &statement_2[start..end]));
             (
                 &statement_2[..start],
-                parse_metadata(&statement_2[start + 2..end - 1], control)
+                parse_metadata(&statement_2[::core::primitive::usize::wrapping_add(start, 2)..::core::primitive::usize::wrapping_sub(end, 1)], control)
                     .map_err(ParseFailure::Cancelled)?
                     .map_err(|message| ParseFailure::Syntax {
                         message,
@@ -1936,7 +1937,7 @@ fn parse_declaration(
     };
     let head_2 = head.trim();
     let (head_3, class) = if let Some(start) = find_top_level_marker(head_2, ":::") {
-        let class = head_2[start + 3..].trim();
+        let class = head_2[::core::primitive::usize::wrapping_add(start, 3)..].trim();
 
         if !is_style_identifier(class) {
             return Err(ParseFailure::Syntax {
@@ -1983,11 +1984,11 @@ fn parse_declaration(
         *shape_2 = resolve_shape(shape_2);
     }
 
-    let id_start = line_start + match line.find(statement_2) {
+    let id_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(match line.find(statement_2) {
         ::core::option::Option::Some(explicit_present) => explicit_present,
         ::core::option::Option::None => 0,
-    };
-    let id_span = SourceSpan::new(id_start, id_start + id.len());
+    })).0;
+    let id_span = SourceSpan::new(id_start, (::core::num::Wrapping(id_start) + ::core::num::Wrapping(id.len())).0);
     Ok(Declaration {
         id,
         id_span,
@@ -2208,7 +2209,7 @@ fn click_contains_unshielded_direction(statement: &str) -> bool {
                 }
             };
 
-            rest_2 = &body[end + 1..];
+            rest_2 = &body[::core::primitive::usize::wrapping_add(end, 1)..];
         } else if keyword_with_whitespace(rest_2, "href") {
             rest_2 = &rest_2["href".len()..];
             rest_2 = &rest_2[rest_2.chars().next().map_or(0, char::len_utf8)..];
@@ -2223,7 +2224,7 @@ fn click_contains_unshielded_direction(statement: &str) -> bool {
             };
 
             let close = {
-                let optional_close = rest_2[open + 1..].find(')');
+                let optional_close = rest_2[::core::primitive::usize::wrapping_add(open, 1)..].find(')');
 
                 match optional_close {
                     Some(matched_close) => matched_close,
@@ -2231,7 +2232,7 @@ fn click_contains_unshielded_direction(statement: &str) -> bool {
                 }
             };
 
-            rest_2 = &rest_2[open + 1 + close + 1..];
+            rest_2 = &rest_2[::core::primitive::usize::wrapping_add(open, 1).wrapping_add(close).wrapping_add(1)..];
         } else {
             return statement_direction(rest_2).is_some();
         }
@@ -2345,7 +2346,7 @@ fn find_top_level_marker(value: &str, marker: &str) -> Option<usize> {
         }
 
         if matches!(ch, '[' | '(' | '{') {
-            depth += 1;
+            depth = depth.wrapping_add(1);
         }
 
         if matches!(ch, ']' | ')' | '}') {
@@ -2363,7 +2364,7 @@ fn matching_brace(value: &str, start: usize) -> Option<usize> {
     let mut escaped = false;
 
     for (index, ch) in value[start..].char_indices() {
-        let index_2 = start + index;
+        let index_2 = (::core::num::Wrapping(start) + ::core::num::Wrapping(index)).0;
 
         match quote {
             Some(q) => {
@@ -2387,7 +2388,7 @@ fn matching_brace(value: &str, start: usize) -> Option<usize> {
 
         match ch {
             '{' => {
-                depth += 1;
+                depth = depth.wrapping_add(1);
             },
             _ => {},
         }
@@ -2398,7 +2399,7 @@ fn matching_brace(value: &str, start: usize) -> Option<usize> {
 
                 match depth {
                     0 => {
-                        return Some(index_2 + 1);
+                        return Some(::core::primitive::usize::wrapping_add(index_2, 1));
                     },
                     _ => {},
                 }
@@ -2469,7 +2470,6 @@ fn normalize_metadata_quoted_newlines(body: &str) -> String {
     normalized
 }
 
-/// Mermaid retries invalid block YAML once after removing syntactically trailing commas.
 #[must_use]
 fn strip_line_trailing_commas(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
@@ -2485,7 +2485,7 @@ fn strip_line_trailing_commas(body: &str) -> String {
             },
         }
 
-        let indent = line.len() - line.trim_start().len();
+        let indent = line.len().wrapping_sub(line.trim_start().len());
 
         if scalar_indent.is_some_and(|base| line.trim().is_empty() || indent > base) {
             out.push_str(line);
@@ -2508,12 +2508,12 @@ fn strip_line_trailing_commas(body: &str) -> String {
             } else if ch == '"' || ch == '\'' {
                 quote = Some(ch);
             } else if ch == '#'
-                && (index == 0 || matches!(line.as_bytes()[index - 1], b' ' | b'\t'))
+                && (index == 0 || matches!(line.as_bytes()[::core::primitive::usize::wrapping_sub(index, 1)], b' ' | b'\t'))
             {
                 comment = index;
                 break 'inner_for_2;
             } else if matches!(ch, '[' | '{') {
-                flow_depth += 1;
+                flow_depth = flow_depth.wrapping_add(1);
             } else if matches!(ch, ']' | '}') {
                 flow_depth = flow_depth.saturating_sub(1);
             }

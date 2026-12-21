@@ -29,7 +29,7 @@ impl ProcessorBudget for SystemProcessorBudget {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn cores() -> impl Effect<Cores, Never, SystemProcessorBudget> {
   |provider: &mut SystemProcessorBudget| {
     let Ok(limit) = worker_limit().run(provider);

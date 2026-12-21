@@ -268,7 +268,6 @@ fn subgraph_source_typography_is_fail_closed_until_measured() {
             svg.contains("!important"),
             "source style must remain visible: {svg}"
         );
-        // One typography property remains typed; the source-owned property must stay residual.
         assert_eq!(applied, 1);
         assert_eq!(not_applicable, 0);
         assert_eq!(residuals, 1);

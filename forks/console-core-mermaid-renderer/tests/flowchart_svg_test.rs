@@ -184,7 +184,6 @@ fn assert_svg_ids_are_unique(svg: &str) {
     }
 }
 
-// These terminal oracles cover the simple scoped descendant selectors emitted by Flowchart.
 fn emitted_svg_property(
     document: &roxmltree::Document<'_>,
     terminal: roxmltree::Node<'_, '_>,
@@ -2324,8 +2323,6 @@ fn flowchart_layout_handles_deep_subgraph_chain() {
 
 #[test]
 fn flowchart_svg_handles_deep_subgraph_chain() {
-    // Keep the SVG fixture below the backend's f32 coordinate safety ceiling while retaining
-    // enough nesting to exercise the deep-render path.
     const DEPTH: usize = 1100;
     let text = deep_flowchart_subgraph_chain(DEPTH);
 
@@ -2357,7 +2354,6 @@ A
     let default_viewbox = flowchart_svg_viewbox_values(&default);
     let zero_viewbox = flowchart_svg_viewbox_values(&zero);
 
-    // Mermaid applies the configured padding directly to the measured bounds.
     for axis in [2, 3] {
         assert!(
             (default_viewbox[axis] - zero_viewbox[axis] - 16.0).abs() < 1e-6,
@@ -2403,7 +2399,6 @@ A
     let number = |name| rect.attribute(name).unwrap().parse::<f64>().unwrap();
     let x = translation[0] + number("x");
     let y = translation[1] + number("y");
-    // Neo node rectangles use a two-pixel outline and the shared four-pixel translation.
     assert!(x - 1.0 >= viewbox[0] && y - 1.0 >= viewbox[1]);
     assert!(x + number("width") + 5.0 <= viewbox[0] + viewbox[2]);
     assert!(y + number("height") + 5.0 <= viewbox[1] + viewbox[3]);
@@ -2456,8 +2451,6 @@ end
 
 #[test]
 fn flowchart_v2_fontawesome_edge_label_width_uses_nominal_icon_boundary() {
-    // Mermaid uses a clean 1.25em inline box for FontAwesome labels instead of
-    // browser-specific per-icon advance drift.
     let mmd_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("fixtures")
@@ -2594,7 +2587,6 @@ fn flowchart_html_labels_allow_browser_font_fallback_overflow() {
         assert_eq!(contract.1, 21.0, "{text}");
         assert!(contract.2.contains("overflow: visible"), "{text}");
         assert!(contract.3.contains("white-space: nowrap"), "{text}");
-        // Edge labels retain createText's 200px default; nodes use flowchart.wrappingWidth.
         let max_width = if text == "Yes" { "200px" } else { "120px" };
         assert!(
             contract.3.contains(&format!("max-width: {max_width}")),
@@ -2750,8 +2742,6 @@ fn flowchart_default_edge_stroke_keeps_upstream_geometric_viewbox_height() {
         "../../fixtures/upstream-svgs/flowchart/upstream_cypress_flowchart_spec_6_should_render_a_flowchart_full_of_circles_006.svg"
     ));
     let actual = flowchart_svg_viewbox_values(&svg);
-    // Width retains browser text-measurement residuals. The default edge stroke must not add
-    // a new vertical extent to the otherwise shared geometric bounds.
     assert_eq!(actual[1], expected[1]);
     assert_eq!(actual[3], expected[3]);
 }
@@ -3918,8 +3908,6 @@ fn flowchart_classic_hexagon_renders_polygon_container() {
 
 #[test]
 fn flowchart_stadium_path_uses_html_label_font_size_for_fractional_theme_size() {
-    // Mermaid `stadium.ts` sizes its path from the `labelHelper(...)` bbox, i.e. the HTML label
-    // measured with the CSS `font-size: 12.5px`, not the integer `parseFontSize` number.
     for look in ["neo", "classic"] {
         let source = format!(
             "%%{{init: {{\"look\": \"{look}\", \"themeVariables\": {{\"fontSize\": \"12.5px\"}}}}}}%%\nflowchart LR\nA([Client]) --> B[Rect]\n"
@@ -6103,7 +6091,6 @@ fn flowchart_html_layout_and_wrapping_ignore_policy_removed_markdown_content() {
         "dompurifyConfig": { "FORBID_TAGS": ["strong"], "KEEP_CONTENT": false }
     }));
     let render = |label: &str| {
-        // The site owns sanitizer policy. Diagram directives filter unsupported config keys.
         let engine = MermaidEngine::new().with_site_config(
             merman_core::presentation::SourcePresentationConfig::from_config(
                 config.clone().as_config().clone(),
@@ -6114,8 +6101,6 @@ fn flowchart_html_layout_and_wrapping_ignore_policy_removed_markdown_content() {
             &format!("flowchart TB\nA[\"`{label}`\"]\n"),
         )
     };
-    // Mermaid converts strong Markdown after FlowDB sanitization; the final label preparation
-    // removes this generated element and its content before both measurement and emission.
     let removed = "**this forbidden content is long enough to require several wrapped lines**";
     let actual = render(&format!("short{removed}"));
     let control = render("short");
@@ -6444,7 +6429,6 @@ A@{ img: "https://mermaid.js.org/favicon.svg", label: "My example image label", 
     assert_eq!(node.width, label_width);
     assert!(label_height > 16.0);
     assert!(foreign_object_style.contains("overflow: visible"));
-    // imageSquare.ts positions a top-labelled image at outerHeight / 2 - imageHeight.
     let document = roxmltree::Document::parse(&svg).expect("valid image SVG");
     let image = document
         .descendants()
@@ -7099,8 +7083,6 @@ end
 #[cfg(feature = "layout-elk")]
 #[test]
 fn flowchart_elk_root_algorithms_execute_and_paint_edges() {
-    // Rectpacking intentionally delegates to Box for unstackable equal rectangles.
-    // One tall node makes this corpus distinguish their actual packing strategies.
     let mut geometries = Vec::new();
     for algorithm in [
         "elk",
@@ -7818,7 +7800,6 @@ fn flowchart_title_fill_preserves_configuration_and_html_source_ownership() {
                 .unwrap();
             let evidence =
                 merman_render::__private::family_evidence(rendered.into_completion().report());
-            // SVG cluster labels do not emit the local label_style color; HTML spans do.
             assert_eq!(
                 evidence.applied_count(),
                 usize::from(!html && !config_owned)
@@ -8514,7 +8495,6 @@ fn flowchart_rounded_rect_radius_uses_effective_theme_and_source_truthiness() {
         ("classic", "default", Some(serde_json::json!(0)), None),
         ("classic", "default", Some(serde_json::json!(false)), None),
         ("neo", "redux", Some(serde_json::json!("")), None),
-        // initialize ignores a null override before the shape reads its effective theme.
         ("neo", "redux", Some(serde_json::json!(null)), Some(12.0)),
         ("neo", "redux", Some(serde_json::json!("0")), Some(0.0)),
         (
@@ -8563,7 +8543,6 @@ fn flowchart_handdrawn_rounded_rect_honors_radius_and_square_fallback() {
         let engine = MermaidEngine::new().with_site_config(
             merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
                 "look": "handDrawn", "theme": "default", "handDrawnSeed": 42,
-                // Equal padding isolates the drawRect primitive from each shape's sizing policy.
                 "flowchart": {"padding": 0},
                 "themeVariables": {"radius": radius}
             })),
@@ -8593,7 +8572,6 @@ fn flowchart_handdrawn_rounded_rect_honors_radius_and_square_fallback() {
     assert_eq!(render_paths(serde_json::json!(0), source), square);
     assert_eq!(render_paths(serde_json::json!(false), source), square);
     assert_eq!(render_paths(serde_json::json!(""), source), square);
-    // A nonempty string remains truthy in drawRect and uses its path branch.
     assert_ne!(render_paths(serde_json::json!("0"), source), square);
 }
 
@@ -8622,8 +8600,6 @@ fn assert_flowchart_fork_join_geometry(backend: &str, source: &str, direction: &
         .unwrap();
     let doc = roxmltree::Document::parse(rendered.svg()).unwrap();
 
-    // forkJoin.ts adds state.padding / 2 to layout dimensions only. Check the actual
-    // filled SVG path independently so measurement and painting cannot diverge.
     let (width, height) = match direction {
         "LR" | "RL" => (10.0, 70.0),
         _ => (70.0, 10.0),
@@ -8893,7 +8869,6 @@ fn flowchart_elk_line_hops_rewrite_original_dashed_and_authored_masks() {
                         "{context}: upstream takes the fourth number, not marker clearance"
                     );
                 }
-                // getTotalLength() returns an SVG DOM float before marker-offset arithmetic.
                 let length = f64::from(
                     kurbo::BezPath::from_svg(&after.d)
                         .unwrap()

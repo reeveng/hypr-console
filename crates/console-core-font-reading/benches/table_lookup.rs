@@ -8,15 +8,18 @@ use console_core_font_reading::{
     loca::Loca, maxp::Maxp,
   },
 };
+use console_core_font_types::BigEndian;
 use console_core_never::Never;
 use core::hint::black_box;
 use criterion::Criterion;
-use console_core_font_types::BigEndian;
 
 const TEST_FONTS: &[(&str, &[u8])] = &[
   ("glyf", console_core_font_fixtures::TINOS_SUBSET),
   ("glyf+gvar", console_core_font_fixtures::AMSTELVAR_AVAR2_A),
-  ("cff", console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
+  (
+    "cff",
+    console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED,
+  ),
   ("cff2", console_core_font_fixtures::CANTARELL_VF_TRIMMED),
 ];
 

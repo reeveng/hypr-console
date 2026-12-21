@@ -206,7 +206,6 @@ struct StatementRecord {
     next: Option<StatementId>,
 }
 
-/// Each parser fragment owns only IDs; the arena owns every statement exactly once.
 #[derive(Debug, Clone, Default)]
 #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
 pub(crate) struct StatementArena {
@@ -249,7 +248,6 @@ impl StatementArena {
         Ok(id)
     }
 
-    /// Right-recursive reductions attach a statement without moving their suffix.
     pub(crate) fn prepend(
         &mut self,
         id: StatementId,

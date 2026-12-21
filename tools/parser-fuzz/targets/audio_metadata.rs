@@ -16,6 +16,6 @@ fuzz_target!(|bytes: &[u8]| {
     "sample.wav",
   ] {
     let mut input = Cursor::new(bytes);
-    let _parsed = console_core_audio_metadata::read(&mut input, Path::new(name));
+    let _parsed = console_core_audio_decoding::metadata::read(&mut input, Path::new(name));
   }
 });

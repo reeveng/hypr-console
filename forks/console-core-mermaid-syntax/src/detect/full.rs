@@ -4,15 +4,11 @@ use crate::presentation::SourcePresentationConfig;
 use crate::{OperationControl, OperationControlResult, Result};
 use std::sync::Arc;
 
-/// Predicate used by [`DetectorRegistry`] to recognize one Mermaid diagram family.
 pub type DetectorFn = fn(text: &str, config: &mut SourcePresentationConfig) -> bool;
 
-/// One diagram detector entry.
 #[derive(Debug, Clone)]
 pub struct Detector {
-    /// Mermaid diagram type id returned when the detector matches.
     pub id: &'static str,
-    /// Detection predicate. It may read and update Mermaid config, matching upstream behavior.
     pub detector: DetectorFn,
 }
 
@@ -54,17 +50,12 @@ impl DetectorEntry {
     }
 }
 
-/// Ordered registry that detects Mermaid diagram types.
-///
-/// Detector order is semantically significant because Mermaid registers overlapping diagram
-/// syntaxes in a fixed order.
 #[derive(Debug, Clone)]
 pub struct DetectorRegistry {
     detectors: Arc<Vec<DetectorEntry>>,
 }
 
 impl DetectorRegistry {
-    /// Creates an empty detector registry.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -72,17 +63,14 @@ impl DetectorRegistry {
         }
     }
 
-    /// Adds a detector entry to the end of the ordered registry.
     pub fn add(&mut self, detector: Detector) {
         Arc::make_mut(&mut self.detectors).push(DetectorEntry::Custom(detector));
     }
 
-    /// Adds a detector function to the end of the ordered registry.
     pub fn add_fn(&mut self, id: &'static str, detector: DetectorFn) {
         self.add(Detector { id, detector });
     }
 
-    /// Detects a Mermaid diagram type after stripping front-matter, directives, and comments.
     pub fn detect_type(
         &self,
         text: &str,
@@ -103,8 +91,6 @@ impl DetectorRegistry {
         self.detect_type_cleaned_controlled(cleaned.as_ref(), config, control)
     }
 
-    /// Detects a diagram type assuming the input is already pre-cleaned:
-    /// no front-matter, no directives, and no Mermaid `%%` comments.
     pub fn detect_type_precleaned(
         &self,
         text: &str,
@@ -140,7 +126,6 @@ impl DetectorRegistry {
         .map(DetectorEntry::id))
     }
 
-    /// Builds the detector registry for the pinned Mermaid baseline.
     #[must_use]
     pub fn pinned_mermaid_baseline() -> Self {
         Self {

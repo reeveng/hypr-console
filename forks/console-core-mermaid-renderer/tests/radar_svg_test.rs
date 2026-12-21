@@ -1140,7 +1140,6 @@ fn radar_clear_title_fill_blocks_text_fallback_but_not_label_paint() {
 #[test]
 fn radar_text_ordinal_uses_all_visible_occurrences_and_preserves_residuals() {
     use merman_render::diagram_theme::OrdinalSelector;
-    // Three axis labels, one legend label, then the non-empty title.
     for ordinal in [2, 4, 5, 6] {
         let rule = ThemeRule::new(
             ThemeTarget::Text,
@@ -1290,7 +1289,6 @@ fn radar_legend_fill_paints_real_labels_and_leaves_swatches_unchanged() {
         .unwrap();
     for (source, swatch, visible_label) in [
         ("radar-beta\naxis A,B,C\ncurve Current{1,2,3}\n", true, true),
-        // A swatch is not a consumer of Legend label paint.
         (
             "radar-beta\naxis A,B,C\ncurve Current[\"\"]{1,2,3}\n",
             true,

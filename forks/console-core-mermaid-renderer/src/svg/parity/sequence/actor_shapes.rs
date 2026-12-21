@@ -237,12 +237,6 @@ pub(super) enum ActorStrokeCoverage {
 
 pub(super) const LIFELINE_STROKE_WIDTH_PX: f64 = 0.5;
 
-/// Classifies which actor shapes are actually covered by the `.actor` CSS consumer.
-///
-/// The static Actor theme route may only claim evidence for shapes that receive the generated
-/// CSS. Actor-man glyphs have child `circle`/`line` nodes targeted directly by the generated
-/// selectors. Control remains conservative because its marker path still inherits the wrapper's
-/// inline fill; a participant custom class likewise owns its rectangle fill.
 #[must_use]
 pub(super) fn actor_fill_coverage(actor: &SequenceActor) -> ActorFillCoverage {
     match actor.actor_type.as_str() {
@@ -260,7 +254,6 @@ pub(super) fn actor_fill_coverage(actor: &SequenceActor) -> ActorFillCoverage {
     }
 }
 
-/// Classifies which actor shapes receive the generated actor stroke without an inline override.
 #[must_use]
 pub(super) fn actor_stroke_coverage(actor: &SequenceActor) -> ActorStrokeCoverage {
     match actor.actor_type.as_str() {
@@ -632,14 +625,16 @@ fn write_actor_label(
 ) -> Result<()> {
     ctx.checkpoints.checkpoint()?;
     let wrapped_label = if wrap {
+        let wrap_sequence_label_like_mermaid_lines = crate::sequence::wrap_sequence_label_like_mermaid_lines(
+            label,
+            ctx.measurer,
+            ctx.style,
+            ctx.wrap_width_px,
+            ctx.checkpoints.text(),
+        )?;
+
         Some(
-            crate::sequence::wrap_sequence_label_like_mermaid_lines(
-                label,
-                ctx.measurer,
-                ctx.style,
-                ctx.wrap_width_px,
-                ctx.checkpoints.text(),
-            )?
+            wrap_sequence_label_like_mermaid_lines
             .join("<br>"),
         )
     } else {

@@ -2106,39 +2106,40 @@ impl<'a> SliceDecoder<'a> {
   fn parse_part_mode(&mut self, prediction: BlockPrediction, log2: u32) -> Result<PartMode> {
     match prediction {
       BlockPrediction::Intra => {
-        return Ok(
-          match {
-            let Ok(explicit_value) = self.dd(PART_MODE);
-            explicit_value
-          } {
+        return Ok({
+          let Ok(explicit_value) = self.dd(PART_MODE);
+
+          match explicit_value {
             1 => PartMode::P2Nx2N,
             _ => PartMode::PNxN,
-          },
-        );
+          }
+        });
       }
       BlockPrediction::Inter => {}
     }
 
-    match {
+    {
       let Ok(explicit_value) = self.dd(PART_MODE);
-      explicit_value
-    } {
-      1 => {
-        return Ok(PartMode::P2Nx2N);
+
+      match explicit_value {
+        1 => {
+          return Ok(PartMode::P2Nx2N);
+        }
+        _ => {}
       }
-      _ => {}
     }
 
     match Equality::from(log2 == self.sps.log2_min_cb) {
       Equality::Equal => {
-        match {
+        {
           let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(1));
-          explicit_value
-        } {
-          1 => {
-            return Ok(PartMode::P2NxN);
+
+          match explicit_value {
+            1 => {
+              return Ok(PartMode::P2NxN);
+            }
+            _ => {}
           }
-          _ => {}
         }
 
         match log2 {
@@ -2148,15 +2149,14 @@ impl<'a> SliceDecoder<'a> {
           _ => {}
         }
 
-        return Ok(
-          match {
-            let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(2));
-            explicit_value
-          } {
+        return Ok({
+          let Ok(explicit_value) = self.dd(PART_MODE.wrapping_add(2));
+
+          match explicit_value {
             1 => PartMode::PNx2N,
             _ => PartMode::PNxN,
-          },
-        );
+          }
+        });
       }
       Equality::Unequal => {}
     }
@@ -2629,10 +2629,8 @@ impl<'a> SliceDecoder<'a> {
 
     match magnitude {
       5 => {
-        magnitude = {
-          let checked_value = self.extend_qp_delta()?;
-          checked_value
-        }
+        let decoded = self.extend_qp_delta()?;
+        magnitude = decoded;
       }
       _ => {}
     }

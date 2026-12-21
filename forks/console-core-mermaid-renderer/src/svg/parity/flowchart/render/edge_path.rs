@@ -350,10 +350,12 @@ where
 
             self.write_source_style(&mut style)
                 .expect("writing into a String cannot fail");
+            let rewrite_style_after_line_hop = crate::svg::parity::line_hops::rewrite_style_after_line_hop(
+                &style, self.d, work_meter,
+            )?;
+
             Some(
-                crate::svg::parity::line_hops::rewrite_style_after_line_hop(
-                    &style, self.d, work_meter,
-                )?
+                rewrite_style_after_line_hop
                 .into_owned(),
             )
         } else {
@@ -383,7 +385,7 @@ where
         }
 
         out.checkpoint()?;
-        debug_assert_eq!(out.len() - before, serialized_bytes);
+        debug_assert_eq!(out.len().wrapping_sub(before), serialized_bytes);
         let marker_attribute_span = out
             .as_str()
             .ends_with(" />")

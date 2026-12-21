@@ -252,7 +252,8 @@ fn construct_info_semantic_source_controlled(
                     push_langium_common_editor_fact(facts, &parsed.fact, "info");
                 }
                 common_seen = true;
-                offset += parsed.consumed;
+
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
             InfoStatement::ShowInfo {
                 #[cfg(feature = "editor-facts")]
@@ -267,7 +268,8 @@ fn construct_info_semantic_source_controlled(
                 {
                     push_show_info_editor_fact(facts, span);
                 }
-                offset += consumed;
+
+                match (consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
             InfoStatement::Empty { next_offset } => offset = next_offset,
             InfoStatement::Unexpected {
@@ -353,7 +355,7 @@ fn parse_info_statement(code: &str, offset: usize, allow_show_info: bool) -> Inf
         return InfoStatement::Empty { next_offset };
     }
 
-    let leading = visible.len() - visible.trim_start().len();
+    let leading = visible.len().wrapping_sub(visible.trim_start().len());
 
     if allow_show_info && let Some(token_len) = keyword_token_len(visible.trim_start(), "showInfo")
     {
@@ -362,14 +364,14 @@ fn parse_info_statement(code: &str, offset: usize, allow_show_info: bool) -> Inf
         return InfoStatement::ShowInfo {
             #[cfg(feature = "editor-facts")]
             span: SourceSpan::new(start, start + token_len),
-            consumed: leading + token_len,
+            consumed: leading.wrapping_add(token_len),
         };
     }
 
-    let bad_offset = offset + match visible.find(trimmed) {
+    let bad_offset = (::core::num::Wrapping(offset) + ::core::num::Wrapping(match visible.find(trimmed) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 0,
-    };
+    })).0;
     InfoStatement::Unexpected {
         ch: match trimmed.chars().next() {
             ::core::option::Option::Some(option_value) => option_value,
@@ -428,19 +430,19 @@ fn info_body_start_controlled(
             continue;
         }
 
-        let leading = visible.len() - trimmed.len();
-        let header_start = offset + leading;
+        let leading = visible.len().wrapping_sub(trimmed.len());
+        let header_start = offset.wrapping_add(leading);
 
         let Some(header_len) = keyword_token_len(trimmed, "info") else {
             let token_len = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
             return Ok(InfoHeader::ExpectedInfo(SourceSpan::new(
                 header_start,
-                header_start + token_len,
+                header_start.wrapping_add(token_len),
             )));
         };
 
         return Ok(InfoHeader::Body(InfoBodyStart {
-            offset: header_start + header_len,
+            offset: header_start.wrapping_add(header_len),
         }));
     }
 
@@ -464,7 +466,7 @@ fn physical_line(source: &str, offset: usize) -> (&str, usize) {
         let line = rest[..newline]
             .strip_suffix('\r')
             .unwrap_or(&rest[..newline]);
-        (line, offset + newline + 1)
+        (line, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(newline)).0, 1))
     } else {
         (rest, source.len())
     }

@@ -139,14 +139,14 @@ fn watch(
     let changed = read_changes(reading, &mut buffer)?;
 
     match changed {
-      LogChange::Quiet => continue,
-      LogChange::Changed => {}
+      LogChange::Unchanged => continue,
+      LogChange::Modified => {}
     }
 
     let Ok(activity) = latch::drain_pending().run(&mut received);
 
     match (&announcement, activity) {
-      (Announcement::AwaitingObservation, Activity::Quiet) => continue,
+      (Announcement::AwaitingObservation, Activity::Idle) => continue,
       (Announcement::Ready, _) | (Announcement::AwaitingObservation, Activity::Signaled) => {}
     }
 
@@ -161,8 +161,8 @@ fn watch(
 
 #[derive(Debug, PartialEq, Eq)]
 enum LogChange {
-  Quiet,
-  Changed,
+  Unchanged,
+  Modified,
 }
 
 fn read_changes(reading: &OwnedFd, buffer: &mut [MaybeUninit<u8>]) -> io::Result<LogChange> {
@@ -184,8 +184,8 @@ fn read_changes(reading: &OwnedFd, buffer: &mut [MaybeUninit<u8>]) -> io::Result
   }
 
   Ok(match changes.bits() {
-    0 => LogChange::Quiet,
-    _events => LogChange::Changed,
+    0 => LogChange::Unchanged,
+    _events => LogChange::Modified,
   })
 }
 
@@ -211,7 +211,7 @@ mod tests {
     file.write_all(b"==== Streaming Start ====\n")?;
 
     let observed = read_changes(&descriptor, &mut [MaybeUninit::uninit(); 4096])?;
-    assert_eq!(observed, LogChange::Changed);
+    assert_eq!(observed, LogChange::Modified);
 
     Ok(())
   }

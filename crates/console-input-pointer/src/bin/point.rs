@@ -141,7 +141,7 @@ impl From<pointer::Error> for Unpointed {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<Dependency: Clock>(asked: Request) -> impl Effect<(), Unpointed, Dependency> {
   move |clock: &mut Dependency| point(asked, clock)
 }

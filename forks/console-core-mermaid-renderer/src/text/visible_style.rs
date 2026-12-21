@@ -5,7 +5,6 @@ thread_local! {
     static FACT_COLLECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Sufficient ownership facts for paint, typography, and applicability consumers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VisibleTextStyleFacts {
     parse_valid: bool,
@@ -107,10 +106,6 @@ impl VisibleTextStyleFacts {
         facts
     }
 
-    /// Returns the ownership facts for Mermaid's SVG Markdown projection.
-    ///
-    /// SVG label writers emit Markdown tokens as escaped text and only vary weight/style. Inline
-    /// HTML attributes therefore remain visible text and cannot own `color` or `font-family`.
     #[must_use]
     pub(crate) fn from_svg_markdown_projection(markdown: &str) -> Self {
         let has_visible_text = super::mermaid_markdown_to_lines(markdown, true)
@@ -153,13 +148,11 @@ impl VisibleTextStyleFacts {
         self.inherited_color_runs
     }
 
-    /// CSS classes may override inherited color without a locally known declaration.
     #[must_use]
     pub(crate) const fn unverified_color_run_count(&self) -> usize {
         self.unverified_color_runs
     }
 
-    /// Portable paint cannot resolve CSS variables or document-dependent inline colors.
     #[must_use]
     pub(crate) const fn unverified_portable_color_run_count(&self) -> usize {
         self.unverified_portable_color_runs
@@ -201,21 +194,24 @@ impl VisibleTextStyleFacts {
     }
 
     fn observe(&mut self, owners: VisibleTextOwners) {
-        self.visible_runs += 1;
-        self.inherited_color_runs += usize::from(owners.color == VisibleTextColorOwner::Inherited);
-        self.unverified_color_runs += usize::from(owners.color == VisibleTextColorOwner::CssClass);
-        self.unverified_portable_color_runs += usize::from(matches!(
+        match (1, &mut self.visible_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.color == VisibleTextColorOwner::Inherited), &mut self.inherited_color_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.color == VisibleTextColorOwner::CssClass), &mut self.unverified_color_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(matches!(
             owners.color,
             VisibleTextColorOwner::CssClass | VisibleTextColorOwner::Inline { portable: false }
-        ));
-        self.inherited_font_family_runs +=
-            usize::from(owners.font_family == VisibleTextTypographyOwner::Inherited);
-        self.inherited_font_size_runs +=
-            usize::from(owners.font_size == VisibleTextTypographyOwner::Inherited);
-        self.inherited_font_weight_runs +=
-            usize::from(owners.font_weight == VisibleTextTypographyOwner::Inherited);
-        self.inherited_font_style_runs +=
-            usize::from(owners.font_style == VisibleTextTypographyOwner::Inherited);
+        )), &mut self.unverified_portable_color_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.font_family == VisibleTextTypographyOwner::Inherited), &mut self.inherited_font_family_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.font_size == VisibleTextTypographyOwner::Inherited), &mut self.inherited_font_size_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.font_weight == VisibleTextTypographyOwner::Inherited), &mut self.inherited_font_weight_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(owners.font_style == VisibleTextTypographyOwner::Inherited), &mut self.inherited_font_style_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 }
 

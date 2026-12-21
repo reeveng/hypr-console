@@ -147,7 +147,9 @@ pub(super) fn source_class_attr_tokens<E>(
     }
 
     for tag in [foreign_object_tag, inner] {
-        for token in parse_class_tokens(tag, checkpoint)? {
+        let class_tokens = parse_class_tokens(tag, checkpoint)?;
+
+        for token in class_tokens {
             push_unique_token(&mut tokens, &token, &mut iteration, checkpoint)?;
         }
     }

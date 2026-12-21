@@ -143,11 +143,12 @@ impl BoundsBuilder {
 }
 
 #[inline]
-fn emit_cmd_pair_no_bounds(out: &mut String, cmd: char, point: PathPoint) {
+fn emit_cmd_pair_no_bounds(out: &mut String, cmd: char, point: PathPoint) -> ::core::result::Result<(), ::core::convert::Infallible> {
     out.push(cmd);
     fmt_path_into(out, point.x);
     out.push(',');
     fmt_path_into(out, point.y);
+    ::core::result::Result::Ok(())
 }
 
 #[inline]
@@ -156,12 +157,13 @@ fn emit_cmd_pair_with_bounds(
     bounds: &mut BoundsBuilder,
     cmd: char,
     point: PathPoint,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     out.push(cmd);
     fmt_path_into(out, point.x);
     out.push(',');
     fmt_path_into(out, point.y);
     bounds.on_pair(cmd, point);
+    ::core::result::Result::Ok(())
 }
 
 fn emit_cmd_pair_impl(
@@ -169,16 +171,16 @@ fn emit_cmd_pair_impl(
     bounds: Option<&mut BoundsBuilder>,
     cmd: char,
     point: PathPoint,
-) {
-    if let Some(b) = bounds {
-        emit_cmd_pair_with_bounds(out, b, cmd, point);
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
+    ::core::result::Result::Ok(if let Some(b) = bounds {
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_with_bounds(out, b, cmd, point);
     } else {
-        emit_cmd_pair_no_bounds(out, cmd, point);
-    }
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(out, cmd, point);
+    })
 }
 
 #[inline]
-fn emit_cmd_cubic_no_bounds(out: &mut String, cubic: PathCubic) {
+fn emit_cmd_cubic_no_bounds(out: &mut String, cubic: PathCubic) -> ::core::result::Result<(), ::core::convert::Infallible> {
     out.push('C');
     fmt_path_into(out, cubic.c1.x);
     out.push(',');
@@ -191,10 +193,11 @@ fn emit_cmd_cubic_no_bounds(out: &mut String, cubic: PathCubic) {
     fmt_path_into(out, cubic.end.x);
     out.push(',');
     fmt_path_into(out, cubic.end.y);
+    ::core::result::Result::Ok(())
 }
 
 #[inline]
-fn emit_cmd_cubic_with_bounds(out: &mut String, bounds: &mut BoundsBuilder, cubic: PathCubic) {
+fn emit_cmd_cubic_with_bounds(out: &mut String, bounds: &mut BoundsBuilder, cubic: PathCubic) -> ::core::result::Result<(), ::core::convert::Infallible> {
     out.push('C');
     fmt_path_into(out, cubic.c1.x);
     out.push(',');
@@ -208,14 +211,15 @@ fn emit_cmd_cubic_with_bounds(out: &mut String, bounds: &mut BoundsBuilder, cubi
     out.push(',');
     fmt_path_into(out, cubic.end.y);
     bounds.on_cubic(cubic);
+    ::core::result::Result::Ok(())
 }
 
-fn emit_cmd_cubic_impl(out: &mut String, bounds: Option<&mut BoundsBuilder>, cubic: PathCubic) {
-    if let Some(b) = bounds {
-        emit_cmd_cubic_with_bounds(out, b, cubic);
+fn emit_cmd_cubic_impl(out: &mut String, bounds: Option<&mut BoundsBuilder>, cubic: PathCubic) -> ::core::result::Result<(), ::core::convert::Infallible> {
+    ::core::result::Result::Ok(if let Some(b) = bounds {
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_with_bounds(out, b, cubic);
     } else {
-        emit_cmd_cubic_no_bounds(out, cubic);
-    }
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_no_bounds(out, cubic);
+    })
 }
 
 #[must_use]
@@ -254,7 +258,7 @@ fn curve_monotone_path_d_impl(
         bounds: Option<&mut BoundsBuilder>,
     ) {
         let point = if swap_xy { point.swap_xy() } else { point };
-        emit_cmd_pair_impl(out, bounds, cmd, point);
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(out, bounds, cmd, point);
     }
 
     fn emit_cubic_to(
@@ -264,7 +268,7 @@ fn curve_monotone_path_d_impl(
         bounds: Option<&mut BoundsBuilder>,
     ) {
         let cubic = if swap_xy { cubic.swap_xy() } else { cubic };
-        emit_cmd_cubic_impl(out, bounds, cubic);
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(out, bounds, cubic);
     }
 
     #[must_use]
@@ -454,7 +458,7 @@ fn curve_basis_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBui
     ) {
         let [x1, x2, x3] = bezier::basis_span([previous.x, current.x, next.x]);
         let [y1, y2, y3] = bezier::basis_span([previous.y, current.y, next.y]);
-        emit_cmd_cubic_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(
             out,
             bounds,
             PathCubic::new(PathPoint::new(x1, y1), PathPoint::new(x2, y2), PathPoint::new(x3, y3)),
@@ -472,7 +476,7 @@ fn curve_basis_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBui
         match point_state {
             0 => {
                 point_state = 1;
-                emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', next);
+                let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', next);
             }
             1 => {
                 point_state = 2;
@@ -483,7 +487,7 @@ fn curve_basis_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBui
                     bezier::basis_start([previous.x, current.x]),
                     bezier::basis_start([previous.y, current.y]),
                 );
-                emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'L', line_to);
+                let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'L', line_to);
                 basis_point(&mut out, bounds_2.as_deref_mut(), previous, current, next);
             }
             _ => {
@@ -498,10 +502,10 @@ fn curve_basis_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBui
     match point_state {
         3 => {
             basis_point(&mut out, bounds_2.as_deref_mut(), previous, current, current);
-            emit_cmd_pair_impl(&mut out, bounds_2, 'L', current);
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2, 'L', current);
         }
         2 => {
-            emit_cmd_pair_impl(&mut out, bounds_2, 'L', current);
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2, 'L', current);
         }
         _ => {}
     }
@@ -537,7 +541,7 @@ fn curve_linear_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBu
         }
     };
 
-    emit_cmd_pair_impl(
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
         &mut out,
         bounds_2.as_deref_mut(),
         'M',
@@ -545,7 +549,7 @@ fn curve_linear_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBu
     );
 
     for p in points.iter().skip(1) {
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
@@ -586,22 +590,22 @@ fn curve_rounded_path_d_impl(
     for (idx, curr) in points.iter().enumerate() {
         match idx {
             0 => {
-                emit_cmd_pair_no_bounds(&mut out, 'M', PathPoint::from_layout(curr));
+                let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'M', PathPoint::from_layout(curr));
                 continue;
             },
             _ => {},
         }
 
-        if idx + 1 == points.len() {
-            emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
+        if idx.wrapping_add(1) == points.len() {
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
             continue;
         }
 
-        let prev = &points[idx - 1];
-        let next = &points[idx + 1];
+        let prev = &points[idx.wrapping_sub(1)];
+        let next = &points[idx.wrapping_add(1)];
 
         if rounded_corner_mask.is_some_and(|mask| mask.get(idx) == Some(&false)) {
-            emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
             continue;
         }
 
@@ -613,7 +617,7 @@ fn curve_rounded_path_d_impl(
         let len2 = dx2.hypot(dy2);
 
         if len1 < epsilon || len2 < epsilon {
-            emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
             continue;
         }
 
@@ -625,7 +629,7 @@ fn curve_rounded_path_d_impl(
         let angle = dot.acos();
 
         if angle < epsilon || (std::f64::consts::PI - angle).abs() < epsilon {
-            emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'L', PathPoint::from_layout(curr));
             continue;
         }
 
@@ -639,7 +643,7 @@ fn curve_rounded_path_d_impl(
         let start = PathPoint::new(curr.x - nx1 * cut_len, curr.y - ny1 * cut_len);
         let end = PathPoint::new(curr.x + nx2 * cut_len, curr.y + ny2 * cut_len);
 
-        emit_cmd_pair_no_bounds(&mut out, 'L', start);
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_no_bounds(&mut out, 'L', start);
         out.push('Q');
         fmt_path_into(&mut out, curr.x);
         out.push(',');
@@ -679,7 +683,7 @@ fn curve_natural_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsB
         }
     };
 
-    emit_cmd_pair_impl(
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
         &mut out,
         bounds_2.as_deref_mut(),
         'M',
@@ -692,7 +696,7 @@ fn curve_natural_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsB
 
     if points.len() == 2 {
         let p1 = &points[1];
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
@@ -713,8 +717,8 @@ fn curve_natural_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsB
     let (y1, y2) = bezier::natural_controls(&ys);
 
     for i in 0..points.len().saturating_sub(1) {
-        let p = &points[i + 1];
-        emit_cmd_cubic_impl(
+        let p = &points[i.wrapping_add(1)];
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             PathCubic::new(
@@ -756,7 +760,7 @@ fn curve_step_after_path_d_impl(
     };
 
     let mut prev_y = first.y;
-    emit_cmd_pair_impl(
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
         &mut out,
         bounds_2.as_deref_mut(),
         'M',
@@ -764,13 +768,13 @@ fn curve_step_after_path_d_impl(
     );
 
     for p in points.iter().skip(1) {
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
             PathPoint::new(p.x, prev_y),
         );
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
@@ -810,7 +814,7 @@ fn curve_step_before_path_d_impl(
     };
 
     let mut prev_x = first.x;
-    emit_cmd_pair_impl(
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
         &mut out,
         bounds_2.as_deref_mut(),
         'M',
@@ -818,13 +822,13 @@ fn curve_step_before_path_d_impl(
     );
 
     for p in points.iter().skip(1) {
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
             PathPoint::new(prev_x, p.y),
         );
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
@@ -860,7 +864,7 @@ fn curve_step_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuil
         }
     };
 
-    emit_cmd_pair_impl(
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
         &mut out,
         bounds_2.as_deref_mut(),
         'M',
@@ -870,19 +874,19 @@ fn curve_step_path_d_impl(points: &[LayoutPoint], bounds: Option<&mut BoundsBuil
 
     for p in points.iter().skip(1) {
         let mid_x = (prev.x + p.x) / 2.0;
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
             PathPoint::new(mid_x, prev.y),
         );
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
             PathPoint::new(mid_x, p.y),
         );
-        emit_cmd_pair_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             'L',
@@ -946,7 +950,7 @@ fn curve_cardinal_path_d_impl(
         } = segment;
         let [x1, x2] = bezier::scaled_cardinal_controls([previous.x, current.x, next.x, target.x], k);
         let [y1, y2] = bezier::scaled_cardinal_controls([previous.y, current.y, next.y, target.y], k);
-        emit_cmd_cubic_impl(out, bounds, PathCubic::new(PathPoint::new(x1, y1), PathPoint::new(x2, y2), next));
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(out, bounds, PathCubic::new(PathPoint::new(x1, y1), PathPoint::new(x2, y2), next));
     }
 
     let mut point_state = 0u8;
@@ -960,7 +964,7 @@ fn curve_cardinal_path_d_impl(
         match point_state {
             0 => {
                 point_state = 1;
-                emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', point);
+                let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', point);
             }
             1 => {
                 point_state = 2;
@@ -1002,7 +1006,7 @@ fn curve_cardinal_path_d_impl(
 
     match point_state {
         2 => {
-            emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'L', p2);
+            let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'L', p2);
         }
         3 => {
             cardinal_point(
@@ -1063,7 +1067,7 @@ fn curve_bump_path_d_impl(
     };
 
     let mut previous = PathPoint::from_layout(first);
-    emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', previous);
+    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(&mut out, bounds_2.as_deref_mut(), 'M', previous);
 
     for p in points.iter().skip(1) {
         let point = PathPoint::from_layout(p);
@@ -1072,7 +1076,7 @@ fn curve_bump_path_d_impl(
         } else {
             bezier::horizontal_controls(previous.into_curve(), point.into_curve())
         };
-        emit_cmd_cubic_impl(
+        let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(
             &mut out,
             bounds_2.as_deref_mut(),
             PathCubic::new(PathPoint::from_curve(first_2), PathPoint::from_curve(second), point),
@@ -1149,7 +1153,7 @@ fn curve_catmull_rom_path_d_with_alpha_impl(
                     [self.l23_a, self.l23_2a],
                 ],
             );
-            emit_cmd_cubic_impl(out, bounds, PathCubic::new(PathPoint::from_curve(first), PathPoint::from_curve(second), self.p2));
+            let ::core::result::Result::Ok(()) = emit_cmd_cubic_impl(out, bounds, PathCubic::new(PathPoint::from_curve(first), PathPoint::from_curve(second), self.p2));
         }
 
         fn point(
@@ -1168,7 +1172,7 @@ fn curve_catmull_rom_path_d_with_alpha_impl(
             match self.point_state {
                 0 => {
                     self.point_state = 1;
-                    emit_cmd_pair_impl(out, bounds, 'M', point);
+                    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(out, bounds, 'M', point);
                 }
                 1 => {
                     self.point_state = 2;
@@ -1195,7 +1199,7 @@ fn curve_catmull_rom_path_d_with_alpha_impl(
         fn line_end(&mut self, out: &mut String, bounds: Option<&mut BoundsBuilder>) {
             match self.point_state {
                 2 => {
-                    emit_cmd_pair_impl(out, bounds, 'L', self.p2);
+                    let ::core::result::Result::Ok(()) = emit_cmd_pair_impl(out, bounds, 'L', self.p2);
                 }
                 3 => {
 

@@ -43,11 +43,6 @@ pub(crate) fn frame_x_from_actors(
     )))
 }
 
-/// Resolves the terminal horizontal frame used by both viewport admission and SVG emission.
-///
-/// Layout-owned nested coordinates are authoritative when present. Geometry reconstruction remains
-/// the compatibility fallback for older or incomplete layouts, and the historical `critical`
-/// option-section expansion is applied after either route resolves.
 #[must_use]
 pub(crate) fn resolved_block_frame_x(
     geometry: SequenceBlockGeometry<'_>,

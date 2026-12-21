@@ -167,14 +167,14 @@ fn free(said: &str, host: Host<'_>, taken: &BTreeSet<String>) -> Result<String, 
 
   match Name::from(taken.contains(said)) {
     Name::Available => return Ok(said.to_string()),
-    Name::Taken => {}
+    Name::Exists => {}
   }
 
   let beside = format!("{said} ({domain})");
 
   match Name::from(taken.contains(&beside)) {
     Name::Available => return Ok(beside),
-    Name::Taken => {}
+    Name::Exists => {}
   }
 
   let free = (2..=u32::MAX)
@@ -189,13 +189,13 @@ fn free(said: &str, host: Host<'_>, taken: &BTreeSet<String>) -> Result<String, 
 
 enum Name {
   Available,
-  Taken,
+  Exists,
 }
 
 impl From<bool> for Name {
   fn from(taken: bool) -> Self {
     match taken {
-      true => Self::Taken,
+      true => Self::Exists,
       false => Self::Available,
     }
   }
@@ -217,7 +217,7 @@ pub fn application(bookmark: &Bookmark, icon: Option<&Path>) -> Result<Applicati
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn among<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| {
     let Ok(hers) = console_core_places::Base::Share.user().run(places);
@@ -226,7 +226,7 @@ pub fn among<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn icons<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| {
     let Ok(ours) = console_core_places::Base::Share.ours().run(places);
@@ -313,7 +313,7 @@ pub enum Indexed {
   NoDataDirectory,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn index<Places: Locations, Files: FileSystem + Writer>(
   bookmarks: &[Bookmark],
 ) -> impl Effect<Indexed, Unkept, (Places, Files)> {
@@ -331,7 +331,7 @@ pub fn index<Places: Locations, Files: FileSystem + Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn keep<'a, Files: FileSystem + Writer>(
   where_: Where<'a>,
   bookmarks: &'a [Bookmark],

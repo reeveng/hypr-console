@@ -1,9 +1,5 @@
 const MAX_SAFE_INTEGER_F64: f64 = 9_007_199_254_740_991.0;
 
-/// Removes non-semantic floating-point noise before a number enters SVG or CSS.
-///
-/// Theme sizes originate as `f32`, while layout and rendering use `f64`. Values close to an
-/// integer must therefore converge before measurement, serialization, and receipts consume them.
 #[must_use]
 pub(crate) fn canonicalize_number(mut value: f64) -> f64 {
     if !value.is_finite() {

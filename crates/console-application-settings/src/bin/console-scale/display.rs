@@ -14,15 +14,15 @@ use console_compositor::{DispatchResult, HyprctlError, Operation, Script};
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_program_lifetime::{Children, Effect, LocalChildren};
-use console_waiting::Schedule;
 use console_waiting::clock::{Clock, LiveClock};
+use console_waiting::{Ready, Schedule};
 
 const APPLY_WAIT: Duration = Duration::from_secs(2);
 const KEEP_WAIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
-pub(super) enum Fault {
+pub(super) enum DisplayError {
   Edit(io::Error),
   Editing,
   Compositor(HyprctlError),
@@ -43,7 +43,7 @@ pub(super) enum Fault {
   Usage,
 }
 
-impl fmt::Display for Fault {
+impl fmt::Display for DisplayError {
   fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Edit(fault) | Self::Confirmation(fault) => fmt::Display::fmt(fault, output),
@@ -67,12 +67,13 @@ impl fmt::Display for Fault {
   }
 }
 
-pub(super) fn edit() -> Result<File, Fault> {
-  let edit = console_compositor::LocalCompositor::run(setup::try_edit()).map_err(Fault::Edit)?;
-  edit.ok_or(Fault::Editing)
+pub(super) fn edit() -> Result<File, DisplayError> {
+  let edit =
+    console_compositor::LocalCompositor::run(setup::try_edit()).map_err(DisplayError::Edit)?;
+  edit.ok_or(DisplayError::Editing)
 }
 
-pub(super) fn edit_for_restore() -> Result<File, Fault> {
+pub(super) fn edit_for_restore() -> Result<File, DisplayError> {
   let deadline = KEEP_WAIT.saturating_add(APPLY_WAIT.saturating_mul(2));
   let Ok(schedule) = Schedule::asking_every(deadline, POLL);
   let Ok(available) =
@@ -81,14 +82,14 @@ pub(super) fn edit_for_restore() -> Result<File, Fault> {
         match console_compositor::LocalCompositor::run(setup::try_edit()) {
           Ok(Some(editing)) => Some(Ok(editing)),
           Ok(None) => None,
-          Err(fault) => Some(Err(Fault::Edit(fault))),
+          Err(fault) => Some(Err(DisplayError::Edit(fault))),
         },
       )
     }));
 
   match available {
     Some(result) => result,
-    None => Err(Fault::Editing),
+    None => Err(DisplayError::Editing),
   }
 }
 
@@ -98,71 +99,45 @@ pub(super) fn failed(fault: &str) -> core::result::Result<ExitCode, console_core
   Ok(ExitCode::FAILURE)
 }
 
-enum Applied {
-  Ready,
-  Pending,
-}
-
-impl From<bool> for Applied {
-  fn from(matches: bool) -> Self {
-    match matches {
-      true => Self::Ready,
-      false => Self::Pending,
-    }
-  }
-}
-
 fn expected(
   rule: OutputRule<'_>,
   current: &Output,
   outputs: &[Output],
-) -> core::result::Result<Applied, console_core_never::Never> {
+) -> core::result::Result<Ready, console_core_never::Never> {
   let Ok(reading) = current.rule(outputs);
-  let Ok(current_mode) = current.current_mode();
-  let Ok(agreement) = current_mode.matches(Mode {
-    size: rule.mode,
-    refresh: rule.refresh,
-  });
+  let Ok(mode) = current.current_mode();
+  let Ok(agreement) = rule.matches_mode_and_scale(mode, current.scale);
   let matches = agreement == ModeMatch::Same
-    && (reading.scale.0 - rule.scale.0).abs() < 0.0001
     && reading.transform == rule.transform
     && reading.mirror == rule.mirror
     && (rule.mirror.is_some() || reading.position == rule.position);
 
-  Ok(Applied::from(matches))
+  Ok(Ready::from(matches))
 }
 
-pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), Fault> {
+pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), DisplayError> {
   let applied_rule = console_compositor::LocalCompositor::run(setup::configure_output(rule, id))
-    .map_err(|fault| Fault::Rejected(fault.to_string()))?;
+    .map_err(|fault| DisplayError::Rejected(fault.to_string()))?;
 
   let Ok(patience) = Schedule::asking_every(APPLY_WAIT, POLL);
-  let Ok(applied) =
-    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
-      let outputs =
-        match console_compositor::LocalCompositor::run(console_compositor::ask(Outputs)) {
-          Ok(outputs) => outputs,
-          Err(fault) => return Ok(Some(Err(Fault::Compositor(fault)))),
-        };
-
-      let current = match outputs
+  let confirmed = LiveClock::run(console_waiting::confirm(
+    patience,
+    &mut (),
+    applied_rule,
+    |()| {
+      console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
+        .map_err(DisplayError::Compositor)
+    },
+    |desired, outputs| {
+      let current = outputs
         .iter()
-        .find(|output| output.connector == applied_rule.connector && output.id == id)
-      {
-        Some(current) => current,
-        None => return Ok(Some(Err(Fault::Disconnected))),
-      };
-
-      Ok(match expected(applied_rule, current, &outputs) {
-        Ok(Applied::Ready) => Some(Ok(())),
-        Ok(Applied::Pending) => None,
-      })
-    }));
-
-  match applied {
-    Some(present) => present,
-    None => Err(Fault::NotApplied),
-  }
+        .find(|output| output.connector == desired.connector && output.id == id)
+        .ok_or(DisplayError::Disconnected)?;
+      let Ok(agreement) = expected(*desired, current, outputs);
+      Ok(agreement)
+    },
+  ))?;
+  confirmed.map(|_outputs| ()).ok_or(DisplayError::NotApplied)
 }
 
 #[must_use]
@@ -186,9 +161,13 @@ pub(super) fn restored(
   })
 }
 
-fn restore(mut previous: OutputRule<'_>, wanted: OutputRule<'_>, id: i64) -> Result<(), Fault> {
+fn restore(
+  mut previous: OutputRule<'_>,
+  wanted: OutputRule<'_>,
+  id: i64,
+) -> Result<(), DisplayError> {
   let live = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
-    .map_err(Fault::Compositor)?;
+    .map_err(DisplayError::Compositor)?;
 
   let current = live
     .iter()
@@ -208,40 +187,40 @@ fn restore(mut previous: OutputRule<'_>, wanted: OutputRule<'_>, id: i64) -> Res
 }
 
 enum Confirmation {
-  Keep,
+  Retain,
   Revert,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn keep<TimeSource: Clock>(
   children: &mut impl Children,
-) -> impl Effect<Confirmation, Fault, TimeSource> {
+) -> impl Effect<Confirmation, DisplayError, TimeSource> {
   move |clock: &mut TimeSource| keep_with(children, clock)
 }
 
 fn keep_with(
   children: &mut impl Children,
   clock: &mut impl Clock,
-) -> Result<Confirmation, Fault> {
+) -> Result<Confirmation, DisplayError> {
   let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Confirm.command());
   command
     .env(CONFIRM_DOES, "Keep")
     .arg("Keep these display settings? Reverting in 15 seconds.");
   let mut dialog = console_program_lifetime::let_go()
     .run(&mut command)
-    .map_err(Fault::Confirmation)?;
+    .map_err(DisplayError::Confirmation)?;
   let Ok(patience) = Schedule::asking_every(KEEP_WAIT, POLL);
   let mut checking = (&mut dialog, &mut *children);
   let Ok(answer) =
     console_waiting::until_some_handed(patience, &mut checking, |(dialog_2, children_2)| {
       Ok(match dialog_2.try_wait().run(&mut **children_2) {
         Ok(Some(status)) => Some(match status.code() {
-          Some(0) => Ok(Confirmation::Keep),
+          Some(0) => Ok(Confirmation::Retain),
           Some(1) => Ok(Confirmation::Revert),
-          Some(_) | None => Err(Fault::ConfirmationStatus(status)),
+          Some(_) | None => Err(DisplayError::ConfirmationStatus(status)),
         }),
         Ok(None) => None,
-        Err(fault) => Some(Err(Fault::Confirmation(fault))),
+        Err(fault) => Some(Err(DisplayError::Confirmation(fault))),
       })
     })
     .run(clock);
@@ -256,15 +235,18 @@ fn keep_with(
     Ok(()) => {}
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::InvalidInput) {
       Ordering::Equal => {}
-      Ordering::Less | Ordering::Greater => return Err(Fault::Confirmation(fault)),
+      Ordering::Less | Ordering::Greater => return Err(DisplayError::Confirmation(fault)),
     },
   }
 
-  let _status = dialog.wait().run(children).map_err(Fault::Confirmation)?;
+  let _status = dialog
+    .wait()
+    .run(children)
+    .map_err(DisplayError::Confirmation)?;
   outcome
 }
 
-fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> {
+fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), DisplayError> {
   match before {
     [] => {
       return Ok(());
@@ -275,7 +257,7 @@ fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> 
   let (after, outputs) = console_compositor::LocalCompositor::run(
     console_compositor::ask_together(WorkspaceLocations, Outputs),
   )
-  .map_err(Fault::Observation)?;
+  .map_err(DisplayError::Observation)?;
   let connected: std::collections::HashSet<_> = outputs
     .iter()
     .filter(|output| output.mirror.is_none())
@@ -318,7 +300,7 @@ fn restore_workspaces(before: &[setup::WorkspaceLocation]) -> Result<(), Fault> 
 
   match answer {
     DispatchResult::Success => Ok(()),
-    DispatchResult::Failure(reason) => Err(Fault::Rejected(reason)),
+    DispatchResult::Failure(reason) => Err(DisplayError::Rejected(reason)),
   }
 }
 
@@ -331,8 +313,8 @@ fn with_mode<'a>(
   display: &Output,
   rule: OutputRule<'a>,
   written: &str,
-) -> Result<OutputRule<'a>, Fault> {
-  let mode = Mode::read(written).map_err(|_invalid| Fault::UnsupportedMode)?;
+) -> Result<OutputRule<'a>, DisplayError> {
+  let mode = Mode::read(written).map_err(|_invalid| DisplayError::UnsupportedMode)?;
   let Ok(current) = display.current_mode();
   let Ok(agreement) = current.matches(mode);
 
@@ -345,7 +327,7 @@ fn with_mode<'a>(
     .available_modes
     .contains(&mode)
     .then_some(())
-    .ok_or(Fault::UnsupportedMode)?;
+    .ok_or(DisplayError::UnsupportedMode)?;
 
   let scale = match mode.size.cmp(&display.mode) {
     Ordering::Equal => rule.scale,
@@ -366,9 +348,9 @@ fn change<'a>(
   display: &'a Output,
   outputs: &'a [Output],
   arguments: &[String],
-) -> Result<Change<'a>, Fault> {
+) -> Result<Change<'a>, DisplayError> {
   let Ok(mut rule) = display.rule(outputs);
-  let (action, operands) = arguments.split_first().ok_or(Fault::Usage)?;
+  let (action, operands) = arguments.split_first().ok_or(DisplayError::Usage)?;
 
   match (action.as_str(), operands) {
     ("mode", [mode]) => {
@@ -379,17 +361,17 @@ fn change<'a>(
       let side_2 = Side::ALL
         .into_iter()
         .find(|one| one.word() == Ok(side.as_str()))
-        .ok_or(Fault::InvalidSide)?;
+        .ok_or(DisplayError::InvalidSide)?;
       let Ok(mut anchors) = display::outputs_for_layout(display, outputs);
       let anchor_2 = anchors
         .find(|output| &output.connector == anchor)
-        .ok_or(Fault::MissingReference)?;
+        .ok_or(DisplayError::MissingReference)?;
       let Ok(at) = display::placed(display, anchor_2, side_2);
       let Ok(placement) = display::placement(display, at, outputs);
 
       match placement {
         display::Placement::Overlapping => {
-          return Err(Fault::Overlap);
+          return Err(DisplayError::Overlap);
         }
         display::Placement::Available => {}
       }
@@ -401,7 +383,7 @@ fn change<'a>(
       Ordering::Equal => {}
       Ordering::Less | Ordering::Greater => {
         let Ok(extended) = display::extend(display, outputs);
-        let checked_value = extended.ok_or(Fault::MissingExtendedDisplay)?;
+        let checked_value = extended.ok_or(DisplayError::MissingExtendedDisplay)?;
         rule.position = checked_value;
         rule.mirror = None;
       }
@@ -410,29 +392,29 @@ fn change<'a>(
       let Ok(mut sources) = display::mirror_sources(display, outputs);
       let source_2 = sources
         .find(|output| &output.connector == source)
-        .ok_or(Fault::UnavailableMirror)?;
+        .ok_or(DisplayError::UnavailableMirror)?;
       rule.position = source_2.position;
       rule.mirror = Some(&source_2.connector);
     }
-    _invalid => return Err(Fault::Usage),
+    _invalid => return Err(DisplayError::Usage),
   }
 
   Ok(match expected(rule, display, outputs) {
-    Ok(Applied::Ready) => Change::Unchanged,
-    Ok(Applied::Pending) => Change::Wanted(rule),
+    Ok(Ready::Yes) => Change::Unchanged,
+    Ok(Ready::NotYet) => Change::Wanted(rule),
   })
 }
 
 enum TrialFault {
-  Change(Fault),
+  Change(DisplayError),
   Rollback {
-    initial: Option<Fault>,
-    restore: Fault,
+    initial: Option<DisplayError>,
+    restore: DisplayError,
   },
 }
 
-impl From<Fault> for TrialFault {
-  fn from(fault: Fault) -> Self {
+impl From<DisplayError> for TrialFault {
+  fn from(fault: DisplayError) -> Self {
     Self::Change(fault)
   }
 }
@@ -454,12 +436,14 @@ impl fmt::Display for TrialFault {
 }
 
 fn trial(arguments: &[String]) -> Result<ExitCode, TrialFault> {
-  let (connector, arguments_2) = arguments.split_first().ok_or(Fault::MissingConnector)?;
+  let (connector, arguments_2) = arguments
+    .split_first()
+    .ok_or(DisplayError::MissingConnector)?;
   let _editing = edit()?;
   let outputs = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
-    .map_err(Fault::Compositor)?;
+    .map_err(DisplayError::Compositor)?;
   let Ok(chosen) = selected(&outputs, Some(connector));
-  let display = chosen.ok_or(Fault::UnknownOutput)?;
+  let display = chosen.ok_or(DisplayError::UnknownOutput)?;
   let change = change(display, &outputs, arguments_2)?;
   let wanted = match change {
     Change::Unchanged => return Ok(ExitCode::SUCCESS),
@@ -471,12 +455,12 @@ fn trial(arguments: &[String]) -> Result<ExitCode, TrialFault> {
     Ordering::Equal => Vec::new(),
     Ordering::Less | Ordering::Greater => {
       console_compositor::LocalCompositor::run(console_compositor::ask(WorkspaceLocations))
-        .map_err(Fault::Compositor)?
+        .map_err(DisplayError::Compositor)?
     }
   };
   let initial =
     match apply(wanted, display.id).and_then(|()| LiveClock::run(keep(&mut LocalChildren))) {
-      Ok(Confirmation::Keep) => return Ok(ExitCode::SUCCESS),
+      Ok(Confirmation::Retain) => return Ok(ExitCode::SUCCESS),
       Ok(Confirmation::Revert) => None,
       Err(fault) => Some(fault),
     };

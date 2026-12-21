@@ -85,7 +85,7 @@ pub fn checksums(blocks: &[Block], output: &mut [u32]) -> Result<(), BatchError>
 
   (!(blocks.len() != output.len()))
     .then_some(())
-    .ok_or_else(|| BatchError::OutputLength)?;
+    .ok_or(BatchError::OutputLength)?;
 
   for (block, checksum) in blocks.iter().zip(output) {
     let Ok(value) = fnv1a::of32(block);

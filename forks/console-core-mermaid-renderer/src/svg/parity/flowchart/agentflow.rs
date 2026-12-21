@@ -14,7 +14,7 @@ const KINDS: [&str; 7] = [
 
 #[must_use]
 fn container_slot(ContainerSlotArguments { ordinal, palette_len }: ContainerSlotArguments) -> usize {
-    (KINDS.len() + ordinal.wrapping_rem(palette_len.saturating_sub(KINDS.len()).max(1))) % palette_len
+    KINDS.len().wrapping_add(ordinal.wrapping_rem(palette_len.saturating_sub(KINDS.len()).max(1))) % palette_len
 }
 
 struct ContainerSlotArguments {
@@ -105,8 +105,6 @@ pub(super) fn write_css(
     out.checkpoint()
 }
 
-/// Port of flowchart/styles.ts genColor. Shape attributes are stamped using this same
-/// border palette length; inline author styles retain their normal CSS precedence.
 pub(super) fn write_flowchart_container_css(
     out: &mut impl SvgOutput,
     diagram_id: impl std::fmt::Display + Copy,

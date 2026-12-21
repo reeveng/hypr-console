@@ -132,7 +132,7 @@ impl ConfirmationServices for LocalConfirmation {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn to<Value, Dependency: ConfirmationServices>(
   doing: &str,
   work: impl FnOnce() -> Value,
@@ -144,7 +144,7 @@ pub fn to<Value, Dependency: ConfirmationServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn timing<Value, Dependency: ConfirmationServices>(
   asked: Confirmed,
   doing: &str,
@@ -165,13 +165,13 @@ pub fn timing<Value, Dependency: ConfirmationServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn started<Dependency: MonotonicClock<Instant = Instant>>()
 -> impl Effect<Instant, Never, Dependency> {
   |services: &mut Dependency| monotonic_time().run(&mut &*services)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ended<Dependency: ConfirmationServices>(
   doing: &str,
   began: Instant,
@@ -250,7 +250,7 @@ fn observed_moment() -> Result<Moment, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn chosen_in<Dependency: Reader>(owner_home: &Path) -> impl Effect<Measuring, Never, Dependency> {
   move |files: &mut Dependency| chosen_in_with(owner_home, files)
 }
@@ -280,7 +280,7 @@ fn chosen_in_with(owner_home: &Path, files: &mut impl Reader) -> Result<Measurin
   measuring::read(chosen)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn record_timings<Dependency: ConfirmationServices>(
   owner_home: &Path,
   stages: &[(&'static str, Duration)],

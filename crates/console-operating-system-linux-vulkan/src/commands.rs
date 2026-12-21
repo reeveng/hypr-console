@@ -22,27 +22,38 @@ struct Fence<'device> {
 }
 
 impl FenceAction {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the command owner observes its live fence before allowing its command buffer and submitted resources to be reused")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the command owner observes its live fence before allowing its command buffer and submitted resources to be reused"
+    )
   )]
   fn perform<'device>(self) -> impl Effect<Observation, vk::Result, Fence<'device>> {
     move |fence: &mut Fence<'device>| {
       // SAFETY: The fence belongs to this live device. The command owner exclusively accesses the device's queue and fence.
       unsafe {
         match self {
-          Self::Probe => fence.device.get_fence_status(fence.handle).map(Observation::from),
+          Self::Probe => fence
+            .device
+            .get_fence_status(fence.handle)
+            .map(Observation::from),
           Self::Wait(completion) => {
             let timeout = match completion {
               Completion::Bounded => SUBMISSION_BUDGET_NANOSECONDS,
               Completion::Blocking => u64::MAX,
             };
 
-            fence.device.wait_for_fences(&[fence.handle], true, timeout)
+            fence
+              .device
+              .wait_for_fences(&[fence.handle], true, timeout)
               .map(|()| Observation::Complete)
           }
-          Self::Drain => fence.device.device_wait_idle().map(|()| Observation::Complete),
+          Self::Drain => fence
+            .device
+            .device_wait_idle()
+            .map(|()| Observation::Complete),
         }
       }
     }
@@ -52,10 +63,14 @@ impl FenceAction {
 impl Commands {
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the command owner creates the queue-family pool, its buffer, and its fence through Vulkan's raw handle API")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the command owner creates the queue-family pool, its buffer, and its fence through Vulkan's raw handle API"
+    )
   )]
   pub(super) fn open(device: &Device) -> io::Result<Self> {
-    let options = vk::CommandPoolCreateInfo::default().queue_family_index(device.family)
+    let options = vk::CommandPoolCreateInfo::default()
+      .queue_family_index(device.family)
       .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
     // SAFETY: The family was enabled when this live device was created.
     let pool = unsafe { device.raw.create_command_pool(&options, None) }.map_err(fault)?;
@@ -66,13 +81,23 @@ impl Commands {
       fence: vk::Fence::null(),
       submission: Submission::default(),
     };
-    let allocation = vk::CommandBufferAllocateInfo::default().command_pool(pool)
-      .level(vk::CommandBufferLevel::PRIMARY).command_buffer_count(1);
+    let allocation = vk::CommandBufferAllocateInfo::default()
+      .command_pool(pool)
+      .level(vk::CommandBufferLevel::PRIMARY)
+      .command_buffer_count(1);
     // SAFETY: The new pool belongs to this device and is used only here.
     let buffers = unsafe { device.raw.allocate_command_buffers(&allocation) }.map_err(fault)?;
-    let buffer = buffers.first().copied().ok_or_else(|| io::Error::other("Vulkan did not allocate a command buffer"))?;
+    let buffer = buffers
+      .first()
+      .copied()
+      .ok_or_else(|| io::Error::other("Vulkan did not allocate a command buffer"))?;
     // SAFETY: The device is live, and this fence starts unsignaled.
-    let fence = unsafe { device.raw.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(fault)?;
+    let fence = unsafe {
+      device
+        .raw
+        .create_fence(&vk::FenceCreateInfo::default(), None)
+    }
+    .map_err(fault)?;
     commands.buffer = buffer;
     commands.fence = fence;
 
@@ -85,7 +110,10 @@ impl Commands {
 
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the command owner checks that its previous batch completed before recording and queueing a new batch with the same Vulkan handles")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the command owner checks that its previous batch completed before recording and queueing a new batch with the same Vulkan handles"
+    )
   )]
   pub(super) fn submit(
     &mut self,
@@ -94,7 +122,8 @@ impl Commands {
     record: impl FnOnce(vk::CommandBuffer),
   ) -> io::Result<()> {
     self.ready()?;
-    let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+    let begin =
+      vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
     let enqueue = |owner: &mut Self| {
       let buffers = [owner.buffer];
       let submission = vk::SubmitInfo::default().command_buffers(&buffers);
@@ -120,7 +149,10 @@ impl Commands {
 
     match action {
       Some(effect) => {
-        let mut fence = Fence { device: &self.raw, handle: self.fence };
+        let mut fence = Fence {
+          device: &self.raw,
+          handle: self.fence,
+        };
 
         match effect.perform().run(&mut fence) {
           Ok(observed) => {
@@ -162,7 +194,10 @@ impl Commands {
 impl Drop for Commands {
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the command owner destroys its own Vulkan fence and pool after draining submitted work")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the command owner destroys its own Vulkan fence and pool after draining submitted work"
+    )
   )]
   fn drop(&mut self) {
     match self.drain() {

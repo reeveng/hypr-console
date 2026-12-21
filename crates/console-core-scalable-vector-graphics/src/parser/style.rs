@@ -74,12 +74,13 @@ pub(crate) fn resolve_fill(
       return Ok(Some(Fill {
         paint: Paint::Color(black),
         opacity: Opacity::ONE,
-        rule: match {
+        rule: {
           let Ok(explicit_value) = node.find_attribute(AId::ClipRule);
-          explicit_value
-        } {
-          ::core::option::Option::Some(explicit_present) => explicit_present,
-          ::core::option::Option::None => crate::tree::FillRule::NonZero,
+
+          match explicit_value {
+            ::core::option::Option::Some(explicit_present) => explicit_present,
+            ::core::option::Option::None => crate::tree::FillRule::NonZero,
+          }
         },
         context_element: None,
       }));
@@ -101,7 +102,7 @@ pub(crate) fn resolve_fill(
         None => return Ok(None),
       };
 
-      match {
+      {
         let Ok(explicit_value) = convert_paint(
           node,
           value,
@@ -111,10 +112,11 @@ pub(crate) fn resolve_fill(
           &mut sub_opacity,
           cache,
         );
-        explicit_value
-      } {
-        Some(value_2) => value_2,
-        None => return Ok(None),
+
+        match explicit_value {
+          Some(value_2) => value_2,
+          None => return Ok(None),
+        }
       }
     }
     None => {
@@ -177,7 +179,7 @@ pub(crate) fn resolve_stroke(
         None => return Ok(None),
       };
 
-      match {
+      {
         let Ok(explicit_value) = convert_paint(
           node,
           value,
@@ -187,10 +189,11 @@ pub(crate) fn resolve_stroke(
           &mut sub_opacity,
           cache,
         );
-        explicit_value
-      } {
-        Some(value_2) => value_2,
-        None => return Ok(None),
+
+        match explicit_value {
+          Some(value_2) => value_2,
+          None => return Ok(None),
+        }
       }
     }
     None => {
@@ -236,19 +239,21 @@ pub(crate) fn resolve_stroke(
     miterlimit: miterlimit_3,
     opacity: sub_opacity * stroke_opacity,
     width,
-    linecap: match {
+    linecap: {
       let Ok(explicit_value) = node.find_attribute(AId::StrokeLinecap);
-      explicit_value
-    } {
-      ::core::option::Option::Some(explicit_present) => explicit_present,
-      ::core::option::Option::None => crate::tree::LineCap::Butt,
+
+      match explicit_value {
+        ::core::option::Option::Some(explicit_present) => explicit_present,
+        ::core::option::Option::None => crate::tree::LineCap::Butt,
+      }
     },
-    linejoin: match {
+    linejoin: {
       let Ok(explicit_value) = node.find_attribute(AId::StrokeLinejoin);
-      explicit_value
-    } {
-      ::core::option::Option::Some(explicit_present) => explicit_present,
-      ::core::option::Option::None => crate::tree::LineJoin::Miter,
+
+      match explicit_value {
+        ::core::option::Option::Some(explicit_present) => explicit_present,
+        ::core::option::Option::None => crate::tree::LineJoin::Miter,
+      }
     },
     context_element,
   };

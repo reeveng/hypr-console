@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -130,26 +131,6 @@ enum Engine {
   Shared(PoolId),
 }
 
-struct TemporaryProfile(PathBuf);
-
-impl Drop for TemporaryProfile {
-  fn drop(&mut self) {
-    {
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::remove_folder_tree(&self.0),
-      ) {
-        Err(fault) => {
-          console_core_logging::warn!(
-            "removing temporary Chromium directory {}: {fault}",
-            self.0.display()
-          );
-        }
-        ::core::result::Result::Ok(_) => {}
-      };
-    }
-  }
-}
-
 #[derive(Default)]
 pub(crate) struct PrivateChromium {
   pool: Option<Pool>,
@@ -163,7 +144,7 @@ struct Pool {
   id: PoolId,
   control: OwnedFd,
   _process: Forked,
-  _profile: TemporaryProfile,
+  _profile: TemporaryPath,
 }
 
 impl Pool {
@@ -173,12 +154,14 @@ impl Pool {
     services: &mut impl RendererProcesses,
   ) -> io::Result<Self> {
     let temporary_profile = services.temporary_profile()?;
-    let profile = TemporaryProfile(temporary_profile);
+    let Ok(profile) = TemporaryPath::directory(temporary_profile, |_, fault| {
+      console_core_logging::warn!("removing temporary Chromium profile: {fault}")
+    });
     let (control, peer) = services.channel()?;
     let Ok(mut command) = console_core_external_programs::command_for(executable);
     command
       .arg("--chromium-pool")
-      .arg(&profile.0)
+      .arg(&profile)
       .stdin(Stdio::from(peer));
     let process = services.spawn(&mut command)?;
     Ok(Self {
@@ -217,7 +200,7 @@ impl Pool {
 }
 
 impl PrivateChromium {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn tab<Services: RendererProcesses>(
     &mut self,
     executable: &Path,
@@ -296,7 +279,7 @@ impl PrivateChromium {
 }
 
 impl Worker {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Services: RendererProcesses>(
     executable: &Path,
   ) -> impl Effect<Self, io::Error, Services> {
@@ -314,7 +297,7 @@ impl Worker {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn request<Channel: RendererChannel>(
     &self,
     request: &Request,
@@ -325,12 +308,12 @@ impl Worker {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive<Channel: RendererChannel>(&self) -> impl Effect<Packet, io::Error, Channel> {
     console_browser_renderer::receive(self.channel.as_fd())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn release_frame<Channel: RendererChannel>(&self) -> impl Effect<(), io::Error, Channel> {
     console_browser_renderer::send(
       self.channel.as_fd(),

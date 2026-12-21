@@ -86,7 +86,7 @@ impl Context {
     Ok(ContextBuilder::default())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn keymap_from_names<Dependency: FileSystem>(
     &self,
     mut diagnostics: impl DiagnosticHandler,
@@ -143,7 +143,7 @@ impl Context {
     compilation.handle_item(diagnostics, &mut item, files)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn keymap_from_bytes<Dependency: FileSystem>(
     &self,
     mut diagnostics: impl DiagnosticHandler,

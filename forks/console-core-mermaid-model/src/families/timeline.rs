@@ -4,10 +4,6 @@
 pub struct TimelineTask {
     pub id: i64,
     pub section: String,
-    /// Index of the authored section occurrence in `TimelineDiagramModel::sections`.
-    ///
-    /// `None` represents a task without parser-backed occurrence ownership, including tasks
-    /// authored before any section and legacy direct models.
     #[serde(
         default,
         rename = "sectionIndex",
@@ -31,10 +27,6 @@ pub enum TimelineDirection {
     TopDown,
 }
 
-/// Canonical meaning of a Timeline diagram, without compatibility-output state.
-///
-/// Collection fields retain their canonical deserialization requirements. The retired full
-/// wrapper's permissive collection defaults are not a canonical model import contract.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct TimelineDiagramModel {
     #[serde(default)]
@@ -48,10 +40,6 @@ pub struct TimelineDiagramModel {
     pub tasks: Vec<TimelineTask>,
 }
 
-/// Declared compatibility output shape retained independently of JSON projection.
-///
-/// Full source construction distinguishes empty input from a header-only model. Manual output
-/// defaults to `Model`; this declaration does not authenticate source admission.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimelineOutputData {

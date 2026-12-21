@@ -35,7 +35,7 @@ pub(crate) fn layout_packet_diagram_typed(
     let has_title = title_from_semantic.or(title_from_meta).is_some();
 
     let words_count = model.packet.len();
-    let svg_height = total_row_height * ((words_count + 1) as f64)
+    let svg_height = total_row_height * (words_count.wrapping_add(1) as f64)
         - if has_title { 0.0 } else { cfg.row_height };
     let svg_width = cfg.bit_width * (cfg.bits_per_row as f64) + 2.0;
 
@@ -61,7 +61,7 @@ pub(crate) fn layout_packet_diagram_typed(
                 })?;
             let first_column = block.start % cfg.bits_per_row;
 
-            if bits > cfg.bits_per_row - first_column {
+            if bits > ::core::primitive::i64::wrapping_sub(cfg.bits_per_row, first_column) {
                 return Err(Error::InvalidModel {
                     message: "Packet block range crosses a row boundary".to_string(),
                 });
@@ -69,7 +69,7 @@ pub(crate) fn layout_packet_diagram_typed(
 
             let column = match cfg.bit_order {
                 PacketBitOrder::Ascending => first_column,
-                PacketBitOrder::Descending => cfg.bits_per_row - first_column - bits,
+                PacketBitOrder::Descending => ::core::primitive::i64::wrapping_sub(::core::primitive::i64::wrapping_sub(cfg.bits_per_row, first_column), bits),
             };
             let block_x = column as f64 * cfg.bit_width + 1.0;
             let width = bits as f64 * cfg.bit_width - cfg.padding_x;

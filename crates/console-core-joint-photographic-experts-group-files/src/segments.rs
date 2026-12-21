@@ -347,14 +347,14 @@ fn every_table(tables: &mut Tables, payload: &[u8], one: OneTable) -> Result<(),
 }
 
 enum TableSetup {
-  Keep,
+  Retain,
   InstallDefault,
 }
 
 impl From<bool> for TableSetup {
   fn from(present: bool) -> Self {
     match present {
-      true => Self::Keep,
+      true => Self::Retain,
       false => Self::InstallDefault,
     }
   }
@@ -383,7 +383,7 @@ fn avi_tables(tables: &mut Tables) -> Result<(), JpegError> {
     ),
   ] {
     match TableSetup::from(slot.is_some()) {
-      TableSetup::Keep => {}
+      TableSetup::Retain => {}
       TableSetup::InstallDefault => {
         let table = crate::huffman::huffman(counts, symbols)?;
         *slot = Some(table);

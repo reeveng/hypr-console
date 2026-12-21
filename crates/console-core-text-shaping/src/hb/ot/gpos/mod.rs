@@ -1,7 +1,8 @@
 //! OpenType GPOS lookups.
 
+use console_core_font_reading::array::FontSlice;
+
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
-use console_core_number_conversion::fitted;
 use console_core_font_reading::{
   FontData, Overlap, Presence,
   tables::{
@@ -10,106 +11,203 @@ use console_core_font_reading::{
   },
   types::F2Dot14,
 };
+use console_core_number_conversion::fitted;
 
 mod cursive;
 mod mark;
 mod pair;
 mod single;
 
-fn read_value(data: &FontData<'_>, offset: &mut usize) -> Option<i32> {
+fn read_value(
+  data: &FontData<'_>,
+  offset: &mut u64,
+) -> core::result::Result<Option<i32>, console_core_never::Never> {
   let Ok(position) = fitted::<_, u64>(*offset);
-  let value = data.read_at::<i16>(position).ok()?;
-  *offset += 2;
-  Some(i32::from(value))
+  let value = match match data.read_at::<i16>(position) {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  *offset = (*offset).wrapping_add(2);
+
+  Ok(Some(i32::from(value)))
 }
 
 fn read_delta(
   data: &FontData<'_>,
-  offset: &mut usize,
+  offset: &mut u64,
   variation_store: &ItemVariationStore<'_>,
   coords: &[F2Dot14],
-) -> Option<f32> {
+) -> core::result::Result<Option<f32>, console_core_never::Never> {
   let Ok(position) = fitted::<_, u64>(*offset);
-  let relative_offset = data.read_at::<u16>(position).ok()?;
-  *offset += 2;
+  let relative_offset = match match data.read_at::<u16>(position) {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  *offset = (*offset).wrapping_add(2);
   let record_offset = match relative_offset {
-    0 => return Some(0.0),
-    offset => u64::from(offset),
+    0 => return Ok(Some(0.0)),
+    offset_2 => u64::from(offset_2),
   };
 
   const VARIATION_INDEX_FORMAT: u16 = 0x8000;
-  let format = data.read_at::<u16>(record_offset + 4).ok()?;
+  let format = match match data.read_at::<u16>(u64::wrapping_add(record_offset, 4)) {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+
   match format {
     VARIATION_INDEX_FORMAT => {}
-    _ => return Some(0.0),
+    _ => return Ok(Some(0.0)),
   }
 
-  let outer = data.read_at::<u16>(record_offset).ok()?;
-  let inner = data.read_at::<u16>(record_offset + 2).ok()?;
-  let value = variation_store
-    .compute_float_delta(DeltaSetIndex { outer, inner }, coords)
-    .unwrap_or_default()
-    .to_f64() as f32;
-  Some(value)
+  let outer = match match data.read_at::<u16>(record_offset) {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  let inner = match match data.read_at::<u16>(u64::wrapping_add(record_offset, 2)) {
+    ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+    ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+  } {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
+  let ::core::result::Result::Ok(value) = ::console_core_number_conversion::nearest_f32_from_f64(
+    match variation_store.compute_float_delta(DeltaSetIndex { outer, inner }, coords) {
+      Ok(value) => value,
+      Err(_unavailable_delta) => Default::default(),
+    }
+    .to_f64(),
+  );
+
+  Ok(Some(value))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Adjustment {
   Unchanged,
-  Changed,
+  Modified,
 }
+
+struct ValueOffset(u64);
 
 fn apply_value(
   ctx: &mut hb_ot_apply_context_t,
-  idx: usize,
+  idx: u64,
   data: &FontData,
-  mut offset: usize,
+  ValueOffset(mut offset): ValueOffset,
   format: ValueFormat,
-) -> Option<Adjustment> {
+) -> core::result::Result<Option<Adjustment>, console_core_never::Never> {
   let scale = ctx.scale;
-  let pos = &mut ctx.buffer.pos[idx];
-  let is_horizontal = ctx.buffer.direction.is_horizontal();
+  let pos = match ctx.buffer.pos.font_record_mut(idx) {
+    Ok(element) => element,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+  let Ok(ctx_is_horizontal) = ctx.buffer.direction.is_horizontal();
+  let is_horizontal = matches!(
+    ctx_is_horizontal,
+    crate::explicit_answers::Orientation::Horizontal
+  );
   let mut has_nonzero_value = false;
 
   let Ok(x_placement) = format.contains(ValueFormat::X_PLACEMENT);
+
   match x_placement {
     Presence::Present => {
-      let value = read_value(data, &mut offset)?;
+      let value = {
+        let Ok(explicit_value) = read_value(data, &mut offset);
+
+        match explicit_value {
+          Some(explicit_value_2) => explicit_value_2,
+          None => return Ok(None),
+        }
+      };
       has_nonzero_value |= value != 0;
-      pos.x_offset += scale.scale_x(value);
+
+      {
+        let Ok(amount) = scale.scale_x(value);
+        pos.x_offset = i32::wrapping_add(pos.x_offset, amount);
+      };
     }
     Presence::Absent => {}
   }
 
   let Ok(y_placement) = format.contains(ValueFormat::Y_PLACEMENT);
+
   match y_placement {
     Presence::Present => {
-      let value = read_value(data, &mut offset)?;
+      let value = {
+        let Ok(explicit_value) = read_value(data, &mut offset);
+
+        match explicit_value {
+          Some(explicit_value_3) => explicit_value_3,
+          None => return Ok(None),
+        }
+      };
       has_nonzero_value |= value != 0;
-      pos.y_offset += scale.scale_y(value);
+
+      {
+        let Ok(amount) = scale.scale_y(value);
+        pos.y_offset = i32::wrapping_add(pos.y_offset, amount);
+      };
     }
     Presence::Absent => {}
   }
 
   let Ok(x_advance) = format.contains(ValueFormat::X_ADVANCE);
+
   match (x_advance, is_horizontal) {
     (Presence::Present, true) => {
-      let value = read_value(data, &mut offset)?;
+      let value = {
+        let Ok(explicit_value) = read_value(data, &mut offset);
+
+        match explicit_value {
+          Some(explicit_value_4) => explicit_value_4,
+          None => return Ok(None),
+        }
+      };
       has_nonzero_value |= value != 0;
-      pos.x_advance += scale.scale_x(value);
+
+      {
+        let Ok(amount) = scale.scale_x(value);
+        pos.x_advance = i32::wrapping_add(pos.x_advance, amount);
+      };
     }
-    (Presence::Present, false) => offset += 2,
+    (Presence::Present, false) => offset = offset.wrapping_add(2),
     (Presence::Absent, _) => {}
   }
 
   let Ok(y_advance) = format.contains(ValueFormat::Y_ADVANCE);
+
   match (y_advance, is_horizontal) {
     (Presence::Present, false) => {
-      let value = read_value(data, &mut offset)?;
+      let value = {
+        let Ok(explicit_value) = read_value(data, &mut offset);
+
+        match explicit_value {
+          Some(explicit_value_5) => explicit_value_5,
+          None => return Ok(None),
+        }
+      };
       has_nonzero_value |= value != 0;
-      pos.y_advance -= scale.scale_y(value);
+
+      {
+        let Ok(amount) = scale.scale_y(value);
+        pos.y_advance = i32::wrapping_sub(pos.y_advance, amount);
+      };
     }
-    (Presence::Present, true) => offset += 2,
+    (Presence::Present, true) => offset = offset.wrapping_add(2),
     (Presence::Absent, _) => {}
   }
 
@@ -117,57 +215,121 @@ fn apply_value(
   let variation_store = match (device_fields, &ctx.face.ot_tables.var_store) {
     (Overlap::Intersecting, Some(variation_store)) => variation_store,
     _ => {
-      return Some(match has_nonzero_value {
-        true => Adjustment::Changed,
-        false => Adjustment::Unchanged,
-      });
+      return Ok(Some(
+        match crate::explicit_answers::Presence::from(has_nonzero_value) {
+          crate::explicit_answers::Presence::Present => Adjustment::Modified,
+          crate::explicit_answers::Presence::Absent => Adjustment::Unchanged,
+        },
+      ));
     }
   };
   let coords = ctx.face.ot_tables.coords;
 
   let Ok(x_placement_device) = format.contains(ValueFormat::X_PLACEMENT_DEVICE);
+
   match x_placement_device {
     Presence::Present => {
-      let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      has_nonzero_value |= delta != 0.0;
-      pos.x_offset += scale.scale_x_f(delta);
+      let delta = {
+        let Ok(explicit_value) = read_delta(data, &mut offset, variation_store, coords);
+
+        match explicit_value {
+          Some(explicit_value_6) => explicit_value_6,
+          None => return Ok(None),
+        }
+      };
+      has_nonzero_value |= !::core::matches!(
+        ::core::primitive::f32::classify(delta),
+        ::core::num::FpCategory::Zero
+      );
+
+      {
+        let Ok(amount) = scale.scale_x_f(crate::hb::face::FontUnits(delta));
+        pos.x_offset = i32::wrapping_add(pos.x_offset, amount);
+      };
     }
     Presence::Absent => {}
   }
 
   let Ok(y_placement_device) = format.contains(ValueFormat::Y_PLACEMENT_DEVICE);
+
   match y_placement_device {
     Presence::Present => {
-      let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      has_nonzero_value |= delta != 0.0;
-      pos.y_offset += scale.scale_y_f(delta);
+      let delta = {
+        let Ok(explicit_value) = read_delta(data, &mut offset, variation_store, coords);
+
+        match explicit_value {
+          Some(explicit_value_7) => explicit_value_7,
+          None => return Ok(None),
+        }
+      };
+      has_nonzero_value |= !::core::matches!(
+        ::core::primitive::f32::classify(delta),
+        ::core::num::FpCategory::Zero
+      );
+
+      {
+        let Ok(amount) = scale.scale_y_f(crate::hb::face::FontUnits(delta));
+        pos.y_offset = i32::wrapping_add(pos.y_offset, amount);
+      };
     }
     Presence::Absent => {}
   }
 
   let Ok(x_advance_device) = format.contains(ValueFormat::X_ADVANCE_DEVICE);
+
   match (x_advance_device, is_horizontal) {
     (Presence::Present, true) => {
-      let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      has_nonzero_value |= delta != 0.0;
-      pos.x_advance += scale.scale_x_f(delta);
+      let delta = {
+        let Ok(explicit_value) = read_delta(data, &mut offset, variation_store, coords);
+
+        match explicit_value {
+          Some(explicit_value_8) => explicit_value_8,
+          None => return Ok(None),
+        }
+      };
+      has_nonzero_value |= !::core::matches!(
+        ::core::primitive::f32::classify(delta),
+        ::core::num::FpCategory::Zero
+      );
+
+      {
+        let Ok(amount) = scale.scale_x_f(crate::hb::face::FontUnits(delta));
+        pos.x_advance = i32::wrapping_add(pos.x_advance, amount);
+      };
     }
-    (Presence::Present, false) => offset += 2,
+    (Presence::Present, false) => offset = offset.wrapping_add(2),
     (Presence::Absent, _) => {}
   }
 
   let Ok(y_advance_device) = format.contains(ValueFormat::Y_ADVANCE_DEVICE);
+
   match (y_advance_device, is_horizontal) {
     (Presence::Present, false) => {
-      let delta = read_delta(data, &mut offset, variation_store, coords)?;
-      has_nonzero_value |= delta != 0.0;
-      pos.y_advance -= scale.scale_y_f(delta);
+      let delta = {
+        let Ok(explicit_value) = read_delta(data, &mut offset, variation_store, coords);
+
+        match explicit_value {
+          Some(explicit_value_9) => explicit_value_9,
+          None => return Ok(None),
+        }
+      };
+      has_nonzero_value |= !::core::matches!(
+        ::core::primitive::f32::classify(delta),
+        ::core::num::FpCategory::Zero
+      );
+
+      {
+        let Ok(amount) = scale.scale_y_f(crate::hb::face::FontUnits(delta));
+        pos.y_advance = i32::wrapping_sub(pos.y_advance, amount);
+      };
     }
     (Presence::Present, true) | (Presence::Absent, _) => {}
   }
 
-  Some(match has_nonzero_value {
-    true => Adjustment::Changed,
-    false => Adjustment::Unchanged,
-  })
+  Ok(Some(
+    match crate::explicit_answers::Presence::from(has_nonzero_value) {
+      crate::explicit_answers::Presence::Present => Adjustment::Modified,
+      crate::explicit_answers::Presence::Absent => Adjustment::Unchanged,
+    },
+  ))
 }

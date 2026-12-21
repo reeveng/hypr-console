@@ -33,7 +33,7 @@ fn location(places: &mut impl Locations) -> io::Result<PathBuf> {
 }
 
 impl Selection {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load<Places: Locations, Files: Reader>() -> impl Effect<Self, io::Error, (Places, Files)>
   {
     |(places, files): &mut (Places, Files)| {
@@ -84,7 +84,7 @@ impl Selection {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn apply<Places: Locations, Files: FileSystem + Reader + Writer>(
     changes: &[(PathBuf, Visibility)],
   ) -> impl Effect<(), io::Error, (Places, Files)> {
@@ -97,7 +97,7 @@ impl Selection {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn copy_decision<'path, Places: Locations, Files: FileSystem + Reader + Writer>(
     from: &'path Path,
     to: &'path Path,
@@ -117,7 +117,7 @@ impl Selection {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn forget<Places: Locations, Files: FileSystem + Reader + Writer>(
     paths: &BTreeSet<&Path>,
   ) -> impl Effect<(), io::Error, (Places, Files)> {
@@ -140,7 +140,7 @@ impl Selection {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn edit<Places: Locations, Files: FileSystem + Reader + Writer>(
     change: impl FnOnce(&mut Self) -> Result<Change, Never>,
   ) -> impl Effect<(), io::Error, (Places, Files)> {

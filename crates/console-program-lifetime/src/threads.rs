@@ -60,7 +60,7 @@ impl ThreadService for LocalThreads {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn spawn<Value: Send + 'static, Dependency: ThreadService>(
   builder: Builder,
   work: impl FnOnce() -> Value + Send + 'static,

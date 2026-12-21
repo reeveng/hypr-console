@@ -40,8 +40,8 @@ impl DummyNodeIdGen {
             }
         };
 
-        // Keep the exact legacy naming scheme (`prefix`, `prefix1`, `prefix2`, ...) but avoid
-        // scanning from `1` on every call (which is O(n^2) with repeated allocations).
+
+
         let mut next = suffix;
 
         loop {
@@ -463,8 +463,8 @@ pub(crate) fn run_controlled(
     g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), WorkError> {
-    // The first tranche admits the ordered node scan used to derive exact amplification counts.
-    // The graph is still untouched if either this scan or the complete execution tranche fails.
+
+
     work_control.charge(g.node_order_slot_count())?;
     let work_plan = checked_nesting_work_plan(g)?;
     work_control.charge(work_plan.execution_work_units)?;
@@ -547,10 +547,10 @@ pub(crate) fn run_controlled(
 
     g.graph_mut().node_rank_factor = Some(node_sep);
 
-    // Dagre assumes the nesting graph pass makes the graph connected before ranking.
-    // Our upstream parity tests include cases where the input graph is not fully connected
-    // by the nesting edges alone (e.g. edges incident on cluster nodes). Connect any
-    // remaining components through the nesting root so network-simplex does not panic.
+
+
+
+
     let comps = components(g);
 
     match {
@@ -599,9 +599,9 @@ pub(crate) fn run_controlled(
                     v.clone(),
                     EdgeLabel {
                         weight: 0.0,
-                        // Match Dagre's nesting graph behavior: connect components through the
-                        // nesting root using the same `nodeSep`-scaled minlen so rank constraints
-                        // remain consistent with compound graphs.
+
+
+
                         minlen: node_sep.max(1),
                         nesting_edge: true,
                         ..Default::default()
@@ -669,8 +669,8 @@ pub fn cleanup(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     let root = g.graph().nesting_root.clone();
 
     match root {
-        Some(root) => {
-            let _ = g.remove_node(&root);
+        Some(root_2) => {
+            let _ = g.remove_node(&root_2);
             g.graph_mut().nesting_root = None;
         },
         ::core::option::Option::None => {},

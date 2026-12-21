@@ -73,7 +73,6 @@ fn assert_plain_actor_visible_projection(
         .iter()
         .find(|node| node["id"] == "A")
         .expect("actor layout");
-    // These visible labels exceed the 56px actor glyph and receive 20px padding.
     assert_eq!(
         node["width"].as_f64(),
         Some(expected_label_width + 20.0),

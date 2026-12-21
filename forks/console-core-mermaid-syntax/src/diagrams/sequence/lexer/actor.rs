@@ -63,7 +63,7 @@ pub(super) fn scan_actor(
 
     while end < input.len() {
         if !input.is_char_boundary(end) {
-            end += 1;
+            end = end.wrapping_add(1);
             continue;
         }
 
@@ -110,7 +110,7 @@ pub(super) fn scan_actor(
                     if boundary == ActorBoundary::SignalSource
                         && central_suffix_precedes_signal(input, end)
                     {
-                        end += 2;
+                        end = end.wrapping_add(2);
                         continue;
                     }
 
@@ -120,7 +120,7 @@ pub(super) fn scan_actor(
             }
         }
 
-        end += ch.len_utf8();
+        match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let mut token_end = end;
@@ -132,7 +132,7 @@ pub(super) fn scan_actor(
             break;
         }
 
-        token_end -= ch.len_utf8();
+        match (ch.len_utf8(), &mut token_end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(token_end), &::core::convert::identity(start)); _explicit_ordering } {
@@ -191,12 +191,13 @@ pub(super) fn config_followed_by_alias(input: &str, position: usize) -> bool {
         }
 
         saw_whitespace = true;
-        alias_start += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut alias_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     saw_whitespace
         && starts_with_ci_at(input, alias_start, "as")
-        && char_at_is_ecmascript_whitespace(input, alias_start + "as".len())
+        && char_at_is_ecmascript_whitespace(input, alias_start.wrapping_add("as".len()))
 }
 
 #[must_use]
@@ -235,14 +236,14 @@ fn central_suffix_precedes_signal(input: &str, position: usize) -> bool {
         return false;
     }
 
-    let mut signal_start = position + 2;
+    let mut signal_start = (::core::num::Wrapping(position) + ::core::num::Wrapping(2)).0;
 
     while let Some(ch) = input[signal_start..].chars().next() {
         if ch == '\n' || !is_ecmascript_whitespace(ch) {
             break;
         }
 
-        signal_start += ch.len_utf8();
+        match (ch.len_utf8(), &mut signal_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     signal_type_at(input, signal_start).is_some()
@@ -264,11 +265,11 @@ fn declaration_alias_starts_at(input: &str, DeclarationAliasStartsAtArguments { 
             break;
         }
 
-        alias_start += ch.len_utf8();
+        match (ch.len_utf8(), &mut alias_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     starts_with_ci_at(input, alias_start, "as")
-        && char_at_is_ecmascript_whitespace(input, alias_start + 2)
+        && char_at_is_ecmascript_whitespace(input, alias_start.wrapping_add(2))
 }
 
 struct DeclarationAliasStartsAtArguments {

@@ -588,7 +588,6 @@ fn parse_sequence_editor_facts_recovers_from_incomplete_input() {
 #[test]
 fn parse_sequence_editor_facts_stop_after_non_advancing_lexer_error() {
     let engine = MermaidEngine::new();
-    // A spaced config is valid in 12.1; whitespace inside the actor id remains invalid.
     let text =
         "sequenceDiagram\nparticipant Alice\nparticipant Bob Worker @{\nAlice->>Bob: Hello\n";
     crate::diagrams::sequence::reset_sequence_syntax_construction_count();

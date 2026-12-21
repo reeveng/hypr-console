@@ -244,15 +244,9 @@ fn run_worker(case: Case, depth: usize) {
             .for_phase(merman_model::operation::OperationPhase::Export);
         let (cancelled, scheduled_checkpoints) = match model {
             merman_model::presentation::RenderSemanticModel::State(mut model) => {
-                // Retain one record to make HashMap iteration irrelevant. Its document still
-                // owns the complete canonical chain. Projection descends through `depth - 1`
-                // state statements and one leaf, then completes nested documents on ascent.
                 model.states.retain(|id, _| id == "s0");
                 assert_eq!(model.states.len(), 1);
                 assert!(model.states["s0"].doc.is_some());
-                // One record checkpoint precedes document steps checked every 128 steps.
-                // Cancel halfway through ascent, after at least depth / 2 nested documents
-                // have completed and become a deep managed value in an open parent frame.
                 let scheduled = 1 + (depth + depth / 2 + 1).div_ceil(128);
                 control.cancel_after_checkpoints(scheduled);
                 let cancelled =
@@ -263,10 +257,6 @@ fn run_worker(case: Case, depth: usize) {
             }
             merman_model::presentation::RenderSemanticModel::Block(model) => {
                 assert_eq!(model.blocks_flat.len(), depth + 2);
-                // Root-to-leaf descent uses `depth + 1` steps, followed by leaf completion.
-                // One entry checkpoint plus each 128-step traversal checkpoint succeeds;
-                // cancellation halfway through ascent releases a completed inner subtree
-                // containing at least depth / 2 nested ancestors.
                 let scheduled = 1 + (depth + depth / 2 + 3).div_ceil(128);
                 control.cancel_after_checkpoints(scheduled);
                 let cancelled =
@@ -359,7 +349,6 @@ fn run_worker(case: Case, depth: usize) {
             };
         println!("model_kind={}", parsed.model().kind());
         marker(started, "model", "done");
-        // A typed ownership probe must not introduce compatibility JSON ownership.
         marker(started, "export", "not-requested");
         if matches!(case, Case::StateTypedDrop) {
             marker(started, "clone", "not-requested");

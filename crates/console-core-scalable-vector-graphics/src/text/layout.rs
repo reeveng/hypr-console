@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use console_core_finite_numbers::NonZeroPositiveF32;
 use console_core_font_database::{Database, ID};
+use console_core_font_metrics::MetadataProvider;
+use console_core_font_metrics::Tag;
+use console_core_font_metrics::console_core_font_reading::TableProvider;
+use console_core_font_metrics::prelude::Size;
 use console_core_never::Never;
 use console_core_paths::{NonZeroRect, Point, ScaleFactors, Transform};
 use console_core_text_shaping::ShapeOptions;
-use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv};
-use console_core_font_metrics::MetadataProvider;
-use console_core_font_metrics::Tag;
-use console_core_font_metrics::prelude::Size;
-use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_writing_scripts::UnicodeScript;
+use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv};
 
 use crate::tree::{BBox, IsValidLength};
 use crate::{
@@ -94,11 +94,7 @@ impl PositionedGlyph {
     )
   )]
   pub fn outline_transform(&self) -> Transform {
-    let Ok(pre_concat) = ({
-      let value = self.transform();
-      value
-    })
-    .pre_concat({
+    let Ok(pre_concat) = ({ self.transform() }).pre_concat({
       let Ok(explicit_value) = Transform::from_scale_factors(ScaleFactors { x: 1.0, y: -1.0 });
       explicit_value
     });
@@ -129,11 +125,7 @@ impl PositionedGlyph {
     )
   )]
   pub fn cbdt_transform(&self, x: f32, y: f32, pixels_per_em: f32) -> Transform {
-    let Ok(pre_concat) = ({
-      let value = self.transform();
-      value
-    })
-    .pre_concat({
+    let Ok(pre_concat) = ({ self.transform() }).pre_concat({
       let Ok(explicit_value) =
         Transform::from_scale_factors(::console_core_paths::ScaleFactors {
           x: <f32 as ::core::convert::From<::core::primitive::u16>>::from(self.units_per_em)
@@ -188,11 +180,7 @@ impl PositionedGlyph {
       crate::ZeroProximity::Nonzero => -y_min,
     };
 
-    let Ok(pre_concat) = ({
-      let value = self.transform();
-      value
-    })
-    .pre_concat({
+    let Ok(pre_concat) = ({ self.transform() }).pre_concat({
       let Ok(explicit_value) = Transform::from_translation(Point {
         x: bbox_x_shift,
         y: bbox_y_shift,
@@ -220,10 +208,7 @@ impl PositionedGlyph {
     )
   )]
   pub fn svg_transform(&self) -> Transform {
-    {
-      let value = self.transform();
-      value
-    }
+    self.transform()
   }
 
   #[must_use]
@@ -1750,7 +1735,14 @@ impl DatabaseExt for Database {
         ::core::result::Result::Err(_unreadable_font_data_) => ::core::option::Option::None,
       }?;
 
-      console_core_font_metrics::charmap::Charmap::new(&font).map(character)
+      {
+        let Ok(explicit_value) = ({
+          let Ok(explicit_value) = console_core_font_metrics::charmap::Charmap::new(&font);
+          explicit_value
+        })
+        .map(character);
+        explicit_value
+      }
     });
 
     glyph
@@ -1793,12 +1785,21 @@ fn resolve_font_metrics(
   font: &console_core_font_metrics::FontRef<'_>,
   variations: &[crate::FontVariation],
 ) -> Result<Option<ResolvedFont>, Never> {
-  let location = font.axes().location(variations.iter().map(|variation| {
-    let Ok(tag) = Tag::from_be_bytes(variation.tag);
+  let location = {
+    let Ok(explicit_value) = font.axes().location(variations.iter().map(|variation| {
+      let Ok(tag) = Tag::from_be_bytes(variation.tag);
 
-    (tag, variation.value)
-  }));
-  let metrics = font.metrics(Size::unscaled(), &location);
+      (tag, variation.value)
+    }));
+    explicit_value
+  };
+  let metrics = font.metrics(
+    {
+      let Ok(explicit_value) = Size::unscaled();
+      explicit_value
+    },
+    &location,
+  );
   let units = metrics.units_per_em;
   let units_per_em = match units {
     16..=16384 => match NonZeroU16::new(units) {
@@ -1813,15 +1814,15 @@ fn resolve_font_metrics(
   };
   let x_height_2 = match x_height {
     Some(height) => height,
-    None => match positive_font_metric(FontMeasure((metrics.ascent - metrics.descent) * 0.45)) {
+    None => match positive_font_metric(FontMeasure((metrics.ascent.0 - metrics.descent.0) * 0.45)) {
       Ok(Some(height)) => height,
       Ok(None) => return Ok(None),
     },
   };
-  let Ok(ascent) = rounded_font_metric(FontMeasure(metrics.ascent));
-  let Ok(descent) = rounded_font_metric(FontMeasure(metrics.descent));
+  let Ok(ascent) = rounded_font_metric(FontMeasure(metrics.ascent.0));
+  let Ok(descent) = rounded_font_metric(FontMeasure(metrics.descent.0));
   let Ok(line_through_position) = match metrics.strikeout {
-    Some(strikeout) => rounded_font_metric(FontMeasure(strikeout.offset)),
+    Some(strikeout) => rounded_font_metric(FontMeasure(strikeout.offset.0)),
     None => Ok(x_height_2.get().cast_signed().wrapping_div(2)),
   };
   let Ok(underline) = underline_metrics(&metrics, units_per_em);
@@ -1829,8 +1830,14 @@ fn resolve_font_metrics(
     Some(underline_2) => underline_2,
     None => return Ok(None),
   };
-  let Ok((subscript_offset, superscript_offset)) =
-    script_offsets(font, location.coords(), units_per_em);
+  let Ok((subscript_offset, superscript_offset)) = script_offsets(
+    font,
+    {
+      let Ok(explicit_value) = location.coords();
+      explicit_value
+    },
+    units_per_em,
+  );
 
   Ok(Some(ResolvedFont {
     id,
@@ -1857,8 +1864,8 @@ fn underline_metrics(
 
   match metrics.underline {
     Some(underline) => {
-      let Ok(position) = rounded_font_metric(FontMeasure(underline.offset));
-      let Ok(thickness) = positive_font_metric(FontMeasure(underline.thickness));
+      let Ok(position) = rounded_font_metric(FontMeasure(underline.offset.0));
+      let Ok(thickness) = positive_font_metric(FontMeasure(underline.thickness.0));
 
       Ok(Some((
         position,
@@ -1906,7 +1913,9 @@ fn script_offsets(
     [] => {}
     [_, ..] => match font.mvar() {
       Ok(mvar) => {
-        use console_core_font_metrics::console_core_font_reading::tables::mvar::tags::{SBYO, SPYO};
+        use console_core_font_metrics::console_core_font_reading::tables::mvar::tags::{
+          SBYO, SPYO,
+        };
 
         let delta = |tag| match mvar.metric_delta(tag, coordinates) {
           Ok(delta) => {
@@ -2047,129 +2056,188 @@ fn shape_text_with_font(
   span: &TextSpan,
   console_core_font_database: &Database,
 ) -> Result<Option<Vec<Glyph>>, Never> {
-  let variations = &span.font.variations;
-
   let Ok(with_face_data) = console_core_font_database.with_face_data(
     font.id,
-    |font_data, face_index| -> Option<Vec<Glyph>> {
-      use console_core_text_shaping::{Feature, ShaperData, ShaperInstance, Tag, UnicodeBuffer, Variation};
-
-      use crate::text::OPSZ;
-
-      let hr_font = match console_core_text_shaping::FontRef::from_index(font_data, face_index) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
-
-      let mut variations_2: Vec<Variation> = variations
-        .iter()
-        .map(|v| {
-          let Ok(tag) = Tag::from_be_bytes(v.tag);
-
-          Variation {
-            tag,
-            value: v.value,
-          }
-        })
-        .collect();
-
-      match Equality::from(span.font_optical_sizing == crate::FontOpticalSizing::Auto) {
-        Equality::Equal => {
-          let has_explicit_opsz = variations_2.iter().any(|v| v.tag == *b"opsz");
-
-          let inferred = crate::Presence::from(
-            !has_explicit_opsz && hr_font.axes().get_by_tag(OPSZ).is_some(),
-          );
-
-          match inferred {
-            crate::Presence::Present => {
-              variations_2.push(Variation {
-                tag: OPSZ,
-                value: span.font_size.get(),
-              });
-            }
-            crate::Presence::Absent => {}
-          }
-        }
-        Equality::Unequal => {}
-      }
-
-      let Ok(bidi_info) =
-        console_core_text_direction::BidiInfo::new(text, Some(console_core_text_direction::Level::LEFT_TO_RIGHT));
-      let Ok(paragraphs) = bidi_info.paragraphs();
-      let paragraph = paragraphs.first()?;
-      let line = paragraph.range.clone();
-
-      let mut glyphs = Vec::new();
-
-      let instance_data = (!variations_2.is_empty())
-        .then(|| ShaperInstance::from_variations(&hr_font, &variations_2));
-      let shaper_data = ShaperData::new(&hr_font);
-      let shaper = shaper_data
-        .shaper(&hr_font)
-        .instance(instance_data.as_ref())
-        .build();
-
-      let mut features = Vec::new();
-
-      match span.small_caps {
-        crate::SmallCapsAnswer::Yes => {
-          let Ok(tag) = Tag::new(b"smcp");
-          features.push(Feature::new(tag, 1, ..));
-        }
-        crate::SmallCapsAnswer::No => {}
-      }
-
-      match span.apply_kerning {
-        crate::ApplyKerningAnswer::No => {
-          let Ok(tag) = Tag::new(b"kern");
-          features.push(Feature::new(tag, 0, ..));
-        }
-        crate::ApplyKerningAnswer::Yes => {}
-      }
-
-      let (levels, runs) = match bidi_info.visual_runs(paragraph, line) {
-        Ok(visual_runs) => visual_runs,
-        Err(problem) => {
-          console_core_logging::debug!(
-            "Unable to resolve SVG bidirectional text runs: {problem:?}"
-          );
-          return None;
-        }
-      };
-
-      for run in &runs {
-        let Ok(first_byte) = console_core_number_conversion::wrapped_index(run.start);
-        let Ok(end_byte) = console_core_number_conversion::wrapped_index(run.end);
-        let sub_text = match text.get(first_byte..end_byte) {
-          Some("") | None => continue,
-          Some(content) => content,
-        };
-        let level = match levels.get(first_byte) {
-          Some(level) => level,
-          None => continue,
-        };
-        let Ok(direction) = level.direction();
-        let shaper_direction = match direction {
-          console_core_text_direction::Direction::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
-          console_core_text_direction::Direction::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
-        };
-
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(sub_text);
-        buffer.set_direction(shaper_direction);
-        buffer.guess_segment_properties();
-
-        let output = shaper.shape(buffer, ShapeOptions::new().features(&features));
-        let Ok(()) =
-          append_run_glyphs(&output, sub_text, run.start, font, direction, &mut glyphs);
-      }
-
-      Some(glyphs)
+    |font_data, face_index| {
+      let Ok(shaped) = shaped_glyphs_from_face(text, font, span, font_data, face_index);
+      shaped
     },
   );
 
   Ok(with_face_data.flatten())
+}
+
+fn shaped_glyphs_from_face(
+  text: &str,
+  font: ResolvedFont,
+  span: &TextSpan,
+  font_data: &[u8],
+  face_index: u32,
+) -> Result<Option<Vec<Glyph>>, Never> {
+  use console_core_text_shaping::{
+    Feature, ShaperData, ShaperInstance, Tag, Variation,
+  };
+
+  use crate::text::OPSZ;
+
+  let hr_font = match console_core_text_shaping::FontRef::from_index(font_data, face_index) {
+    Ok(parsed) => parsed,
+    Err(_unreadable_font_data) => return Ok(None),
+  };
+
+  let mut variations_2: Vec<Variation> = span
+    .font
+    .variations
+    .iter()
+    .map(|v| {
+      let Ok(tag) = Tag::from_be_bytes(v.tag);
+
+      Variation {
+        tag,
+        value: v.value,
+      }
+    })
+    .collect();
+
+  match Equality::from(span.font_optical_sizing == crate::FontOpticalSizing::Auto) {
+    Equality::Equal => {
+      let has_explicit_opsz = variations_2.iter().any(|v| v.tag == *b"opsz");
+
+      let inferred = crate::Presence::from(
+        !has_explicit_opsz
+          && ({
+            let Ok(explicit_value) = hr_font.axes().get_by_tag(OPSZ);
+            explicit_value
+          })
+          .is_some(),
+      );
+
+      match inferred {
+        crate::Presence::Present => {
+          variations_2.push(Variation {
+            tag: OPSZ,
+            value: span.font_size.get(),
+          });
+        }
+        crate::Presence::Absent => {}
+      }
+    }
+    Equality::Unequal => {}
+  }
+
+  let Ok(bidi_info) = console_core_text_direction::BidiInfo::new(
+    text,
+    Some(console_core_text_direction::Level::LEFT_TO_RIGHT),
+  );
+  let Ok(paragraphs) = bidi_info.paragraphs();
+  let paragraph = match paragraphs.first() {
+    Some(paragraph) => paragraph,
+    None => return Ok(None),
+  };
+  let line = paragraph.range.clone();
+
+  let mut glyphs = Vec::new();
+
+  let instance_data = (!variations_2.is_empty()).then(|| {
+    let Ok(explicit_value) = ShaperInstance::from_variations(&hr_font, &variations_2);
+    explicit_value
+  });
+  let Ok(shaper_data) = ShaperData::new(&hr_font);
+  let Ok(shaper_builder) = shaper_data.shaper(&hr_font);
+  let Ok(instanced_builder) = shaper_builder.instance(instance_data.as_ref());
+  let Ok(shaper) = instanced_builder.build();
+
+  let mut features = Vec::new();
+
+  match span.small_caps {
+    crate::SmallCapsAnswer::Yes => {
+      let Ok(tag) = Tag::new(b"smcp");
+      features.push({
+        let Ok(explicit_value) = Feature::new(tag, 1, ..);
+        explicit_value
+      });
+    }
+    crate::SmallCapsAnswer::No => {}
+  }
+
+  match span.apply_kerning {
+    crate::ApplyKerningAnswer::No => {
+      let Ok(tag) = Tag::new(b"kern");
+      features.push({
+        let Ok(explicit_value) = Feature::new(tag, 0, ..);
+        explicit_value
+      });
+    }
+    crate::ApplyKerningAnswer::Yes => {}
+  }
+
+  let (levels, runs) = match bidi_info.visual_runs(paragraph, line) {
+    Ok(visual_runs) => visual_runs,
+    Err(problem) => {
+      console_core_logging::debug!(
+        "Unable to resolve SVG bidirectional text runs: {problem:?}"
+      );
+      return Ok(None);
+    }
+  };
+
+  let Ok(()) = append_visual_runs(
+    &shaper,
+    text,
+    font,
+    &features,
+    &levels,
+    &runs,
+    &mut glyphs,
+  );
+
+  Ok(Some(glyphs))
+}
+
+fn append_visual_runs(
+  shaper: &console_core_text_shaping::Shaper<'_>,
+  text: &str,
+  font: ResolvedFont,
+  features: &[console_core_text_shaping::Feature],
+  levels: &[console_core_text_direction::Level],
+  runs: &[console_core_text_direction::LevelRun],
+  glyphs: &mut Vec<Glyph>,
+) -> Result<(), Never> {
+  use console_core_text_shaping::UnicodeBuffer;
+
+  for run in runs {
+    let Ok(first_byte) = console_core_number_conversion::wrapped_index(run.start);
+    let Ok(end_byte) = console_core_number_conversion::wrapped_index(run.end);
+    let sub_text = match text.get(first_byte..end_byte) {
+      Some("") | None => continue,
+      Some(content) => content,
+    };
+    let level = match levels.get(first_byte) {
+      Some(level) => level,
+      None => continue,
+    };
+    let Ok(direction) = level.direction();
+    let shaper_direction = match direction {
+      console_core_text_direction::Direction::LeftToRight => {
+        console_core_text_shaping::Direction::LeftToRight
+      }
+      console_core_text_direction::Direction::RightToLeft => {
+        console_core_text_shaping::Direction::RightToLeft
+      }
+    };
+
+    let Ok(mut buffer) = UnicodeBuffer::new();
+    let Ok(()) = buffer.push_str(sub_text);
+    let Ok(()) = buffer.set_direction(shaper_direction);
+    let Ok(()) = buffer.guess_segment_properties();
+    let Ok(shape_options) = ShapeOptions::new();
+    let Ok(featured_options) = shape_options.features(features);
+    let Ok(output) = shaper.shape(buffer, featured_options);
+    let Ok(()) =
+      append_run_glyphs(&output, sub_text, run.start, font, direction, glyphs);
+  }
+
+  Ok(())
 }
 
 fn append_run_glyphs(
@@ -2180,8 +2248,14 @@ fn append_run_glyphs(
   direction: console_core_text_direction::Direction,
   glyphs: &mut Vec<Glyph>,
 ) -> Result<(), Never> {
-  let infos = output.glyph_infos();
-  let positions = output.glyph_positions();
+  let infos = {
+    let Ok(explicit_value) = output.glyph_infos();
+    explicit_value
+  };
+  let positions = {
+    let Ok(explicit_value) = output.glyph_positions();
+    explicit_value
+  };
   let Ok(text_end) = console_core_number_conversion::fixed_index(text.len());
 
   for ((position, info), ordinal) in positions.iter().zip(infos).zip(0u64..) {

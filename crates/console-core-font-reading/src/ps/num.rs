@@ -291,22 +291,20 @@ impl BcdComponents {
     let mut integer_len = self.integer_len;
     let mut fraction_len = self.fraction_len;
 
-    match (exponent, &mut integer_len) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (exponent, &mut integer_len);
+      *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
-    match (exponent, &mut fraction_len) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_sub(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (exponent, &mut fraction_len);
+      *explicit_arithmetic_place = ::core::primitive::i32::wrapping_sub(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     match ::core::cmp::Ord::cmp(
@@ -352,13 +350,13 @@ impl BcdComponents {
           None => return Ok(BCD_UNDERFLOW),
         };
 
-        match (integer_len, &mut fraction_len) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
+        {
+          let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+            (integer_len, &mut fraction_len);
+          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+            *explicit_arithmetic_place,
+            explicit_arithmetic_amount,
+          )
         };
       }
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
@@ -842,16 +840,13 @@ mod tests {
   fn dynamically_scaled_binary_coded_decimal_operands()
   -> ::core::result::Result<(), crate::ps::error::Error> {
     let Ok(bytes) = FontData::new(&[0xA, 0x06, 0x25, 0xf]);
-    let Ok(dynamically_scaled_value) = match BcdComponents::parse(
+    let components = BcdComponents::parse(
       &mut ({
         let Ok(value) = bytes.cursor();
         value
       }),
-    ) {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => return ::core::result::Result::Err(read_error),
-    }
-    .dynamically_scaled_value();
+    )?;
+    let Ok(dynamically_scaled_value) = components.dynamically_scaled_value();
     assert_eq!(
       dynamically_scaled_value,
       (

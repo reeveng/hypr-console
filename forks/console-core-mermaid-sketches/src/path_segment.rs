@@ -4,10 +4,6 @@ use svgtypes::{ArcSize, ArcSweep, CoordinateMode};
 #[cfg(feature = "legacy-compat")]
 use svgtypes_0_11::PathSegment as LegacyPathSegment;
 
-/// Path-segment versions accepted by the public rough path helpers.
-///
-/// `roughr-merman` 0.12.3 keeps the `svgtypes` 0.11 input used by Merman 0.7 while retaining the
-/// `svgtypes` 0.16 surface used by current Merman releases.
 pub trait SvgPathSegment: Copy {
     #[doc(hidden)]
     fn into_current(self) -> CurrentPathSegment;

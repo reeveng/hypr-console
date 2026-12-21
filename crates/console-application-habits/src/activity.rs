@@ -142,7 +142,7 @@ impl MonitorPower {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn focused<Dependency: socket::Connection>()
 -> impl Effect<Option<Window>, Failure, Dependency> {
   |compositor: &mut Dependency| {
@@ -364,7 +364,7 @@ fn read_day(paths: &Paths, day: u64, files: &mut impl FileSystem) -> Result<Vec<
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_history<Dependency: FileSystem>(
   paths: &Paths,
   now: u64,
@@ -541,7 +541,7 @@ impl RecorderServices for LocalRecorder {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn record<Dependency: RecorderServices>(
   paths: &Paths,
 ) -> impl Effect<(), Failure, Dependency> {
@@ -557,13 +557,16 @@ pub fn record<Dependency: RecorderServices>(
   }
 }
 
+#[doc = "Uses no services."]
+mod sampling;
+use console_core_state_machine::Machine;
+use sampling::{Request, Sampling, Work};
+
 struct Recording {
   sites: Sites,
   names: BTreeMap<String, String>,
-  day: u64,
   history: History,
-  previous: Option<Sample>,
-  last_fault: Option<String>,
+  sampling: Sampling,
 }
 
 fn record_samples(paths: &Paths, idle: &Idle) -> Result<()> {
@@ -571,88 +574,70 @@ fn record_samples(paths: &Paths, idle: &Idle) -> Result<()> {
   let Ok(names) = app_names();
   let Ok(wall) = run_shared(now(), &SystemWallClock);
   let history = History::load(paths, wall)?;
+  let Ok(initial) = Sampling::initial_transition(&wall, None);
   let recording = Recording {
     sites,
     names,
-    day: wall.saturating_div(DAY),
     history,
-    previous: None,
-    last_fault: None,
+    sampling: initial.state,
   };
-  let ended = iterate(recording, |mut recording_2| {
+
+  iterate(recording, |mut recording_2| {
     Ok(match recording_2.tick(paths, idle) {
       Ok(()) => Step::Again(recording_2),
       Err(fault) => Step::Halt(Err(fault)),
     })
-  })?;
-  ended
+  })?
 }
 
 impl Recording {
   fn tick(&mut self, paths: &Paths, idle: &Idle) -> Result<()> {
     let interval = LocalFiles::run(paths.interval())?;
     let Ok(wall) = run_shared(now(), &SystemWallClock);
-    let day = wall.saturating_div(DAY);
+    let tick = Request::Tick { wall, interval };
 
-    match Equality::from(day == self.day) {
-      Equality::Unequal => {
-        let Ok(names) = app_names();
-        self.names = names;
-        self.day = day;
-      }
-      Equality::Equal => {}
-    }
+    iterate(
+      (self, tick),
+      |(recording, request)| -> core::result::Result<_, Never> {
+        Ok(match recording.drive(paths, idle, request) {
+          Ok(Some(reply)) => Step::Again((recording, reply)),
+          Ok(None) => Step::Halt(Ok(())),
+          Err(fault) => Step::Halt(Err(fault)),
+        })
+      },
+    )?
+  }
 
-    let (activity, status) = match observe(&self.sites, idle, &self.names, wall) {
-      Ok(observation) => {
-        self.last_fault = None;
-        observation
-      }
-      Err(fault) => {
-        let message = fault.to_string();
+  fn drive(&mut self, paths: &Paths, idle: &Idle, request: Request) -> Result<Option<Request>> {
+    let Ok(turn) = Sampling::transition(std::mem::take(&mut self.sampling), request);
+    self.sampling = turn.state;
+    let mut reply = None;
 
-        match Equality::from(self.last_fault.as_ref() == Some(&message)) {
-          Equality::Unequal => {
-            console_core_logging::warn!("Foreground monitor: {message}");
-          }
-          Equality::Equal => {}
+    for effect in turn.effects {
+      match effect {
+        Work::RefreshNames => {
+          let Ok(names) = app_names();
+          self.names = names;
         }
-
-        self.last_fault = Some(message);
-        (None, "Waiting for Hyprland")
+        Work::Observe(wall) => {
+          let result =
+            observe(&self.sites, idle, &self.names, wall).map_err(|fault| fault.to_string());
+          let Ok(at) = SystemMonotonicClock::run(console_core_time::monotonic_time());
+          reply = Some(Request::Observed { at, result });
+        }
+        Work::Warn(message) => console_core_logging::warn!("Foreground monitor: {message}"),
+        Work::Retain(span) => self.history.keep(paths, span)?,
+        Work::Publish(recorder) => report::publish(paths, &recorder)?,
+        Work::Wait(started) => receive_before_next_sample(paths, &mut self.sites, started)?,
       }
-    };
-    let Ok(monotonic) = SystemMonotonicClock::run(console_core_time::monotonic_time());
-    let current = Sample {
-      wall,
-      monotonic,
-      activity,
-    };
-    let previous_span = self.previous.take().and_then(|previous| {
-      let Ok(span) = between(previous, &current, interval);
-      span
-    });
-
-    match previous_span {
-      Some(span) => self.history.keep(paths, span)?,
-      None => {}
     }
 
-    let recorder = report::Recorder {
-      updated: wall,
-      interval,
-      status: status.to_owned(),
-    };
-    report::publish(paths, &recorder)?;
-    let started = current.monotonic;
-    self.previous = Some(current);
-
-    receive_before_next_sample(paths, &mut self.sites, started)
+    Ok(reply)
   }
 }
 
 fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant) -> Result<()> {
-  let ended = iterate(sites, |sites_2| -> core::result::Result<_, Never> {
+  iterate(sites, |sites_2| -> core::result::Result<_, Never> {
     let interval = match LocalFiles::run(paths.interval()) {
       Ok(interval) => Duration::from_secs(interval),
       Err(fault) => return Ok(Step::Halt(Err(fault))),
@@ -667,8 +652,21 @@ fn receive_before_next_sample(paths: &Paths, sites: &mut Sites, started: Instant
         Err(fault) => Step::Halt(Err(fault)),
       }),
     }
-  })?;
-  ended
+  })?
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -772,20 +770,6 @@ mod tests {
         assert!(fault.is_data());
         Ok(())
       }
-    }
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
     }
   }
 }

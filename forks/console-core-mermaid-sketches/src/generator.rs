@@ -63,15 +63,15 @@ impl Generator {
         options: &Option<Options>,
         control: &mut impl WorkControl,
     ) -> Result<Drawable<F>, WorkError> {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         let mut paths = Vec::new();
         let outline =
-            crate::renderer::rectangle_with_control(x, y, width, height, &mut options, control)?;
+            crate::renderer::rectangle_with_control(x, y, width, height, &mut options_2, control)?;
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -83,16 +83,16 @@ impl Generator {
                     Point2D::new(x, y + height),
                 ]];
                 paths.push(match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        crate::renderer::solid_fill_polygon_with_control(&polygons, &mut options, control)?
+                        crate::renderer::solid_fill_polygon_with_control(&polygons, &mut options_2, control)?
                     },
                     ::core::option::Option::None => {
                         crate::renderer::hachure_fill_polygons_with_control(
                             &mut polygons,
-                            &mut options,
+                            &mut options_2,
                             control,
                         )?
                     },
@@ -102,7 +102,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -112,8 +112,8 @@ impl Generator {
         }
 
         Ok(Drawable {
-            shape: "rectangle".into(),
-            options,
+            shape: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("rectangle"),
+            options: options_2,
             sets: paths,
         })
     }
@@ -127,41 +127,42 @@ impl Generator {
         options: &Option<Options>,
         control: &mut impl WorkControl,
     ) -> Result<Drawable<F>, WorkError> {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         let mut paths = Vec::new();
         let params = crate::renderer::generate_ellipse_params_with_control(
             width,
             height,
-            &mut options,
+            &mut options_2,
             control,
         )?;
         let outline = crate::renderer::ellipse_with_params_with_control(
             x,
             y,
-            &mut options,
+            &mut options_2,
             &params,
             control,
         )?;
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
                 paths.push(match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        let mut fill = crate::renderer::ellipse_with_params_with_control(
+                        let ellipse_with_params_with_control = crate::renderer::ellipse_with_params_with_control(
                             x,
                             y,
-                            &mut options,
+                            &mut options_2,
                             &params,
                             control,
-                        )?
+                        )?;
+                        let mut fill = ellipse_with_params_with_control
                         .opset;
                         fill.op_set_type = OpSetType::FillPath;
                         fill
@@ -169,7 +170,7 @@ impl Generator {
                     ::core::option::Option::None => {
                         crate::renderer::hachure_fill_polygons_with_control(
                             &mut [outline.estimated_points],
-                            &mut options,
+                            &mut options_2,
                             control,
                         )?
                     },
@@ -179,7 +180,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -189,8 +190,8 @@ impl Generator {
         }
 
         Ok(Drawable {
-            shape: "ellipse".into(),
-            options,
+            shape: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("ellipse"),
+            options: options_2,
             sets: paths,
         })
     }
@@ -204,7 +205,7 @@ impl Generator {
         control: &mut impl WorkControl,
     ) -> Result<Drawable<F>, WorkError> {
         let mut result = self.ellipse_with_control(x, y, diameter, diameter, options, control)?;
-        result.shape = "circle".into();
+        result.shape = <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("circle");
         Ok(result)
     }
 
@@ -217,25 +218,28 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         let mut paths = Vec::new();
         control.charge(1)?;
-        crate::renderer::validate_options(&options)?;
+        crate::renderer::validate_options(&options_2)?;
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(!path.is_empty(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let simplified = options.simplification.is_some_and(|value| value < 1.0);
+                let simplified = options_2.simplification.is_some_and(|value| value < 1.0);
                 let distance = match ::core::primitive::bool::then_some(simplified, ()) {
                     ::core::option::Option::Some(()) => {
-                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options.simplification.unwrap())
+                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options_2.simplification.unwrap())
                     },
                     ::core::option::Option::None => {
-                        (_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(1.0))) / _c::<F>(2.0)
+                        (_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                            ::core::option::Option::Some(option_value) => option_value,
+                            ::core::option::Option::None => 1.0,
+                        })) / _c::<F>(2.0)
                     },
                 };
                 let segments = crate::points_on_path::normalized_path_with_control(path, control)?;
@@ -247,16 +251,16 @@ impl Generator {
                 )?;
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
                         paths.push(match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                crate::renderer::solid_fill_polygon_with_control(&sets, &mut options, control)?
+                                crate::renderer::solid_fill_polygon_with_control(&sets, &mut options_2, control)?
                             },
                             ::core::option::Option::None => {
                                 let mut polygons = Vec::new();
@@ -275,7 +279,7 @@ impl Generator {
 
                                 crate::renderer::hachure_fill_polygons_with_control(
                                     &mut polygons,
-                                    &mut options,
+                                    &mut options_2,
                                     control,
                                 )?
                             },
@@ -285,7 +289,7 @@ impl Generator {
                 }
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
@@ -293,20 +297,22 @@ impl Generator {
                             ::core::option::Option::Some(()) => {
                                 for set in &sets {
                                     control.charge(1)?;
-                                    paths.push(crate::renderer::linear_path_with_control(
+                                    let linear_path_with_control = crate::renderer::linear_path_with_control(
                                         set,
                                         false,
-                                        &mut options,
+                                        &mut options_2,
                                         control,
-                                    )?);
+                                    )?;
+                                    paths.push(linear_path_with_control);
                                 }
                             },
                             ::core::option::Option::None => {
-                                paths.push(crate::renderer::svg_normalized_segments_with_control(
+                                let svg_normalized_segments_with_control = crate::renderer::svg_normalized_segments_with_control(
                                     &segments,
-                                    &mut options,
+                                    &mut options_2,
                                     control,
-                                )?);
+                                )?;
+                                paths.push(svg_normalized_segments_with_control);
                             },
                         }
                     },
@@ -317,8 +323,8 @@ impl Generator {
         }
 
         Ok(Drawable {
-            shape: "path".into(),
-            options,
+            shape: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("path"),
+            options: options_2,
             sets: paths,
         })
     }
@@ -330,7 +336,7 @@ impl Generator {
         F: Float + Trig + FromPrimitive,
     {
         Drawable {
-            shape: name.into(),
+            shape: <_ as ::core::convert::Into<::std::string::String>>::into(name),
             options: options
                 .clone()
                 .unwrap_or_else(|| self.default_options.clone()),
@@ -371,13 +377,13 @@ impl Generator {
         F: Float + Trig + FromPrimitive,
     {
         let mut paths = vec![];
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
-        let outline = rectangle(x, y, width, height, &mut options);
+        let outline = rectangle(x, y, width, height, &mut options_2);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -388,14 +394,14 @@ impl Generator {
                     Point2D::new(x, y + height),
                 ];
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        paths.push(solid_fill_polygon(&vec![points], &mut options));
+                        paths.push(solid_fill_polygon(&vec![points], &mut options_2));
                     },
                     ::core::option::Option::None => {
-                        paths.push(pattern_fill_polygons(vec![points], &mut options));
+                        paths.push(pattern_fill_polygons(vec![points], &mut options_2));
                     },
                 }
             },
@@ -403,7 +409,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -412,7 +418,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("rectangle", &paths, &Some(options))
+        self.d("rectangle", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -428,30 +434,30 @@ impl Generator {
         F: Float + Trig + FromPrimitive,
     {
         let mut paths = vec![];
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
-        let ellipse_params = generate_ellipse_params(width, height, &mut options);
-        let ellipse_response = ellipse_with_params(x, y, &mut options, &ellipse_params);
+        let ellipse_params = generate_ellipse_params(width, height, &mut options_2);
+        let ellipse_response = ellipse_with_params(x, y, &mut options_2, &ellipse_params);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        let mut shape = ellipse_with_params(x, y, &mut options, &ellipse_params).opset;
+                        let mut shape = ellipse_with_params(x, y, &mut options_2, &ellipse_params).opset;
                         shape.op_set_type = OpSetType::FillPath;
                         paths.push(shape);
                     },
                     ::core::option::Option::None => {
                         paths.push(pattern_fill_polygons(
                             vec![ellipse_response.estimated_points],
-                            &mut options,
+                            &mut options_2,
                         ));
                     },
                 }
@@ -460,7 +466,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -469,7 +475,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("ellipse", &paths, &Some(options))
+        self.d("ellipse", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -478,7 +484,7 @@ impl Generator {
         F: Float + Trig + FromPrimitive,
     {
         let mut shape = self.ellipse(x, y, diameter, diameter, options);
-        shape.shape = "circle".into();
+        shape.shape = <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("circle");
         shape
     }
 
@@ -492,13 +498,13 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive,
     {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         self.d(
             "linear_path",
-            &[linear_path(points, close, &mut options)],
-            &Some(options),
+            &[linear_path(points, close, &mut options_2)],
+            &Some(options_2),
         )
     }
 
@@ -507,7 +513,7 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive,
     {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         let mut paths = vec![];
@@ -516,26 +522,26 @@ impl Generator {
                 arc,
                 rough_closure: true,
             },
-            &mut options,
+            &mut options_2,
         );
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(arc.closed && options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(arc.closed && options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        options.disable_multi_stroke = Some(true);
+                        options_2.disable_multi_stroke = Some(true);
                         let mut shape = crate::renderer::arc(
                             ArcRenderParams {
                                 arc,
                                 rough_closure: false,
                             },
-                            &mut options,
+                            &mut options_2,
                         );
                         shape.op_set_type = OpSetType::FillPath;
                         paths.push(shape);
@@ -548,7 +554,7 @@ impl Generator {
                             arc.height,
                             arc.start,
                             arc.stop,
-                            &mut options,
+                            &mut options_2,
                         ));
                     },
                 }
@@ -557,7 +563,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -566,7 +572,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("arc", &paths, &Some(options))
+        self.d("arc", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -581,36 +587,39 @@ impl Generator {
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
         let mut paths = vec![];
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
 
-        let outline = bezier_quadratic(start, cp, end, &mut options);
+        let outline = bezier_quadratic(start, cp, end, &mut options_2);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                // The fill algorithms expect at least 4 points of a cubic curve, else they panic
+
                 let cubic = convert_bezier_quadratic_to_cubic(BezierQuadratic { start, cp, end });
                 let crv = vec![cubic.start, cubic.cp1, cubic.cp2, cubic.end];
 
                 let poly_points = points_on_bezier_curves(
                     &crv,
                     _c(10.0),
-                    Some(_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(0.0)) / _c(2.0)),
+                    Some(_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0.0,
+                    }) / _c(2.0)),
                 );
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        paths.push(solid_fill_polygon(&vec![poly_points], &mut options));
+                        paths.push(solid_fill_polygon(&vec![poly_points], &mut options_2));
                     },
                     ::core::option::Option::None => {
-                        paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options));
+                        paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options_2));
                     },
                 }
             },
@@ -618,7 +627,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -627,7 +636,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("curve", &paths, &Some(options))
+        self.d("curve", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -643,14 +652,14 @@ impl Generator {
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
         let mut paths = vec![];
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
 
-        let outline = bezier_cubic(start, cp1, cp2, end, &mut options);
+        let outline = bezier_cubic(start, cp1, cp2, end, &mut options_2);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -659,18 +668,21 @@ impl Generator {
                 let poly_points = points_on_bezier_curves(
                     &crv,
                     _c(10.0),
-                    Some(_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(0.0)) / _c(2.0)),
+                    Some(_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                        ::core::option::Option::Some(option_value) => option_value,
+                        ::core::option::Option::None => 0.0,
+                    }) / _c(2.0)),
                 );
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        paths.push(solid_fill_polygon(&vec![poly_points], &mut options));
+                        paths.push(solid_fill_polygon(&vec![poly_points], &mut options_2));
                     },
                     ::core::option::Option::None => {
-                        paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options));
+                        paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options_2));
                     },
                 }
             },
@@ -678,7 +690,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -687,7 +699,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("curve", &paths, &Some(options))
+        self.d("curve", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -696,13 +708,13 @@ impl Generator {
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
         let mut paths = vec![];
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
-        let outline = curve(points, &mut options);
+        let outline = curve(points, &mut options_2);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some() && points.len() >= 3, ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some() && points.len() >= 3, ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -713,18 +725,21 @@ impl Generator {
                         let poly_points = points_on_bezier_curves(
                             &crv,
                             _c(10.0),
-                            Some(_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(0.0)) / _c(2.0)),
+                            Some(_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                                ::core::option::Option::Some(option_value) => option_value,
+                                ::core::option::Option::None => 0.0,
+                            }) / _c(2.0)),
                         );
 
                         match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                paths.push(solid_fill_polygon(&vec![poly_points], &mut options));
+                                paths.push(solid_fill_polygon(&vec![poly_points], &mut options_2));
                             },
                             ::core::option::Option::None => {
-                                paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options));
+                                paths.push(pattern_fill_polygons(&mut vec![poly_points], &mut options_2));
                             },
                         }
                     },
@@ -735,7 +750,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -744,7 +759,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("curve", &paths, &Some(options))
+        self.d("curve", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -752,28 +767,28 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
-        let mut options = options
+        let mut options_2 = options
             .clone()
             .unwrap_or_else(|| self.default_options.clone());
         let mut paths = vec![];
-        let outline = linear_path(points, true, &mut options);
+        let outline = linear_path(points, true, &mut options_2);
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        paths.push(solid_fill_polygon(&vec![points.to_vec()], &mut options));
+                        paths.push(solid_fill_polygon(&vec![points.to_vec()], &mut options_2));
                     },
                     ::core::option::Option::None => {
                         paths.push(pattern_fill_polygons(
                             &mut vec![points.to_vec()],
-                            &mut options,
+                            &mut options_2,
                         ));
                     },
                 }
@@ -782,7 +797,7 @@ impl Generator {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -791,7 +806,7 @@ impl Generator {
             ::core::option::Option::None => {},
         }
 
-        self.d("polygon", &paths, &Some(options))
+        self.d("polygon", &paths, &Some(options_2))
     }
 
     #[must_use]
@@ -799,7 +814,7 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
-        let mut options = options.clone().unwrap_or(self.default_options.clone());
+        let mut options_2 = options.clone().unwrap_or(self.default_options.clone());
         let mut paths = vec![];
 
         match {
@@ -807,35 +822,41 @@ impl Generator {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                self.d("path", &paths, &Some(options))
+                self.d("path", &paths, &Some(options_2))
             },
             ::core::option::Option::None => {
-                let simplified = options.simplification.map(|a| a < 1.0).unwrap_or(false);
+                let simplified = match options_2.simplification.map(|a| a < 1.0) {
+                    ::core::option::Option::Some(option_value) => option_value,
+                    ::core::option::Option::None => false,
+                };
                 let distance = match ::core::primitive::bool::then_some(simplified, ()) {
                     ::core::option::Option::Some(()) => {
-                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options.simplification.unwrap())
+                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options_2.simplification.unwrap())
                     },
                     ::core::option::Option::None => {
-                        (_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(1.0))) / _c::<F>(2.0)
+                        (_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                            ::core::option::Option::Some(option_value) => option_value,
+                            ::core::option::Option::None => 1.0,
+                        })) / _c::<F>(2.0)
                     },
                 };
 
                 let sets = points_on_path(d.clone(), Some(_c(1.0)), Some(distance));
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
                         match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                paths.push(solid_fill_polygon(&sets, &mut options));
+                                paths.push(solid_fill_polygon(&sets, &mut options_2));
                             },
                             ::core::option::Option::None => {
-                                paths.push(pattern_fill_polygons(sets.clone(), &mut options));
+                                paths.push(pattern_fill_polygons(sets.clone(), &mut options_2));
                             },
                         }
                     },
@@ -843,24 +864,24 @@ impl Generator {
                 }
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
                         match ::core::primitive::bool::then_some(simplified, ()) {
                             ::core::option::Option::Some(()) => {
                                 sets.iter()
-                                    .for_each(|s| paths.push(linear_path(s, false, &mut options)));
+                                    .for_each(|s| paths.push(linear_path(s, false, &mut options_2)));
                             },
                             ::core::option::Option::None => {
-                                paths.push(svg_path(d, &mut options));
+                                paths.push(svg_path(d, &mut options_2));
                             },
                         }
                     },
                     ::core::option::Option::None => {},
                 }
 
-                self.d("path", &paths, &Some(options))
+                self.d("path", &paths, &Some(options_2))
             },
         }
     }
@@ -874,7 +895,7 @@ impl Generator {
     where
         F: Float + Trig + FromPrimitive + MulAssign + Display,
     {
-        let mut options = options.clone().unwrap_or(self.default_options.clone());
+        let mut options_2 = options.clone().unwrap_or(self.default_options.clone());
         let mut paths = vec![];
 
         match {
@@ -882,35 +903,41 @@ impl Generator {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                self.d("path", &paths, &Some(options))
+                self.d("path", &paths, &Some(options_2))
             },
             ::core::option::Option::None => {
-                let simplified = options.simplification.map(|a| a < 1.0).unwrap_or(false);
+                let simplified = match options_2.simplification.map(|a| a < 1.0) {
+                    ::core::option::Option::Some(option_value) => option_value,
+                    ::core::option::Option::None => false,
+                };
                 let distance = match ::core::primitive::bool::then_some(simplified, ()) {
                     ::core::option::Option::Some(()) => {
-                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options.simplification.unwrap())
+                        _c::<F>(4.0) - _c::<F>(4.0) * _c::<F>(options_2.simplification.unwrap())
                     },
                     ::core::option::Option::None => {
-                        (_c::<F>(1.0) + _c::<F>(options.roughness.unwrap_or(1.0))) / _c::<F>(2.0)
+                        (_c::<F>(1.0) + _c::<F>(match options_2.roughness {
+                            ::core::option::Option::Some(option_value) => option_value,
+                            ::core::option::Option::None => 1.0,
+                        })) / _c::<F>(2.0)
                     },
                 };
 
                 let sets = points_on_segments(segments.clone(), Some(_c(1.0)), Some(distance));
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.fill.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
                         match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(options.fill_style == Some(FillStyle::Solid), ());
+                            let _explicit_decision = ::core::primitive::bool::then_some(options_2.fill_style == Some(FillStyle::Solid), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                paths.push(solid_fill_polygon(&sets, &mut options));
+                                paths.push(solid_fill_polygon(&sets, &mut options_2));
                             },
                             ::core::option::Option::None => {
-                                paths.push(pattern_fill_polygons(sets.clone(), &mut options));
+                                paths.push(pattern_fill_polygons(sets.clone(), &mut options_2));
                             },
                         }
                     },
@@ -918,24 +945,24 @@ impl Generator {
                 }
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(options.stroke.is_some(), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(options_2.stroke.is_some(), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
                         match ::core::primitive::bool::then_some(simplified, ()) {
                             ::core::option::Option::Some(()) => {
                                 sets.iter()
-                                    .for_each(|s| paths.push(linear_path(s, false, &mut options)));
+                                    .for_each(|s| paths.push(linear_path(s, false, &mut options_2)));
                             },
                             ::core::option::Option::None => {
-                                paths.push(svg_segments(segments, &mut options));
+                                paths.push(svg_segments(segments, &mut options_2));
                             },
                         }
                     },
                     ::core::option::Option::None => {},
                 }
 
-                self.d("path", &paths, &Some(options))
+                self.d("path", &paths, &Some(options_2))
             },
         }
     }
@@ -1011,14 +1038,23 @@ impl Generator {
                 },
                 OpSetType::FillSketch => {
                     let fill_weight = match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(o.fill_weight.unwrap_or(0.0) < 0.0, ());
+                        let _explicit_decision = ::core::primitive::bool::then_some((match o.fill_weight {
+                            ::core::option::Option::Some(present) => present,
+                            ::core::option::Option::None => 0.0,
+                        }) < 0.0, ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            o.stroke_width.unwrap_or(0.0) / 2.0
+                            (match o.stroke_width {
+                                ::core::option::Option::Some(present) => present,
+                                ::core::option::Option::None => 0.0,
+                            }) / 2.0
                         },
                         ::core::option::Option::None => {
-                            o.fill_weight.unwrap_or(0.0)
+                            match o.fill_weight {
+                                ::core::option::Option::Some(present) => present,
+                                ::core::option::Option::None => 0.0,
+                            }
                         },
                     };
                     PathInfo {

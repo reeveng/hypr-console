@@ -1,94 +1,32 @@
-
-
-
-#![allow(unused_parens)]
-#![allow(clippy::unnecessary_cast, clippy::unreadable_literal, clippy::double_parens)]
-#![allow(unused_imports)]
+#![allow(clippy::unreadable_literal, reason = "the Unicode table generator emits uniform scalar expressions and the complete property set for every script")]
 
 use super::ot_shaper_indic::ot_category_t::*;
 use super::ot_shaper_indic::ot_position_t::*;
 
-
-use OT_A     as _OT_A;
-use OT_As    as _OT_As;
-use OT_C     as _OT_C;
-use OT_CM    as _OT_CM;
-use OT_CS    as _OT_CS;
-use OT_DOTTEDCIRCLE as _OT_DC;
-use OT_H     as _OT_H;
-use OT_M     as _OT_M;
-use OT_MH    as _OT_MH;
-use OT_ML    as _OT_ML;
-use OT_MPst  as _OT_MP;
-use OT_MR    as _OT_MR;
-use OT_MW    as _OT_MW;
-use OT_MY    as _OT_MY;
-use OT_N     as _OT_N;
-use OT_PLACEHOLDER as _OT_GB;
-use OT_PT    as _OT_PT;
-use OT_Ra    as _OT_R;
-use OT_Repha as _OT_Rf;
-use OT_Robatic as _OT_Rt;
-use OT_SM    as _OT_SM;
-use OT_SMPst as _OT_SP;
-use OT_Symbol as _OT_S;
-use OT_V     as _OT_V;
-use OT_VAbv  as _OT_VA;
-use OT_VBlw  as _OT_VB;
-use OT_VPre  as _OT_VL;
-use OT_VPst  as _OT_VR;
-use OT_VS    as _OT_VS;
-use OT_X     as _OT_X;
-use OT_Xgroup as _OT_Xg;
-use OT_Ygroup as _OT_Yg;
-use OT_ZWJ   as _OT_ZWJ;
-use OT_ZWNJ  as _OT_ZWNJ;
-
-use POS_ABOVE_C as _POS_T;
-use POS_AFTER_MAIN as _POS_A;
-use POS_AFTER_POST as _POS_AP;
-use POS_AFTER_SUB as _POS_AS;
-use POS_BASE_C as _POS_C;
-use POS_BEFORE_SUB as _POS_BS;
-use POS_BELOW_C as _POS_B;
-use POS_END  as _POS_X;
-use POS_POST_C as _POS_R;
-use POS_PRE_C as _POS_L;
-use POS_PRE_M as _POS_LM;
-use POS_SMVD as _POS_SM;
-
-const fn indic_combine_categories (s: u8, m: u8) -> u16
-{
-  (s as u16) | ((m as u16) << 8)
-}
-
-
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
-pub(crate) static _hb_indic_values: [u16; 42]=
+pub(crate) static _hb_indic_values: [(u8, u8); 42]=
 [
-    indic_combine_categories(_OT_A, _POS_SM),  indic_combine_categories(_OT_As, _POS_X),
-     indic_combine_categories(_OT_C, _POS_C),  indic_combine_categories(_OT_CM, _POS_C),
-    indic_combine_categories(_OT_CS, _POS_C),  indic_combine_categories(_OT_DC, _POS_C),
-    indic_combine_categories(_OT_GB, _POS_C),   indic_combine_categories(_OT_H, _POS_B),
-     indic_combine_categories(_OT_H, _POS_T),   indic_combine_categories(_OT_H, _POS_X),
-     indic_combine_categories(_OT_M, _POS_A),  indic_combine_categories(_OT_M, _POS_AP),
-    indic_combine_categories(_OT_M, _POS_AS),   indic_combine_categories(_OT_M, _POS_B),
-    indic_combine_categories(_OT_M, _POS_BS),  indic_combine_categories(_OT_M, _POS_LM),
-    indic_combine_categories(_OT_MH, _POS_X),  indic_combine_categories(_OT_ML, _POS_X),
-   indic_combine_categories(_OT_MP, _POS_AP),  indic_combine_categories(_OT_MR, _POS_X),
-    indic_combine_categories(_OT_MW, _POS_X),  indic_combine_categories(_OT_MY, _POS_X),
-     indic_combine_categories(_OT_N, _POS_X),  indic_combine_categories(_OT_PT, _POS_X),
-     indic_combine_categories(_OT_R, _POS_C),  indic_combine_categories(_OT_Rf, _POS_X),
-    indic_combine_categories(_OT_Rt, _POS_X),  indic_combine_categories(_OT_S, _POS_SM),
-   indic_combine_categories(_OT_SM, _POS_BS), indic_combine_categories(_OT_SM, _POS_SM),
-   indic_combine_categories(_OT_SP, _POS_SM),   indic_combine_categories(_OT_V, _POS_C),
-    indic_combine_categories(_OT_VA, _POS_T),  indic_combine_categories(_OT_VB, _POS_B),
-    indic_combine_categories(_OT_VL, _POS_L),  indic_combine_categories(_OT_VR, _POS_R),
-    indic_combine_categories(_OT_VS, _POS_X),   indic_combine_categories(_OT_X, _POS_X),
-    indic_combine_categories(_OT_Xg, _POS_X),  indic_combine_categories(_OT_Yg, _POS_X),
-   indic_combine_categories(_OT_ZWJ, _POS_X),indic_combine_categories(_OT_ZWNJ, _POS_X),
+    (OT_A, POS_SMVD),  (OT_As, POS_END),
+     (OT_C, POS_BASE_C),  (OT_CM, POS_BASE_C),
+    (OT_CS, POS_BASE_C),  (OT_DOTTEDCIRCLE, POS_BASE_C),
+    (OT_PLACEHOLDER, POS_BASE_C),   (OT_H, POS_BELOW_C),
+     (OT_H, POS_ABOVE_C),   (OT_H, POS_END),
+     (OT_M, POS_AFTER_MAIN),  (OT_M, POS_AFTER_POST),
+    (OT_M, POS_AFTER_SUB),   (OT_M, POS_BELOW_C),
+    (OT_M, POS_BEFORE_SUB),  (OT_M, POS_PRE_M),
+    (OT_MH, POS_END),  (OT_ML, POS_END),
+   (OT_MPst, POS_AFTER_POST),  (OT_MR, POS_END),
+    (OT_MW, POS_END),  (OT_MY, POS_END),
+     (OT_N, POS_END),  (OT_PT, POS_END),
+     (OT_Ra, POS_BASE_C),  (OT_Repha, POS_END),
+    (OT_Robatic, POS_END),  (OT_Symbol, POS_SMVD),
+   (OT_SM, POS_BEFORE_SUB), (OT_SM, POS_SMVD),
+   (OT_SMPst, POS_SMVD),   (OT_V, POS_BASE_C),
+    (OT_VAbv, POS_ABOVE_C),  (OT_VBlw, POS_BELOW_C),
+    (OT_VPre, POS_PRE_C),  (OT_VPst, POS_POST_C),
+    (OT_VS, POS_END),   (OT_X, POS_END),
+    (OT_Xgroup, POS_END),  (OT_Ygroup, POS_END),
+   (OT_ZWJ, POS_END),(OT_ZWNJ, POS_END),
 ];
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
 pub(crate) static _hb_indic_u8: [u8; 1220]=
 [
     1,  0, 50,  4,  5, 96,  0,  7,  8,  9,  0,  0,  0,  0,  0,  0,
@@ -170,25 +108,28 @@ pub(crate) static _hb_indic_u8: [u8; 1220]=
    31, 12,  2, 23,
 ];
 
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix)]
-#[inline(always)]
-fn _hb_indic_b4 (a: &[u8], i: usize) -> u8
-{
-  (a[i>>1]>>((i&1)<<2))&15
-}
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix, missing_docs)]
-#[inline]
-pub(crate) fn _hb_indic_get_categories_index (u: usize) -> u8
-{
-
-  match u<71396usize { true => { let Ok(hb_indic_u8) = console_core_number_conversion::wrapped::<_, u8>((_hb_indic_u8[996usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_indic_u8[488usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_indic_u8[186usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_indic_u8[70usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_indic_b4(&_hb_indic_u8,({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((((u)>>1))>>2))>>3))>>3)); migrated_value })); migrated_value })))); migrated_value })<<3)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((((u)>>1))>>2))>>3))&7)); migrated_value }))); migrated_value })])); migrated_value })<<3)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((u)>>1))>>2))&7)); migrated_value }))); migrated_value })])); migrated_value })<<2)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((u)>>1))&3)); migrated_value }))); migrated_value })])); migrated_value })); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((u)&1)); migrated_value }))); migrated_value })])); hb_indic_u8 }, false => { 37 } }
-}
+use crate::hb::unicode_table::{entry, nibble, MissingProperty};
+use crate::explicit_answers::LowerBound;
 
 #[inline]
-pub(crate) fn get_categories (u: u32) -> (u8, u8)
-{
-  let v = _hb_indic_values[({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(_hb_indic_get_categories_index (({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u); migrated_value }))); migrated_value })];
-  (({ let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>((v & 0xFF)); migrated_value }), ({ let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>((v >> 8)); migrated_value }))
+pub(crate) fn _hb_indic_get_categories_index(u: u32) -> Result<u8, MissingProperty> {
+  match LowerBound::from(u < 71396) {
+    LowerBound::NotBelow => return Ok(37),
+    LowerBound::Below => {}
+  }
+
+  let level_1 = nibble(&_hb_indic_u8, u.wrapping_shr(9))?;
+  let level_2 = entry(&_hb_indic_u8, 70_u32.wrapping_add(u32::from(level_1).wrapping_shl(3).wrapping_add(u.wrapping_shr(6) & 7)))?;
+  let level_3 = entry(&_hb_indic_u8, 186_u32.wrapping_add(u32::from(level_2).wrapping_shl(3).wrapping_add(u.wrapping_shr(3) & 7)))?;
+  let level_4 = entry(&_hb_indic_u8, 488_u32.wrapping_add(u32::from(level_3).wrapping_shl(2).wrapping_add(u.wrapping_shr(1) & 3)))?;
+  entry(&_hb_indic_u8, 996_u32.wrapping_add(u32::from(level_4).wrapping_add(u & 1)))
 }
 
-
+pub(crate) fn get_categories(u: u32) -> Result<(u8, u8), console_core_never::Never> {
+  let pair = _hb_indic_get_categories_index(u)
+    .and_then(|index| entry(&_hb_indic_values, u32::from(index)));
+  Ok(match pair {
+    Ok(value) => value,
+    Err(MissingProperty) => (OT_X, POS_END),
+  })
+}

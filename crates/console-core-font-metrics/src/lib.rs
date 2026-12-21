@@ -18,7 +18,6 @@
 #[cfg(not(any(feature = "libm", feature = "std")))]
 compile_error!("Either feature \"std\" or \"libm\" must be enabled for this crate.");
 
-
 #[macro_use]
 extern crate alloc;
 
@@ -46,7 +45,7 @@ pub use glyph_name::{GlyphName, GlyphNameSource, GlyphNames};
 pub use outline::{OutlineGlyph, OutlineGlyphCollection};
 pub use variation::{Axis, AxisCollection, NamedInstance, NamedInstanceCollection};
 
-/// Useful collection of common types suitable for glob importing.
+#[doc = " Useful collection of common types suitable for glob importing."]
 pub mod prelude {
   #[doc(no_inline)]
   pub use super::{
@@ -64,5 +63,8 @@ pub use console_core_font_reading::{
 #[doc(inline)]
 pub use provider::MetadataProvider;
 
-/// Limit for recursion when loading TrueType composite glyphs.
-const GLYF_COMPOSITE_RECURSION_LIMIT: usize = 32;
+#[doc = " Limit for recursion when loading TrueType composite glyphs."]
+const GLYF_COMPOSITE_RECURSION_LIMIT: u64 = 32;
+
+pub mod arguments;
+pub mod explicit_answers;

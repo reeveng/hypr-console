@@ -49,7 +49,9 @@ use console_core_number_conversion::{fitted, index};
 use console_core_parallel_execution::{Failed, Worker, WorkerState, Workers};
 
 mod fifo;
+mod inbox;
 mod latest;
+mod lifecycle;
 mod work_queue;
 pub use fifo::FifoPool;
 pub use latest::{Latest, LatestValue, Unsubmitted, WorkerStopped};
@@ -241,7 +243,7 @@ where
       )
     )]
     let claimed =
-      match next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |at| at.checked_add(1)) {
+      match next.try_update(Ordering::Relaxed, Ordering::Relaxed, |at| at.checked_add(1)) {
         Ok(claimed) => claimed,
         Err(_reached_the_end) => break,
       };

@@ -4,14 +4,12 @@ use super::{MindmapDiagramRenderModel, MindmapDiagramRenderNode};
 use crate::MermaidConfig;
 use serde::Serialize;
 
-/// Terminal graph identity, preserving numeric canonical IDs and detached string IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MindmapTerminalNodeId<'a> {
     Canonical(i32),
     Detached(&'a str),
 }
 
-/// Borrowed authored fields used by terminal Mindmap consumers.
 #[derive(Debug, Clone, Copy)]
 pub struct MindmapTerminalNode<'a> {
     pub id: MindmapTerminalNodeId<'a>,
@@ -66,7 +64,6 @@ enum MindmapTerminalBacking<'a> {
     Render(&'a MindmapDiagramRenderModel),
 }
 
-/// Borrows terminal facts from one owning Mindmap model.
 #[derive(Debug, Clone, Copy)]
 pub struct MindmapTerminalView<'a> {
     backing: MindmapTerminalBacking<'a>,
@@ -142,7 +139,6 @@ impl<'a> MindmapTerminalView<'a> {
         }
     }
 
-    /// Returns a ready edge count only when the backing owner already stores flat edges.
     #[must_use]
     pub fn edge_count_hint(self) -> Option<usize> {
         match self.backing {
@@ -152,10 +148,6 @@ impl<'a> MindmapTerminalView<'a> {
         }
     }
 
-    /// Calls the visitor once per canonical node, including empty child lists.
-    ///
-    /// The visitor can checkpoint, charge the scan, check the sum, or stop before the next node.
-    /// Flat render edges require no node scan; their count is available from `edge_count_hint`.
     pub fn try_visit_child_counts<E>(
         self,
         mut visit: impl FnMut(usize) -> std::result::Result<(), E>,
@@ -173,12 +165,6 @@ impl<'a> MindmapTerminalView<'a> {
         Ok(())
     }
 
-    /// Visits edges in owner order without materializing a flat edge vector.
-    ///
-    /// `scan_node` runs before each canonical node's child scan, including empty lists.
-    /// `visit_edge` runs for every edge. Either callback can stop traversal immediately;
-    /// consumers own cancellation and resource admission in these callbacks.
-    /// Flat render owners invoke only `visit_edge`.
     pub fn try_visit_edges<E>(
         self,
         mut scan_node: impl FnMut() -> std::result::Result<(), E>,
@@ -243,8 +229,6 @@ impl<'a> MindmapTerminalView<'a> {
         }
     }
 
-    /// Counts the canonical graph and generated display text, without counting display fields
-    /// as additional graph nodes, edges, or nesting levels.
     #[must_use]
     pub fn complexity(self) -> crate::resources::ModelComplexity {
         use crate::resources::MindmapComplexity;

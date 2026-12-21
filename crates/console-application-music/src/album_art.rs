@@ -1,6 +1,7 @@
 //! Album covers are cached locally. Online lookup is an explicit user action.
 
 use console_core_atomic_writes::filesystem::FileSystem;
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_time::Duration;
 use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
@@ -92,7 +93,7 @@ fn location(key: &Key, places: &mut impl Locations) -> Result<Option<PathBuf>, N
   Ok(destination)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn cached<Places: Locations, Files: Reader>(
   key: &Key,
 ) -> impl Effect<Option<PathBuf>, Never, (Places, Files)> {
@@ -124,7 +125,7 @@ fn cached_cover(path: &Path, files: &mut impl Reader) -> Result<Option<()>, Neve
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn forget<Places: Locations, Files: FileSystem>(
   key: &Key,
 ) -> impl Effect<(), io::Error, (Places, Files)> {
@@ -202,19 +203,6 @@ impl CoverThumbnails for LocalCoverThumbnails {
   }
 }
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &self.0,
-    )) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::debug!("clearing cover staging directory: {fault}"),
-    }
-  }
-}
-
 fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
   LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
     cache,
@@ -223,8 +211,17 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
     console_core_temporary_directories::private_under(cache, "cover"),
   )
   .map_err(io::Error::other)?;
-  let staged = Scratch(at);
-  let path = staged.0.join("image");
+  let Ok(staged) = TemporaryPath::directory(at, |_, fault| {
+    console_core_logging::debug!("removing cover staging directory: {fault}")
+  });
+  let result = staged_thumbnail(&staged, bytes);
+  let Ok(()) = LocalFiles::run(staged.cleanup());
+
+  result
+}
+
+fn staged_thumbnail(staged: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
+  let path = staged.join("image");
   LocalFiles::run(console_core_atomic_writes::whole(&path, bytes)).map_err(io::Error::other)?;
   let size = console_pictures::LocalPictureSources::run(console_pictures::measure(&path))
     .map_err(io::Error::other)?;
@@ -263,7 +260,7 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
   Ok(Some(jpeg))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn local<
   Places: Locations,
   Files: FileSystem + Reader + Writer,
@@ -494,7 +491,7 @@ pub(crate) enum RequestSlot {
   CoolingDown,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn requests<Dependency: FileSystem + Writer>(
   cache: &Path,
   observed: UnixTime,
@@ -588,7 +585,7 @@ impl ArtworkProcesses for LocalArtworkProcesses {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn curl<Processes: ArtworkProcesses>(
   arguments: &[&str],
 ) -> impl Effect<Option<Vec<u8>>, io::Error, Processes> {
@@ -974,7 +971,7 @@ enum FetchState {
   SavingArchive,
   CheckingFallback,
   SavingFallback,
-  Done(io::Result<Cover>),
+  Finished(io::Result<Cover>),
 }
 
 enum FetchEffect {
@@ -1035,14 +1032,14 @@ impl SingleEffectMachine for Fetch {
         (FetchState::SavingFallback, Some(FetchEffect::Save(bytes)))
       }
       (FetchState::CheckingFallback, FetchReply::Fallback(Ok(None))) => {
-        (FetchState::Done(Ok(Cover::Unavailable)), None)
+        (FetchState::Finished(Ok(Cover::Unavailable)), None)
       }
       (FetchState::CheckingFallback, FetchReply::Fallback(Err(fault))) => {
-        (FetchState::Done(Err(fault)), None)
+        (FetchState::Finished(Err(fault)), None)
       }
       (FetchState::SavingArchive, FetchReply::Saved(result))
       | (FetchState::SavingFallback, FetchReply::Saved(result)) => {
-        (FetchState::Done(result), None)
+        (FetchState::Finished(result), None)
       }
       (unchanged, _) => (unchanged, None),
     };
@@ -1062,7 +1059,7 @@ pub struct LookupServices<Places, Files, Processes, Wall, Thumbnails> {
   pub thumbnails: Thumbnails,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn fetch<
   Places: Locations,
   Files: FileSystem + Writer,
@@ -1126,7 +1123,7 @@ fn fetch_cover(
   });
 
   match settled {
-    Ok(FetchState::Done(result)) => result,
+    Ok(FetchState::Finished(result)) => result,
     Ok(
       FetchState::CheckingArchive
       | FetchState::SavingArchive
@@ -1160,7 +1157,7 @@ mod tests {
     });
 
     assert_eq!(attempted, [vec![1], vec![2]]);
-    assert!(matches!(result, Ok(FetchState::Done(Ok(Cover::Saved)))));
+    assert!(matches!(result, Ok(FetchState::Finished(Ok(Cover::Saved)))));
   }
 
   #[test]
@@ -1181,7 +1178,7 @@ mod tests {
 
     assert!(fallback.is_empty());
     assert!(
-      matches!(result, Ok(FetchState::Done(Err(fault))) if fault.kind() == io::ErrorKind::PermissionDenied)
+      matches!(result, Ok(FetchState::Finished(Err(fault))) if fault.kind() == io::ErrorKind::PermissionDenied)
     );
   }
 

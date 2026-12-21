@@ -141,12 +141,9 @@ impl Area {
   }
 
   fn rows(self, size: Size<u32>) -> io::Result<Rows> {
-    let bounds = AreaBounds::from(
-      self.left < self.right
-        && self.top < self.bottom
-        && self.right <= size.width
-        && self.bottom <= size.height,
-    );
+    let nonempty = self.left < self.right && self.top < self.bottom;
+    let in_bounds = self.right <= size.width && self.bottom <= size.height;
+    let bounds = AreaBounds::from(nonempty && in_bounds);
 
     match bounds {
       AreaBounds::Within => {}

@@ -36,8 +36,6 @@ fn state_unregistered_layout_uses_dagre_and_lean_build_has_same_fallback() {
     let source = "stateDiagram-v2\nA --> B: move\nB --> B: wait\n";
     let dagre = render(source, "dagre");
     assert_eq!(dagre, render(source, "unregistered"));
-    // The current drawRect intersection lands exactly on the center ray. Mermaid 11's
-    // rounded-polygon adapter displaced both coordinates by a half pixel.
     let (simple, _) = render("stateDiagram-v2\nA --> B\n", "dagre");
     let nodes = simple["nodes"].as_array().unwrap();
     let a = nodes.iter().find(|node| node["id"] == "A").unwrap();
@@ -57,8 +55,6 @@ fn state_unregistered_layout_uses_dagre_and_lean_build_has_same_fallback() {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn state_elk_preserves_nested_concurrent_states_notes_and_native_self_loops() {
-    // StateDB emits divider groups, leaf notes and native start/end nodes. The ELK
-    // adapter must retain these identities rather than use Dagre cyclic-special nodes.
     let source = "stateDiagram-v2\nstate Active {\n[*] --> A\nA --> A: retry\n--\n[*] --> B\nB --> [*]\n}\nnote right of Active: composite note\nActive --> Done\n";
     let (layout, svg) = render(source, "elk");
     assert_eq!((layout.clone(), svg.clone()), render(source, "elk"));
@@ -193,9 +189,6 @@ fn state_elk_honors_default_and_explicit_model_order() {
     let (model_order_layout, _) = render(&explicit_source("NODES_AND_EDGES"), "elk");
     let (unordered_layout, _) = render(&explicit_source("NONE"), "elk");
 
-    // Mermaid 12's defaultConfig and StateDB preserve the shared model-order setting.
-    // This compound graph changes its routes when the caller opts out, so an adapter
-    // that silently forces either strategy cannot satisfy both assertions.
     assert_eq!(default_layout, model_order_layout);
     assert_ne!(default_layout["edges"], unordered_layout["edges"]);
 }
@@ -247,8 +240,6 @@ fn state_elk_subpixel_label_width_changes_route_topology() {
 
     impl TextMeasurer for FixtureMeasurements {
         fn measure(&self, text: &str, _style: &TextStyle) -> TextMetrics {
-            // Attribution experiment: widths and heights are the foreignObject bounds in
-            // upstream_pkgtests_statediagram_spec_015.svg, not a production font profile.
             let width = match text {
                 "Configuring" => 71.609375,
                 "NewValueSelection" => self.selection_width,
@@ -336,8 +327,6 @@ fn state_elk_subpixel_label_width_changes_route_topology() {
             "{selection_width}: {points:?}"
         );
         if expected_points == 4 {
-            // The pinned SVG has x=250.0625 and x=250.109375 at these ports. ELK
-            // retains their 0.046875px offset because its routing tolerance is 0.001.
             let x = |i: usize| points[i]["x"].as_f64().unwrap();
             let y = |i: usize| points[i]["y"].as_f64().unwrap();
             assert!((x(2) - x(1) - 0.046875).abs() < 1e-9, "{points:?}");
@@ -364,7 +353,6 @@ fn state_elk_terminal_guard_preserves_browser_reserved_label_lane() {
     struct FixtureMeasurements;
     impl TextMeasurer for FixtureMeasurements {
         fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
-            // These are the pinned 039 foreignObject bounds, before ELK reserves label lanes.
             let width = if text.starts_with("State") && text.ends_with("_____________") {
                 154.984375
             } else if text.starts_with("Transition") {
@@ -510,7 +498,6 @@ fn state_elk_terminal_guard_preserves_browser_reserved_label_lane() {
         (candidate_x - center.0).abs() < half_width,
         "removing the jog would put its vertical channel beneath edge3's label"
     );
-    // The retained provider route stays outside this box; all segments are orthogonal.
     for segment in points.windows(2) {
         let (a, b) = (&segment[0], &segment[1]);
         let (ax, ay) = (a["x"].as_f64().unwrap(), a["y"].as_f64().unwrap());
@@ -541,8 +528,6 @@ fn state_elk_compound_routes_with_controlled_browser_measurements() {
 
     impl TextMeasurer for FixtureMeasurements {
         fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
-            // The pinned 040 fixture uses the same browser bounds for every group title,
-            // transition label, and minimum-width child label, respectively.
             let width = if text.starts_with("State") && text.ends_with("_____________") {
                 154.984375
             } else if text.starts_with("Transition") {
@@ -553,7 +538,6 @@ fn state_elk_compound_routes_with_controlled_browser_measurements() {
             ) {
                 120.0
             } else if text == "Multiple Transitions" || text.is_empty() {
-                // The diagram title is outside the routed graph.
                 return DeterministicTextMeasurer::default().measure(text, style);
             } else {
                 panic!("unexpected measurement in the controlled fixture: {text:?}");
@@ -617,8 +601,6 @@ fn state_elk_compound_routes_with_controlled_browser_measurements() {
                 .filter(char::is_ascii_uppercase)
                 .collect::<String>()
         };
-        // Compare only the previously failing route topology. A match here attributes
-        // those extra corners to measurement inputs without relaxing the DOM comparator.
         assert_eq!(commands(&actual), commands(&upstream), "{id}");
     }
 }
@@ -636,7 +618,6 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
     struct FixtureMeasurements;
     impl TextMeasurer for FixtureMeasurements {
         fn measure(&self, text: &str, _style: &TextStyle) -> TextMetrics {
-            // Bounds are copied from the pinned fixture's foreignObject nodes.
             let (width, height) = match text {
                 "State1" | "State2" | "ProcessData" | "InnerA" | "Deep" | "After" | "Boot"
                 | "AIdle" | "AWork" | "BIdle" | "BBusy" | "CWaiting" | "CActive" => (120.0, 21.0),
@@ -820,10 +801,6 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
                 expected_points.len(),
                 "{fixture}/{id}"
             );
-            // Numeric coordinates are not proven identical: even with identical label
-            // bounds, one terminal port has an unattributed 0.004px difference. The failing
-            // parity contract is route topology, so compare every edge's commands and
-            // control-point count without admitting a coordinate tolerance.
         }
     }
 }
@@ -831,8 +808,6 @@ fn state_elk_remaining_routes_with_controlled_browser_measurements() {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn state_elk_fork_join_resolves_nearest_enclosing_direction() {
-    // Every composite gets its own StateDB direction, defaulting to TB. A leaf inherits
-    // that nearest value, not the closest *explicit* direction on an outer composite.
     for (root, outer, inner, expected) in [
         ("TB", "LR", None, (10.0, 70.0)),
         ("LR", "TB", None, (70.0, 10.0)),
@@ -860,7 +835,6 @@ fn state_elk_fork_join_resolves_nearest_enclosing_direction() {
             assert_eq!(node["width"], expected.0, "{source}");
             assert_eq!(node["height"], expected.1, "{source}");
         }
-        // The actual fill polygon must use the same dimensions as the ELK node.
         let polygon = format!(
             "M{} {} L{} {} L{} {} L{} {}",
             -expected.0 / 2.0,

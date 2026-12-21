@@ -140,7 +140,6 @@ mod tests {
     Ok(())
   }
 
-  #[must_use]
   fn make_fd_selects(
     map: &[(Range<u16>, u8)],
   ) -> Result<[BeBuffer; 3], crate::test_support::Failure> {

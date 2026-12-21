@@ -96,7 +96,7 @@ impl From<bool> for ReleasedSlot {
 }
 
 impl Wall {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<Wayland: Connections>() -> impl Effect<Self, io::Error, Wayland> {
     |wayland: &mut Wayland| {
       let connection = console_wayland::connect()

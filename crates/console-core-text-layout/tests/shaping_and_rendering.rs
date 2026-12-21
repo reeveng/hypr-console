@@ -1,7 +1,11 @@
 use common::DrawTestCfg;
-use console_core_text_layout::Attrs;
 use console_core_font_database::Family;
+use console_core_text_layout::Attrs;
 
+#[expect(
+  dead_code,
+  reason = "this test exercises only a subset of the shared rendering fixture builder"
+)]
 mod common;
 
 use console_core_geometry::Size;

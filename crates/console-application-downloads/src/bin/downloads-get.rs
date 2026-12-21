@@ -107,7 +107,7 @@ fn main() -> ExitCode {
   code
 }
 
-fn fetch(request: Request) -> Result<(), Never> {
+fn fetch(request: Request) -> Result<ExitCode, Never> {
   let Request {
     kind,
     url,
@@ -140,7 +140,9 @@ fn fetch(request: Request) -> Result<(), Never> {
             Some(requested) => requested,
             None => &have,
           };
-          return notify_arrived(named, into, ALREADY);
+          let Ok(()) = notify_arrived(named, into, ALREADY);
+
+          return Ok(ExitCode::SUCCESS);
         }
         None => {}
       }
@@ -162,7 +164,9 @@ fn fetch(request: Request) -> Result<(), Never> {
     Ok(path) => {
       let Ok(arrived) = arrived(path.file_name());
 
-      notify_arrived(&arrived, into, IS_IN)
+      let Ok(()) = notify_arrived(&arrived, into, IS_IN);
+
+      Ok(ExitCode::SUCCESS)
     }
     Err(fault) => failed(Content {
       summary: &nothing,
@@ -171,20 +175,28 @@ fn fetch(request: Request) -> Result<(), Never> {
   }
 }
 
-fn failed(notice: Content<'_>) -> Result<(), Never> {
-  console_notifications::LocalNotifications::run(console_notifications::saying::report(
-    console_notifications::Application("Downloads"),
-    KIND,
-    notice,
-  ))
+fn failed(notice: Content<'_>) -> Result<ExitCode, Never> {
+  let Ok(()) =
+    console_notifications::LocalNotifications::run(console_notifications::saying::report(
+      console_notifications::Application("Downloads"),
+      KIND,
+      notice,
+    ));
+
+  Ok(ExitCode::FAILURE)
 }
 
 fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
   let scratch = store::Scratch::beside(destination.into, "download")?;
   let Ok(folder) = scratch.path();
-  let absolute = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(
-    &folder,
-  ))?;
+  let result = staged_in(destination, folder);
+  let Ok(()) = LocalFiles::run(scratch.cleanup());
+
+  result
+}
+
+fn staged_in(destination: Fetch<'_>, folder: &Path) -> io::Result<PathBuf> {
+  let absolute = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(folder))?;
   let arguments = getting::arguments(Fetch {
     into: &absolute,
     ..destination

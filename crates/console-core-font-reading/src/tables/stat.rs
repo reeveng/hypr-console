@@ -112,14 +112,9 @@ mod tests {
       })
     );
     assert_eq!(axis_record.axis_ordering(), Ok(0));
-    let axis_values = crate::test_support::fixture_value(
-      {
-        let axis_values_offset =
-          crate::test_support::fixture_value(table.offset_to_axis_values(), "fixture value")?;
-        axis_values_offset
-      },
-      "fixture value",
-    )?;
+    let entry =
+      crate::test_support::fixture_value(table.offset_to_axis_values(), "fixture value")?;
+    let axis_values = crate::test_support::fixture_value(entry, "fixture value")?;
     let Ok(axis_values_axis_values) = axis_values.axis_values();
     let Ok(iter) = axis_values_axis_values.iter();
     let axis_values_2 = iter.collect::<Result<Vec<_>, _>>()?;

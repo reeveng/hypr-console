@@ -24,6 +24,8 @@
 //! }
 //! ```
 
+use console_core_font_reading::array::FontSlice;
+
 use console_core_font_reading::{
   FontRef, TableProvider,
   tables::name::{CharIter, Name, NameRecord, NameString},
@@ -34,7 +36,7 @@ use core::fmt;
 #[doc(inline)]
 pub use console_core_font_reading::types::NameId;
 
-/// Iterator over the characters of a string.
+#[doc = " Iterator over the characters of a string."]
 #[derive(Clone)]
 pub struct Chars<'a> {
   inner: Option<CharIter<'a>>,
@@ -44,11 +46,13 @@ impl Iterator for Chars<'_> {
   type Item = char;
 
   fn next(&mut self) -> Option<Self::Item> {
-    self.inner.as_mut()?.next()
+    let inner = self.inner.as_mut()?;
+
+    inner.next()
   }
 }
 
-/// Iterator over a collection of localized strings for a specific identifier.
+#[doc = " Iterator over a collection of localized strings for a specific identifier."]
 #[derive(Clone)]
 pub struct LocalizedStrings<'a> {
   name: Option<Name<'a>>,
@@ -57,53 +61,74 @@ pub struct LocalizedStrings<'a> {
 }
 
 impl<'a> LocalizedStrings<'a> {
-  /// Creates a new localized string iterator from the given font and string identifier.
-  pub fn new(font: &FontRef<'a>, id: NameId) -> Self {
-    let name = font.name().ok();
-    let records = name
-      .as_ref()
-      .map(|name| {
-        let Ok(name_record) = name.name_record();
+  #[doc = " Creates a new localized string iterator from the given font and string identifier."]
+  #[must_use]
+  pub fn new(
+    font: &FontRef<'a>,
+    id: NameId,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    let name = match font.name() {
+      Ok(value) => Some(value),
+      Err(_missing_name_table) => None,
+    };
+    let records = match name.as_ref().map(|name_2| {
+      let Ok(name_record) = name_2.name_record();
 
-        name_record.iter()
-      })
-      .unwrap_or([].iter());
-    Self { name, records, id }
+      name_record.iter()
+    }) {
+      Some(found_value) => found_value,
+      None => [].iter(),
+    };
+
+    Ok(Self { name, records, id })
   }
 
-  /// Returns the informational string identifier for this iterator.
-  pub fn id(&self) -> NameId {
-    self.id
+  #[doc = " Returns the informational string identifier for this iterator."]
+  #[must_use]
+  pub fn id(&self) -> core::result::Result<NameId, console_core_never::Never> {
+    Ok(self.id)
   }
 
-  /// Returns the best available English string or the first string in the sequence.
-  ///
-  /// This prefers the following languages, in order: "en-US", "en",
-  /// "" (empty, for bare Unicode platform strings which don't have an associated
-  /// language).
-  ///
-  /// If none of these are found, returns the first string, or `None` if the sequence
-  /// is empty.
-  pub fn english_or_first(self) -> Option<LocalizedString<'a>> {
+  #[doc = " Returns the best available English string or the first string in the sequence."]
+  #[doc = ""]
+  #[doc = " This prefers the following languages, in order: \"en-US\", \"en\","]
+  #[doc = " \"\" (empty, for bare Unicode platform strings which don't have an associated"]
+  #[doc = " language)."]
+  #[doc = ""]
+  #[doc = " If none of these are found, returns the first string, or `None` if the sequence"]
+  #[doc = " is empty."]
+  #[must_use]
+  pub fn english_or_first(
+    self,
+  ) -> core::result::Result<Option<LocalizedString<'a>>, console_core_never::Never> {
     let mut best_rank = -1;
     let mut best_string = None;
+
     for (i, string) in self.enumerate() {
-      let rank = match (i, string.language()) {
-        (_, Some("en-US")) => return Some(string),
+      let rank = match (
+        i,
+        ({
+          let Ok(explicit_value) = string.language();
+          explicit_value
+        }),
+      ) {
+        (_, Some("en-US")) => return Ok(Some(string)),
         (_, Some("en")) => 2,
         (_, None) => 1,
         (0, _) => 0,
         _ => continue,
       };
-      match rank > best_rank {
-        true => {
+
+      match crate::explicit_answers::UpperBound::from(rank > best_rank) {
+        crate::explicit_answers::UpperBound::Above => {
           best_rank = rank;
           best_string = Some(string);
         }
-        false => {}
+        crate::explicit_answers::UpperBound::NotAbove => {}
       }
     }
-    best_string
+
+    Ok(best_string)
   }
 }
 
@@ -112,17 +137,14 @@ impl<'a> Iterator for LocalizedStrings<'a> {
 
   fn next(&mut self) -> Option<Self::Item> {
     let name = self.name.as_ref()?;
-    loop {
-      let record = self.records.next()?;
-      let Ok(name_id) = record.name_id();
 
-      match name_id == self.id {
-        true => {
-          return Some(LocalizedString::new(name, record));
-        }
-        false => {}
-      }
-    }
+    let record = self.records.find(|item| {
+      let Ok(name_id) = item.name_id();
+      name_id == self.id
+    })?;
+    let Ok(localized) = LocalizedString::new(name, record);
+
+    Some(localized)
   }
 }
 
@@ -136,7 +158,7 @@ impl Default for LocalizedStrings<'_> {
   }
 }
 
-/// String containing a name or other font metadata in a specific language.
+#[doc = " String containing a name or other font metadata in a specific language."]
 #[derive(Clone, Debug)]
 pub struct LocalizedString<'a> {
   language: Option<Language>,
@@ -144,149 +166,232 @@ pub struct LocalizedString<'a> {
 }
 
 impl<'a> LocalizedString<'a> {
-  pub fn new(name: &Name<'a>, record: &NameRecord) -> Self {
-    let language = Language::new(name, record);
-    let value = record
-      .string(
-        ({
-          let value = name.string_data();
-          value
-        }),
-      )
-      .ok();
-    Self { language, value }
+  #[must_use]
+  pub fn new(
+    name: &Name<'a>,
+    record: &NameRecord,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(language) = Language::new(name, record);
+    let value = match record.string({
+      let value = name.string_data();
+      value
+    }) {
+      Ok(value) => Some(value),
+      Err(_invalid_string) => None,
+    };
+
+    Ok(Self { language, value })
   }
 
-  /// Returns the BCP-47 language identifier for the localized string.
-  pub fn language(&self) -> Option<&str> {
-    self.language.as_ref().map(|language| language.as_str())
+  #[doc = " Returns the BCP-47 language identifier for the localized string."]
+  #[must_use]
+  pub fn language(&self) -> core::result::Result<Option<&str>, console_core_never::Never> {
+    Ok(self.language.as_ref().map(|language| {
+      let Ok(explicit_value) = language.as_str();
+      explicit_value
+    }))
   }
 
-  /// Returns an iterator over the characters of the localized string.
-  pub fn chars(&self) -> Chars<'a> {
-    Chars {
+  #[doc = " Returns an iterator over the characters of the localized string."]
+  #[must_use]
+  pub fn chars(&self) -> core::result::Result<Chars<'a>, console_core_never::Never> {
+    Ok(Chars {
       inner: self.value.map(|value| value.chars()),
-    }
+    })
   }
 }
 
 impl fmt::Display for LocalizedString<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    for ch in self.chars() {
+    for ch in {
+      let Ok(explicit_value) = self.chars();
+      explicit_value
+    } {
       ch.fmt(f)?;
     }
+
     Ok(())
   }
 }
 
-/// This value is chosen arbitrarily to accommodate common language tags that
-/// are almost always <= 11 bytes (LLL-SSSS-RR where L is primary language, S
-/// is script and R is region) and to keep the Language enum at a reasonable
-/// 32 bytes in size.
-const MAX_INLINE_LANGUAGE_LEN: usize = 30;
+#[doc = " This value is chosen arbitrarily to accommodate common language tags that"]
+#[doc = " are almost always <= 11 bytes (LLL-SSSS-RR where L is primary language, S"]
+#[doc = " is script and R is region) and to keep the Language enum at a reasonable"]
+#[doc = " 32 bytes in size."]
+const MAX_INLINE_LANGUAGE_LEN: u8 = 30;
 
 #[derive(Copy, Clone, Debug)]
 #[repr(u8)]
 enum Language {
   Inline {
-    buf: [u8; MAX_INLINE_LANGUAGE_LEN],
+    buf: [u8; match console_core_number_conversion::const_u8_index(MAX_INLINE_LANGUAGE_LEN) {
+      Ok(size) => size,
+    }],
     len: u8,
   },
   Static(&'static str),
 }
 
 impl Language {
-  fn new(name: &Name, record: &NameRecord) -> Option<Self> {
+  #[must_use]
+  fn new(
+    name: &Name,
+    record: &NameRecord,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     let Ok(language_id) = record.language_id();
 
     const BASE_LANGUAGE_TAG_ID: u16 = 0x8000;
     let Ok(version) = name.version();
 
-    match version == 1 && language_id >= BASE_LANGUAGE_TAG_ID {
-      true => {
-        let index = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped_index((language_id - BASE_LANGUAGE_TAG_ID));
-          migrated_value
-        });
-        let Ok(lang_tag_record) = name.lang_tag_record();
-        let language_string = (lang_tag_record?.get(index))?
-          .lang_tag(
-            ({
-              let value = name.string_data();
-              value
-            }),
-          )
-          .ok()?;
-        Self::from_name_string(&language_string)
-      }
-      false => {
-        let Ok(platform_id) = record.platform_id();
+    Ok(
+      match crate::explicit_answers::Requirements::from(
+        version == 1 && language_id >= BASE_LANGUAGE_TAG_ID,
+      ) {
+        crate::explicit_answers::Requirements::Met => {
+          let index = {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
+              u16::wrapping_sub(language_id, BASE_LANGUAGE_TAG_ID),
+            );
+            migrated_value
+          };
+          let Ok(lang_tag_record) = name.lang_tag_record();
+          let checked_value = match lang_tag_record {
+            Some(explicit_value) => explicit_value,
+            None => return Ok(None),
+          };
+          let language_string = match match (match checked_value.font_record(index) {
+            Ok(explicit_value) => explicit_value,
+            Err(_out_of_bounds) => return Ok(None),
+          })
+          .lang_tag({
+            let value = name.string_data();
+            value
+          }) {
+            Ok(value) => Some(value),
+            Err(_invalid_language_tag) => None,
+          } {
+            Some(explicit_value) => explicit_value,
+            None => return Ok(None),
+          };
 
-        match platform_id {
-          1 | 3 => Self::from_language_id(
-            ({
-              let explicit_value = language_id;
-              explicit_value
-            }),
-          ),
-          _ => None,
+          {
+            let Ok(explicit_value) = Self::from_name_string(&language_string);
+            explicit_value
+          }
         }
-      }
-    }
+        crate::explicit_answers::Requirements::Unmet => {
+          let Ok(platform_id) = record.platform_id();
+
+          match platform_id {
+            1 | 3 => {
+              let Ok(explicit_value) = Self::from_language_id(language_id);
+              explicit_value
+            }
+            _ => None,
+          }
+        }
+      },
+    )
   }
 
-  /// Decodes a language tag string into an inline ASCII byte sequence.
-  fn from_name_string(s: &NameString) -> Option<Self> {
-    let mut buf = [0u8; MAX_INLINE_LANGUAGE_LEN];
+  #[doc = " Decodes a language tag string into an inline ASCII byte sequence."]
+  #[must_use]
+  fn from_name_string(
+    s: &NameString,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
+    let mut buf = [0u8;
+      match console_core_number_conversion::const_u8_index(MAX_INLINE_LANGUAGE_LEN) {
+        Ok(size) => size,
+      }];
     let mut len = 0;
+
     for ch in s.chars() {
-      match !ch.is_ascii() || len == MAX_INLINE_LANGUAGE_LEN {
-        true => {
-          return None;
-        }
-        false => {}
+      match crate::explicit_answers::Alternatives::from(
+        !ch.is_ascii() || len == u64::from(MAX_INLINE_LANGUAGE_LEN),
+      ) {
+        crate::explicit_answers::Alternatives::Any => return Ok(None),
+        crate::explicit_answers::Alternatives::None => {}
       }
-      buf[len] = ch as u8;
-      len += 1;
+
+      *match buf.font_record_mut(len) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(None),
+      } = match u8::try_from(ch) {
+        Ok(byte) => byte,
+        Err(_non_ascii) => return Ok(None),
+      };
+      len = u64::wrapping_add(len, 1);
     }
-    Some(Self::Inline {
+
+    Ok(Some(Self::Inline {
       buf,
       len: ({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(len);
         migrated_value
       }),
-    })
+    }))
   }
 
-  fn from_language_id(language_id: u16) -> Option<Self> {
-    Some(Self::Static(language_id_to_bcp47(language_id)?))
+  #[must_use]
+  fn from_language_id(
+    language_id: u16,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
+    let checked_value = {
+      let Ok(explicit_value) = language_id_to_bcp47(language_id);
+
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return Ok(None),
+      }
+    };
+
+    Ok(Some(Self::Static(checked_value)))
   }
 
-  fn as_str(&self) -> &str {
-    match self {
+  #[must_use]
+  fn as_str(&self) -> core::result::Result<&str, console_core_never::Never> {
+    Ok(match self {
       Self::Inline { buf: data, len } => {
-        let data = &data[..({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(*len);
-          migrated_value
-        })];
-        core::str::from_utf8(data).unwrap_or_default()
+        let Ok(indices_to) = console_core_number_conversion::indices_to(
+          ..({
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(*len);
+            migrated_value
+          }),
+        );
+        let data_2 = match data.get(indices_to) {
+          Some(item) => item,
+          None => return Ok(""),
+        };
+
+        match core::str::from_utf8(data_2) {
+          Ok(value) => value,
+          Err(_invalid_utf8) => Default::default(),
+        }
       }
       Self::Static(str) => str,
-    }
+    })
   }
 }
 
-/// Converts an OpenType language identifier to a BCP-47 language tag.
-fn language_id_to_bcp47(language_id: u16) -> Option<&'static str> {
-  match LANGUAGE_ID_TO_BCP47.binary_search_by(|entry| entry.0.cmp(&language_id)) {
-    Ok(ix) => (LANGUAGE_ID_TO_BCP47.get(ix)).map(|entry| entry.1),
-    _ => None,
-  }
+#[doc = " Converts an OpenType language identifier to a BCP-47 language tag."]
+#[must_use]
+fn language_id_to_bcp47(
+  language_id: u16,
+) -> core::result::Result<Option<&'static str>, console_core_never::Never> {
+  Ok(
+    match LANGUAGE_ID_TO_BCP47.binary_search_by(|entry| entry.0.cmp(&language_id)) {
+      Ok(ix) => (LANGUAGE_ID_TO_BCP47.get({
+        let Ok(position) = console_core_number_conversion::index(ix);
+        position
+      }))
+      .map(|entry| entry.1),
+      ::core::result::Result::Err(_insertion_point) => None,
+    },
+  )
 }
 
-/// Mapping of OpenType name table language identifier to BCP-47 language tag.
-/// Borrowed from Skia: <https://skia.googlesource.com/skia/+/refs/heads/main/src/sfnt/SkOTTable_name.cpp#98>
+#[doc = " Mapping of OpenType name table language identifier to BCP-47 language tag."]
+#[doc = " Borrowed from Skia: <https://skia.googlesource.com/skia/+/refs/heads/main/src/sfnt/SkOTTable_name.cpp#98>"]
 const LANGUAGE_ID_TO_BCP47: &[(u16, &str)] = &[
   (0, "en"),
   (1, "fr"),
@@ -637,12 +742,18 @@ mod tests {
   use console_core_font_reading::FontRef;
 
   #[test]
-  fn localized() {
-    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
-    let mut subfamily_names = font
-      .localized_strings(NameId::SUBFAMILY_NAME)
-      .map(|s| (s.language().unwrap().to_string(), s.to_string()))
-      .collect::<Vec<_>>();
+  fn localized() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY)?;
+    let mut subfamily_names = Vec::new();
+
+    for entry in font.localized_strings(NameId::SUBFAMILY_NAME) {
+      let Ok(language) = entry.language();
+      let tag = language.ok_or(console_core_font_reading::ReadError::MalformedData(
+        "missing language tag",
+      ))?;
+      subfamily_names.push((tag.to_string(), entry.to_string()));
+    }
+
     subfamily_names.sort_by(|a, b| a.0.cmp(&b.0));
     let expected = [
       (String::from("ar-SA"), String::from("عادي")),
@@ -653,31 +764,40 @@ mod tests {
       (String::from("zh-Hans"), String::from("正常")),
     ];
     assert_eq!(subfamily_names.as_slice(), expected);
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn find_by_language() {
-    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
-    assert_eq!(
-      font
-        .localized_strings(NameId::SUBFAMILY_NAME)
-        .find(|s| s.language() == Some("pl-PL"))
-        .unwrap()
-        .to_string(),
-      "Normalny"
-    );
+  fn find_by_language() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY)?;
+    let find = font
+      .localized_strings(NameId::SUBFAMILY_NAME)
+      .find(|s| {
+        ({
+          let Ok(explicit_value) = s.language();
+          explicit_value
+        }) == Some("pl-PL")
+      })
+      .ok_or(console_core_font_reading::ReadError::MalformedData(
+        "missing glyph fixture data",
+      ))?;
+    assert_eq!(find.to_string(), "Normalny");
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn english_or_first() {
-    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY).unwrap();
-    assert_eq!(
-      font
+  fn english_or_first() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NAMES_ONLY)?;
+    let english_or_first = ({
+      let Ok(explicit_value) = font
         .localized_strings(NameId::SUBFAMILY_NAME)
-        .english_or_first()
-        .unwrap()
-        .to_string(),
-      "Regular"
-    );
+        .english_or_first();
+      explicit_value
+    })
+    .ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing glyph fixture data",
+    ))?;
+    assert_eq!(english_or_first.to_string(), "Regular");
+    ::core::result::Result::Ok(())
   }
 }

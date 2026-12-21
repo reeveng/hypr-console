@@ -360,7 +360,7 @@ impl Holding {
     };
 
     match held.history {
-      History::Keep => {
+      History::Retain => {
         let mut notification = held.notification;
         notification.raised = Some(held.raised);
         self.earlier.insert(
@@ -771,7 +771,7 @@ pub fn parse_request(values: &[Value]) -> Result<Option<Request>, Never> {
   let Ok(numbered_hint) = numbered(transient);
   let history = match (transient, numbered_hint) {
     (Some(Value::Truth(Truth::Yes)), _) | (_, Some(1)) => History::Transient,
-    _ => History::Keep,
+    _ => History::Retain,
   };
   let Ok(urgency) = urgently(saying);
   let Ok(value) = numbered(valued);
@@ -945,7 +945,7 @@ fn looked_at() -> Result<String, Never> {
   ))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn keeps<LocationService: Locations>(
   told: Option<&str>,
 ) -> impl Effect<PathBuf, Never, LocationService> {
@@ -962,7 +962,7 @@ pub fn keeps<LocationService: Locations>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn inbox_path<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
   |locations: &mut LocationService| {
     let Ok(told) = locations.variable_text(WHERE);
@@ -971,7 +971,7 @@ pub fn inbox_path<LocationService: Locations>() -> impl Effect<PathBuf, Never, L
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_inbox<Services: NotificationServices>() -> impl Effect<Inbox, Never, Services> {
   |services: &mut Services| {
     let Ok(at) = inbox_path().run(services.locations());
@@ -991,7 +991,7 @@ pub fn load_inbox<Services: NotificationServices>() -> impl Effect<Inbox, Never,
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save_inbox<Places: Locations, Files: FileSystem + Writer>(
   holding: &Holding,
 ) -> impl Effect<(), Unwritten, (Places, Files)> {
@@ -1016,7 +1016,7 @@ pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
   let waiting: Vec<Notification> = holding
     .waiting
     .iter()
-    .filter(|held| held.history == History::Keep)
+    .filter(|held| held.history == History::Retain)
     .map(|held| {
       let Ok(entry) = held.inbox_entry();
 

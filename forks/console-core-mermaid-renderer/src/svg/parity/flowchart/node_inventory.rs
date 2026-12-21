@@ -409,11 +409,13 @@ impl FlowchartPreparedNodes {
                             source_styles.1,
                         );
                     structural.apply_to_content(&mut style);
+                    let flowchart_node_source_typography = crate::flowchart::FlowchartNodeSourceTypography::from_style(
+                        style.into_owned(),
+                        work,
+                    )?;
+
                     std::sync::Arc::new(
-                        crate::flowchart::FlowchartNodeSourceTypography::from_style(
-                            style.into_owned(),
-                            work,
-                        )?,
+                        flowchart_node_source_typography,
                     )
                 }
             };
@@ -466,7 +468,7 @@ impl FlowchartPreparedNodes {
         let mut cluster_retained_bytes = cluster_ids.iter().fold(0usize, |bytes, id| {
             bytes
                 .saturating_add(std::mem::size_of::<FlowchartPreparedCluster>())
-                .saturating_add(std::mem::size_of::<String>() * 2)
+                .saturating_add(std::mem::size_of::<String>().wrapping_mul(2))
                 .saturating_add(id.len().saturating_mul(2))
         });
         let mut remaining = cluster_ids

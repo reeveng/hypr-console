@@ -9,8 +9,6 @@ use crate::layout_work::OperationLayoutWorkControl;
 use merman_layout_elk as elk;
 use std::collections::HashMap;
 
-/// Own the temporary provider orientation and restore semantic endpoints on every exit path.
-/// Borrowing the graph exclusively prevents a prepared graph from escaping in its reversed state.
 pub(crate) struct FeedbackOrientation<'a> {
     graph: &'a mut elk::Graph,
     reversed: Vec<usize>,
@@ -22,9 +20,6 @@ impl FeedbackOrientation<'_> {
         self.graph
     }
 
-    /// Restore provider routes to semantic direction before frame/shape projection. Labels are
-    /// absolute geometry; their positions, terminal keys and TAIL/HEAD placement never swap.
-    /// This matches upstream's endpoint-only reversal, including terminal-label ownership.
     pub(crate) fn restore(
         self,
         provider: &mut elk::LayoutResult,
@@ -46,7 +41,6 @@ impl FeedbackOrientation<'_> {
                 reversal_work = checked_adapter_add(work, reversal_work, edge.points.len())?;
             }
         }
-        // No provider geometry is changed until the complete reverse tranche has been admitted.
         charge_adapter_work(work, reversal_work)?;
         for edge in &mut provider.edges {
             if reversed.contains(edge.id.as_str()) {
@@ -59,8 +53,6 @@ impl FeedbackOrientation<'_> {
 
 impl Drop for FeedbackOrientation<'_> {
     fn drop(&mut self) {
-        // These bounded swaps were admitted before mutation. Cleanup must also run after the
-        // operation's budget or cancellation has latched, so it cannot request additional work.
         for &index in &self.reversed {
             let edge = &mut self.graph.edges[index];
             std::mem::swap(&mut edge.source, &mut edge.target);
@@ -71,8 +63,6 @@ impl Drop for FeedbackOrientation<'_> {
     }
 }
 
-/// Apply after semantic entry constraints and hierarchy policy, immediately before the provider.
-/// On success consume the guard with `restore`; on an error Drop restores the graph automatically.
 pub(crate) fn orient_feedback_edges<'a>(
     graph: &'a mut elk::Graph,
     config: &serde_json::Value,
@@ -83,7 +73,6 @@ pub(crate) fn orient_feedback_edges<'a>(
     } else {
         Vec::new()
     };
-    // Account for both the forward swaps and their infallible cleanup before touching the graph.
     charge_adapter_work(work, checked_adapter_mul(work, reversed.len(), 2)?)?;
     for &index in &reversed {
         let edge = &mut graph.edges[index];
@@ -237,8 +226,6 @@ fn find_subgraph_feedback_edges(
     }
 
     for level in levels {
-        // At most two level-local vertices per edge; do not allocate a full graph-sized array
-        // for every hierarchy level. Across all levels retained adjacency stays O(E).
         charge_adapter_work(work, checked_adapter_mul(work, level.len(), 8)?)?;
         let mut local_index = HashMap::new();
         let mut successors: Vec<Vec<LevelEdge>> = Vec::new();
@@ -257,7 +244,6 @@ fn find_subgraph_feedback_edges(
         }
         let mut state = vec![0u8; successors.len()];
         let mut stack = Vec::with_capacity(successors.len());
-        // Source-first DFS, then unsourced components, preserving first edge occurrence order.
         for root in (0..successors.len())
             .filter(|&node| indegree[node] == 0)
             .chain(0..successors.len())
@@ -628,7 +614,6 @@ mod tests {
                 orient_feedback_edges(&mut graph, &serde_json::json!({}), &mut Some(&mut work()))
                     .unwrap();
             assert_ne!(guard.graph(), &original_graph);
-            // Dropping on a provider error takes exactly this same cleanup path.
         }
         assert_eq!(graph, original_graph);
         let guard =

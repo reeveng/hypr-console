@@ -68,15 +68,15 @@ impl Backend<'_> {
       }
       Self::Vulkan(worker, shader) => {
         let frame = picture.export_pixels_at(part.size, cores, worker, shader)?;
-        let visible = surface.present_dma_buf(
+
+        surface.present_dma_buf(
           part,
           DmaBufView {
             fd: frame.fd.as_fd(),
             size: frame.size,
             stride: frame.stride,
           },
-        )?;
-        visible
+        )?
       }
     };
 
@@ -97,7 +97,7 @@ fn deadline(now: Instant, delay: Duration) -> Result<Instant, Failure> {
 }
 
 fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
-  let waited = iterate(surface, |surface_2| {
+  iterate(surface, |surface_2| {
     match until.checked_duration_since({
       let Ok(now) =
         console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
@@ -109,8 +109,7 @@ fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
       },
       None => Ok(Step::Halt(Ok(()))),
     }
-  })?;
-  waited
+  })?
 }
 
 struct Presentation<'a> {
@@ -138,7 +137,7 @@ impl Presentation<'_> {
     let Ok(at) = picture.at();
     let delay = Duration::try_from_secs_f64((at - self.first.0).max(0.0))?;
     let due = deadline(self.start, delay)?;
-    let before = match due.checked_sub((self.frame / 2)) {
+    let before = match due.checked_sub(self.frame / 2) {
       Some(before) => before,
       None => self.start,
     };
@@ -228,9 +227,9 @@ fn run(
   presentation.sample(surface, &first_picture, &mut measurement)?;
 
   let measured = iterate(
-    (&mut *surface, pictures, measurement),
-    |(surface_2, mut pictures_2, mut measurement_2)| -> Result<_, Never> {
-      let picture = match Pictures::next_picture().run(&mut pictures_2) {
+    (&mut *surface, &mut pictures, measurement),
+    |(surface_2, pictures_2, mut measurement_2)| -> Result<_, Never> {
+      let picture = match Pictures::next_picture().run(&mut *pictures_2) {
         Ok(Some(picture)) => picture,
         Ok(None) => return Ok(Step::Halt(Ok(measurement_2))),
         Err(fault) => return Ok(Step::Halt(Err(Failure::from(fault)))),
@@ -244,6 +243,7 @@ fn run(
       )
     },
   )?;
+  let Ok(()) = console_film_decoding::run_shared(pictures.close(), &cores);
   let Measurement { mut ready, skipped } = measured?;
 
   let settle_2 = deadline(

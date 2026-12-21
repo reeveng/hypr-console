@@ -114,7 +114,6 @@ fn assert_theme_markup_and_labels(
         .replace(r#"class="node undefined"#, r#"class="node"#)
         .replace(r#"class="node-bkg node-undefined""#, r#"class="node-bkg""#)
         .replace(r#"style="undefined;;;undefined""#, r#"style="""#)
-        // Neo prepends its edge mask to the same upstream Dagre style placeholder.
         .replace(r#";undefined;;;undefined""#, r#";""#);
     assert!(
         !svg_without_known_upstream_placeholders.contains("undefined"),
@@ -134,8 +133,6 @@ fn assert_theme_markup_and_labels(
         );
     }
 
-    // These are emission smoke checks, not computed-paint or terminal ownership evidence.
-    // Family-specific tests and acceptance receipts qualify the actual paint consumers.
     for markup in expected_markup {
         assert!(
             svg.contains(markup),

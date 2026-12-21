@@ -18,7 +18,7 @@ use crate::place::{FileStatus, Name, WallpaperFiles};
 
 pub(crate) const DIRECTORY: &str = "wallpaper-scenes";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish_weather<Dependency: WallpaperFiles>(
   weather: Weather,
 ) -> impl Effect<(), console_core_atomic_writes::Unwritten, Dependency> {

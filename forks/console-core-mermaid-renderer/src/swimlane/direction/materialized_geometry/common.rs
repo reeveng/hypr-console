@@ -71,9 +71,10 @@ pub(super) fn strict_crossing_count(edges: &[WorkingEdge], replacements: &Replac
     for first_index in 0..edges.len() {
         let first = segments_for(&points_for(edges, first_index, replacements));
 
-        for second_index in first_index + 1..edges.len() {
+        for second_index in first_index.wrapping_add(1)..edges.len() {
             let second = segments_for(&points_for(edges, second_index, replacements));
-            count += crossing_count_between_segments(&first, &second);
+
+            match (crossing_count_between_segments(&first, &second), &mut count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 

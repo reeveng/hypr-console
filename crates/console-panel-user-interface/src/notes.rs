@@ -93,7 +93,7 @@ impl AsRef<Path> for NoteFile<'_> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn beside<Dependency: Locations>(
   note: Note<'_>,
 ) -> impl Effect<Option<PathBuf>, Never, Dependency> {
@@ -117,12 +117,52 @@ fn under(state: Option<&Path>, note: Note<'_>) -> Result<Option<PathBuf>, Never>
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write<Dependency: PanelStorage>(
   note: Note<'_>,
   said: &str,
 ) -> impl Effect<(), Never, Dependency> {
   move |storage: &mut Dependency| write_with(note, said, storage)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+#[doc = "Keep the last editing position readable only by the owner."]
+pub fn remember<Dependency: PanelStorage>(
+  note: Note<'_>,
+  value: &str,
+) -> impl Effect<(), Never, Dependency> {
+  use std::os::unix::fs::PermissionsExt;
+
+  move |storage: &mut Dependency| {
+    let Ok(previous) = read(note).run(storage);
+    let saved = match previous.as_deref() {
+      Some(text) => text,
+      None => "",
+    };
+
+    match saved.cmp(value) {
+      std::cmp::Ordering::Equal => return Ok(()),
+      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {}
+    }
+
+    let Ok(location) = beside(note).run(storage.places());
+    let path = match location {
+      Some(path) => path,
+      None => return Ok(()),
+    };
+    let write = console_core_atomic_writes::whole_with_folders_and_permissions(
+      &path,
+      value.as_bytes(),
+      std::fs::Permissions::from_mode(0o600),
+    );
+
+    match write.run(storage.files()) {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::warn!("console: saving window state: {fault}"),
+    }
+
+    Ok(())
+  }
 }
 
 fn write_with(note: Note<'_>, said: &str, storage: &mut impl PanelStorage) -> Result<(), Never> {
@@ -161,7 +201,7 @@ fn write_with(note: Note<'_>, said: &str, storage: &mut impl PanelStorage) -> Re
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: PanelStorage>(
   note: Note<'_>,
 ) -> impl Effect<Option<String>, Never, Dependency> {

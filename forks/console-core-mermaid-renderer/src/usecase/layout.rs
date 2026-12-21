@@ -385,9 +385,9 @@ pub(super) fn edge_points(
             (right.x - left.x).abs() <= 1e-6 && (right.y - left.y).abs() <= 1e-6
         });
     } else if points.len() >= 2 {
-        let last = points.len() - 1;
+        let last = points.len().wrapping_sub(1);
         points[0] = intersect(start, start_ellipse, &points[1]);
-        points[last] = intersect(end, end_ellipse, &points[last - 1]);
+        points[last] = intersect(end, end_ellipse, &points[last.wrapping_sub(1)]);
     }
 
     points
@@ -502,7 +502,7 @@ pub(super) fn prepare_edge_paths(
                     Outline::Rect
                 },
             };
-            let mut input = Vec::with_capacity(edge.points.len() + 2);
+            let mut input = Vec::with_capacity(edge.points.len().wrapping_add(2));
             input.push(LayoutPoint {
                 x: start.node.x,
                 y: start.node.y,

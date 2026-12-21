@@ -115,7 +115,7 @@ pub(in crate::svg::parity::flowchart) fn cut_path_at_intersect_into(
         [_, ..] => {},
     }
 
-    out.reserve(input.len() + 1);
+    out.reserve(input.len().wrapping_add(1));
 
     let mut last_point_outside = input[0].clone();
     let mut is_inside = false;

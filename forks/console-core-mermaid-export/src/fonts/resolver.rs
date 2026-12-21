@@ -3,7 +3,6 @@
 use super::*;
 use usvg::console_core_font_database::{Database, FaceInfo, ID};
 
-/// Discovery-owned selection evidence before bounded binary admission.
 pub(super) struct FontSelection {
     pub(super) candidate: FontCandidate,
     pub(super) family_fallback_used: bool,
@@ -21,8 +20,6 @@ pub(super) enum FontCandidate {
 impl FontCandidate {
     fn export_source(&self) -> NativeExportFontSource {
         match self {
-            // Loaded faces originate from the caller-owned database. Discovery-backed faces
-            // always cross the bounded file admission path below.
             Self::Loaded(_) => NativeExportFontSource::Caller,
             Self::File { .. } => NativeExportFontSource::System,
         }
@@ -71,7 +68,6 @@ impl DiscoveryProvider {
     ) -> Result<Option<ID>, NativeFontError> {
         match self {
             Self::Bounded(catalog) => match catalog.select(font, control)? {
-                // This catalog already checked implicit families against retained classification.
                 Some(selection) => accept(selection, false),
                 None => Ok(None),
             },
@@ -92,7 +88,6 @@ impl DiscoveryProvider {
             Self::Bounded(catalog) => catalog.fallback(character, base, excluded, control, accept),
             #[cfg(feature = "experimental-system-font-query")]
             Self::Platform { catalog, explicit } => {
-                // Initial faces have stable precedence; dynamically installed faces never vote.
                 for face in explicit.faces() {
                     control.terminal_checkpoint_at(OperationPhase::Layout)?;
                     if excluded.iter().any(|used| system::same_face(used, face)) {
@@ -202,7 +197,6 @@ pub(super) fn resolver(
                         if excluded.contains(&id) {
                             return Ok(None);
                         }
-                        // Delegate style and actual glyph coverage to usvg using only admitted bytes.
                         let mut probe = Database::new();
                         let probe_excluded = excluded_faces
                             .iter()

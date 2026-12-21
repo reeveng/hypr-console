@@ -422,7 +422,7 @@ pub(super) fn render_sectioned_sequence_block(
         }
 
         let y =
-            (match sep_ys.get(i - 1).copied() {
+            (match sep_ys.get(i.wrapping_sub(1)).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => frame_y1,
             }) + ctx.box_margin + ctx.box_text_margin;
@@ -432,7 +432,7 @@ pub(super) fn render_sectioned_sequence_block(
             &loop_text_ctx,
             center_text_x,
             y,
-            match sep_ys.get(i - 1).copied() {
+            match sep_ys.get(i.wrapping_sub(1)).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => frame_y1,
             },
@@ -554,7 +554,7 @@ pub(super) fn render_critical_sequence_block(
         }
 
         let y =
-            (match sep_ys.get(i - 1).copied() {
+            (match sep_ys.get(i.wrapping_sub(1)).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => frame_y1,
             }) + ctx.box_margin + ctx.box_text_margin;
@@ -564,7 +564,7 @@ pub(super) fn render_critical_sequence_block(
             &loop_text_ctx,
             center_text_x,
             y,
-            match sep_ys.get(i - 1).copied() {
+            match sep_ys.get(i.wrapping_sub(1)).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => frame_y1,
             },

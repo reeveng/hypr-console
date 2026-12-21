@@ -78,15 +78,14 @@ fn convert_linear(
     None => return Ok(None),
   };
 
-  let Ok(stops) = convert_stops(
-    match {
-      let Ok(explicit_value) = find_gradient_with_stops(node);
-      explicit_value
-    } {
+  let Ok(stops) = convert_stops({
+    let Ok(explicit_value) = find_gradient_with_stops(node);
+
+    match explicit_value {
       Some(value) => value,
       None => return Ok(None),
-    },
-  );
+    }
+  });
 
   match stops.len().cmp(&2) {
     ::core::cmp::Ordering::Less => {
@@ -148,15 +147,14 @@ fn convert_radial(
     None => return Ok(None),
   };
 
-  let Ok(stops) = convert_stops(
-    match {
-      let Ok(explicit_value) = find_gradient_with_stops(node);
-      explicit_value
-    } {
+  let Ok(stops) = convert_stops({
+    let Ok(explicit_value) = find_gradient_with_stops(node);
+
+    match explicit_value {
       Some(value) => value,
       None => return Ok(None),
-    },
-  );
+    }
+  });
 
   match stops.len().cmp(&2) {
     ::core::cmp::Ordering::Less => {
@@ -280,12 +278,13 @@ fn convert_pattern(
   state: &converter::State,
   cache: &mut converter::Cache,
 ) -> core::result::Result<Option<ServerOrColor>, console_core_never::Never> {
-  let node_with_children = match {
+  let node_with_children = {
     let Ok(explicit_value) = find_pattern_with_children(node);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(element_id) = node.element_id();

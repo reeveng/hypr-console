@@ -22,7 +22,6 @@ pub(crate) const C4_FRAMED_FRAME_WIDTH: f64 = 8.0;
 pub(crate) const C4_NEO_FRAMED_LABEL_PADDING_X: f64 = 28.0;
 pub(crate) const C4_NEO_FRAMED_LABEL_PADDING_Y: f64 = 12.0;
 
-/// The unified Mermaid shape used to draw a C4 element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum C4NodeShape {
     Rounded,
@@ -54,8 +53,6 @@ fn keyword_shape(value: Option<&str>) -> Option<C4NodeShape> {
     }
 }
 
-/// Resolves `$shape`, `$sprite`, `$tags`, and the legacy C4 element type in the
-/// same order as Mermaid's `c4ShapeAdapter`.
 #[must_use]
 pub(crate) fn c4_node_shape(shape: &C4Shape) -> C4NodeShape {
     keyword_shape(value_string(shape.shape.as_ref()))
@@ -93,7 +90,6 @@ fn c4_stereotype_name(type_c4_shape: &str) -> String {
     }
 }
 
-/// Returns the structured stereotype line used by the unified C4 label helper.
 #[must_use]
 pub(crate) fn c4_stereotype_text(shape: &C4Shape) -> String {
     let stereotype = c4_stereotype_name(shape.type_c4_shape.as_str());
@@ -149,12 +145,6 @@ fn measure_c4_text(
     }
 }
 
-/// Measures one section of the unified C4 label.
-///
-/// Unlike the legacy C4 path, the unified label helper sizes from the rendered
-/// section's actual wrapped bounding box; the configured wrap width is only a
-/// line-breaking constraint. Keep the legacy helper above unchanged for
-/// boundaries and relationships, which still use Mermaid's fixed-width path.
 #[must_use]
 fn measure_c4_unified_text(
     measurer: &dyn TextMeasurer,
@@ -288,8 +278,8 @@ fn c4_split_long_word(
     let mut chunks = Vec::new();
     let mut start = 0;
 
-    while start + 1 < boundaries.len() {
-        let mut end = start + 1;
+    while ::core::primitive::usize::wrapping_add(start, 1) < boundaries.len() {
+        let mut end = ::core::primitive::usize::wrapping_add(start, 1);
         let mut best = end;
 
         'inner_while_2: while end < boundaries.len() {
@@ -297,7 +287,7 @@ fn c4_split_long_word(
 
             if measurer.measure_svg_text_computed_length_px(candidate, style) <= max_width {
                 best = end;
-                end += 1;
+                end = end.wrapping_add(1);
             } else {
                 break 'inner_while_2;
             }

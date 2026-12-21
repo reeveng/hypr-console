@@ -88,7 +88,7 @@ fn subscribed(at: &Path, counted: &Counted) -> Result<(), Never> {
 )]
 fn bytes_only(at: &Path, counted: &Counted) -> Result<(), Failure> {
   let stream = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at),
   )?;
 
   stream.set_read_timeout(Some(A_WHILE))?;

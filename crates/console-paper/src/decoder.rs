@@ -18,7 +18,7 @@ use console_core_never::Never;
 use crate::picture::Decode;
 use crate::play::{Decoded, LoadFault, Ticket};
 
-struct Job {
+struct Task {
   ticket: Ticket,
   input: Decode,
 }
@@ -31,7 +31,7 @@ struct Job {
   )
 )]
 pub struct Decoder {
-  worker: LatestValue<Job>,
+  worker: LatestValue<Task>,
   reply: Arc<Mutex<Option<Decoded>>>,
   waking: UnixDatagram,
 }
@@ -44,60 +44,69 @@ impl Decoder {
       reason = "one display and one decoder own the shared handoff until the daemon exits"
     )
   )]
-  pub fn start(
-    sockets: &mut impl Datagrams,
-    workers: &mut impl Workers<StartError = io::Error>,
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn start<'s, 'w, S: Datagrams, W: Workers<StartError = io::Error>>(
     mut files: impl NonblockingFiles + Send + 'static,
-  ) -> io::Result<Self> {
-    let DatagramPair {
-      receiver: waking,
-      sender: wake,
-    } = unix_datagram::pair(PairMode::Nonblocking).run(sockets)?;
-    let reply = Arc::new(Mutex::new(None));
-    let publish = Arc::clone(&reply);
-    let worker = LatestValue::start("wallpaper decoder".to_owned(), move |job: Job| {
-      let result = job
-        .input
-        .prepare()
-        .run(&mut files)
-        .map_err(LoadFault::Decode);
-      let displaced = {
-        let Ok(mut held) = hold(&publish);
-        held.replace(Decoded {
-          ticket: job.ticket,
-          result,
-        })
-      };
-      drop(displaced);
+  ) -> impl Effect<Self, io::Error, (&'s mut S, &'w mut W)> {
+    move |(sockets, workers): &mut (&'s mut S, &'w mut W)| {
+      let DatagramPair {
+        receiver: waking,
+        sender: wake,
+      } = unix_datagram::pair(PairMode::Nonblocking).run(*sockets)?;
+      let reply = Arc::new(Mutex::new(None));
+      let publish = Arc::clone(&reply);
+      let worker = LatestValue::start("wallpaper decoder".to_owned(), move |job: Task| {
+        let result = job
+          .input
+          .prepare()
+          .run(&mut files)
+          .map_err(LoadFault::Decode);
+        let displaced = {
+          let Ok(mut held) = hold(&publish);
+          held.replace(Decoded {
+            ticket: job.ticket,
+            result,
+          })
+        };
+        drop(displaced);
 
-      notify(&wake)
-    })
-    .run(workers)?;
+        notify(&wake)
+      })
+      .run(*workers)?;
 
-    Ok(Self {
-      worker,
-      reply,
-      waking,
-    })
+      Ok(Self {
+        worker,
+        reply,
+        waking,
+      })
+    }
   }
 
-  pub fn schedule(&mut self, ticket: Ticket, input: Decode) -> Result<(), LoadFault> {
-    let Ok(()) = self.discard_reply();
-    self
-      .worker
-      .submit(Job { ticket, input })
-      .map_err(|WorkerStopped| LoadFault::WorkerStopped)
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn schedule(ticket: Ticket, input: Decode) -> impl Effect<(), LoadFault, Self> {
+    move |decoder: &mut Self| {
+      let Ok(()) = decoder.discard_reply();
+      decoder
+        .worker
+        .submit(Task { ticket, input })
+        .map_err(|WorkerStopped| LoadFault::WorkerStopped)
+    }
   }
 
-  pub fn cancel(&mut self) -> Result<(), Never> {
-    let Ok(()) = self.worker.clear_pending();
-    self.discard_reply()
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn cancel() -> impl Effect<(), Never, Self> {
+    move |decoder: &mut Self| {
+      let Ok(()) = decoder.worker.clear_pending();
+      decoder.discard_reply()
+    }
   }
 
-  pub fn close(mut self) -> Result<(), Failed> {
-    let Ok(()) = self.cancel();
-
-    self.worker.close()
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn close<Executor: Workers>(mut self) -> impl Effect<(), Failed, Executor> {
+    move |executor: &mut Executor| {
+      let Ok(()) = Self::cancel().run(&mut self);
+      self.worker.drain().run(executor)
+    }
   }
 
   fn discard_reply(&self) -> Result<(), Never> {
@@ -111,17 +120,20 @@ impl Decoder {
     Ok(self.waking.as_fd())
   }
 
-  pub fn receive(&self) -> io::Result<Option<Decoded>> {
-    match run_shared(unix_datagram::receive(&mut [0; 1]), &self.waking) {
-      Ok(_) => {}
-      Err(fault) => match wakeup_fault(fault.kind()) {
-        Ok(WakeupFault::Transient) => {}
-        Ok(WakeupFault::Fatal) => return Err(fault),
-      },
-    }
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn receive() -> impl Effect<Option<Decoded>, io::Error, Self> {
+    move |decoder: &mut Self| {
+      match run_shared(unix_datagram::receive(&mut [0; 1]), &decoder.waking) {
+        Ok(_) => {}
+        Err(fault) => match wakeup_fault(fault.kind()) {
+          Ok(WakeupFault::Transient) => {}
+          Ok(WakeupFault::Fatal) => return Err(fault),
+        },
+      }
 
-    let Ok(decoded) = self.take_reply();
-    Ok(decoded)
+      let Ok(decoded) = decoder.take_reply();
+      Ok(decoded)
+    }
   }
 
   fn take_reply(&self) -> Result<Option<Decoded>, Never> {

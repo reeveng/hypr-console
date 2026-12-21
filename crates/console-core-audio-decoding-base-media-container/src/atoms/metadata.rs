@@ -8,7 +8,7 @@ use console_core_audio_decoding_interfaces::errors::{Error, Result, decode_error
 use console_core_audio_decoding_interfaces::meta::{
   MetadataBuilder, MetadataRevision, StandardTagKey, StandardVisualKey, Tag, Value, Visual,
 };
-use console_core_audio_metadata::playback::{id3v1, itunes};
+use console_core_audio_decoding_metadata::playback::{id3v1, itunes};
 use console_core_byte_streams::ReadBytes;
 use console_core_never::Never;
 use encoding_rs::{SHIFT_JIS, UTF_8, UTF_16BE};

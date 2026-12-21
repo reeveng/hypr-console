@@ -1,5 +1,5 @@
-// Copyright 2025 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! Copyright 2025 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use euclid::UnknownUnit;
 

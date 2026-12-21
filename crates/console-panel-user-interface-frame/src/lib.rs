@@ -12,7 +12,7 @@ use console_core_never::Never;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input<Id> {
   Resting,
-  Held(Id),
+  Pressed(Id),
   Released(Id),
 }
 
@@ -20,7 +20,7 @@ pub enum Input<Id> {
 pub enum Feedback {
   Idle,
   Hovered,
-  Held,
+  Pressed,
   Activated,
 }
 
@@ -50,8 +50,8 @@ impl<Id: PartialEq> Frame<Id> {
   pub fn response(&self, under: Option<&Id>) -> Result<Feedback, Never> {
     Ok(match (&self.input, under) {
       (Input::Resting, Some(_)) => Feedback::Hovered,
-      (Input::Held(active), Some(hit)) => match Equality::from(active == hit) {
-        Equality::Equal => Feedback::Held,
+      (Input::Pressed(active), Some(hit)) => match Equality::from(active == hit) {
+        Equality::Equal => Feedback::Pressed,
         Equality::Unequal => Feedback::Idle,
       },
       (Input::Released(active), Some(hit)) => match Equality::from(active == hit) {
@@ -106,10 +106,10 @@ mod tests {
   fn rebuilding_a_frame_keeps_a_held_control_and_release_requires_the_same_identity() {
     let held = Frame {
       pointer: None,
-      input: Input::Held("save"),
+      input: Input::Pressed("save"),
     };
 
-    assert_eq!(held.response(Some(&"save")), Ok(Feedback::Held));
+    assert_eq!(held.response(Some(&"save")), Ok(Feedback::Pressed));
     assert_eq!(held.response(Some(&"discard")), Ok(Feedback::Idle));
 
     let released = Frame {

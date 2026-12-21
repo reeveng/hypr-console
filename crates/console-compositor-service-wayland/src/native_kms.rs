@@ -594,7 +594,7 @@ impl NativeKms {
         }
         Ok(Submission::WaitingForFlip) => {}
         Err(fault) => match self.display_change() {
-          Ok(DisplayChange::Changed) => {
+          Ok(DisplayChange::Modified) => {
             console_core_logging::debug!(
               "DRM topology changed during scanout submission: {fault}"
             );
@@ -637,7 +637,7 @@ impl NativeKms {
 
     match ready.stop {
       Readiness::Readable | Readiness::Failed => return Ok(Command::Stop),
-      Readiness::Quiet => {}
+      Readiness::Idle => {}
     }
 
     let Ok(now) = clock.elapsed();
@@ -662,7 +662,7 @@ impl NativeKms {
           }
         }
       }
-      Readiness::Quiet => {}
+      Readiness::Idle => {}
     }
 
     let Ok(change) = self.connector_event(ready.connectors);
@@ -682,7 +682,7 @@ impl NativeKms {
           self.reopen(now, desktop, wayland)?;
         }
       },
-      (DisplayAction::Keep, _)
+      (DisplayAction::Retain, _)
       | (DisplayAction::ReadEvents, Display::Paused | Display::Unavailable { .. }) => {}
     }
 
@@ -692,7 +692,7 @@ impl NativeKms {
 
     match hotplug {
       hotplug::Observation::Current => {}
-      hotplug::Observation::Changed => self.input.open_session(&self.session)?,
+      hotplug::Observation::Modified => self.input.open_session(&self.session)?,
     }
 
     let Ok(()) = self.input.publish(desktop);
@@ -761,18 +761,18 @@ impl NativeKms {
 
   fn connector_event(&mut self, event: Readiness) -> Result<DisplayChange, Never> {
     let change = match (&self.watch, event) {
-      (_, Readiness::Quiet) | (None, _) => DisplayChange::Current,
+      (_, Readiness::Idle) | (None, _) => DisplayChange::Current,
       (Some(_), Readiness::Failed) => {
         self.watch = None;
         console_core_logging::warn!("DRM connector event descriptor closed");
-        DisplayChange::Changed
+        DisplayChange::Modified
       }
       (Some(watch), Readiness::Readable) => match run_shared(Hotplug::observe(), watch) {
         Ok(observed) => observed,
         Err(fault) => {
           self.watch = None;
           console_core_logging::warn!("DRM connector event stream closed: {fault}");
-          DisplayChange::Changed
+          DisplayChange::Modified
         }
       },
     };
@@ -788,17 +788,17 @@ impl NativeKms {
   ) -> Result<DisplayAction, Never> {
     let action = match (&self.display, output, connectors) {
       (Display::Paused, _, _) => DisplayAction::Hold,
-      (Display::Unavailable { .. }, _, DisplayChange::Changed)
+      (Display::Unavailable { .. }, _, DisplayChange::Modified)
       | (Display::Active { .. }, Readiness::Failed, _) => DisplayAction::Reopen,
       (Display::Unavailable { retry }, _, DisplayChange::Current) => match now.cmp(retry) {
-        Ordering::Less => DisplayAction::Keep,
+        Ordering::Less => DisplayAction::Retain,
         Ordering::Equal | Ordering::Greater => DisplayAction::Reopen,
       },
       (Display::Active { scanout, .. }, event, change) => {
         let topology = match change {
           DisplayChange::Current => DisplayChange::Current,
-          DisplayChange::Changed => match scanout.secondary_cards {
-            cards::SecondaryCards::Missing => DisplayChange::Changed,
+          DisplayChange::Modified => match scanout.secondary_cards {
+            cards::SecondaryCards::Absent => DisplayChange::Modified,
             cards::SecondaryCards::Available => {
               let Ok(topology) = self.display_change();
 
@@ -808,9 +808,9 @@ impl NativeKms {
         };
 
         match (event, topology) {
-          (_, DisplayChange::Changed) | (Readiness::Failed, _) => DisplayAction::Reopen,
+          (_, DisplayChange::Modified) | (Readiness::Failed, _) => DisplayAction::Reopen,
           (Readiness::Readable, DisplayChange::Current) => DisplayAction::ReadEvents,
-          (Readiness::Quiet, DisplayChange::Current) => DisplayAction::Keep,
+          (Readiness::Idle, DisplayChange::Current) => DisplayAction::Retain,
         }
       }
     };
@@ -827,15 +827,15 @@ impl NativeKms {
         }) {
           Ok(observed) => match Equality::from(observed == self.outputs) {
             Equality::Equal => DisplayChange::Current,
-            Equality::Unequal => DisplayChange::Changed,
+            Equality::Unequal => DisplayChange::Modified,
           },
           Err(fault) => {
             console_core_logging::debug!("could not probe DRM outputs: {fault}");
-            DisplayChange::Changed
+            DisplayChange::Modified
           }
         }
       }
-      Display::Unavailable { .. } => DisplayChange::Changed,
+      Display::Unavailable { .. } => DisplayChange::Modified,
       Display::Paused => DisplayChange::Current,
     })
   }
@@ -1010,7 +1010,7 @@ impl NativeKms {
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn mode_preferences(
   settings: &OutputSettings,
 ) -> Result<impl Iterator<Item = (&str, ModePreference)> + '_, Never> {
@@ -1176,7 +1176,7 @@ fn connector_label(output: ConnectedOutput) -> Result<ConnectorLabel, Never> {
 
 enum DisplayAction {
   Hold,
-  Keep,
+  Retain,
   ReadEvents,
   Reopen,
 }
@@ -1203,10 +1203,10 @@ struct Ready {
 impl Ready {
   fn collect(reports: impl Iterator<Item = (Watch, PollFlags)>) -> Result<Self, Never> {
     let mut ready = Self {
-      session: Readiness::Quiet,
-      stop: Readiness::Quiet,
-      output: Readiness::Quiet,
-      connectors: Readiness::Quiet,
+      session: Readiness::Idle,
+      stop: Readiness::Idle,
+      output: Readiness::Idle,
+      connectors: Readiness::Idle,
       hotplug: PollFlags::empty(),
       input: Vec::new(),
     };
@@ -1219,7 +1219,7 @@ impl Ready {
           ready.output = match (ready.output, Readiness::from(flags)) {
             (Readiness::Failed, _) | (_, Readiness::Failed) => Readiness::Failed,
             (Readiness::Readable, _) | (_, Readiness::Readable) => Readiness::Readable,
-            _ => Readiness::Quiet,
+            _ => Readiness::Idle,
           }
         }
         Watch::Connectors => ready.connectors = Readiness::from(flags),
@@ -1276,7 +1276,7 @@ mod tests {
     );
 
     assert_eq!(ready.output, Readiness::Failed);
-    assert_eq!(ready.connectors, Readiness::Quiet);
+    assert_eq!(ready.connectors, Readiness::Idle);
     assert_eq!(ready.hotplug, PollFlags::IN);
     assert_eq!(ready.input, [PollFlags::empty(), PollFlags::IN]);
   }

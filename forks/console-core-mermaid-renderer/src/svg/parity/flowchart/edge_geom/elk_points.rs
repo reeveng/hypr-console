@@ -139,7 +139,7 @@ fn sanitize_flowchart_elk_points(
         outline: Outline::Rect,
         intersection: Some(&end_intersection),
     };
-    let mut input = Vec::with_capacity(base_points.len() + 2);
+    let mut input = Vec::with_capacity(base_points.len().wrapping_add(2));
 
     if has_section && start_shape != Some("rect33") {
         input.push(crate::model::LayoutPoint {
@@ -173,7 +173,7 @@ fn sanitize_flowchart_elk_points(
             && out.len() > 2
             && base_points
                 .last()
-                .is_some_and(|p| same_point(&out[out.len() - 2], p)),
+                .is_some_and(|p| same_point(&out[out.len().wrapping_sub(2)], p)),
     };
 
     if has_section {
@@ -205,7 +205,7 @@ fn finish_endpoint_adapters(
     }
 
     let source_port = adapters.source.then(|| points[1].clone());
-    let target_port = adapters.target.then(|| points[points.len() - 2].clone());
+    let target_port = adapters.target.then(|| points[points.len().wrapping_sub(2)].clone());
     let (start_marker, end_marker) = super::arrow_types_for_edge(edge_type);
 
     crate::elk_edge_geometry::marker_segment(points, end, end_marker, false);
@@ -314,9 +314,9 @@ fn align_elk_endpoint_adapters_to_route(
     if adapters.target && points.len() >= 3 {
         let n = points.len();
 
-        if let Some(intersection) = route_intersection(end, &points[n - 2], &points[n - 3]) {
-            points[n - 1] = intersection;
-            points.remove(n - 2);
+        if let Some(intersection) = route_intersection(end, &points[n.wrapping_sub(2)], &points[n.wrapping_sub(3)]) {
+            points[n.wrapping_sub(1)] = intersection;
+            points.remove(n.wrapping_sub(2));
             adapters.target = false;
         }
     }

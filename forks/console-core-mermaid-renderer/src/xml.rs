@@ -9,7 +9,6 @@ pub(crate) fn is_xml_1_0_char(ch: char) -> bool {
         )
 }
 
-/// Removes scalar values that XML 1.0 cannot serialize, without allocating for ordinary text.
 #[must_use]
 pub(crate) fn strip_forbidden_xml_1_0_chars(value: &str) -> Cow<'_, str> {
     let (first_invalid, invalid) = {
@@ -21,18 +20,16 @@ pub(crate) fn strip_forbidden_xml_1_0_chars(value: &str) -> Cow<'_, str> {
         }
     };
 
-    let mut out = String::with_capacity(value.len() - invalid.len_utf8());
+    let mut out = String::with_capacity(value.len().wrapping_sub(invalid.len_utf8()));
     out.push_str(&value[..first_invalid]);
     out.extend(
-        value[first_invalid + invalid.len_utf8()..]
+        value[(::core::num::Wrapping(first_invalid) + ::core::num::Wrapping(invalid.len_utf8())).0..]
             .chars()
             .filter(|ch| is_xml_1_0_char(*ch)),
     );
     Cow::Owned(out)
 }
 
-/// Enforces the XML 1.0 scalar-value contract while preserving an existing owned allocation when
-/// no normalization is required.
 #[cfg(test)]
 pub(crate) fn strip_forbidden_xml_1_0_chars_cow<'a>(value: Cow<'a, str>) -> Cow<'a, str> {
     match strip_forbidden_xml_1_0_chars(value.as_ref()) {
@@ -41,10 +38,6 @@ pub(crate) fn strip_forbidden_xml_1_0_chars_cow<'a>(value: Cow<'a, str>) -> Cow<
     }
 }
 
-/// Enforces the XML 1.0 scalar contract with bounded cooperative checkpoints.
-///
-/// Valid borrowed and owned inputs retain their original storage. Allocation begins only after
-/// the first forbidden scalar is observed.
 pub(crate) fn strip_forbidden_xml_1_0_chars_cow_with_checkpoints<'a, E>(
     value: Cow<'a, str>,
     mut checkpoint: impl FnMut() -> Result<(), E>,
@@ -65,7 +58,7 @@ pub(crate) fn strip_forbidden_xml_1_0_chars_cow_with_checkpoints<'a, E>(
 
         let output = normalized.get_or_insert_with(|| String::with_capacity(value.len()));
         output.push_str(&value[retained_start..index]);
-        retained_start = index + ch.len_utf8();
+        retained_start = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     checkpoint()?;
@@ -128,26 +121,26 @@ fn html_entity_reference_end(value: &str, amp: usize) -> Option<usize> {
 
     match first {
         b'#' => {
-            cursor += 1;
+            cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
             let hexadecimal = bytes
                 .get(cursor)
                 .is_some_and(|byte| matches!(byte, b'x' | b'X'));
 
             if hexadecimal {
-                cursor += 1;
+                cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
             }
 
             let digits_start = cursor;
 
             while cursor < bytes.len()
-                && cursor - amp <= 64
+                && (::core::num::Wrapping(cursor) - ::core::num::Wrapping(amp)).0 <= 64
                 && if hexadecimal {
                     bytes[cursor].is_ascii_hexdigit()
                 } else {
                     bytes[cursor].is_ascii_digit()
                 }
             {
-                cursor += 1;
+                cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
             }
 
             return (cursor > digits_start && bytes.get(cursor) == Some(&b';')).then_some(cursor);
@@ -157,17 +150,13 @@ fn html_entity_reference_end(value: &str, amp: usize) -> Option<usize> {
 
     let name_start = cursor;
 
-    while cursor < bytes.len() && cursor - amp <= 64 && bytes[cursor].is_ascii_alphanumeric() {
-        cursor += 1;
+    while cursor < bytes.len() && (::core::num::Wrapping(cursor) - ::core::num::Wrapping(amp)).0 <= 64 && bytes[cursor].is_ascii_alphanumeric() {
+        cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
     }
 
     (cursor > name_start && bytes.get(cursor) == Some(&b';')).then_some(cursor)
 }
 
-/// Converts browser-facing HTML entity references into XML-safe serialization.
-///
-/// XML only defines five named entities. HTML entities such as `&nbsp;` are decoded to their
-/// Unicode value, while unknown references are preserved as literal text by escaping `&`.
 #[must_use]
 pub(crate) fn normalize_html_entities_for_xml(value: &str) -> Cow<'_, str> {
     let value_2 = strip_forbidden_xml_1_0_chars(value);
@@ -181,20 +170,20 @@ pub(crate) fn normalize_html_entities_for_xml(value: &str) -> Cow<'_, str> {
     let mut cursor = 0usize;
 
     while let Some(relative_amp) = value_3[cursor..].find('&') {
-        let amp = cursor + relative_amp;
+        let amp = cursor.wrapping_add(relative_amp);
         out.push_str(&value_3[cursor..amp]);
 
         let Some(semicolon) = html_entity_reference_end(value_3, amp) else {
             out.push_str("&amp;");
-            cursor = amp + 1;
+            cursor = amp.wrapping_add(1);
             continue;
         };
 
-        let entity = &value_3[amp + 1..semicolon];
+        let entity = &value_3[amp.wrapping_add(1)..semicolon];
 
         if is_valid_xml_entity_reference(entity) {
             out.push_str(&value_3[amp..=semicolon]);
-            cursor = semicolon + 1;
+            cursor = semicolon.wrapping_add(1);
             continue;
         }
 
@@ -209,7 +198,7 @@ pub(crate) fn normalize_html_entities_for_xml(value: &str) -> Cow<'_, str> {
             out.push(';');
         }
 
-        cursor = semicolon + 1;
+        cursor = semicolon.wrapping_add(1);
     }
 
     out.push_str(&value_3[cursor..]);

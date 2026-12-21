@@ -14,6 +14,11 @@
 //!
 //! The final result is a fully hinted outline.
 
+use crate::explicit_answers::{Flag, Maximum, Minimum, Requirements, UpperBound};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use super::super::{
   ScaleFlags,
   metrics::{Scale, fixed_div, fixed_mul},
@@ -22,268 +27,308 @@ use super::super::{
   style::ScriptGroup,
   topo::{Axis, Dimension},
 };
-use core::cmp::Ordering;
 use console_core_font_reading::tables::glyf::PointMarker;
+use core::cmp::Ordering;
 
-/// Align all points of an edge to the same coordinate value.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1324>
+#[doc = " Align all points of an edge to the same coordinate value."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1324>"]
 pub(crate) fn align_edge_points(
   outline: &mut Outline,
   axis: &Axis,
   group: ScriptGroup,
   scale: &Scale,
-) -> Option<()> {
+) -> Result<Option<()>, Never> {
   let edges = axis.edges.as_slice();
   let segments = axis.segments.as_slice();
   let points = outline.points.as_mut_slice();
 
   let snap = group == ScriptGroup::Default
-    || (axis.dim == Dimension::Horizontal && scale.flags.contains(ScaleFlags::HORIZONTAL_SNAP))
-    || (axis.dim == Dimension::Vertical && scale.flags.contains(ScaleFlags::VERTICAL_SNAP));
+    || (axis.dim == Dimension::Horizontal
+      && matches!(
+        {
+          let Ok(explicit_value) = scale.flags.contains(ScaleFlags::HORIZONTAL_SNAP);
+          explicit_value
+        },
+        crate::explicit_answers::Membership::Included
+      ))
+    || (axis.dim == Dimension::Vertical
+      && matches!(
+        {
+          let Ok(explicit_value) = scale.flags.contains(ScaleFlags::VERTICAL_SNAP);
+          explicit_value
+        },
+        crate::explicit_answers::Membership::Included
+      ));
+
   for segment in segments {
-    let edge = match segment.edge(edges) {
-      Some(edge) => edge,
-      None => {
-        continue;
+    let edge = {
+      let Ok(explicit_value) = segment.edge(edges);
+
+      match explicit_value {
+        Some(edge) => edge,
+        None => continue,
       }
     };
-    let delta = edge.pos - edge.opos;
-    let mut point_ix = segment.first();
-    let last_ix = segment.last();
-    loop {
-      let point = points.get_mut(point_ix)?;
-      match axis.dim == Dimension::Horizontal {
-        true => {
-          match snap {
-            true => {
-              point.x = edge.pos;
-            }
-            false => {
-              point.x += delta;
-            }
-          }
-          point.flags.set_marker(PointMarker::TOUCHED_X);
-        }
-        false => {
-          match snap {
-            true => {
-              point.y = edge.pos;
-            }
-            false => {
-              point.y += delta;
-            }
-          }
-          point.flags.set_marker(PointMarker::TOUCHED_Y);
-        }
+    let delta = i32::wrapping_sub(edge.pos, edge.opos);
+    let Ok(mut point_ix) = segment.first();
+    let last_ix = {
+      let Ok(explicit_value) = segment.last();
+      explicit_value
+    };
+
+    let Ok(contour_steps) = console_core_number_conversion::fixed_index(points.len());
+
+    'inner_loop_2: for _step in 0..contour_steps {
+      let point = match points.font_record_mut(point_ix) {
+        Ok(explicit_value) => explicit_value,
+        Err(_out_of_bounds) => return Ok(None),
+      };
+
+      let (coordinate, marker) = match axis.dim {
+        Dimension::Horizontal => (&mut point.x, PointMarker::TOUCHED_X),
+        Dimension::Vertical => (&mut point.y, PointMarker::TOUCHED_Y),
+      };
+      *coordinate = match Flag::from(snap) {
+        Flag::Set => edge.pos,
+        Flag::Clear => coordinate.wrapping_add(delta),
+      };
+      point.flags.set_marker(marker);
+
+      match Equality::from(point_ix == last_ix) {
+        Equality::Equal => break 'inner_loop_2,
+        Equality::Unequal => {}
       }
-      match point_ix == last_ix {
-        true => {
-          break;
-        }
-        false => {}
-      }
-      point_ix = point.next();
+
+      let Ok(point_item) = point.next();
+      point_ix = point_item;
     }
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
-/// Align the strong points; equivalent to the TrueType `IP` instruction.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1399>
+#[doc = " Align the strong points; equivalent to the TrueType `IP` instruction."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1399>"]
 pub(crate) fn align_strong_points(
   outline: &mut Outline,
   axis: &mut Axis,
   mut recorder: Option<&mut HintsRecorder>,
-) -> Option<()> {
-  match axis.edges.is_empty() {
-    true => {
-      return Some(());
+) -> Result<Option<()>, Never> {
+  match crate::explicit_answers::Emptiness::from(axis.edges.is_empty()) {
+    crate::explicit_answers::Emptiness::Empty => {
+      return Ok(Some(()));
     }
-    false => {}
+    crate::explicit_answers::Emptiness::NonEmpty => {}
   }
+
   let dim = axis.dim;
-  let touch_flag = match dim == Dimension::Horizontal {
-    true => PointMarker::TOUCHED_X,
-    false => PointMarker::TOUCHED_Y,
+  let touch_flag = match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => PointMarker::TOUCHED_X,
+    Equality::Unequal => PointMarker::TOUCHED_Y,
   };
   let points = outline.points.as_mut_slice();
-  'points: for (point_ix, point) in points.iter_mut().enumerate() {
+
+  for (point_ix, point) in points.iter_mut().enumerate() {
     match point
       .flags
       .marker_presence(touch_flag | PointMarker::WEAK_INTERPOLATION)
     {
-      console_core_font_reading::Presence::Present => {
-        continue;
-      }
+      console_core_font_reading::Presence::Present => continue,
       console_core_font_reading::Presence::Absent => {}
     }
-    let (u, ou) = match dim == Dimension::Vertical {
-      true => (point.fy, point.oy),
-      false => (point.fx, point.ox),
+
+    let (u, ou) = match Equality::from(dim == Dimension::Vertical) {
+      Equality::Equal => (point.fy, point.oy),
+      Equality::Unequal => (point.fx, point.ox),
     };
     let edges = axis.edges.as_mut_slice();
 
-    let edge = edges.first()?;
-    let delta = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-      migrated_value
-    }) - u;
-    match delta >= 0 {
-      true => {
-        match recorder.as_mut() {
-          Some(recorder) => {
-            recorder.record_ip_before(dim, point_ix);
-          }
-          None => {}
-        }
-        store_point(point, dim, edge.pos - (edge.opos - ou));
-        continue;
-      }
-      false => {}
-    }
-
-    let edge = edges.last()?;
-    let delta = u
-      - ({
+    let edge = match edges.first() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let delta = i32::wrapping_sub(
+      {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
         migrated_value
-      });
-    match delta >= 0 {
-      true => {
+      },
+      u,
+    );
+
+    match Minimum::from(delta >= 0) {
+      Minimum::Reached => {
         match recorder.as_mut() {
-          Some(recorder) => {
-            recorder.record_ip_after(dim, point_ix);
+          Some(recorder_2) => {
+            let Ok(index) = console_core_number_conversion::fixed_index(point_ix);
+            let Ok(()) = recorder_2.record_ip_before(dim, index);
           }
           None => {}
         }
-        store_point(point, dim, edge.pos + (ou - edge.opos));
+
+        let Ok(()) = store_point(
+          point,
+          dim,
+          i32::wrapping_sub(edge.pos, i32::wrapping_sub(edge.opos, ou)),
+        );
         continue;
       }
-      false => {}
+      Minimum::NotReached => {}
     }
 
-    let min_ix = match edges.len() <= 8 {
-      true => {
-        if let Some((min_ix, edge)) = edges.iter().enumerate().find(|(_ix, edge)| {
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-            migrated_value
-          }) >= u
-        }) {
-          match ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-            migrated_value
-          }) == u
-          {
-            true => {
-              match recorder.as_mut() {
-                Some(recorder) => {
-                  recorder.record_ip_on(dim, point_ix, min_ix);
-                }
-                None => {}
-              }
-              store_point(point, dim, edge.pos);
-              continue 'points;
-            }
-            false => {}
-          }
-          min_ix
-        } else {
-          0
-        }
-      }
-      false => {
-        let mut min_ix = 0;
-        let mut max_ix = edges.len();
-        while min_ix < max_ix {
-          let mid_ix = (min_ix + max_ix) >> 1;
-          let edge = &edges[mid_ix];
-          let fpos = ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-            migrated_value
-          });
-          match u.cmp(&fpos) {
-            Ordering::Less => max_ix = mid_ix,
-            Ordering::Greater => min_ix = mid_ix + 1,
-            Ordering::Equal => {
-              match recorder.as_mut() {
-                Some(recorder) => {
-                  recorder.record_ip_on(dim, point_ix, mid_ix);
-                }
-                None => {}
-              }
-              store_point(point, dim, edge.pos);
-              continue 'points;
-            }
-          }
-        }
-        min_ix
-      }
+    let edge_2 = match edges.last() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
     };
+    let delta_2 = i32::wrapping_sub(u, {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge_2.fpos);
+      migrated_value
+    });
 
-    match min_ix.checked_sub(1) {
-      Some(before_ix) => {
-        let edge_before = (edges.get(before_ix))?;
-        let before_pos = edge_before.pos;
-        let before_fpos = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(edge_before.fpos);
-          migrated_value
-        });
-        let scale = match edge_before.scale == 0 {
-          true => {
-            let edge_after = (edges.get(min_ix))?;
-            let scale = fixed_div(
-              edge_after.pos - edge_before.pos,
-              ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(edge_after.fpos);
-                migrated_value
-              }) - before_fpos,
-            );
-            edges[before_ix].scale = scale;
-            scale
-          }
-          false => edge_before.scale,
-        };
+    match Minimum::from(delta_2 >= 0) {
+      Minimum::Reached => {
         match recorder.as_mut() {
-          Some(recorder) => {
-            recorder.record_ip_between(dim, point_ix, before_ix, min_ix);
+          Some(recorder_3) => {
+            let Ok(index) = console_core_number_conversion::fixed_index(point_ix);
+            let Ok(()) = recorder_3.record_ip_after(dim, index);
           }
           None => {}
         }
-        store_point(point, dim, before_pos + fixed_mul(u - before_fpos, scale));
+
+        let Ok(()) = store_point(
+          point,
+          dim,
+          i32::wrapping_add(edge_2.pos, i32::wrapping_sub(ou, edge_2.opos)),
+        );
+        continue;
+      }
+      Minimum::NotReached => {}
+    }
+
+    let min_ix = match edge_at_or_after(edges, u) {
+      Ok(ix) => ix,
+      Err(_out_of_bounds) => return Ok(None),
+    };
+    let nearest = match edges.font_record(min_ix) {
+      Ok(value) => value,
+      Err(_out_of_bounds) => return Ok(None),
+    };
+
+    match Equality::from(i32::from(nearest.fpos) == u) {
+      Equality::Equal => {
+        match recorder.as_mut() {
+          Some(active) => {
+            let Ok(index) = console_core_number_conversion::fixed_index(point_ix);
+            let Ok(()) = active.record_ip_on(
+              dim,
+              crate::arguments::EdgeReference {
+                point_ix: index,
+                edge_ix: min_ix,
+              },
+            );
+          }
+          None => {}
+        }
+
+        let Ok(()) = store_point(point, dim, nearest.pos);
+        continue;
+      }
+      Equality::Unequal => {}
+    }
+
+    let before_ix = match min_ix.checked_sub(1) {
+      Some(previous) => previous,
+      None => continue,
+    };
+    let edge_before = match edges.font_record(before_ix) {
+      Ok(explicit_value) => explicit_value,
+      Err(_out_of_bounds) => return Ok(None),
+    };
+    let before_pos = edge_before.pos;
+    let Ok(before_fpos) = console_core_number_conversion::wrapped::<_, i32>(edge_before.fpos);
+    let scale = match edge_before.scale {
+      0 => {
+        let edge_after = match edges.font_record(min_ix) {
+          Ok(explicit_value) => explicit_value,
+          Err(_out_of_bounds) => return Ok(None),
+        };
+        let Ok(fpos_i32_3) = console_core_number_conversion::wrapped::<_, i32>(edge_after.fpos);
+        let Ok(scale) = fixed_div(crate::arguments::FixedQuotient {
+          numerator: i32::wrapping_sub(edge_after.pos, edge_before.pos),
+          denominator: i32::wrapping_sub(fpos_i32_3, before_fpos),
+        });
+        match edges.font_record_mut(before_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(None),
+        }
+        .scale = scale;
+        scale
+      }
+      _ => edge_before.scale,
+    };
+
+    match recorder.as_mut() {
+      Some(recorder_6) => {
+        let Ok(point_ix_count_3) = console_core_number_conversion::fixed_index(point_ix);
+        let Ok(()) = recorder_6.record_ip_between(
+          dim,
+          crate::arguments::EdgeInterval {
+            point_ix: point_ix_count_3,
+            before_edge_ix: before_ix,
+            after_edge_ix: min_ix,
+          },
+        );
       }
       None => {}
     }
+
+    let Ok(()) = store_point(
+      point,
+      dim,
+      i32::wrapping_add(before_pos, {
+        let Ok(explicit_value) = fixed_mul(i32::wrapping_sub(u, before_fpos), scale);
+        explicit_value
+      }),
+    );
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
-/// Align the weak points; equivalent to the TrueType `IUP` instruction.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1673>
-pub(crate) fn align_weak_points(outline: &mut Outline, dim: Dimension) -> Option<()> {
-  let touch_marker = match dim == Dimension::Horizontal {
-    true => {
+#[doc = " Align the weak points; equivalent to the TrueType `IUP` instruction."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1673>"]
+pub(crate) fn align_weak_points(
+  outline: &mut Outline,
+  dim: Dimension,
+) -> Result<Option<()>, Never> {
+  let touch_marker = match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
       for point in &mut outline.points {
         point.u = point.x;
         point.v = point.ox;
       }
+
       PointMarker::TOUCHED_X
     }
-    false => {
+    Equality::Unequal => {
       for point in &mut outline.points {
         point.u = point.y;
         point.v = point.oy;
       }
+
       PointMarker::TOUCHED_Y
     }
   };
+
   for contour in &outline.contours {
-    let points = outline.points.get_mut(contour.range())?;
+    let Ok(contour_range) = contour.range();
+    let Ok(indices) = console_core_number_conversion::indices(contour_range);
+    let points = match outline.points.get_mut(indices) {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
 
     let first_touched_ix = match points.iter().position(|point| {
       matches!(
@@ -291,199 +336,332 @@ pub(crate) fn align_weak_points(outline: &mut Outline, dim: Dimension) -> Option
         console_core_font_reading::Presence::Present
       )
     }) {
-      Some(first_touched_ix) => first_touched_ix,
-      None => {
-        continue;
+      Some(first) => {
+        let Ok(position) = console_core_number_conversion::fixed_index(first);
+        position
       }
+      None => continue,
     };
-    let last_ix = points.len() - 1;
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(points.len());
+    let last_ix = fixed_index.wrapping_sub(1);
     let mut point_ix = first_touched_ix;
-    let mut last_touched_ix;
-    'outer: loop {
-      while point_ix < last_ix
-        && matches!(
-          points
-            .get(point_ix + 1)?
-            .flags
-            .marker_presence(touch_marker),
-          console_core_font_reading::Presence::Present
-        )
-      {
-        point_ix += 1;
+    let mut last_touched_ix = first_touched_ix;
+
+    'outer: for _step in first_touched_ix..=last_ix {
+      let point_ix_steps = point_ix..last_ix;
+
+      'over__point_ix_step_3: for _point_ix_step in point_ix_steps {
+        let Ok(next) = console_core_number_conversion::index(point_ix.wrapping_add(1));
+        let following = match points.get(next) {
+          Some(point) => point,
+          None => return Ok(None),
+        };
+
+        match following.flags.marker_presence(touch_marker) {
+          console_core_font_reading::Presence::Present => {}
+          console_core_font_reading::Presence::Absent => break 'over__point_ix_step_3,
+        }
+
+        point_ix = u64::wrapping_add(point_ix, 1);
       }
+
       last_touched_ix = point_ix;
 
-      point_ix += 1;
-      loop {
-        match point_ix > last_ix {
-          true => {
-            break 'outer;
-          }
-          false => {}
+      point_ix = u64::wrapping_add(point_ix, 1);
+
+      'inner_loop_3: for _step in last_touched_ix..=last_ix {
+        match UpperBound::from(point_ix > last_ix) {
+          UpperBound::Above => break 'outer,
+          UpperBound::NotAbove => {}
         }
-        match points[point_ix].flags.marker_presence(touch_marker) {
-          console_core_font_reading::Presence::Present => {
-            break;
-          }
+
+        match match points.font_record(point_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(None),
+        }
+        .flags
+        .marker_presence(touch_marker)
+        {
+          console_core_font_reading::Presence::Present => break 'inner_loop_3,
           console_core_font_reading::Presence::Absent => {}
         }
-        point_ix += 1;
+
+        point_ix = u64::wrapping_add(point_ix, 1);
       }
-      iup_interpolate(
+
+      let Ok(_interpolation) = iup_interpolate(
         points,
-        last_touched_ix + 1,
-        point_ix - 1,
-        last_touched_ix,
-        point_ix,
+        crate::arguments::PointInterpolation {
+          p1_ix: u64::wrapping_add(last_touched_ix, 1),
+          p2_ix: u64::wrapping_sub(point_ix, 1),
+          ref1_ix: last_touched_ix,
+          ref2_ix: point_ix,
+        },
       );
     }
-    match last_touched_ix == first_touched_ix {
-      true => {
-        iup_shift(points, 0, last_ix, first_touched_ix);
+
+    match Equality::from(last_touched_ix == first_touched_ix) {
+      Equality::Equal => {
+        let Ok(_interpolation) = iup_shift(
+          points,
+          crate::arguments::PointShift {
+            p1_ix: 0,
+            p2_ix: last_ix,
+            ref_ix: first_touched_ix,
+          },
+        );
       }
-      false => {
-        match last_touched_ix < last_ix {
-          true => {
-            iup_interpolate(
+      Equality::Unequal => {
+        match crate::explicit_answers::LowerBound::from(last_touched_ix < last_ix) {
+          crate::explicit_answers::LowerBound::Below => {
+            let Ok(_interpolation) = iup_interpolate(
               points,
-              last_touched_ix + 1,
-              last_ix,
-              last_touched_ix,
-              first_touched_ix,
+              crate::arguments::PointInterpolation {
+                p1_ix: u64::wrapping_add(last_touched_ix, 1),
+                p2_ix: last_ix,
+                ref1_ix: last_touched_ix,
+                ref2_ix: first_touched_ix,
+              },
             );
           }
-          false => {}
+          crate::explicit_answers::LowerBound::NotBelow => {}
         }
-        match first_touched_ix > 0 {
-          true => {
-            iup_interpolate(
+
+        match UpperBound::from(first_touched_ix > 0) {
+          UpperBound::Above => {
+            let Ok(_interpolation) = iup_interpolate(
               points,
-              0,
-              first_touched_ix - 1,
-              last_touched_ix,
-              first_touched_ix,
+              crate::arguments::PointInterpolation {
+                p1_ix: 0,
+                p2_ix: u64::wrapping_sub(first_touched_ix, 1),
+                ref1_ix: last_touched_ix,
+                ref2_ix: first_touched_ix,
+              },
             );
           }
-          false => {}
+          UpperBound::NotAbove => {}
         }
       }
     }
   }
 
-  match dim == Dimension::Horizontal {
-    true => {
+  match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
       for point in &mut outline.points {
         point.x = point.u;
       }
     }
-    false => {
+    Equality::Unequal => {
       for point in &mut outline.points {
         point.y = point.u;
       }
     }
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
 #[inline(always)]
-fn store_point(point: &mut Point, dim: Dimension, u: i32) {
-  match dim == Dimension::Horizontal {
-    true => {
+fn store_point(point: &mut Point, dim: Dimension, u: i32) -> Result<(), Never> {
+  match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
       point.x = u;
       point.flags.set_marker(PointMarker::TOUCHED_X);
     }
-    false => {
+    Equality::Unequal => {
       point.y = u;
       point.flags.set_marker(PointMarker::TOUCHED_Y);
     }
-  }
+  };
+
+  Ok(())
 }
 
-/// Shift original coordinates of all points between `p1_ix` and `p2_ix`
-/// (inclusive) to get hinted coordinates using the same difference as
-/// given by the point at `ref_ix`.
-///
-/// The `u` and `v` members are the current and original coordinate values,
-/// respectively.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1578>
-fn iup_shift(points: &mut [Point], p1_ix: usize, p2_ix: usize, ref_ix: usize) -> Option<()> {
-  let ref_point = (points.get(ref_ix))?;
-  let delta = ref_point.u - ref_point.v;
-  match delta == 0 {
-    true => {
-      return Some(());
+#[doc = " Shift original coordinates of all points between `p1_ix` and `p2_ix`"]
+#[doc = " (inclusive) to get hinted coordinates using the same difference as"]
+#[doc = " given by the point at `ref_ix`."]
+#[doc = ""]
+#[doc = " The `u` and `v` members are the current and original coordinate values,"]
+#[doc = " respectively."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1578>"]
+fn iup_shift(
+  points: &mut [Point],
+  crate::arguments::PointShift {
+    p1_ix,
+    p2_ix,
+    ref_ix,
+  }: crate::arguments::PointShift,
+) -> Result<Option<()>, Never> {
+  let ref_point = match points.font_record(ref_ix) {
+    Ok(explicit_value) => explicit_value,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+  let delta = i32::wrapping_sub(ref_point.u, ref_point.v);
+
+  match delta {
+    0 => {
+      return Ok(Some(()));
     }
-    false => {}
+    _ => {}
   }
-  for point in points.get_mut(p1_ix..ref_ix)? {
-    point.u = point.v + delta;
+
+  let Ok(indices) = console_core_number_conversion::indices(p1_ix..ref_ix);
+
+  for point in match points.get_mut(indices) {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  } {
+    point.u = i32::wrapping_add(point.v, delta);
   }
-  for point in points.get_mut(ref_ix + 1..=p2_ix)? {
-    point.u = point.v + delta;
+
+  let Ok(indices_inclusive) =
+    console_core_number_conversion::indices_inclusive(ref_ix.wrapping_add(1)..=p2_ix);
+
+  for point in match points.get_mut(indices_inclusive) {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  } {
+    point.u = i32::wrapping_add(point.v, delta);
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
-/// Interpolate the original coordinates all of points between `p1_ix` and
-/// `p2_ix` (inclusive) to get hinted coordinates, using the points at
-/// `ref1_ix` and `ref2_ix` as the reference points.
-///
-/// The `u` and `v` members are the current and original coordinate values,
-/// respectively.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1605>
+#[doc = " Interpolate the original coordinates all of points between `p1_ix` and"]
+#[doc = " `p2_ix` (inclusive) to get hinted coordinates, using the points at"]
+#[doc = " `ref1_ix` and `ref2_ix` as the reference points."]
+#[doc = ""]
+#[doc = " The `u` and `v` members are the current and original coordinate values,"]
+#[doc = " respectively."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1605>"]
 fn iup_interpolate(
   points: &mut [Point],
-  p1_ix: usize,
-  p2_ix: usize,
-  ref1_ix: usize,
-  ref2_ix: usize,
-) -> Option<()> {
-  match p1_ix > p2_ix {
-    true => {
-      return Some(());
+  crate::arguments::PointInterpolation {
+    p1_ix,
+    p2_ix,
+    ref1_ix,
+    ref2_ix,
+  }: crate::arguments::PointInterpolation,
+) -> Result<Option<()>, Never> {
+  match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(p1_ix),
+    &::core::convert::identity(p2_ix),
+  ) {
+    ::core::cmp::Ordering::Greater => {
+      return Ok(Some(()));
     }
-    false => {}
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
   }
-  let mut ref_point1 = (points.get(ref1_ix))?;
-  let mut ref_point2 = (points.get(ref2_ix))?;
-  match ref_point1.v > ref_point2.v {
-    true => {
+
+  let mut ref_point1 = match points.font_record(ref1_ix) {
+    Ok(explicit_value) => explicit_value,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+  let mut ref_point2 = match points.font_record(ref2_ix) {
+    Ok(explicit_value) => explicit_value,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+
+  match UpperBound::from(ref_point1.v > ref_point2.v) {
+    UpperBound::Above => {
       core::mem::swap(&mut ref_point1, &mut ref_point2);
     }
-    false => {}
+    UpperBound::NotAbove => {}
   }
+
   let (u1, v1) = (ref_point1.u, ref_point1.v);
   let (u2, v2) = (ref_point2.u, ref_point2.v);
-  let d1 = u1 - v1;
-  let d2 = u2 - v2;
-  match u1 == u2 || v1 == v2 {
-    true => {
-      for point in points.get_mut(p1_ix..=p2_ix)? {
-        point.u = match point.v <= v1 {
-          true => point.v + d1,
-          false => match point.v >= v2 {
-            true => point.v + d2,
-            false => u1,
+  let d1 = i32::wrapping_sub(u1, v1);
+  let d2 = i32::wrapping_sub(u2, v2);
+
+  match crate::explicit_answers::Alternatives::from(u1 == u2 || v1 == v2) {
+    crate::explicit_answers::Alternatives::Any => {
+      let Ok(indices_inclusive) =
+        console_core_number_conversion::indices_inclusive(p1_ix..=p2_ix);
+
+      for point in match points.get_mut(indices_inclusive) {
+        Some(explicit_value) => explicit_value,
+        None => return Ok(None),
+      } {
+        point.u = match Maximum::from(point.v <= v1) {
+          Maximum::Within => i32::wrapping_add(point.v, d1),
+          Maximum::Outside => match Minimum::from(point.v >= v2) {
+            Minimum::Reached => i32::wrapping_add(point.v, d2),
+            Minimum::NotReached => u1,
           },
         };
       }
     }
-    false => {
-      let scale = fixed_div(u2 - u1, v2 - v1);
-      for point in points.get_mut(p1_ix..=p2_ix)? {
-        point.u = match point.v <= v1 {
-          true => point.v + d1,
-          false => match point.v >= v2 {
-            true => point.v + d2,
-            false => u1 + fixed_mul(point.v - v1, scale),
+    crate::explicit_answers::Alternatives::None => {
+      let Ok(scale) = fixed_div(crate::arguments::FixedQuotient {
+        numerator: i32::wrapping_sub(u2, u1),
+        denominator: i32::wrapping_sub(v2, v1),
+      });
+
+      let Ok(indices_inclusive) =
+        console_core_number_conversion::indices_inclusive(p1_ix..=p2_ix);
+
+      for point in match points.get_mut(indices_inclusive) {
+        Some(explicit_value) => explicit_value,
+        None => return Ok(None),
+      } {
+        let Ok(interpolated) = fixed_mul(i32::wrapping_sub(point.v, v1), scale);
+        point.u = match Maximum::from(point.v <= v1) {
+          Maximum::Within => i32::wrapping_add(point.v, d1),
+          Maximum::Outside => match Minimum::from(point.v >= v2) {
+            Minimum::Reached => i32::wrapping_add(point.v, d2),
+            Minimum::NotReached => i32::wrapping_add(u1, interpolated),
           },
         };
       }
     }
   }
-  Some(())
+
+  Ok(Some(()))
+}
+
+fn edge_at_or_after(
+  edges: &[super::super::topo::Edge],
+  u: i32,
+) -> Result<u64, console_core_font_reading::ReadError> {
+  let Ok(mut high) = console_core_number_conversion::fixed_index(edges.len());
+
+  match Maximum::from(high <= 8) {
+    Maximum::Within => {
+      for (position, edge) in (0_u64..).zip(edges) {
+        match crate::explicit_answers::Minimum::from(i32::from(edge.fpos) >= u) {
+          crate::explicit_answers::Minimum::Reached => return Ok(position),
+          crate::explicit_answers::Minimum::NotReached => {}
+        }
+      }
+
+      return Ok(0);
+    }
+    Maximum::Outside => {}
+  }
+
+  let mut low = 0_u64;
+  let steps = 0..high;
+
+  for _step in steps {
+    match Requirements::from(low < high) {
+      Requirements::Unmet => break,
+      Requirements::Met => {}
+    }
+
+    let mid = low.midpoint(high);
+    let edge = edges.font_record(mid)?;
+
+    match u.cmp(&i32::from(edge.fpos)) {
+      Ordering::Less => high = mid,
+      Ordering::Greater => low = mid.wrapping_add(1),
+      Ordering::Equal => return Ok(mid),
+    }
+  }
+
+  Ok(low)
 }
 
 #[cfg(test)]
@@ -505,18 +683,20 @@ mod tests {
   };
 
   #[test]
-  fn hinted_coords_and_metrics_default() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
-    let (outline, metrics) = hint_outline(
-      &font,
-      16.0,
-      Default::default(),
-      ({
-        let Ok(value) = GlyphId::new(9);
-        value
-      }),
-      &style::STYLE_CLASSES[style::StyleClass::HEBR],
-    );
+  fn hinted_coords_and_metrics_default() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
+    let (outline, metrics) = {
+      hint_outline(
+        &font,
+        crate::instance::PixelsPerEm(16.0),
+        Default::default(),
+        {
+          let Ok(value) = GlyphId::new(9);
+          value
+        },
+        style::StyleClass::HEBR,
+      )?
+    };
 
     #[rustfmt::skip]
         let expected_coords = [
@@ -569,47 +749,55 @@ mod tests {
       }),
     };
     assert_eq!(metrics, expected_metrics);
+    Ok(())
   }
 
   #[test]
-  fn recorder_collects_edge_and_point_actions() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let glyph = font
-      .outline_glyphs()
-      .get(
-        ({
-          let Ok(value) = GlyphId::new(9);
-          value
-        }),
-      )
-      .unwrap();
+  fn recorder_collects_edge_and_point_actions() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let glyph = ({
+      let Ok(explicit_value) = font.outline_glyphs().get({
+        let Ok(value) = GlyphId::new(9);
+        value
+      });
+      explicit_value
+    })
+    .ok_or(console_core_font_reading::ReadError::MalformedData(
+      "fixture has no outline for the glyph",
+    ))?;
     let mut outline = Outline::default();
-    outline.fill(&glyph, &[], Default::default()).unwrap();
-    let metrics = compute_unscaled_style_metrics(
-      &shaper,
-      &[],
-      &style::STYLE_CLASSES[style::StyleClass::HEBR],
-      Default::default(),
-    );
-    let scale = Scale::new(
-      16.0,
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          ({
-            let Ok(value) = font.head().unwrap().units_per_em();
-            value
-          }),
-        );
+    outline.fill(&glyph, &[], Default::default())?;
+    let Ok(metrics) =
+      compute_unscaled_style_metrics(&shaper, &[], style::StyleClass::HEBR, Default::default());
+    let Ok(scale) = Scale::new(
+      crate::instance::PixelsPerEm(16.0),
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+          let head = font.head()?;
+          let Ok(value) = head.units_per_em();
+          value
+        });
         migrated_value
-      }),
+      },
       Style::Normal,
       Default::default(),
-      metrics.style_class().script.group,
+      ({
+        let Ok(explicit_value) = metrics.style_class();
+        explicit_value
+      })
+      .script
+      .group,
     );
     let mut recorder = HintsRecorder::default();
 
-    super::super::hint_outline_with_recorder(&mut outline, &metrics, &scale, None, &mut recorder);
+    let Ok(_plan) = super::super::hint_outline_with_recorder(
+      &mut outline,
+      &metrics,
+      &scale,
+      None,
+      &mut recorder,
+    );
 
     assert!(
       recorder
@@ -631,138 +819,26 @@ mod tests {
                     if matches!(point.action, PointAction::IpBefore | PointAction::IpAfter | PointAction::IpOn | PointAction::IpBetween)
             )
         }));
+    Ok(())
   }
 
   #[test]
-  fn hinted_coords_and_metrics_cjk() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
-    let (outline, metrics) = hint_outline(
-      &font,
-      16.0,
-      Default::default(),
-      ({
-        let Ok(value) = GlyphId::new(9);
-        value
-      }),
-      &style::STYLE_CLASSES[style::StyleClass::HANI],
-    );
+  fn hinted_coords_and_metrics_cjk() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS)?;
+    let (outline, metrics) = {
+      hint_outline(
+        &font,
+        crate::instance::PixelsPerEm(16.0),
+        Default::default(),
+        {
+          let Ok(value) = GlyphId::new(9);
+          value
+        },
+        style::StyleClass::HANI,
+      )?
+    };
 
-    let expected_coords = [
-      (279, 768),
-      (568, 768),
-      (618, 829),
-      (618, 829),
-      (634, 812),
-      (657, 788),
-      (685, 758),
-      (695, 746),
-      (692, 720),
-      (667, 720),
-      (288, 720),
-      (704, 704),
-      (786, 694),
-      (785, 685),
-      (777, 672),
-      (767, 670),
-      (767, 163),
-      (767, 159),
-      (750, 148),
-      (728, 142),
-      (716, 142),
-      (704, 142),
-      (402, 767),
-      (473, 767),
-      (473, 740),
-      (450, 598),
-      (338, 357),
-      (236, 258),
-      (220, 270),
-      (274, 340),
-      (345, 499),
-      (390, 675),
-      (344, 440),
-      (398, 425),
-      (464, 384),
-      (496, 343),
-      (501, 307),
-      (486, 284),
-      (458, 281),
-      (441, 291),
-      (434, 314),
-      (398, 366),
-      (354, 416),
-      (334, 433),
-      (832, 841),
-      (934, 830),
-      (932, 819),
-      (914, 804),
-      (896, 802),
-      (896, 30),
-      (896, 5),
-      (885, -35),
-      (848, -60),
-      (809, -65),
-      (807, -51),
-      (794, -27),
-      (781, -19),
-      (767, -11),
-      (715, 0),
-      (673, 5),
-      (673, 21),
-      (673, 21),
-      (707, 18),
-      (756, 15),
-      (799, 13),
-      (807, 13),
-      (821, 13),
-      (832, 23),
-      (832, 35),
-      (407, 624),
-      (594, 624),
-      (594, 546),
-      (396, 546),
-      (569, 576),
-      (558, 576),
-      (599, 614),
-      (677, 559),
-      (671, 552),
-      (654, 547),
-      (636, 545),
-      (622, 458),
-      (572, 288),
-      (488, 130),
-      (357, -5),
-      (259, -60),
-      (246, -45),
-      (327, 9),
-      (440, 150),
-      (516, 311),
-      (558, 486),
-      (128, 542),
-      (158, 581),
-      (226, 576),
-      (223, 562),
-      (207, 543),
-      (193, 539),
-      (193, -44),
-      (193, -46),
-      (175, -56),
-      (152, -64),
-      (141, -64),
-      (128, -64),
-      (195, 850),
-      (300, 820),
-      (295, 799),
-      (259, 799),
-      (234, 712),
-      (163, 543),
-      (80, 395),
-      (33, 338),
-      (19, 347),
-      (54, 410),
-      (120, 575),
-      (176, 759),
-    ];
+    let expected_coords = HINTED_COORDS_AND_METRICS_CJK_EXPECTED_COORDS;
     let coords = outline
       .points
       .iter()
@@ -779,43 +855,49 @@ mod tests {
       }),
     };
     assert_eq!(metrics, expected_metrics);
+    Ok(())
   }
 
-  /// Empty glyphs (like spaces) have no edges and therefore no edge
-  /// metrics
+  #[doc = " Empty glyphs (like spaces) have no edges and therefore no edge"]
+  #[doc = " metrics"]
   #[test]
-  fn missing_edge_metrics() {
-    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF).unwrap();
-    let (_outline, metrics) = hint_outline(
-      &font,
-      16.0,
-      Default::default(),
-      ({
-        let Ok(value) = GlyphId::new(1);
-        value
-      }),
-      &style::STYLE_CLASSES[style::StyleClass::LATN],
-    );
+  fn missing_edge_metrics() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::CUBIC_GLYF)?;
+    let (_outline, metrics) = {
+      hint_outline(
+        &font,
+        crate::instance::PixelsPerEm(16.0),
+        Default::default(),
+        {
+          let Ok(value) = GlyphId::new(1);
+          value
+        },
+        style::StyleClass::LATN,
+      )?
+    };
     let expected_metrics = HintedMetrics {
       x_scale: 65536,
       edge_metrics: None,
     };
     assert_eq!(metrics, expected_metrics);
+    Ok(())
   }
 
   #[test]
-  fn skia_ahem_test_case() {
-    let font = FontRef::new(console_core_font_fixtures::AHEM).unwrap();
-    let outline = hint_outline(
-      &font,
-      24.0,
-      Default::default(),
-      ({
-        let Ok(value) = GlyphId::new(5);
-        value
-      }),
-      &style::STYLE_CLASSES[style::StyleClass::LATN],
-    )
+  fn skia_ahem_test_case() -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(console_core_font_fixtures::AHEM)?;
+    let outline = ({
+      hint_outline(
+        &font,
+        crate::instance::PixelsPerEm(24.0),
+        Default::default(),
+        {
+          let Ok(value) = GlyphId::new(5);
+          value
+        },
+        style::StyleClass::LATN,
+      )?
+    })
     .0;
     let expected_coords = [(0, 1216), (1536, 1216), (1536, -320), (0, -320)];
 
@@ -827,41 +909,185 @@ mod tests {
       .collect::<Vec<_>>();
     let float_coords = coords
       .iter()
-      .map(|(x, y)| (*x as f32 / 64.0, *y as f32 / 64.0))
+      .map(|(x, y)| {
+        (
+          ({
+            let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+              <i64 as ::core::convert::From<i32>>::from(*x),
+            );
+            _converted_number
+          }) / 64.0,
+          ({
+            let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+              <i64 as ::core::convert::From<i32>>::from(*y),
+            );
+            _converted_number
+          }) / 64.0,
+        )
+      })
       .collect::<Vec<_>>();
     assert_eq!(coords, expected_coords);
     assert_eq!(float_coords, expected_float_coords);
+    Ok(())
   }
 
   fn hint_outline(
     font: &FontRef,
-    size: f32,
+    size: crate::instance::PixelsPerEm,
     coords: &[F2Dot14],
     gid: GlyphId,
     style: &style::StyleClass,
-  ) -> (Outline, HintedMetrics) {
-    let shaper = Shaper::new(font, ShaperMode::Nominal);
+  ) -> Result<(Outline, HintedMetrics), crate::outline::error::DrawError> {
+    let Ok(shaper) = Shaper::new(font, ShaperMode::Nominal);
     let glyphs = font.outline_glyphs();
-    let glyph = glyphs.get(gid).unwrap();
+    let glyph = ({
+      let Ok(explicit_value) = glyphs.get(gid);
+      explicit_value
+    })
+    .ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing fixture glyph",
+    ))?;
     let mut outline = Outline::default();
-    outline.fill(&glyph, coords, Default::default()).unwrap();
-    let metrics = compute_unscaled_style_metrics(&shaper, coords, style, Default::default());
-    let scale = Scale::new(
+    outline.fill(&glyph, coords, Default::default())?;
+    let Ok(metrics) = compute_unscaled_style_metrics(&shaper, coords, style, Default::default());
+    let Ok(scale) = Scale::new(
       size,
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          ({
-            let Ok(value) = font.head().unwrap().units_per_em();
-            value
-          }),
-        );
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+          let head = font.head()?;
+          let Ok(value) = head.units_per_em();
+          value
+        });
         migrated_value
-      }),
+      },
       Style::Normal,
       Default::default(),
-      metrics.style_class().script.group,
+      ({
+        let Ok(explicit_value) = metrics.style_class();
+        explicit_value
+      })
+      .script
+      .group,
     );
-    let hinted_metrics = super::super::hint_outline(&mut outline, &metrics, &scale, None);
-    (outline, hinted_metrics)
+    let Ok(hinted_metrics) = super::super::hint_outline(&mut outline, &metrics, &scale, None);
+
+    Ok((outline, hinted_metrics))
   }
+
+  const HINTED_COORDS_AND_METRICS_CJK_EXPECTED_COORDS: [(i32, i32); 114] = [
+    (279, 768),
+    (568, 768),
+    (618, 829),
+    (618, 829),
+    (634, 812),
+    (657, 788),
+    (685, 758),
+    (695, 746),
+    (692, 720),
+    (667, 720),
+    (288, 720),
+    (704, 704),
+    (786, 694),
+    (785, 685),
+    (777, 672),
+    (767, 670),
+    (767, 163),
+    (767, 159),
+    (750, 148),
+    (728, 142),
+    (716, 142),
+    (704, 142),
+    (402, 767),
+    (473, 767),
+    (473, 740),
+    (450, 598),
+    (338, 357),
+    (236, 258),
+    (220, 270),
+    (274, 340),
+    (345, 499),
+    (390, 675),
+    (344, 440),
+    (398, 425),
+    (464, 384),
+    (496, 343),
+    (501, 307),
+    (486, 284),
+    (458, 281),
+    (441, 291),
+    (434, 314),
+    (398, 366),
+    (354, 416),
+    (334, 433),
+    (832, 841),
+    (934, 830),
+    (932, 819),
+    (914, 804),
+    (896, 802),
+    (896, 30),
+    (896, 5),
+    (885, -35),
+    (848, -60),
+    (809, -65),
+    (807, -51),
+    (794, -27),
+    (781, -19),
+    (767, -11),
+    (715, 0),
+    (673, 5),
+    (673, 21),
+    (673, 21),
+    (707, 18),
+    (756, 15),
+    (799, 13),
+    (807, 13),
+    (821, 13),
+    (832, 23),
+    (832, 35),
+    (407, 624),
+    (594, 624),
+    (594, 546),
+    (396, 546),
+    (569, 576),
+    (558, 576),
+    (599, 614),
+    (677, 559),
+    (671, 552),
+    (654, 547),
+    (636, 545),
+    (622, 458),
+    (572, 288),
+    (488, 130),
+    (357, -5),
+    (259, -60),
+    (246, -45),
+    (327, 9),
+    (440, 150),
+    (516, 311),
+    (558, 486),
+    (128, 542),
+    (158, 581),
+    (226, 576),
+    (223, 562),
+    (207, 543),
+    (193, 539),
+    (193, -44),
+    (193, -46),
+    (175, -56),
+    (152, -64),
+    (141, -64),
+    (128, -64),
+    (195, 850),
+    (300, 820),
+    (295, 799),
+    (259, 799),
+    (234, 712),
+    (163, 543),
+    (80, 395),
+    (33, 338),
+    (19, 347),
+    (54, 410),
+    (120, 575),
+    (176, 759),
+  ];
 }

@@ -270,7 +270,7 @@ const MAX_MAPPINGS: u32 = 1024;
 const MAX_TARGET_EVENTS: u32 = 32;
 
 #[cfg(feature = "read")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_all<Dependency: FileSystem>(
   root: &Path,
 ) -> impl Effect<BTreeMap<String, Profile>, GamepadError, Dependency> {

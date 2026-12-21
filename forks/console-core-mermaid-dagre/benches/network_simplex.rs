@@ -53,12 +53,10 @@ fn build_dag_spec(name: &str, node_count: usize, fanout: usize) -> GraphSpec {
     let node_ids: Vec<String> = (0..node_count).map(|i| format!("{name}_n{i}")).collect();
     let mut edges: Vec<(usize, usize, usize, f64)> = Vec::new();
 
-    // A spine to guarantee connectivity.
     for i in 0..node_count.saturating_sub(1) {
         edges.push((i, i + 1, 1, 2.0));
     }
 
-    // Extra forward edges to create crossing pressure.
     for i in 0..node_count {
         for k in 2..=(fanout + 1) {
             let to = i.saturating_add(k);
@@ -68,7 +66,6 @@ fn build_dag_spec(name: &str, node_count: usize, fanout: usize) -> GraphSpec {
             edges.push((i, to, 1, 1.0));
         }
 
-        // A longer edge that increases slack variation.
         let to = i.saturating_add(10);
         if to < node_count {
             edges.push((i, to, 2, 0.5));

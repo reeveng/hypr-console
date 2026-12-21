@@ -30,7 +30,7 @@ pub(super) enum Mode {
   Confine,
 }
 
-enum Wire {
+enum ConstraintResource {
   Lock(ZwpLockedPointerV1),
   Confine(ZwpConfinedPointerV1),
 }
@@ -70,7 +70,7 @@ impl<T> Buffered<T> {
 
 struct Binding {
   pointer: WlPointer,
-  wire: Wire,
+  wire: ConstraintResource,
   lifetime: Constraint,
   region: Buffered<Option<Region>>,
   hint: Buffered<Option<Point<i32>>>,
@@ -79,15 +79,15 @@ struct Binding {
 impl Binding {
   fn mode(&self) -> Result<Mode, Never> {
     Ok(match self.wire {
-      Wire::Lock(_) => Mode::Lock,
-      Wire::Confine(_) => Mode::Confine,
+      ConstraintResource::Lock(_) => Mode::Lock,
+      ConstraintResource::Confine(_) => Mode::Confine,
     })
   }
 
   fn id(&self) -> Result<ObjectId, Never> {
     Ok(match &self.wire {
-      Wire::Lock(wire) => wire.id(),
-      Wire::Confine(wire) => wire.id(),
+      ConstraintResource::Lock(wire) => wire.id(),
+      ConstraintResource::Confine(wire) => wire.id(),
     })
   }
 
@@ -95,10 +95,10 @@ impl Binding {
     let Ok(effect) = self.lifetime.request(request);
 
     match (effect.as_ref(), &self.wire) {
-      (Some(Effect::Activate), Wire::Lock(wire)) => wire.locked(),
-      (Some(Effect::Deactivate), Wire::Lock(wire)) => wire.unlocked(),
-      (Some(Effect::Activate), Wire::Confine(wire)) => wire.confined(),
-      (Some(Effect::Deactivate), Wire::Confine(wire)) => wire.unconfined(),
+      (Some(Effect::Activate), ConstraintResource::Lock(wire)) => wire.locked(),
+      (Some(Effect::Deactivate), ConstraintResource::Lock(wire)) => wire.unlocked(),
+      (Some(Effect::Activate), ConstraintResource::Confine(wire)) => wire.confined(),
+      (Some(Effect::Deactivate), ConstraintResource::Confine(wire)) => wire.unconfined(),
       (None, _) => {}
     }
 
@@ -462,7 +462,7 @@ impl Desktop {
     self.change = SceneChange::Visibility;
 
     match (removal, binding.wire, phase, binding.hint.current) {
-      (Removal::Client, Wire::Lock(_), Phase::Active, Some(local)) => {
+      (Removal::Client, ConstraintResource::Lock(_), Phase::Active, Some(local)) => {
         self.constraints.warp = Some(CursorHint {
           surface: surface.clone(),
           pointer: binding.pointer,
@@ -586,8 +586,12 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for Desktop {
     };
     let surface_id = surface.id();
     let wire = match new {
-      NewConstraint::Lock(resource) => Wire::Lock(data.init(resource, surface_id.clone())),
-      NewConstraint::Confine(resource) => Wire::Confine(data.init(resource, surface_id.clone())),
+      NewConstraint::Lock(resource) => {
+        ConstraintResource::Lock(data.init(resource, surface_id.clone()))
+      }
+      NewConstraint::Confine(resource) => {
+        ConstraintResource::Confine(data.init(resource, surface_id.clone()))
+      }
     };
     let lifetime = match (manager.version(), requested) {
       (REQ_LOCK_POINTER_SINCE.., WEnum::Value(zwp_pointer_constraints_v1::Lifetime::Oneshot)) => {
@@ -596,7 +600,7 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for Desktop {
       (
         REQ_LOCK_POINTER_SINCE..,
         WEnum::Value(zwp_pointer_constraints_v1::Lifetime::Persistent),
-      ) => Lifetime::Persistent,
+      ) => Lifetime::Reusable,
       (_, _) => return,
     };
     let known = desktop.seat.as_ref().and_then(|seat| {

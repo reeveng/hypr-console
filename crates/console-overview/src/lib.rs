@@ -8,16 +8,11 @@
 //! overview all give: swipe up from the bottom edge, and each place is a card
 //! with its windows standing in it the way they stand on the screen.
 //!
-//! A window dragged onto another card joins that place on the side of the
-//! window under the finger that the finger is nearest -- near its top edge it
-//! goes above it, near its right edge beside it on the right -- and the half it
-//! will take is lit while it is held there, so where it lands is shown before
-//! the finger lifts and moving a little further changes it. Onto the last card
-//! it gets a place of its own, and anywhere along the top,
-//! where a box saying so comes up, it closes -- a thumb aims at a band, not a
-//! button. The line between two windows in a card is
-//! dragged to resize the split. A tap goes to what it landed on, and a tap on
-//! nothing, or a swipe back down, puts the overview away.
+//! Drag a window to a + on the same desktop or another one. The side
+//! targets create columns, and the top and bottom targets extend a stack.
+//! Drag a divider to resize. The last card creates a desktop, and the top
+//! band closes the held window. Tap a window to visit it or empty space
+//! to dismiss Overview.
 //!
 //! This file is the arithmetic: what fits, what a point lands on, what a drop
 //! means and what the compositor is asked for. The binary draws what it says
@@ -28,7 +23,8 @@ pub mod pictures {
 }
 
 use console_core_computer_concepts::Equality;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 
 use console_compositor::{
   Coordinates, Direction, Operation, Script, Window, WindowAction, WindowChange,
@@ -39,8 +35,11 @@ use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_i32, whole_u32};
 use console_core_pointer::{EDGE_SWIPE, LogicalPixelRadius, Swipe, Travel, swipe, travel};
-use console_core_shapes::{Edge, Panel, Picture, Pixels, Round, Shape, Text};
+use console_core_shapes::{Edge, Panel, Pixels, Round, Shape, Text};
+
+mod painting;
 use console_core_walking::{Ring, Step};
+pub use painting::Painting;
 
 pub const EDGE: u32 = 10;
 
@@ -192,21 +191,9 @@ pub struct Tile {
   pub frame: Frame,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Divider {
-  pub left: String,
-  pub x: HorizontalPixels,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the horizontal position or displacement is measured in logical pixels, including fractional pixels inside a card"
-  )
-)]
-pub struct HorizontalPixels(pub f64);
+mod arrange;
+pub use arrange::{Axis, Divider};
+use arrange::{controls, dividers_of, marker_drop};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
@@ -384,34 +371,9 @@ fn tile_for(window: &Window, card: Frame, Shrink(shrink): Shrink) -> Result<Tile
   })
 }
 
-fn dividers_of(tiles: &[Tile]) -> Result<Vec<Divider>, Never> {
-  Ok(
-    tiles
-      .iter()
-      .zip(tiles.iter().skip(1))
-      .filter_map(|(left, right)| {
-        let edge = left.frame.at.x + left.frame.size.width;
-
-        match ::core::cmp::PartialOrd::partial_cmp(
-          &((right.frame.at.x - edge).abs()),
-          &(TOUCHING),
-        ) {
-          Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Some(Divider {
-            left: left.address.clone(),
-            x: HorizontalPixels(right.frame.at.x),
-          }),
-          Some(::core::cmp::Ordering::Greater) | None => None,
-        }
-      })
-      .collect(),
-  )
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Hit {
-  Divider {
-    left: String,
-  },
+  Divider(Divider),
   Tile {
     address: String,
     from: PlaceId,
@@ -461,7 +423,7 @@ fn hit_within(card: &Card, at: Point<f64>) -> Result<Hit, Never> {
   let divider = card
     .dividers
     .iter()
-    .find(|divider| (divider.x.0 - at.x).abs() <= REACH);
+    .find(|divider| divider.band.holds(at) == Ok(Holds::Yes));
   let tile = card.tiles.iter().find(|tile| {
     let Ok(inside) = tile.frame.holds(at);
 
@@ -469,9 +431,7 @@ fn hit_within(card: &Card, at: Point<f64>) -> Result<Hit, Never> {
   });
 
   Ok(match (divider, tile, card.target) {
-    (Some(divider_2), _, Target::Place(_) | Target::New) => Hit::Divider {
-      left: divider_2.left.clone(),
-    },
+    (Some(divider_2), _, Target::Place(_) | Target::New) => Hit::Divider(divider_2.clone()),
     (None, Some(tile_2), Target::Place(from)) => Hit::Tile {
       address: tile_2.address.clone(),
       from,
@@ -566,39 +526,54 @@ impl Side {
 pub enum Drop {
   Onto(PlaceId),
   Beside {
-    place: PlaceId,
     window: String,
     side: Side,
+    below: Vec<String>,
   },
   New,
   Close,
   Back,
 }
 
-pub fn dropped(overview: &Overview, from: PlaceId, at: Point<f64>) -> Result<Drop, Never> {
+pub fn dropped(overview: &Overview, moving: &str, at: Point<f64>) -> Result<Drop, Never> {
+  let source = match overview
+    .cards
+    .iter()
+    .flat_map(|card| card.tiles.iter().map(move |tile| (card.target, tile)))
+    .find(|(_, tile)| tile.address == moving)
+  {
+    Some((origin, _)) => origin,
+    None => return Ok(Drop::Back),
+  };
+
+  for card in &overview.cards {
+    let Ok(target) = marker_drop(card, moving, at);
+
+    match target {
+      Some(placement) => return Ok(placement),
+      None => {}
+    }
+  }
+
   let Ok(landed) = hit(overview, at);
 
   let target = match landed {
     Hit::Close => return Ok(Drop::Close),
     Hit::None => return Ok(Drop::Back),
     Hit::Card(target) => target,
-    Hit::Tile {
-      address,
-      from: under,
-      frame,
-    } => {
+    Hit::Tile { address, frame, .. } => {
       let Ok(side) = Side::nearest(frame, at);
 
-      return Ok(match Equality::from(under == from) {
+      return Ok(match Equality::from(address == moving) {
         Equality::Equal => Drop::Back,
         Equality::Unequal => Drop::Beside {
-          place: under,
           window: address,
           side,
+          below: Vec::new(),
         },
       });
     }
-    Hit::Divider { .. } => match overview
+    Hit::Divider(_) => match overview
       .cards
       .iter()
       .find(|card| card.frame.holds(at) == Ok(Holds::Yes))
@@ -610,7 +585,7 @@ pub fn dropped(overview: &Overview, from: PlaceId, at: Point<f64>) -> Result<Dro
 
   Ok(match target {
     Target::New => Drop::New,
-    Target::Place(id) => match Equality::from(id == from) {
+    Target::Place(id) => match Equality::from(source == target) {
       Equality::Equal => Drop::Back,
       Equality::Unequal => Drop::Onto(id),
     },
@@ -656,18 +631,7 @@ impl Stroke {
 }
 
 pub fn landing(overview: &Overview, held: &Dragged) -> Result<Option<Frame>, Never> {
-  let own = overview
-    .cards
-    .iter()
-    .flat_map(|card| card.tiles.iter().map(move |tile| (card.target, tile)))
-    .find(|(_, tile)| tile.address == held.address);
-
-  let from = match own {
-    Some((Target::Place(from), _)) => from,
-    Some((Target::New, _)) | None => return Ok(None),
-  };
-
-  let Ok(landed) = dropped(overview, from, held.stroke.at);
+  let Ok(landed) = dropped(overview, &held.address, held.stroke.at);
   let card_of = |wanted: Target| {
     overview
       .cards
@@ -677,7 +641,11 @@ pub fn landing(overview: &Overview, held: &Dragged) -> Result<Option<Frame>, Nev
   };
 
   Ok(match landed {
-    Drop::Beside { window, side, .. } => {
+    Drop::Beside {
+      window,
+      side,
+      below,
+    } => {
       let under = overview
         .cards
         .iter()
@@ -685,7 +653,21 @@ pub fn landing(overview: &Overview, held: &Dragged) -> Result<Option<Frame>, Nev
         .find(|tile| tile.address == window);
 
       under.map(|tile| {
-        let Ok(half) = side.half(tile.frame);
+        let mut frame = tile.frame;
+        let bottom = below.last().and_then(|address| {
+          overview
+            .cards
+            .iter()
+            .flat_map(|card| card.tiles.iter())
+            .find(|candidate| candidate.address == *address)
+        });
+
+        match bottom {
+          Some(last) => frame.size.height = last.frame.at.y + last.frame.size.height - frame.at.y,
+          None => {}
+        }
+
+        let Ok(half) = side.half(frame);
 
         half
       })
@@ -696,6 +678,7 @@ pub fn landing(overview: &Overview, held: &Dragged) -> Result<Option<Frame>, Nev
   })
 }
 
+#[doc = "Dwindle splits a leaf, so reattach the stack beneath its original top window to preserve the column height."]
 pub fn carried(address: &str, drop: Drop) -> Result<Option<Script>, Never> {
   let script = match drop {
     Drop::Onto(PlaceId(id)) => Script::operations(&[Operation::ChangeWindow {
@@ -703,23 +686,26 @@ pub fn carried(address: &str, drop: Drop) -> Result<Option<Script>, Never> {
       change: WindowChange::MoveToWorkspace(&id.to_string()),
     }]),
     Drop::Beside {
-      place: PlaceId(id),
-      window: beside,
+      window,
       side,
+      below,
     } => {
-      let Ok(side_2) = side.direction();
+      let Ok(direction) = side.direction();
+      let mut operations = vec![Operation::PlaceBeside {
+        address,
+        anchor: &window,
+        side: direction,
+      }];
 
-      Script::operations(&[
-        Operation::Window {
-          address: &beside,
-          action: WindowAction::Focus,
-        },
-        Operation::Preselect(side_2),
-        Operation::ChangeWindow {
-          address,
-          change: WindowChange::MoveToWorkspace(&id.to_string()),
-        },
-      ])
+      for stacked in below.iter().rev() {
+        operations.push(Operation::PlaceBeside {
+          address: stacked,
+          anchor: &window,
+          side: Direction::Down,
+        });
+      }
+
+      Script::operations(&operations)
     }
     Drop::New => Script::operations(&[Operation::ChangeWindow {
       address,
@@ -735,14 +721,17 @@ pub fn carried(address: &str, drop: Drop) -> Result<Option<Script>, Never> {
   script.map(Some)
 }
 
-pub fn resized(overview: &Overview, left: &str, by: HorizontalPixels) -> Result<Script, Never> {
-  let Ok(across) = whole_i32(by.0 / overview.shrink.0.max(f64::EPSILON));
+pub fn resized(overview: &Overview, divider: &Divider, stroke: Stroke) -> Result<Script, Never> {
+  let Ok(by) = divider.displacement(stroke);
+  let scale = overview.shrink.0.max(f64::EPSILON);
+  let Ok(across) = whole_i32(by.x / scale);
+  let Ok(down) = whole_i32(by.y / scale);
 
   Script::operations(&[Operation::ChangeWindow {
-    address: left,
+    address: &divider.window,
     change: WindowChange::Resize {
       x: i64::from(across),
-      y: 0,
+      y: i64::from(down),
       coordinates: Coordinates::Relative,
     },
   }])
@@ -765,7 +754,7 @@ pub fn activate(
 
   Ok(match (request, target) {
     (Some(lua), _) => Chose::AskAndPutAway(lua),
-    (None, Hit::Divider { .. } | Hit::Card(_)) => Chose::Stay,
+    (None, Hit::Divider(_) | Hit::Card(_)) => Chose::Stay,
     (None, Hit::Tile { .. } | Hit::Close | Hit::None) => Chose::PutAway,
   })
 }
@@ -780,7 +769,7 @@ pub fn gone_to(hit: &Hit) -> Result<Option<Script>, Never> {
       Script::operations(&[Operation::FocusWorkspace(&id.to_string())])
     }
     Hit::Card(Target::New) => Script::operations(&[Operation::FocusWorkspace(EMPTY_PLACE)]),
-    Hit::Divider { .. } | Hit::Close | Hit::None => return Ok(None),
+    Hit::Divider(_) | Hit::Close | Hit::None => return Ok(None),
   };
 
   script.map(Some)
@@ -1071,6 +1060,76 @@ pub fn chosen_window(overview: &Overview, choosing: &Choosing) -> Result<Option<
   }))
 }
 
+pub struct TextMetrics;
+
+impl Measure for TextMetrics {
+  fn measure(&self, said: &str, style: TextStyle, width: u32) -> Result<Size<u32>, Never> {
+    let Ok(font) = style.font();
+    let Ok(weight) = style.weight();
+
+    console_draw_painting::measure_text(
+      console_draw_painting::Run {
+        said,
+        weight,
+        width,
+      },
+      &font,
+    )
+  }
+}
+
+#[derive(Default)]
+pub struct CachedMetrics {
+  labels: RefCell<VecDeque<Label>>,
+}
+
+struct Label {
+  said: String,
+  style: TextStyle,
+  width: u32,
+  measured: Size<u32>,
+}
+
+impl Measure for CachedMetrics {
+  fn measure(&self, said: &str, style: TextStyle, width: u32) -> Result<Size<u32>, Never> {
+    let mut labels = match self.labels.try_borrow_mut() {
+      Ok(labels) => labels,
+      Err(_busy) => return TextMetrics.measure(said, style, width),
+    };
+    let found = labels
+      .iter()
+      .find(|item| item.style == style && item.width == width && item.said == said);
+
+    match found {
+      Some(item) => return Ok(item.measured),
+      None => {}
+    }
+
+    let Ok(measured) = TextMetrics.measure(said, style, width);
+
+    match said.len() {
+      0..=256 => {
+        match labels.len() {
+          0..=63 => {}
+          _ => {
+            let _oldest = labels.pop_front();
+          }
+        }
+
+        labels.push_back(Label {
+          said: said.to_owned(),
+          style,
+          width,
+          measured,
+        });
+      }
+      257.. => {}
+    }
+
+    Ok(measured)
+  }
+}
+
 pub trait Measure {
   fn measure(&self, said: &str, style: TextStyle, width: u32) -> Result<Size<u32>, Never>;
 }
@@ -1087,37 +1146,113 @@ pub struct Scene<'a> {
   pub front: Option<PlaceId>,
   pub held: Option<&'a Dragged>,
   pub landing: Option<Frame>,
+  pub resizing: Option<(&'a Divider, Stroke)>,
   pub chosen: Option<&'a str>,
   pub pictures: &'a BTreeMap<String, Pixels>,
   pub wearing: &'a Wearing,
 }
 
 pub fn render(drawn: &Scene<'_>, measure: &dyn Measure) -> Result<Vec<Shape>, Never> {
+  let Ok(plan) = compose(drawn, measure);
+  plan.into_shapes()
+}
+
+pub fn compose<'a>(drawn: &Scene<'a>, measure: &dyn Measure) -> Result<Painting<'a>, Never> {
+  let Ok(mut plan) = backdrop(drawn, measure);
+  let Ok(guide) = resize_guide(drawn);
+  plan.above.extend(guide.map(Shape::Panel));
+  let Ok(lit) = highlight(drawn.landing, drawn.wearing);
+  plan.above.extend(lit.map(Shape::Panel));
+  let Ok(()) = append_moving(drawn, measure, &mut plan);
+  Ok(plan)
+}
+
+#[doc = "Everything that stays put while a tile or a divider follows the finger."]
+pub fn backdrop<'a>(drawn: &Scene<'a>, measure: &dyn Measure) -> Result<Painting<'a>, Never> {
   let ground = Frame {
     at: Point { x: 0.0, y: 0.0 },
     size: drawn.overview.room,
   };
   let Ok(night) = ground.panel(0, drawn.wearing.night, Edge::None);
-  let mut shapes = vec![Shape::Panel(night)];
+  let mut plan = Painting::default();
+  plan.above.push(Shape::Panel(night));
 
   for card in &drawn.overview.cards {
-    let Ok(more) = render_card(drawn, card, measure);
-
-    shapes.extend(more);
+    let Ok(()) = render_card(drawn, card, measure, &mut plan);
   }
 
-  let Ok(held) = render_held(drawn, measure);
+  let shapes = &mut plan.above;
+  let hint_area = (drawn.held.is_none()
+    && drawn
+      .overview
+      .cards
+      .iter()
+      .any(|card| !card.tiles.is_empty()))
+  .then_some(Frame {
+    at: Point { x: 0.0, y: MARGIN },
+    size: Size {
+      width: drawn.overview.room.width,
+      height: CLOSE_TALL,
+    },
+  });
 
-  shapes.extend(held);
+  match hint_area {
+    Some(hint) => {
+      let Ok(label) = centred(
+        hint,
+        "Drag a window to + to move it. Drag a divider to resize.",
+        TextStyle::Callout,
+        drawn.wearing.soft,
+        measure,
+      );
+      shapes.push(label);
+    }
+    None => {}
+  }
 
-  Ok(shapes)
+  match Equality::from(drawn.held.is_some()) {
+    Equality::Equal => {
+      let wearing = drawn.wearing;
+      let close = drawn.overview.close;
+      let Ok(band) = close.panel(CARD_ROUND, wearing.coral, Edge::None);
+      let Ok(said) = centred(close, CLOSE, TextStyle::Headline, wearing.night, measure);
+      shapes.extend([Shape::Panel(band), said]);
+    }
+    Equality::Unequal => {}
+  }
+
+  Ok(plan)
 }
 
-fn render_card(
-  drawn: &Scene<'_>,
+pub fn resize_guide(drawn: &Scene<'_>) -> Result<Option<Panel>, Never> {
+  match drawn.resizing {
+    Some((divider, stroke)) => {
+      let Ok(by) = divider.displacement(stroke);
+      let Ok(mut guide) = divider.band.moved(by);
+
+      match divider.axis {
+        Axis::Width => {
+          guide.at.x += REACH - 2.0;
+          guide.size.width = 4.0;
+        }
+        Axis::Height => {
+          guide.at.y += REACH - 2.0;
+          guide.size.height = 4.0;
+        }
+      }
+
+      guide.panel(2, drawn.wearing.pink, Edge::None).map(Some)
+    }
+    None => Ok(None),
+  }
+}
+
+fn render_card<'a>(
+  drawn: &Scene<'a>,
   card: &Card,
   measure: &dyn Measure,
-) -> Result<Vec<Shape>, Never> {
+  plan: &mut Painting<'a>,
+) -> Result<(), Never> {
   let wearing = drawn.wearing;
   let edge = match (card.target, drawn.front) {
     (Target::Place(id), Some(front)) => match Equality::from(id == front) {
@@ -1134,7 +1269,7 @@ fn render_card(
       color: edge,
     },
   );
-  let mut shapes = vec![Shape::Panel(panel)];
+  plan.above.push(Shape::Panel(panel));
 
   for tile in card
     .tiles
@@ -1151,32 +1286,34 @@ fn render_card(
         color: wearing.soft,
       },
     };
-    let Ok(drawn_tile) = render_tile(drawn, tile.frame, tile, edge_2, measure);
-
-    shapes.extend(drawn_tile);
+    let Ok(()) = render_tile(drawn, tile.frame, tile, edge_2, measure, plan);
   }
 
+  let Ok(handles) = controls(card, drawn);
+  plan.above.extend(handles);
   let Ok(named) = render_name(card, wearing, measure);
 
-  shapes.extend(named);
+  plan.above.extend(named);
 
-  Ok(shapes)
+  Ok(())
 }
 
-fn render_tile(
-  drawn: &Scene<'_>,
+fn render_tile<'a>(
+  drawn: &Scene<'a>,
   frame: Frame,
   tile: &Tile,
   edge: Edge,
   measure: &dyn Measure,
-) -> Result<Vec<Shape>, Never> {
+  plan: &mut Painting<'a>,
+) -> Result<(), Never> {
   let wearing = drawn.wearing;
   let Ok(panel) = frame.panel(TILE_ROUND, wearing.panel, edge);
-  let inside = match drawn.pictures.get(&tile.address) {
-    Some(pixels) => {
-      let Ok(picture) = pictured(frame, pixels);
+  plan.above.push(Shape::Panel(panel));
 
-      picture
+  match drawn.pictures.get(&tile.address) {
+    Some(pixels) => {
+      let Ok(part) = pictured(frame, pixels);
+      plan.picture(part, pixels)
     }
     None => {
       let Ok(label) = centred(
@@ -1187,14 +1324,13 @@ fn render_tile(
         measure,
       );
 
-      label
+      plan.above.push(label);
+      Ok(())
     }
-  };
-
-  Ok(vec![Shape::Panel(panel), inside])
+  }
 }
 
-fn pictured(frame: Frame, pixels: &Pixels) -> Result<Shape, Never> {
+fn pictured(frame: Frame, pixels: &Pixels) -> Result<console_draw_surface::Part, Never> {
   let room = Size {
     width: frame.size.width - 2.0 * f64::from(CARD_EDGE),
     height: frame.size.height - 2.0 * f64::from(CARD_EDGE),
@@ -1211,8 +1347,10 @@ fn pictured(frame: Frame, pixels: &Pixels) -> Result<Shape, Never> {
   let Ok(width) = whole_u32(size.width);
   let Ok(height) = whole_u32(size.height);
 
-  let Ok(picture) = Picture::rectangular(Point { x, y }, Size { width, height }, pixels.clone());
-  Ok(Shape::Picture(picture))
+  Ok(console_draw_surface::Part {
+    at: Point { x, y },
+    size: Size { width, height },
+  })
 }
 
 fn render_name(
@@ -1252,34 +1390,54 @@ fn render_name(
   })
 }
 
-fn render_held(drawn: &Scene<'_>, measure: &dyn Measure) -> Result<Vec<Shape>, Never> {
-  let held = match drawn.held {
-    Some(held) => held,
-    None => return Ok(Vec::new()),
-  };
-  let wearing = drawn.wearing;
-  let close = drawn.overview.close;
-  let Ok(band) = close.panel(CARD_ROUND, wearing.coral, Edge::None);
-  let Ok(said) = centred(close, CLOSE, TextStyle::Headline, wearing.night, measure);
-  let Ok(by) = held.stroke.by();
-  let Ok(following) = held.frame.moved(by);
-  let mut shapes = vec![Shape::Panel(band), said];
-
-  match drawn.landing {
-    Some(landing) => {
-      let Ok(lit) = landing.panel(
+pub fn highlight(landing: Option<Frame>, wearing: &Wearing) -> Result<Option<Panel>, Never> {
+  landing
+    .map(|area| {
+      area.panel(
         TILE_ROUND,
         wearing.fill,
         Edge::Of {
           wide: CARD_EDGE,
           color: wearing.pink,
         },
-      );
+      )
+    })
+    .transpose()
+}
 
-      shapes.push(Shape::Panel(lit));
-    }
-    None => {}
+impl Dragged {
+  pub fn following(&self) -> Result<console_draw_surface::Part, Never> {
+    let Ok(by) = self.stroke.by();
+    let Ok(frame) = self.frame.moved(by);
+    let Ok(x) = whole_i32(frame.at.x);
+    let Ok(y) = whole_i32(frame.at.y);
+    let Ok(width) = whole_u32(frame.size.width);
+    let Ok(height) = whole_u32(frame.size.height);
+    Ok(console_draw_surface::Part {
+      at: Point { x, y },
+      size: Size { width, height },
+    })
   }
+}
+
+pub fn moving_tile<'a>(drawn: &Scene<'a>, measure: &dyn Measure) -> Result<Painting<'a>, Never> {
+  let mut plan = Painting::default();
+  let Ok(()) = append_moving(drawn, measure, &mut plan);
+  Ok(plan)
+}
+
+fn append_moving<'a>(
+  drawn: &Scene<'a>,
+  measure: &dyn Measure,
+  plan: &mut Painting<'a>,
+) -> Result<(), Never> {
+  let held = match drawn.held {
+    Some(held) => held,
+    None => return Ok(()),
+  };
+  let wearing = drawn.wearing;
+  let Ok(by) = held.stroke.by();
+  let Ok(following) = held.frame.moved(by);
 
   let tile = drawn
     .overview
@@ -1290,7 +1448,7 @@ fn render_held(drawn: &Scene<'_>, measure: &dyn Measure) -> Result<Vec<Shape>, N
 
   match tile {
     Some(tile_2) => {
-      let Ok(carried) = render_tile(
+      let Ok(()) = render_tile(
         drawn,
         following,
         tile_2,
@@ -1299,14 +1457,13 @@ fn render_held(drawn: &Scene<'_>, measure: &dyn Measure) -> Result<Vec<Shape>, N
           color: wearing.pink,
         },
         measure,
+        plan,
       );
-
-      shapes.extend(carried);
     }
     None => {}
   }
 
-  Ok(shapes)
+  Ok(())
 }
 
 fn centred(
@@ -1344,6 +1501,31 @@ mod tests {
     width: 1024,
     height: 640,
   };
+
+  #[test]
+  fn measurements_are_bounded_and_distinguish_label_style_and_width() {
+    let mut metrics = CachedMetrics::default();
+
+    for (style, width) in [
+      (TextStyle::Callout, 125),
+      (TextStyle::Title, 125),
+      (TextStyle::Title, 60),
+    ] {
+      let Ok(expected) = TextMetrics.measure("Desktop 2", style, width);
+      let Ok(actual) = metrics.measure("Desktop 2", style, width);
+      let Ok(repeated) = metrics.measure("Desktop 2", style, width);
+      assert_eq!(actual, expected);
+      assert_eq!(repeated, expected);
+    }
+
+    assert_eq!(metrics.labels.get_mut().len(), 3);
+
+    for id in 0..70 {
+      let Ok(_size) = metrics.measure(&format!("Window {id}"), TextStyle::Caption, 125);
+    }
+
+    assert_eq!(metrics.labels.get_mut().len(), 64);
+  }
 
   fn window(
     address: &str,
@@ -1490,53 +1672,51 @@ mod tests {
     };
     let beside = |side: Side| {
       Ok(Drop::Beside {
-        place: PlaceId(3),
+        below: Vec::new(),
         window: "c".to_string(),
         side,
       })
     };
 
-    assert_eq!(
-      dropped(&laid, PlaceId(1), near(0.5, 0.1)),
-      beside(Side::Above)
-    );
-    assert_eq!(
-      dropped(&laid, PlaceId(1), near(0.5, 0.9)),
-      beside(Side::Below)
-    );
-    assert_eq!(
-      dropped(&laid, PlaceId(1), near(0.1, 0.5)),
-      beside(Side::Left)
-    );
-    assert_eq!(
-      dropped(&laid, PlaceId(1), near(0.9, 0.5)),
-      beside(Side::Right)
-    );
-    assert_eq!(
-      dropped(&laid, PlaceId(1), near(0.8, 0.95)),
-      beside(Side::Below)
-    );
+    assert_eq!(dropped(&laid, "a", near(0.5, 0.1)), beside(Side::Above));
+    assert_eq!(dropped(&laid, "a", near(0.5, 0.9)), beside(Side::Below));
+    assert_eq!(dropped(&laid, "a", near(0.1, 0.5)), beside(Side::Left));
+    assert_eq!(dropped(&laid, "a", near(0.9, 0.5)), beside(Side::Right));
+    assert_eq!(dropped(&laid, "a", near(0.8, 0.95)), beside(Side::Below));
     assert!(matches!(
-      dropped(&laid, PlaceId(1), centre),
-      Ok(Drop::Beside {
-        place: PlaceId(3),
-        ..
-      })
+      dropped(&laid, "a", centre),
+      Ok(Drop::Beside {window, ..}) if window == "c"
     ));
 
     Ok(())
   }
 
   #[test]
-  fn a_window_dropped_beside_another_asks_for_that_side_of_it_before_it_moves() {
+  fn a_window_can_move_above_its_neighbor_without_changing_desktop() -> Result<(), &'static str> {
+    let Ok(laid) = laid_out();
+    let Ok(desktop) = card(&laid, Target::Place(PlaceId(1)));
+    let own = desktop.ok_or("no desktop")?;
+    let neighbor = own.tiles.get(1).ok_or("missing neighbor")?;
+    let Ok(mut point) = middle(neighbor.frame);
+    point.y = neighbor.frame.at.y + 20.0;
+    let Ok(drop) = dropped(&laid, "a", point);
     assert_eq!(
-            carried("0x1", Drop::Beside { place: PlaceId(3), window: "0x2".to_string(), side: Side::Below })
-                .map(|asked| asked.map(|script| script.to_string())),
-            Ok(Some(
-                r#"hl.dispatch(hl.dsp.focus({ window = "address:0x2" })) hl.dispatch(hl.dsp.layout("preselect d")) hl.dispatch(hl.dsp.window.move({ window = "address:0x1", workspace = "3", follow = false }))"#
-                    .to_string()
-            )),
-        );
+      drop,
+      Drop::Beside {
+        window: "b".to_string(),
+        side: Side::Above,
+        below: Vec::new()
+      }
+    );
+    let Ok(script) = carried("a", drop);
+    let Ok(expected) = Script::operations(&[Operation::PlaceBeside {
+      address: "a",
+      anchor: "b",
+      side: Direction::Up,
+    }]);
+    assert_eq!(script, Some(expected));
+    assert_eq!(dropped(&laid, "b", point), Ok(Drop::Back));
+    Ok(())
   }
 
   #[test]
@@ -1574,16 +1754,17 @@ mod tests {
   }
 
   #[test]
-  fn a_window_dropped_on_its_own_card_or_on_nothing_goes_back() -> Result<(), &'static str> {
+  fn dropping_on_the_held_window_or_on_nothing_goes_back() -> Result<(), &'static str> {
     let Ok(laid) = laid_out();
     let Ok(own) = card(&laid, Target::Place(PlaceId(1)));
     let own_2 = own.ok_or("no card for that target")?;
 
-    let Ok(centre) = middle(own_2.frame);
+    let tile = own_2.tiles.first().ok_or("no window")?;
+    let Ok(centre) = middle(tile.frame);
 
-    assert_eq!(dropped(&laid, PlaceId(1), centre), Ok(Drop::Back));
+    assert_eq!(dropped(&laid, "a", centre), Ok(Drop::Back));
     assert_eq!(
-      dropped(&laid, PlaceId(1), Point { x: 2.0, y: 638.0 }),
+      dropped(&laid, "a", Point { x: 2.0, y: 638.0 }),
       Ok(Drop::Back)
     );
 
@@ -1598,7 +1779,7 @@ mod tests {
 
     let Ok(centre) = middle(new_2.frame);
 
-    assert_eq!(dropped(&laid, PlaceId(1), centre), Ok(Drop::New));
+    assert_eq!(dropped(&laid, "a", centre), Ok(Drop::New));
 
     Ok(())
   }
@@ -1608,11 +1789,11 @@ mod tests {
     let Ok(laid) = laid_out();
     let Ok(centre) = middle(laid.close);
 
-    assert_eq!(dropped(&laid, PlaceId(1), centre), Ok(Drop::Close));
+    assert_eq!(dropped(&laid, "a", centre), Ok(Drop::Close));
     assert_eq!(
       dropped(
         &laid,
-        PlaceId(1),
+        "a",
         Point {
           x: 4.0,
           y: laid.close.at.y + laid.close.size.height + 4.0
@@ -1640,16 +1821,11 @@ mod tests {
       .ok_or("two windows side by side have a line between them")?;
     let Ok(centre) = middle(first_2.frame);
     let on_line = Point {
-      x: line.x.0 + 2.0,
+      x: line.band.at.x + REACH + 2.0,
       y: centre.y,
     };
 
-    assert_eq!(
-      hit(&laid, on_line),
-      Ok(Hit::Divider {
-        left: "a".to_string()
-      })
-    );
+    assert_eq!(hit(&laid, on_line), Ok(Hit::Divider(line.clone())));
 
     Ok(())
   }
@@ -1679,14 +1855,76 @@ mod tests {
   }
 
   #[test]
-  fn a_divider_dragged_in_a_card_resizes_by_the_distance_on_the_screen() {
+  fn a_divider_dragged_in_a_card_resizes_by_the_distance_on_its_axis() -> Result<(), &'static str>
+  {
     let Ok(laid) = laid_out();
-    let by = HorizontalPixels(10.0 * laid.shrink.0);
+    let Ok(desktop) = card(&laid, Target::Place(PlaceId(1)));
+    let first = desktop.ok_or("missing desktop")?;
+    let line = first.dividers.first().ok_or("missing divider")?;
+    let stroke = Stroke {
+      from: Point { x: 0.0, y: 0.0 },
+      at: Point {
+        x: 10.0 * laid.shrink.0,
+        y: -14.0 * laid.shrink.0,
+      },
+    };
+    let Ok(width) = resized(&laid, line, stroke);
+    assert!(width.to_string().contains("x = 10, y = 0, relative = true"));
+    let row = Divider {
+      axis: Axis::Height,
+      ..line.clone()
+    };
+    let Ok(height) = resized(&laid, &row, stroke);
+    assert!(
+      height
+        .to_string()
+        .contains("x = 0, y = -14, relative = true")
+    );
+    Ok(())
+  }
 
+  #[test]
+  fn a_side_plus_keeps_the_whole_column_together() -> Result<(), &'static str> {
+    let Ok(a) = window("a", 1, (3, 43), (506, 594));
+    let Ok(b) = window("b", 1, (515, 43), (506, 294));
+    let Ok(c) = window("c", 1, (515, 343), (506, 294));
+    let Ok(grouped) = places(vec![a, b, c]);
+    let Ok(laid) = overview(&grouped, SCREEN);
+    let desktop = laid.cards.first().ok_or("missing desktop")?;
+    let upper = desktop.tiles.get(1).ok_or("missing upper window")?;
+    let lower = desktop.tiles.get(2).ok_or("missing lower window")?;
+    let divider = desktop
+      .dividers
+      .iter()
+      .find(|line| line.axis == Axis::Height)
+      .ok_or("missing row divider")?;
+    let Ok(at) = middle(divider.band);
+    assert_eq!(hit(&laid, at), Ok(Hit::Divider(divider.clone())));
+    let right = Point {
+      x: upper.frame.at.x + upper.frame.size.width - 20.0,
+      y: at.y,
+    };
     assert_eq!(
-            resized(&laid, "0x1", by).map(|script| script.to_string()),
-            Ok(r#"hl.dispatch(hl.dsp.window.resize({ window = "address:0x1", x = 10, y = 0, relative = true }))"#.to_string())
-        );
+      dropped(&laid, "a", right),
+      Ok(Drop::Beside {
+        window: "b".to_string(),
+        side: Side::Right,
+        below: vec!["c".to_string()],
+      })
+    );
+    let bottom = Point {
+      x: at.x,
+      y: lower.frame.at.y + lower.frame.size.height - 20.0,
+    };
+    assert_eq!(
+      dropped(&laid, "a", bottom),
+      Ok(Drop::Beside {
+        window: "c".to_string(),
+        side: Side::Below,
+        below: Vec::new(),
+      })
+    );
+    Ok(())
   }
 
   #[test]

@@ -112,13 +112,14 @@ impl GitGraphTextPaintPlan {
             .map(str::trim)
             .filter(|title_2| !title_2.is_empty())
             .map(Into::into);
-        plan.title_fill = SingleTitleFillPlan::resolve(
+        let resolve = SingleTitleFillPlan::resolve(
             theme_2,
             plan.title.is_some(),
             config.config_paint_overrides_typed_default("themeVariables.textColor"),
             FamilyThemeOutcomes::default(),
             work,
         )?;
+        plan.title_fill = resolve;
         plan.title_requested = theme_2.family_mechanism_routes().iter().any(|route| {
             matches!(
                 route.mechanism(),
@@ -456,7 +457,6 @@ impl GitGraphTextPaintPlan {
     }
 }
 
-/// Borrows existing layout identity and the writer's branch lookup; no occurrence vector is built.
 #[derive(Debug)]
 pub(crate) struct GitGraphTextPaintReceipt<'a> {
     plan: &'a GitGraphTextPaintPlan,
@@ -501,13 +501,15 @@ impl GitGraphTextPaintReceipt<'_> {
             .branches
             .get(index)
             .is_some_and(|branch| branch.name == name && palette_slot(branch.index) == slot);
-        self.valid &= self.root_geometry[0].get(slot).copied() == Some(root_inherited);
-        self.valid &= self.root_geometry[3].get(slot).copied() == Some(text_root_inherited);
+        self.valid &= (*match &self.root_geometry { [element, ..] => element }).get(slot).copied() == Some(root_inherited);
+        self.valid &= (*match &self.root_geometry { [_, _, _, element, ..] => element }).get(slot).copied() == Some(text_root_inherited);
         let text_visible = !name.trim().is_empty();
-        *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part } +=
-            ::core::primitive::usize::wrapping_add(usize::from(root_inherited), usize::from(text_root_inherited && text_visible));
+
+        match (::core::primitive::usize::wrapping_add(usize::from(root_inherited), usize::from(text_root_inherited && text_visible)), &mut *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.facts.text_visible |= u8::from(text_visible);
-        self.next_branch += 1;
+
+        match (1, &mut self.next_branch) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_commit(
@@ -533,26 +535,30 @@ impl GitGraphTextPaintReceipt<'_> {
         let expected = match kind {
             GitGraphCommitKind::CherryPick => self.root_cherry_pick,
             GitGraphCommitKind::Highlight => {
-                match self.root_geometry[2].get(slot).copied() {
+                match (*match &self.root_geometry { [_, _, element, ..] => element }).get(slot).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => false,
                 }
             }
-            GitGraphCommitKind::Normal | GitGraphCommitKind::Reverse | GitGraphCommitKind::Merge => match self.root_geometry[1].get(slot).copied() {
+            GitGraphCommitKind::Normal | GitGraphCommitKind::Reverse | GitGraphCommitKind::Merge => match (*match &self.root_geometry { [_, element, ..] => element }).get(slot).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => false,
             },
         };
         self.valid &= expected == root_inherited;
-        *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part } += usize::from(root_inherited);
-        self.next_commit += 1;
+
+        match (usize::from(root_inherited), &mut *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (1, &mut self.next_commit) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_commit_label(&mut self, index: usize, text: &str) {
         let event = self.labels.next();
         self.valid &= event == Some(GitGraphLabelEvent::Commit(index));
         self.valid &= event.and_then(|event_2| event_2.text(self.layout)) == Some(text);
-        *{ let [_, _, _explicit_part, ..] = &mut self.facts.sources; _explicit_part } += usize::from(!text.trim().is_empty());
+
+        match (usize::from(!text.trim().is_empty()), &mut *{ let [_, _, _explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.facts.text_visible |= ::core::primitive::u8::wrapping_shl(u8::from(!text.trim().is_empty()), 2_u32);
     }
 
@@ -561,8 +567,10 @@ impl GitGraphTextPaintReceipt<'_> {
         self.valid &= event == Some(GitGraphLabelEvent::Tag(index, output_index));
         self.valid &= event.and_then(|event_2| event_2.text(self.layout)) == Some(text);
 
-        *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part } += 1;
-        *{ let [_, _explicit_part, ..] = &mut self.facts.sources; _explicit_part } += usize::from(!text.trim().is_empty());
+        match (1, &mut *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (usize::from(!text.trim().is_empty()), &mut *{ let [_, _explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.facts.text_visible |= ::core::primitive::u8::wrapping_shl(u8::from(!text.trim().is_empty()), 1_u32);
     }
 
@@ -571,7 +579,9 @@ impl GitGraphTextPaintReceipt<'_> {
             && self.plan.title.as_deref() == title
             && fill == self.plan.title_fill_css();
         self.title_recorded = true;
-        *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part } += usize::from(title.is_some() && fill.is_none());
+
+        match (usize::from(title.is_some() && fill.is_none()), &mut *{ let [_explicit_part, ..] = &mut self.facts.sources; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.facts.text_visible |= u8::from(title.is_some());
     }
 }

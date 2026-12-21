@@ -10,6 +10,8 @@ use crate::{
   LineEnding, LineIter, Renderer, Scroll, ShapeLine, Shaping, Wrap, render_decoration,
 };
 
+type StyledText<'r> = (String, Vec<(Attrs<'r>, core::ops::Range<u32>)>);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct DirtyFlags(u8);
 
@@ -138,7 +140,8 @@ impl LayoutRun<'_> {
           || {
             self.glyphs.last().map_or(0.0, |glyph| {
               match Equality::from(
-                glyph.level.direction() == Ok(console_core_text_direction::Direction::RightToLeft),
+                glyph.level.direction()
+                  == Ok(console_core_text_direction::Direction::RightToLeft),
               ) {
                 Equality::Equal => glyph.x,
                 Equality::Unequal => glyph.x + glyph.w,
@@ -395,7 +398,7 @@ fn append_highlight(
 
 fn rich_segments<'r, 's>(
   spans: impl IntoIterator<Item = (&'s str, Attrs<'r>)>,
-) -> Result<(String, Vec<(Attrs<'r>, core::ops::Range<u32>)>), console_core_never::Never> {
+) -> Result<StyledText<'r>, console_core_never::Never> {
   let mut text = String::new();
   let mut attributes = Vec::new();
 

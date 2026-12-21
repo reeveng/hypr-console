@@ -16,7 +16,6 @@ pub const FLOWCHART_UNKNOWN_STYLE_TARGET_WARNING_RULE_ID: &str =
     "merman.semantic.flowchart.unknown_style_target";
 pub const GIT_GRAPH_DUPLICATE_COMMIT_WARNING_RULE_ID: &str = "merman.git_graph.duplicate_commit_id";
 
-/// Shared warning fact emitted by diagram families for analysis and lint consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagramWarningFact {
@@ -32,8 +31,8 @@ impl DiagramWarningFact {
     #[must_use]
     pub fn new(rule_id: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            rule_id: rule_id.into(),
-            message: message.into(),
+            rule_id: <_ as ::core::convert::Into<::std::string::String>>::into(rule_id),
+            message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             span: None,
             fix_span: None,
         }
@@ -52,7 +51,6 @@ impl DiagramWarningFact {
     }
 }
 
-/// Projects the legacy message-only warning array from canonical warning facts.
 #[must_use]
 pub fn legacy_warning_messages(facts: &[DiagramWarningFact]) -> Vec<String> {
     facts.iter().map(|fact| fact.message.clone()).collect()

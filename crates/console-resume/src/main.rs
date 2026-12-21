@@ -5,6 +5,8 @@
 //! compositor, and then keep saving what is on the screen. The other modes are
 //! here because someone with a broken session needs a way to look at one and to
 //! throw one away, and because `save` once is what a check presses.
+//! The job queue persists each request before it starts. Recover it even when
+//! there is no window snapshot or the compositor has already been restored.
 //! The terminal shortcut calls `open-terminal` to reuse the focused shell's
 //! working directory.
 //!
@@ -301,7 +303,7 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
     ending,
     progress: match progress {
       Presence::Present => ending::Progress::Notify,
-      Presence::Absent => ending::Progress::Quiet,
+      Presence::Absent => ending::Progress::Idle,
     },
     mode: match said {
       Some(mode) => mode,
@@ -324,7 +326,7 @@ fn parse_arguments(words: &[String]) -> Result<Arguments, ValidationError> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn where_sessions_live<Dependency: Locations>()
 -> impl console_core_state_machine::portable::Effect<PathBuf, Unstarted, Dependency> {
   |locations: &mut Dependency| session_directory(locations)
@@ -396,7 +398,7 @@ fn putting_back(
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn hibernate<Provider>(really: Really) -> impl Effect<(), Unstarted, Provider>
 where
   Provider: console_operating_system_sleep::Hibernate<
@@ -427,7 +429,7 @@ struct Host<Places, Files, Watch, Ending> {
   ending: Ending,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<
   Places: Locations,
   Files: FileSystem + Writer,
@@ -493,18 +495,26 @@ fn run_with(
   match asked.mode {
     Mode::Hibernate | Mode::Checkpoint | Mode::Finish => {}
     Mode::Clear => sessions.clearing().run(&mut host.watch)?,
-    Mode::Default => putting_back(
-      &sessions,
-      &asked.name,
-      &mut host.places,
-      &mut host.files,
-      &mut host.watch,
-    )?,
+    Mode::Default => {
+      let Ok(()) =
+        console_resume::session::resume_jobs(asked.really, asked.restoring).run(&mut host.watch);
+
+      putting_back(
+        &sessions,
+        &asked.name,
+        &mut host.places,
+        &mut host.files,
+        &mut host.watch,
+      )?;
+    }
     Mode::Load => {
       let put_back = sessions.loading(&asked.name).run(&mut host.watch)?;
 
       match put_back {
-        Restore::Windows => {}
+        Restore::Windows => {
+          let Ok(()) = console_resume::session::resume_jobs(asked.really, asked.restoring)
+            .run(&mut host.watch);
+        }
         Restore::NothingSaved(at_2) => return Err(Unstarted::NoSession(at_2)),
       }
     }

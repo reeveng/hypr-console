@@ -166,7 +166,7 @@ impl Connection for LocalCompositor {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<CompositorConnection: Connection>(
   which: Socket,
 ) -> impl Effect<PathBuf, Unplaced, CompositorConnection> {
@@ -196,7 +196,7 @@ pub fn instance_directory(runtime: &Path, signature: &str) -> Result<PathBuf, Un
   Ok(runtime.join(DIRECTORY).join(name))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send<CompositorConnection: Connection>(
   line: &str,
 ) -> impl Effect<Vec<u8>, SocketError, CompositorConnection> {
@@ -209,7 +209,7 @@ pub fn send<CompositorConnection: Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send_at<CompositorConnection: Connection>(
   at: &Path,
   line: &str,

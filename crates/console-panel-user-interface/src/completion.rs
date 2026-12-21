@@ -58,7 +58,7 @@ impl Progress {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let configured = places.variable(ENVIRONMENT)?;
@@ -71,7 +71,7 @@ pub fn where_to<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn record<Dependency: filesystem::FileSystem + Writer>(
   at: Option<&Path>,
   progress: Progress,

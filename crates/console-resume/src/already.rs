@@ -37,7 +37,7 @@ pub enum Already {
   CannotTell,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn mark<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| mark_with(places)
 }
@@ -65,7 +65,7 @@ fn mark_with(places: &mut impl Locations) -> Result<Option<PathBuf>, Never> {
   Ok(Some(runtime.join(crate::APPLICATION).join(component)))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn check<Files: FileSystem>(at: &Path) -> impl Effect<Already, Never, Files> {
   move |files: &mut Files| {
     Ok(match filesystem::metadata(at).run(files) {
@@ -78,7 +78,7 @@ pub fn check<Files: FileSystem>(at: &Path) -> impl Effect<Already, Never, Files>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn mark_resumed<Files: FileSystem + Writer>(at: &Path) -> impl Effect<(), Unresumed, Files> {
   move |files: &mut Files| {
     match at.parent() {

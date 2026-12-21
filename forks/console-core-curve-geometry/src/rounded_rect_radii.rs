@@ -1,41 +1,27 @@
-// Copyright 2021 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A description of the radii for each corner of a rounded rectangle.
+//!
+//! Copyright 2021 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::convert::From;
 
-#[allow(unused_imports)] // This is unused in later versions of Rust because of additions to core::f32
+#[allow(unused_imports)]
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// Radii for each corner of a rounded rectangle.
-///
-/// The use of `top` as in `top_left` assumes a y-down coordinate space. Piet
-/// (and Druid by extension) uses a y-down coordinate space, but Kurbo also
-/// supports a y-up coordinate space, in which case `top_left` would actually
-/// refer to the bottom-left corner, and vice versa. Top may not always
-/// actually be the top, but `top` corners will always have a smaller y-value
-/// than `bottom` corners.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RoundedRectRadii {
-    /// The radius of the top-left corner.
     pub top_left: f64,
-    /// The radius of the top-right corner.
     pub top_right: f64,
-    /// The radius of the bottom-right corner.
     pub bottom_right: f64,
-    /// The radius of the bottom-left corner.
     pub bottom_left: f64,
 }
 
 impl RoundedRectRadii {
-    /// Create a new `RoundedRectRadii`. This function takes radius values for
-    /// the four corners. The argument order is `top_left`, `top_right`,
-    /// `bottom_right`, `bottom_left`, or clockwise starting from `top_left`.
     #[inline(always)]
+    #[must_use]
     pub const fn new(top_left: f64, top_right: f64, bottom_right: f64, bottom_left: f64) -> Self {
         RoundedRectRadii {
             top_left,
@@ -45,9 +31,8 @@ impl RoundedRectRadii {
         }
     }
 
-    /// Create a new `RoundedRectRadii` from a single radius. The `radius`
-    /// argument will be set as the radius for all four corners.
     #[inline(always)]
+    #[must_use]
     pub const fn from_single_radius(radius: f64) -> Self {
         RoundedRectRadii {
             top_left: radius,
@@ -57,7 +42,7 @@ impl RoundedRectRadii {
         }
     }
 
-    /// Takes the absolute value of all corner radii.
+    #[must_use]
     pub const fn abs(&self) -> Self {
         RoundedRectRadii::new(
             self.top_left.abs(),
@@ -67,7 +52,7 @@ impl RoundedRectRadii {
         )
     }
 
-    /// For each corner, takes the min of that corner's radius and `max`.
+    #[must_use]
     pub const fn clamp(&self, max: f64) -> Self {
         RoundedRectRadii::new(
             self.top_left.min(max),
@@ -77,7 +62,7 @@ impl RoundedRectRadii {
         )
     }
 
-    /// Returns `true` if all radius values are finite.
+    #[must_use]
     pub const fn is_finite(&self) -> bool {
         self.top_left.is_finite()
             && self.top_right.is_finite()
@@ -85,7 +70,7 @@ impl RoundedRectRadii {
             && self.bottom_left.is_finite()
     }
 
-    /// Returns `true` if any corner radius value is NaN.
+    #[must_use]
     pub const fn is_nan(&self) -> bool {
         self.top_left.is_nan()
             || self.top_right.is_nan()
@@ -93,8 +78,7 @@ impl RoundedRectRadii {
             || self.bottom_left.is_nan()
     }
 
-    /// If all radii are equal, returns the value of the radii. Otherwise,
-    /// returns `None`.
+    #[must_use]
     pub const fn as_single_radius(&self) -> Option<f64> {
         let epsilon = 1e-9;
 

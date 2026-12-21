@@ -3,6 +3,7 @@
 //! The login creates the shared runtime directory so panels can start before
 //! another service opens a session socket.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
@@ -50,8 +51,9 @@ const IMPORT: &[&str] = &[
 type Failure = Box<dyn std::error::Error>;
 
 struct Runtime {
+  #[doc = "Remove the old sockets before releasing the login lock."]
+  _directory: TemporaryPath,
   _lock: File,
-  directory: PathBuf,
   display: PathBuf,
   control: PathBuf,
   xdisplay: Option<u16>,
@@ -78,10 +80,13 @@ impl Runtime {
     let directory = LocalTemporaryDirectories::run(private_under(root, "wl"))?;
     let display = directory.join("w");
     let Ok(control) = native::control_path(&display);
+    let Ok(runtime) = TemporaryPath::directory(directory, |_, fault| {
+      console_core_logging::warn!("removing compositor runtime directory: {fault}")
+    });
 
     Ok(Self {
+      _directory: runtime,
       _lock: lock,
-      directory,
       display,
       control,
       xdisplay: None,
@@ -127,17 +132,6 @@ impl Runtime {
     }
 
     Ok(())
-  }
-}
-
-impl Drop for Runtime {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_folder_tree(&self.directory)) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("could not remove {}: {fault}", self.directory.display());
-      }
-    }
   }
 }
 
@@ -275,7 +269,7 @@ pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
     |mut child: BoundToParent, _exit: &Exit<(), Failure>| stop_compositor(&mut child),
   );
   let exited = compositor.scoped(&mut (command, runtime), |(_, session_runtime), child| {
-    supervise(session_runtime, child, stops.as_fd(), idle)
+    boot(session_runtime, child, stops.as_fd(), idle)
   });
 
   match exited {
@@ -291,7 +285,7 @@ pub(super) fn start(arguments: &[OsString]) -> Result<(), Failure> {
     reason = "the acquired compositor's scope consumes Exit and distinguishes failure, interruption, and success"
   )
 )]
-fn supervise(
+fn boot(
   runtime: &mut Runtime,
   child: &mut BoundToParent,
   stopped: BorrowedFd<'_>,
@@ -383,7 +377,8 @@ fn ready(
       Ordering::Equal | Ordering::Greater => break,
     }
 
-    let response = native::workspace_state(&runtime.control);
+    let response =
+      console_compositor::native::LocalDatagrams::run(native::workspace_state(&runtime.control));
     let Ok(after_probe) = SystemMonotonicClock::elapsed_since(started);
 
     match after_probe.cmp(&STARTUP_TIMEOUT) {

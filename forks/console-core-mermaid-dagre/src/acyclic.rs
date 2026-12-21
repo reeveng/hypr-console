@@ -86,8 +86,8 @@ pub(crate) fn run_controlled(
                 ::core::primitive::bool::then_some(plan.prepare_adjacency_cache, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    // `out_edges` rebuilds the CSR cache through interior mutability. Materialize it only
-                    // after the complete slot-backed rebuild has been admitted.
+
+
                     g.prepare_adjacency_cache();
                 },
                 ::core::option::Option::None => {},
@@ -110,12 +110,12 @@ pub(crate) fn run_controlled(
         };
         let _ = g.remove_edge_key(&e);
 
-        let mut label = label;
-        label.forward_name = e.name.clone();
-        label.reversed = true;
+        let mut label_2 = label;
+        label_2.forward_name = e.name.clone();
+        label_2.reversed = true;
 
         let name = reverse_names.next(g, &e.w, &e.v)?;
-        g.set_edge_named(e.w, e.v, Some(name), Some(label));
+        g.set_edge_named(e.w, e.v, Some(name), Some(label_2));
     }
 
     Ok(())
@@ -135,9 +135,9 @@ fn dfs_work_plan(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Result<DfsWorkP
         .ok_or(WorkError::ArithmeticOverflow)?;
     let cold_csr_work = match ::core::primitive::bool::then_some(prepare_adjacency_cache, ()) {
         ::core::option::Option::Some(()) => {
-            // The existing two live-edge units cover CSR materialization plus the DFS edge visit.
-            // A stale cache additionally initializes, prefixes, and clones the two node-slot offset
-            // arrays, and scans every edge tombstone in both CSR construction passes.
+
+
+
             checked_add(
                 checked_mul(g.node_slot_count(), 6)?,
                 checked_mul(edge_tombstones, 2)?,
@@ -201,17 +201,17 @@ pub fn undo(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
 
         let _ = g.remove_edge_key(&e);
 
-        let mut label = label;
-        let forward_name = label.forward_name.take();
-        label.reversed = false;
-        label.points.reverse();
-        g.set_edge_named(e.w, e.v, forward_name, Some(label));
+        let mut label_2 = label;
+        let forward_name = label_2.forward_name.take();
+        label_2.reversed = false;
+        label_2.points.reverse();
+        g.set_edge_named(e.w, e.v, forward_name, Some(label_2));
     }
 }
 
 #[must_use]
 fn dfs_fas(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Vec<EdgeKey> {
-    // Ported from `dagre-d3-es 7.0.14`, the Dagre companion pinned by Mermaid 11.16.0.
+
     let mut fas: Vec<EdgeKey> = Vec::new();
     let mut stack: HashSet<String> = HashSet::default();
     let mut visited: HashSet<String> = HashSet::default();
@@ -269,7 +269,9 @@ fn dfs_fas(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Vec<EdgeKey> {
                 } {
                     ::core::option::Option::Some(()) => {
                         let edge = frame.edges[frame.next_edge].clone();
-                        frame.next_edge += 1;
+
+                        match (1, &mut frame.next_edge) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         Some(edge)
                     },
                     ::core::option::Option::None => {
@@ -318,8 +320,8 @@ fn dfs_fas(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Vec<EdgeKey> {
         }
     }
 
-    // Dagre's `dfsFAS` iterates nodes in pinned Graphlib `g.nodes()` order. Graphlib delegates to
-    // JavaScript object-key enumeration, so array-index IDs precede ordinary creation-order IDs.
+
+
     for v in g.nodes() {
         dfs_iterative(g, v, &mut visited, &mut stack, &mut fas);
     }

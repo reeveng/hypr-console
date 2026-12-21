@@ -24,10 +24,6 @@ impl SvgPostprocessMetadata {
         Self::default()
     }
 
-    /// Recovers descriptive metadata from the root SVG without granting family capabilities.
-    ///
-    /// Family-specific passes consume an explicitly supplied [`DiagramFamilyId`], never metadata
-    /// inferred from SVG text.
     #[must_use]
     pub fn from_svg(svg: &str) -> Self {
         let mut checkpoint = || Ok::<(), std::convert::Infallible>(());
@@ -119,14 +115,12 @@ impl SvgPostprocessMetadata {
         })
     }
 
-    /// Supplies the renderer-owned family identity required by family-specific built-in passes.
     #[must_use]
     pub(crate) fn with_family_id(mut self, family_id: DiagramFamilyId) -> Self {
         self.family_id = Some(family_id);
         self
     }
 
-    /// Records descriptive diagram metadata without granting family-specific processing.
     #[must_use]
     pub fn with_diagram_type(mut self, diagram_type: impl Into<String>) -> Self {
         self.diagram_type = Some(<_ as ::core::convert::Into<::std::string::String>>::into(diagram_type));
@@ -207,11 +201,6 @@ fn copy_trimmed_with_checkpoints<E>(
     Ok(copied)
 }
 
-/// Operation-owned capabilities available to built-in SVG postprocessing stages.
-///
-/// Custom [`super::SvgPostprocessor`] implementations retain the documented opaque-callback
-/// boundary. This projection is intentionally crate-private so built-ins can cooperate without
-/// exposing the render session or its resource ledger through the public extension API.
 #[derive(Clone, Copy)]
 pub(crate) struct SvgPostprocessExecution<'a> {
     session: &'a RenderSession,
@@ -392,7 +381,6 @@ impl<'a> SvgPostprocessContext<'a> {
             .controlled_text_measurer(phase, OperationPhase::Postprocess)
     }
 
-    /// Checks the operation-owned postprocess control for work performed by a built-in pass.
     pub(crate) fn checkpoint(&self) -> crate::Result<()> {
         self.execution().checkpoint()
     }

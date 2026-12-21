@@ -4,14 +4,8 @@
 
 use serde_json::Value;
 
-/// Maximum generated color slots accepted by the pinned Mermaid theme programs.
 pub const MAX_THEME_COLOR_ITERATIONS: usize = 64;
 
-/// A bounded Mermaid theme program requested more generated color slots than Merman admits.
-///
-/// Mermaid exposes `themeVariables.THEME_COLOR_LIMIT` as mutable input and uses it as the bound
-/// for several constructor loops. Merman preserves that behavior within a fixed work ceiling so
-/// hostile or accidental values cannot turn configuration materialization into unbounded work.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Mermaid theme evaluation limit `{limit}` exceeded: requested={requested}, max={max}")]
 pub struct ThemeEvaluationLimitExceeded {
@@ -20,21 +14,19 @@ pub struct ThemeEvaluationLimitExceeded {
     pub max: usize,
 }
 
-/// Converts the JSON-reachable `THEME_COLOR_LIMIT` value to a bounded loop count.
-///
-/// Positive finite values round upward, while absent, non-numeric, zero, and negative values
-/// produce no iterations. The scalar and singleton-array coercions preserve the existing
-/// Mermaid constructor behavior without implementing general JavaScript coercion.
 pub fn theme_color_iterations(raw: Option<&Value>) -> Result<usize, ThemeEvaluationLimitExceeded> {
-    // Mermaid declares this field as a number. Preserve the scalar coercions reached through raw
-    // YAML/JSON compatibility input, but keep the seam deliberately narrower than JavaScript's
-    // general ToNumber algorithm.
+
+
+
     let limit = raw.map_or(f64::NAN, |value| match value {
         Value::Null | Value::Bool(false) => 0.0,
         Value::Bool(true) => 1.0,
-        Value::Number(value) => value.as_f64().unwrap_or(f64::NAN),
-        Value::String(value) => parse_theme_color_limit_string(value),
-        Value::Array(value) => parse_theme_color_limit_array(value),
+        Value::Number(value_2) => match value_2.as_f64() {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => f64::NAN,
+        },
+        Value::String(value_3) => parse_theme_color_limit_string(value_3),
+        Value::Array(value_4) => parse_theme_color_limit_array(value_4),
         Value::Object(_) => f64::NAN,
     });
 
@@ -67,11 +59,11 @@ pub fn theme_color_iterations(raw: Option<&Value>) -> Result<usize, ThemeEvaluat
 
 #[must_use]
 fn requested_value_json(value: &Value) -> String {
-    // This error can also be reached through arbitrarily deep singleton-array coercion.
-    // Keep diagnostic export on the same iterative lifecycle as other shared JSON values.
-    let value = crate::ManagedJson::from(value);
+
+
+    let value_2 = crate::ManagedJson::from(value);
     let mut bytes = Vec::new();
-    value
+    value_2
         .write_json(&mut bytes)
         .expect("writing an existing JSON value into a byte vector cannot fail");
     String::from_utf8(bytes).expect("JSON serialization produces UTF-8")
@@ -79,10 +71,10 @@ fn requested_value_json(value: &Value) -> String {
 
 #[must_use]
 fn parse_theme_color_limit_string(value: &str) -> f64 {
-    let value = value.trim_matches(crate::text::is_ecmascript_whitespace);
+    let value_2 = value.trim_matches(crate::text::is_ecmascript_whitespace);
 
     match {
-        ::core::primitive::bool::then_some(value.is_empty(), ())
+        ::core::primitive::bool::then_some(value_2.is_empty(), ())
     } {
         ::core::option::Option::Some(()) => {
             return 0.0;
@@ -90,16 +82,16 @@ fn parse_theme_color_limit_string(value: &str) -> f64 {
         ::core::option::Option::None => {},
     }
 
-    match value {
+    match value_2 {
         "Infinity" | "+Infinity" => return f64::INFINITY,
         "-Infinity" => return f64::NEG_INFINITY,
         _ => {}
     }
 
-    let unsigned = value
+    let unsigned = value_2
         .strip_prefix('+')
-        .or_else(|| value.strip_prefix('-'))
-        .unwrap_or(value);
+        .or_else(|| value_2.strip_prefix('-'))
+        .unwrap_or(value_2);
 
     match {
         ::core::primitive::bool::then_some(unsigned.eq_ignore_ascii_case("inf") || unsigned.eq_ignore_ascii_case("infinity"), ())
@@ -114,7 +106,7 @@ fn parse_theme_color_limit_string(value: &str) -> f64 {
         {
             match prefixes
                 .iter()
-                .find_map(|prefix| value.strip_prefix(prefix)) {
+                .find_map(|prefix| value_2.strip_prefix(prefix)) {
                 Some(digits) => {
                     match {
                         ::core::primitive::bool::then_some(digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)), ())
@@ -127,7 +119,7 @@ fn parse_theme_color_limit_string(value: &str) -> f64 {
 
                     return match usize::from_str_radix(digits, radix) {
                         Ok(parsed) if parsed <= MAX_THEME_COLOR_ITERATIONS => parsed as f64,
-                        Ok(_) | Err(_) => (MAX_THEME_COLOR_ITERATIONS + 1) as f64,
+                        Ok(_) | Err(_) => MAX_THEME_COLOR_ITERATIONS.wrapping_add(1) as f64,
                     };
                 },
                 ::core::option::Option::None => {},
@@ -135,7 +127,7 @@ fn parse_theme_color_limit_string(value: &str) -> f64 {
         }
     }
 
-    value.parse::<f64>().unwrap_or(f64::NAN)
+    value_2.parse::<f64>().unwrap_or(f64::NAN)
 }
 
 #[must_use]
@@ -151,8 +143,11 @@ fn parse_theme_color_limit_array(mut value: &[Value]) -> f64 {
         match only {
             Value::Null => return 0.0,
             Value::Bool(_) | Value::Object(_) => return f64::NAN,
-            Value::Number(value) => return value.as_f64().unwrap_or(f64::NAN),
-            Value::String(value) => return parse_theme_color_limit_string(value),
+            Value::Number(value_2) => return match value_2.as_f64() {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => f64::NAN,
+            },
+            Value::String(value_3) => return parse_theme_color_limit_string(value_3),
             Value::Array(nested) => value = nested,
         }
     }

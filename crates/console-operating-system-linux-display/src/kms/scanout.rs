@@ -386,7 +386,9 @@ impl Scanout {
     dependency: &mut Dependency,
     mut paint: impl FnMut(&mut Dependency, Connector, &mut [u8], OutputMode) -> io::Result<()>,
   ) -> io::Result<Submission> {
-    let head = self.outputs.iter_mut()
+    let head = self
+      .outputs
+      .iter_mut()
       .find(|head| head.output.connector == connector && head.power == Power::On)
       .ok_or_else(|| io::Error::other("inactive DRM connector"))?;
     let slot = match self.flips.writable(head.controller) {
@@ -394,7 +396,9 @@ impl Scanout {
       Ok(None) => return Ok(Submission::WaitingForFlip),
     };
     let buffer = head.paint(&self.card, slot, dependency, &mut paint)?;
-    self.card.page_flip(head.controller, buffer, PageFlipFlags::EVENT, None)?;
+    self
+      .card
+      .page_flip(head.controller, buffer, PageFlipFlags::EVENT, None)?;
     let Ok(()) = self.flips.queued(head.controller, slot);
     let Ok(()) = head.shared.queued(Displayed::Software);
 
@@ -455,11 +459,16 @@ impl Scanout {
   }
 
   pub fn dynamic_range(&self, connector: Connector) -> Result<Option<DynamicRange>, Never> {
-    Ok(self.outputs.iter().find(|head| head.output.connector == connector)
-      .map(|head| match head.signal.color {
-        signal::AppliedColor::Sdr => DynamicRange::Sdr,
-        signal::AppliedColor::Hdr10 { .. } => DynamicRange::Hdr10,
-      }))
+    Ok(
+      self
+        .outputs
+        .iter()
+        .find(|head| head.output.connector == connector)
+        .map(|head| match head.signal.color {
+          signal::AppliedColor::Sdr => DynamicRange::Sdr,
+          signal::AppliedColor::Hdr10 { .. } => DynamicRange::Hdr10,
+        }),
+    )
   }
 
   #[doc = "Queue one mode-sized linear XRGB8888 or HDR XRGB2101010 DMA buffer on an active output. Keep the buffer contents unchanged until a later flip has replaced it or the output is disabled. A rejected import or flip leaves the previous frame visible."]
@@ -478,7 +487,11 @@ impl Scanout {
     match (&active.signal.color, source.range) {
       (signal::AppliedColor::Hdr10 { .. }, DynamicRange::Hdr10)
       | (signal::AppliedColor::Sdr, DynamicRange::Sdr) => {}
-      _ => return Err(io::Error::other("buffer encoding does not match the output signal")),
+      _ => {
+        return Err(io::Error::other(
+          "buffer encoding does not match the output signal",
+        ));
+      }
     }
 
     let Ok(size) = active.output.size();
@@ -694,13 +707,14 @@ impl Scanout {
   }
 
   #[doc = "Wait for a submitted batch and return its timestamp to the presentation owner."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn finish_pending<Time: Clock, Wait: Polling>(
     &mut self,
   ) -> impl Effect<Option<Presented>, io::Error, (Time, Wait)> + '_ {
     move |services: &mut (Time, Wait)| {
       let Ok(began) = services.0.elapsed();
-      let ended = iterate((self, services), |(scanout, dependencies)| {
+
+      iterate((self, services), |(scanout, dependencies)| {
         let step = scanout.finish_flip_step(began, &dependencies.0, &mut dependencies.1);
 
         Ok(match step {
@@ -709,9 +723,7 @@ impl Scanout {
           Err(fault) => Step::Halt(Err(fault)),
         })
       })
-      .map_err(io::Error::other)?;
-
-      ended
+      .map_err(io::Error::other)?
     }
   }
 
@@ -747,7 +759,7 @@ impl Scanout {
           Readiness::Failed => {
             return Err(io::Error::other("DRM device failed while finishing a flip"));
           }
-          Readiness::Quiet => return Ok(Step::Again(())),
+          Readiness::Idle => return Ok(Step::Again(())),
           Readiness::Readable => {}
         }
 
@@ -835,9 +847,12 @@ impl Head {
       }
       signal::AppliedColor::Hdr10 { tables, .. } => {
         let mut drawing = (dependency, paint);
-        frame.staging.paint(tables, mapped.as_mut(), &mut drawing, |(services, draw), pixels| {
-          draw(services, connector, pixels, layout)
-        })?;
+        frame.staging.paint(
+          tables,
+          mapped.as_mut(),
+          &mut drawing,
+          |(services, draw), pixels| draw(services, connector, pixels, layout),
+        )?;
       }
     }
 
@@ -1278,6 +1293,74 @@ fn attached_controller(
   }
 }
 
+impl Frame {
+  fn open(card: &Card, size: Size<u32>) -> io::Result<Self> {
+    Self::open_format(card, size, DynamicRange::Sdr)
+  }
+
+  fn open_format(card: &Card, size: Size<u32>, range: DynamicRange) -> io::Result<Self> {
+    let (format, depth) = match range {
+      DynamicRange::Sdr => (DrmFourcc::Xrgb8888, 24),
+      DynamicRange::Hdr10 => (DrmFourcc::Xrgb2101010, 30),
+    };
+    let buffer = card.create_dumb_buffer((size.width, size.height), format, 32)?;
+    let registered = card.add_framebuffer(&buffer, depth, 32);
+    let framebuffer = match registered {
+      Ok(handle) => handle,
+      Err(fault) => {
+        let destroyed = card.destroy_dumb_buffer(buffer);
+
+        match destroyed {
+          Err(cleanup) => {
+            console_core_logging::debug!(
+              "could not destroy an unregistered DRM buffer: {cleanup}"
+            );
+          }
+          ::core::result::Result::Ok(_) => {}
+        }
+
+        return Err(fault);
+      }
+    };
+    let mut frame = Self {
+      staging: hdr::Staging::default(),
+      buffer,
+      framebuffer,
+    };
+    let cleared = card
+      .map_dumb_buffer(&mut frame.buffer)
+      .map(|mut mapping| mapping.fill(0));
+
+    match cleared {
+      Ok(()) => {}
+      Err(fault) => {
+        let Ok(()) = frame.release(card);
+        return Err(fault);
+      }
+    }
+
+    Ok(frame)
+  }
+
+  fn release(&self, card: &Card) -> Result<(), Never> {
+    match card.destroy_framebuffer(self.framebuffer) {
+      Err(fault) => {
+        console_core_logging::debug!("could not remove DRM framebuffer: {fault}");
+      }
+      ::core::result::Result::Ok(_) => {}
+    }
+
+    match card.destroy_dumb_buffer(self.buffer) {
+      Err(fault) => {
+        console_core_logging::debug!("could not destroy DRM buffer: {fault}");
+      }
+      ::core::result::Result::Ok(_) => {}
+    }
+
+    Ok(())
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1368,73 +1451,5 @@ mod tests {
     assert!(closest < further);
     assert!(further < preferred);
     assert!(preferred < fallback);
-  }
-}
-
-impl Frame {
-  fn open(card: &Card, size: Size<u32>) -> io::Result<Self> {
-    Self::open_format(card, size, DynamicRange::Sdr)
-  }
-
-  fn open_format(card: &Card, size: Size<u32>, range: DynamicRange) -> io::Result<Self> {
-    let (format, depth) = match range {
-      DynamicRange::Sdr => (DrmFourcc::Xrgb8888, 24),
-      DynamicRange::Hdr10 => (DrmFourcc::Xrgb2101010, 30),
-    };
-    let buffer = card.create_dumb_buffer((size.width, size.height), format, 32)?;
-    let registered = card.add_framebuffer(&buffer, depth, 32);
-    let framebuffer = match registered {
-      Ok(handle) => handle,
-      Err(fault) => {
-        let destroyed = card.destroy_dumb_buffer(buffer);
-
-        match destroyed {
-          Err(cleanup) => {
-            console_core_logging::debug!(
-              "could not destroy an unregistered DRM buffer: {cleanup}"
-            );
-          }
-          ::core::result::Result::Ok(_) => {}
-        }
-
-        return Err(fault);
-      }
-    };
-    let mut frame = Self {
-      staging: hdr::Staging::default(),
-      buffer,
-      framebuffer,
-    };
-    let cleared = card
-      .map_dumb_buffer(&mut frame.buffer)
-      .map(|mut mapping| mapping.fill(0));
-
-    match cleared {
-      Ok(()) => {}
-      Err(fault) => {
-        let Ok(()) = frame.release(card);
-        return Err(fault);
-      }
-    }
-
-    Ok(frame)
-  }
-
-  fn release(&self, card: &Card) -> Result<(), Never> {
-    match card.destroy_framebuffer(self.framebuffer) {
-      Err(fault) => {
-        console_core_logging::debug!("could not remove DRM framebuffer: {fault}");
-      }
-      ::core::result::Result::Ok(_) => {}
-    }
-
-    match card.destroy_dumb_buffer(self.buffer) {
-      Err(fault) => {
-        console_core_logging::debug!("could not destroy DRM buffer: {fault}");
-      }
-      ::core::result::Result::Ok(_) => {}
-    }
-
-    Ok(())
   }
 }

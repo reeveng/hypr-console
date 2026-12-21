@@ -35,30 +35,16 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING)?;
     let gsub = font.gsub()?;
     let feature_list = gsub.feature_list()?;
-    assert_eq!(
-      match feature_list.get(0) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .tag,
-      {
-        let Ok(value) = Tag::new(b"c2sc");
-        value
-      }
-    );
-    assert_eq!(
-      match feature_list.get(1) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .tag,
-      {
-        let Ok(value) = Tag::new(b"liga");
-        value
-      }
-    );
+    let sample = feature_list.get(0)?;
+    assert_eq!(sample.tag, {
+      let Ok(value) = Tag::new(b"c2sc");
+      value
+    });
+    let sample_2 = feature_list.get(1)?;
+    assert_eq!(sample_2.tag, {
+      let Ok(value) = Tag::new(b"liga");
+      value
+    });
     assert!(
       (match &(feature_list.get(2)) {
         Ok(_validated_input) => false,

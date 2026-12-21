@@ -44,9 +44,9 @@ pub fn project_controlled(
     out.insert("accDescr".to_owned(), json!(&model.acc_descr));
     out.insert("root".to_owned(), root.into_unmanaged_value());
     out.insert("nodes".to_owned(), Value::Array(nodes));
-    let out = ManagedJson::from_value(Value::Object(out));
+    let out_2 = ManagedJson::from_value(Value::Object(out));
     control.checkpoint()?;
-    Ok(Ok(out.into_unmanaged_value()))
+    Ok(Ok(out_2.into_unmanaged_value()))
 }
 
 fn project_node_controlled(
@@ -70,7 +70,8 @@ fn project_node_controlled(
 
         match frame.node.children.get(frame.next) {
             Some(child) => {
-                frame.next += 1;
+                match (1, &mut frame.next) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 stack.push(Frame {
                     node: child,
                     next: 0,
@@ -81,12 +82,12 @@ fn project_node_controlled(
             ::core::option::Option::None => {},
         }
 
-        let frame = stack.pop().expect("completed frame exists");
-        let mut fields = flat_node_fields(frame.node);
+        let frame_2 = stack.pop().expect("completed frame exists");
+        let mut fields = flat_node_fields(frame_2.node);
         fields.insert(
             "children".to_owned(),
             Value::Array(
-                frame
+                frame_2
                     .children
                     .into_iter()
                     .map(ManagedJson::into_unmanaged_value)
@@ -206,7 +207,7 @@ mod tests {
             title: None,
         };
         let control = OperationControl::new();
-        // The first child has completed and is managed by its parent's frame at this checkpoint.
+
         control.cancel_after_checkpoints(132);
         assert!(project_controlled(&model, &metadata, &control).is_err());
         let value = ManagedJson::from_value(project(&model, &metadata).unwrap());

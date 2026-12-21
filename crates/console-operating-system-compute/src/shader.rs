@@ -73,23 +73,23 @@ pub(super) struct Source<'a> {
   pub(super) body: &'a str,
 }
 
-enum Fault {
+enum ShaderError {
   Invalid(&'static str),
   Unexpected(String),
   Formatting(fmt::Error),
 }
 
-impl From<Fault> for io::Error {
-  fn from(fault: Fault) -> Self {
+impl From<ShaderError> for io::Error {
+  fn from(fault: ShaderError) -> Self {
     match fault {
-      Fault::Invalid(message) => Self::new(io::ErrorKind::InvalidInput, message),
-      Fault::Unexpected(message) => Self::new(io::ErrorKind::InvalidInput, message),
-      Fault::Formatting(error) => Self::other(error),
+      ShaderError::Invalid(message) => Self::new(io::ErrorKind::InvalidInput, message),
+      ShaderError::Unexpected(message) => Self::new(io::ErrorKind::InvalidInput, message),
+      ShaderError::Formatting(error) => Self::other(error),
     }
   }
 }
 
-impl From<fmt::Error> for Fault {
+impl From<fmt::Error> for ShaderError {
   fn from(error: fmt::Error) -> Self {
     Self::Formatting(error)
   }
@@ -103,10 +103,16 @@ pub(super) fn glsl(
   lower(workgroup, source, dialect).map_err(io::Error::from)
 }
 
-fn lower([x, y, z]: [u32; 3], source: Source<'_>, dialect: Dialect) -> Result<String, Fault> {
+fn lower(
+  [x, y, z]: [u32; 3],
+  source: Source<'_>,
+  dialect: Dialect,
+) -> Result<String, ShaderError> {
   match [x, y, z] {
     [0, _, _] | [_, 0, _] | [_, _, 0] => {
-      return Err(Fault::Invalid("workgroup dimensions must be positive"));
+      return Err(ShaderError::Invalid(
+        "workgroup dimensions must be positive",
+      ));
     }
     _ => {}
   }
@@ -137,7 +143,7 @@ fn lower([x, y, z]: [u32; 3], source: Source<'_>, dialect: Dialect) -> Result<St
 
   match parser.tokens {
     [] => {}
-    [_, ..] => return Err(Fault::Invalid("expected one kernel body")),
+    [_, ..] => return Err(ShaderError::Invalid("expected one kernel body")),
   }
 
   match dialect {
@@ -148,7 +154,7 @@ fn lower([x, y, z]: [u32; 3], source: Source<'_>, dialect: Dialect) -> Result<St
   Ok(shader)
 }
 
-fn tokenize(mut source: &str) -> Result<Vec<&str>, Fault> {
+fn tokenize(mut source: &str) -> Result<Vec<&str>, ShaderError> {
   let mut tokens = Vec::new();
 
   for _source_byte in source.bytes() {
@@ -161,11 +167,11 @@ fn tokenize(mut source: &str) -> Result<Vec<&str>, Fault> {
     let Ok(position) = index(width);
     let (token, rest) = source
       .split_at_checked(position)
-      .ok_or(Fault::Invalid("invalid UTF-8 kernel token boundary"))?;
+      .ok_or(ShaderError::Invalid("invalid UTF-8 kernel token boundary"))?;
 
     match token {
-      RANGE_END => return Err(Fault::Invalid("reserved kernel range name")),
-      MATCH_VALUE => return Err(Fault::Invalid("reserved kernel match name")),
+      RANGE_END => return Err(ShaderError::Invalid("reserved kernel range name")),
+      MATCH_VALUE => return Err(ShaderError::Invalid("reserved kernel match name")),
       _ => {}
     }
 
@@ -176,7 +182,7 @@ fn tokenize(mut source: &str) -> Result<Vec<&str>, Fault> {
   Ok(tokens)
 }
 
-fn token_width(source: &str, first: u8) -> Result<u64, Fault> {
+fn token_width(source: &str, first: u8) -> Result<u64, ShaderError> {
   const TWO: &[&str] = &[
     "::", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "&=",
     "|=", "^=", "..", "=>",
@@ -201,7 +207,7 @@ fn token_width(source: &str, first: u8) -> Result<u64, Fault> {
       ) {
         (Some(()), _) => Ok(2),
         (None, Some(())) => Ok(1),
-        (None, None) => Err(Fault::Unexpected(format!(
+        (None, None) => Err(ShaderError::Unexpected(format!(
           "unsupported kernel token near {source:?}"
         ))),
       };
@@ -259,14 +265,14 @@ enum Consumed {
 
 struct Scalar(&'static str);
 
-fn scalar_type(format: &str) -> Result<Scalar, Fault> {
+fn scalar_type(format: &str) -> Result<Scalar, ShaderError> {
   let name = match format {
     "u32" => "uint",
     "i32" => "int",
     "f32" => "precise float",
     "bool" => "bool",
     other => {
-      return Err(Fault::Unexpected(format!(
+      return Err(ShaderError::Unexpected(format!(
         "unsupported kernel scalar type {other:?}"
       )));
     }
@@ -303,11 +309,11 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-  fn next(&mut self) -> Result<&'a str, Fault> {
+  fn next(&mut self) -> Result<&'a str, ShaderError> {
     let (first, rest) = self
       .tokens
       .split_first()
-      .ok_or(Fault::Invalid("incomplete kernel body"))?;
+      .ok_or(ShaderError::Invalid("incomplete kernel body"))?;
     self.tokens = rest;
     Ok(first)
   }
@@ -325,24 +331,24 @@ impl<'a> Parser<'a> {
     })
   }
 
-  fn require(&mut self, value: &str) -> Result<(), Fault> {
+  fn require(&mut self, value: &str) -> Result<(), ShaderError> {
     let token = self.next()?;
 
     match token.cmp(value) {
       Ordering::Equal => Ok(()),
-      Ordering::Less | Ordering::Greater => Err(Fault::Unexpected(format!(
+      Ordering::Less | Ordering::Greater => Err(ShaderError::Unexpected(format!(
         "expected {value:?}, found {token:?} in kernel"
       ))),
     }
   }
 
-  fn begin_body(&mut self, out: &mut String) -> Result<(), Fault> {
+  fn begin_body(&mut self, out: &mut String) -> Result<(), ShaderError> {
     self.require("{")?;
     out.push_str("{\n");
     Ok(())
   }
 
-  fn body(&mut self, out: &mut String, body: Body) -> Result<(), Fault> {
+  fn body(&mut self, out: &mut String, body: Body) -> Result<(), ShaderError> {
     self.begin_body(out)?;
     let mut pending = vec![Statement::Body(body)];
 
@@ -380,10 +386,14 @@ impl<'a> Parser<'a> {
       }
     }
 
-    Err(Fault::Invalid("incomplete kernel body"))
+    Err(ShaderError::Invalid("incomplete kernel body"))
   }
 
-  fn alternative(&mut self, out: &mut String, pending: &mut Vec<Statement>) -> Result<(), Fault> {
+  fn alternative(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+  ) -> Result<(), ShaderError> {
     let Ok(alternative) = self.consume("else");
 
     match alternative {
@@ -404,7 +414,11 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn control(&mut self, out: &mut String, pending: &mut Vec<Statement>) -> Result<(), Fault> {
+  fn control(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+  ) -> Result<(), ShaderError> {
     let kind = self.next()?;
     let condition = self.expression()?;
     write!(out, "{kind} ({condition}) ")?;
@@ -419,7 +433,11 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn range_loop(&mut self, out: &mut String, pending: &mut Vec<Statement>) -> Result<(), Fault> {
+  fn range_loop(
+    &mut self,
+    out: &mut String,
+    pending: &mut Vec<Statement>,
+  ) -> Result<(), ShaderError> {
     self.require("for")?;
     let index = self.next()?;
     self.require("in")?;
@@ -427,7 +445,11 @@ impl<'a> Parser<'a> {
 
     match (start_token.as_bytes(), start_token.strip_suffix("u32")) {
       ([b'0'..=b'9', ..], Some(_)) => {}
-      _ => return Err(Fault::Invalid("kernel range must start at a u32 literal")),
+      _ => {
+        return Err(ShaderError::Invalid(
+          "kernel range must start at a u32 literal",
+        ));
+      }
     }
 
     self.require("..")?;
@@ -447,7 +469,7 @@ impl<'a> Parser<'a> {
     &mut self,
     out: &mut String,
     pending: &mut Vec<Statement>,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     self.require("match")?;
     let value = self.expression()?;
 
@@ -458,7 +480,7 @@ impl<'a> Parser<'a> {
         writeln!(out, "{{\nuint {MATCH_VALUE} = {value};")?;
         self.unsigned_match_arm(out, pending, ArmPosition::First)
       }
-      _ => Err(Fault::Invalid(
+      _ => Err(ShaderError::Invalid(
         "expected a conditional or unsigned integer match",
       )),
     }
@@ -469,12 +491,12 @@ impl<'a> Parser<'a> {
     out: &mut String,
     pending: &mut Vec<Statement>,
     position: ArmPosition,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     let pattern = self.next()?;
 
     match (position, pattern) {
       (ArmPosition::First, "_") => {
-        return Err(Fault::Invalid(
+        return Err(ShaderError::Invalid(
           "kernel integer match must start with a literal",
         ));
       }
@@ -486,7 +508,9 @@ impl<'a> Parser<'a> {
         match value.strip_suffix("u32").map(str::as_bytes) {
           Some([b'0'..=b'9', ..]) => {}
           Some(_) | None => {
-            return Err(Fault::Invalid("kernel integer match expects a u32 literal"));
+            return Err(ShaderError::Invalid(
+              "kernel integer match expects a u32 literal",
+            ));
           }
         }
 
@@ -513,7 +537,7 @@ impl<'a> Parser<'a> {
     out: &mut String,
     pending: &mut Vec<Statement>,
     condition: &str,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     for token in [
       ".",
       "then_some",
@@ -544,7 +568,7 @@ impl<'a> Parser<'a> {
     &mut self,
     out: &mut String,
     pending: &mut Vec<Statement>,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     let Ok(_comma) = self.consume(",");
     self.require("None")?;
     self.require("=>")?;
@@ -556,7 +580,7 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn binding(&mut self, out: &mut String) -> Result<(), Fault> {
+  fn binding(&mut self, out: &mut String) -> Result<(), ShaderError> {
     self.require("let")?;
     let Ok(success) = self.consume("Ok");
 
@@ -573,7 +597,7 @@ impl<'a> Parser<'a> {
     }
   }
 
-  fn result_binding(&mut self, out: &mut String) -> Result<(), Fault> {
+  fn result_binding(&mut self, out: &mut String) -> Result<(), ShaderError> {
     self.require("(")?;
     let Ok(unit) = self.consume("(");
 
@@ -608,7 +632,12 @@ impl<'a> Parser<'a> {
     }
   }
 
-  fn write_binding(&mut self, out: &mut String, name: &str, scalar: Scalar) -> Result<(), Fault> {
+  fn write_binding(
+    &mut self,
+    out: &mut String,
+    name: &str,
+    scalar: Scalar,
+  ) -> Result<(), ShaderError> {
     self.require("=")?;
     let value = self.expression()?;
     self.require(";")?;
@@ -621,7 +650,7 @@ impl<'a> Parser<'a> {
     out: &mut String,
     body: Body,
     pending: &mut Vec<Statement>,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     match (self.tokens, self.dialect) {
       (["let", ..], _) => self.binding(out)?,
       (["if" | "while", ..], _) => self.control(out, pending)?,
@@ -671,7 +700,7 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn expression(&mut self) -> Result<String, Fault> {
+  fn expression(&mut self) -> Result<String, ShaderError> {
     let mut pending = std::mem::take(&mut self.expression_steps);
     pending.push(Expression::Read { minimum: 1 });
     let mut value = String::new();
@@ -721,7 +750,7 @@ impl<'a> Parser<'a> {
       }
     }
 
-    Err(Fault::Invalid("incomplete kernel expression"))
+    Err(ShaderError::Invalid("incomplete kernel expression"))
   }
 
   fn continue_expression(
@@ -729,7 +758,7 @@ impl<'a> Parser<'a> {
     minimum: u8,
     pending: &mut Vec<Expression<'a>>,
     value: &mut String,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     let operator = match self.tokens {
       [operator, ..] => *operator,
       [] => return Ok(()),
@@ -763,7 +792,7 @@ impl<'a> Parser<'a> {
           "i32" => "int",
           "f32" => "float",
           ty => {
-            return Err(Fault::Unexpected(format!(
+            return Err(ShaderError::Unexpected(format!(
               "unsupported kernel cast to {ty:?}"
             )));
           }
@@ -790,7 +819,7 @@ impl<'a> Parser<'a> {
     &mut self,
     pending: &mut Vec<Expression<'a>>,
     value: &mut String,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     let token = self.next()?;
 
     match token {
@@ -814,7 +843,9 @@ impl<'a> Parser<'a> {
         self.require("::")?;
         let scalar = self.next()?;
         let provided = self.scalar_function(scalar)?;
-        let callee = provided.ok_or(Fault::Invalid("expected a portable primitive operation"))?;
+        let callee = provided.ok_or(ShaderError::Invalid(
+          "expected a portable primitive operation",
+        ))?;
         self.begin_call(callee, pending, value)?;
       }
       name => {
@@ -846,7 +877,7 @@ impl<'a> Parser<'a> {
     function: &str,
     pending: &mut Vec<Expression<'a>>,
     value: &mut String,
-  ) -> Result<(), Fault> {
+  ) -> Result<(), ShaderError> {
     self.require("(")?;
     let Ok(ending) = self.consume(")");
     let mut call = format!("{function}(");
@@ -865,7 +896,7 @@ impl<'a> Parser<'a> {
     Ok(())
   }
 
-  fn accessor(&self, field: &str) -> Result<&'static str, Fault> {
+  fn accessor(&self, field: &str) -> Result<&'static str, ShaderError> {
     match (self.dialect, field) {
       (_, "id") => Ok("console_id"),
       (Dialect::Map, "extent") => Ok("console_extent"),
@@ -876,13 +907,13 @@ impl<'a> Parser<'a> {
       (Dialect::Batch, "param") => Ok("console_param"),
       (Dialect::Batch, "word") => Ok("console_word"),
       (Dialect::Batch, "set_word") => Ok("console_set_word"),
-      (_, unknown) => Err(Fault::Unexpected(format!(
+      (_, unknown) => Err(ShaderError::Unexpected(format!(
         "unknown kernel invocation accessor {unknown:?}"
       ))),
     }
   }
 
-  fn scalar_function(&mut self, scalar: &str) -> Result<Option<&'static str>, Fault> {
+  fn scalar_function(&mut self, scalar: &str) -> Result<Option<&'static str>, ShaderError> {
     match (scalar, self.tokens) {
       ("u32", ["::", ..]) => {
         self.next()?;
@@ -902,7 +933,7 @@ impl<'a> Parser<'a> {
           "min" => Ok(Some("min")),
           "cast_signed" => Ok(Some("int")),
           "from" => Ok(Some("uint")),
-          _ => Err(Fault::Unexpected(format!(
+          _ => Err(ShaderError::Unexpected(format!(
             "unsupported kernel integer operation {operation:?}"
           ))),
         }
@@ -919,7 +950,7 @@ impl<'a> Parser<'a> {
           "rem_euclid" => Ok(Some("console_rem_euclid")),
           "clamp" => Ok(Some("clamp")),
           "cast_unsigned" => Ok(Some("uint")),
-          _ => Err(Fault::Unexpected(format!(
+          _ => Err(ShaderError::Unexpected(format!(
             "unsupported kernel signed integer operation {operation:?}"
           ))),
         }
@@ -931,7 +962,7 @@ impl<'a> Parser<'a> {
         match operation {
           "to_bits" => Ok(Some("floatBitsToUint")),
           "from_bits" => Ok(Some("uintBitsToFloat")),
-          _ => Err(Fault::Unexpected(format!(
+          _ => Err(ShaderError::Unexpected(format!(
             "unsupported kernel float operation {operation:?}"
           ))),
         }
@@ -941,17 +972,17 @@ impl<'a> Parser<'a> {
   }
 }
 
-fn atom(token: &str) -> Result<String, Fault> {
+fn atom(token: &str) -> Result<String, ShaderError> {
   match token.as_bytes() {
     [b'0'..=b'9', ..] => literal(token),
     [b'A'..=b'Z' | b'a'..=b'z' | b'_', ..] => Ok(token.to_owned()),
-    _ => Err(Fault::Unexpected(format!(
+    _ => Err(ShaderError::Unexpected(format!(
       "unsupported expression starting with {token:?}"
     ))),
   }
 }
 
-fn literal(number: &str) -> Result<String, Fault> {
+fn literal(number: &str) -> Result<String, ShaderError> {
   let normalized = number.replace('_', "");
   let (digits, suffix) = match (
     normalized.strip_suffix("u32"),
@@ -974,12 +1005,12 @@ fn literal(number: &str) -> Result<String, Fault> {
   match (digits.strip_prefix("0b"), digits.strip_prefix("0o")) {
     (Some(binary), _) => {
       let value = u32::from_str_radix(binary, 2)
-        .map_err(|_| Fault::Invalid("invalid binary kernel literal"))?;
+        .map_err(|_| ShaderError::Invalid("invalid binary kernel literal"))?;
       Ok(format!("{value}{suffix}"))
     }
     (None, Some(octal)) => {
       let value = u32::from_str_radix(octal, 8)
-        .map_err(|_| Fault::Invalid("invalid octal kernel literal"))?;
+        .map_err(|_| ShaderError::Invalid("invalid octal kernel literal"))?;
       Ok(format!("{value}{suffix}"))
     }
     (None, None) => Ok(format!("{digits}{suffix}")),

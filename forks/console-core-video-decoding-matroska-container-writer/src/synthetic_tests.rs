@@ -24,7 +24,6 @@ fn synthetic() -> Vec<u8> {
     el(&mut f, EBML, &h);
     write_id(&mut f, SEGMENT);
     write_unknown_size(&mut f, 8);
-    // Info with a correct CRC-32 and a Void
     let mut info = Vec::new();
     el_uint(&mut info, TIMESTAMP_SCALE, 1_000_000);
     el_str(&mut info, TITLE, "Synthetic");
@@ -33,7 +32,6 @@ fn synthetic() -> Vec<u8> {
     el(&mut crc_info, CRC32, &ebml::crc32(&info).to_le_bytes());
     crc_info.extend_from_slice(&info);
     el(&mut f, INFO, &crc_info);
-    // Tracks
     let mut v = Vec::new();
     el_uint(&mut v, TRACK_NUMBER, 1);
     el_uint(&mut v, TRACK_UID, 11);
@@ -63,13 +61,11 @@ fn synthetic() -> Vec<u8> {
     el_uint(&mut vid, DISPLAY_WIDTH, 1920);
     el_uint(&mut vid, DISPLAY_HEIGHT, 1080);
     el(&mut vid, COLOUR, &col);
-    // rectangular, a quarter turn clockwise (portrait phone video)
     let mut proj = Vec::new();
     el_uint(&mut proj, PROJECTION_TYPE, 0);
     el_float(&mut proj, PROJECTION_POSE_ROLL, -90.0);
     el(&mut vid, PROJECTION, &proj);
     el(&mut v, VIDEO, &vid);
-    // header stripping: every frame starts with 00 00 00 01
     let mut comp = Vec::new();
     el_uint(&mut comp, CONTENT_COMP_ALGO, 3);
     el(&mut comp, CONTENT_COMP_SETTINGS, &[0, 0, 0, 1]);
@@ -92,7 +88,6 @@ fn synthetic() -> Vec<u8> {
     el(&mut tr, TRACK_ENTRY, &v);
     el(&mut tr, TRACK_ENTRY, &a);
     el(&mut f, TRACKS, &tr);
-    // Chapters
     let mut disp = Vec::new();
     el_str(&mut disp, CHAP_STRING, "Intro");
     let mut atom = Vec::new();
@@ -105,7 +100,6 @@ fn synthetic() -> Vec<u8> {
     let mut ch = Vec::new();
     el(&mut ch, EDITION_ENTRY, &ed);
     el(&mut f, CHAPTERS, &ch);
-    // Attachments
     let mut af = Vec::new();
     el_str(&mut af, FILE_NAME, "font.ttf");
     el_str(&mut af, FILE_MEDIA_TYPE, "font/ttf");
@@ -114,7 +108,6 @@ fn synthetic() -> Vec<u8> {
     let mut att = Vec::new();
     el(&mut att, ATTACHED_FILE, &af);
     el(&mut f, ATTACHMENTS, &att);
-    // Cluster 1 (unknown size): keyframe SimpleBlock, BlockGroup with ReferenceBlock + duration
     write_id(&mut f, CLUSTER);
     write_unknown_size(&mut f, 1);
     el_uint(&mut f, TIMESTAMP, 1000);
@@ -125,8 +118,7 @@ fn synthetic() -> Vec<u8> {
     el(&mut g, REFERENCE_BLOCK, &[0xD8]);
     el_uint(&mut g, BLOCK_DURATION, 80);
     el(&mut f, BLOCK_GROUP, &g);
-    el(&mut f, SIMPLE_BLOCK, &block(9, 0, 0x80, &[1])); // unknown track: ignored
-    // Cluster 2 (unknown size), ended by Tags
+    el(&mut f, SIMPLE_BLOCK, &block(9, 0, 0x80, &[1]));
     write_id(&mut f, CLUSTER);
     write_unknown_size(&mut f, 8);
     el_uint(&mut f, TIMESTAMP, 1120);
@@ -167,7 +159,6 @@ fn synthetic_file() {
     assert_eq!(m.white_point, (0.3127, 0.329));
     assert_eq!((m.luminance_max, m.luminance_min), (1000.0, 0.0001));
     assert_eq!(v.encodings, vec![ContentEncoding::HeaderStripping { bytes: vec![0, 0, 0, 1], scope: 1 }]);
-    // legacy AAC ID: ASC synthesised with explicit SBR signalling (LC, 24 kHz, stereo → 48 kHz)
     assert_eq!(f.tracks[1].codec, Codec::Aac { asc: vec![0x13, 0x10, 0x56, 0xE5, 0x98] });
     assert_eq!(f.tracks[1].language, "ger");
     assert_eq!(f.chapters[0].chapters[0].title(), Some("Intro"));
@@ -193,14 +184,12 @@ fn synthetic_file() {
     assert_eq!((p[3].pts, p[3].pts_ns), (1120, 1_120_000_000));
     assert_eq!(f.read_sample(&bytes[..], 0, 1).unwrap(), p[2].data);
 
-    // CRC mismatch is reported, not fatal
     let mut bad = bytes.clone();
     let title = bad.windows(9).position(|w| w == b"Synthetic").unwrap();
     bad[title] = b's';
     let f = open_with(&bad[..], &OpenOptions { index: true, verify_crc: true }).unwrap();
     assert_eq!(f.crc_errors.len(), 1);
 
-    // seeking without index or cues builds the index
     let mut d = Demuxer::with_options(&bytes[..], OpenOptions { index: false, verify_crc: false }).unwrap();
     assert_eq!(d.file().tracks.len(), 2);
     assert_eq!(d.seek(0, 1_100_000_000).unwrap().pts, 1000);

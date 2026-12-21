@@ -2,7 +2,7 @@
 
 use archmage::intrinsics::x86_64;
 use archmage::{Desktop64, Server64, SimdToken, arcane, rite};
-use console_core_aomedia_video_1_digital_signal_processing::{
+use console_core_aomedia_video_1_digital_signal_processing_scalar::{
   MotionCompensation, MotionScratch, Prediction, RowFilters, SCRATCH_COLUMNS, VerticalInput,
   apply, copy_pixels, copy_predictors, horizontal_windows, scalar_vertical_put,
 };
@@ -62,7 +62,7 @@ fn h_filter_8tap_8bpc_avx2_inner(
   sh: u8,
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let Ok([pair_01, pair_23, pair_45, pair_67]) = pack_byte_tap_pairs(*filter);
   let coeff_01 = _mm256_set1_epi16(pair_01);
@@ -108,16 +108,13 @@ fn h_filter_8tap_8bpc_avx2_inner(
       Ok(i32::from(*checked_value))
     })?;
 
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
-      sum,
-      u32::from(sh),
-    )) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
+        sum,
+        u32::from(sh),
+      )) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -133,7 +130,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
   sh: u8,
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let Ok([pair_01, pair_23, pair_45, pair_67]) = pack_byte_tap_pairs(*filter);
   let coeff_01 = _mm512_set1_epi16(pair_01);
@@ -152,7 +149,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -161,7 +158,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s0 = x86_64::_mm256_loadu_si256(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(33)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -170,7 +167,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s1 = x86_64::_mm256_loadu_si256(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(2)).0..(Wrapping(column_index) + Wrapping(34)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -179,7 +176,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s2 = x86_64::_mm256_loadu_si256(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(3)).0..(Wrapping(column_index) + Wrapping(35)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -188,7 +185,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s3 = x86_64::_mm256_loadu_si256(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(4)).0..(Wrapping(column_index) + Wrapping(36)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -197,7 +194,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s4 = x86_64::_mm256_loadu_si256(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(5)).0..(Wrapping(column_index) + Wrapping(37)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -206,7 +203,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s5 = x86_64::_mm256_loadu_si256(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(6)).0..(Wrapping(column_index) + Wrapping(38)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -215,7 +212,7 @@ fn h_filter_8tap_8bpc_avx512_inner(
     })?;
     let s6 = x86_64::_mm256_loadu_si256(checked_value_8);
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(7)).0..(Wrapping(column_index) + Wrapping(39)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -275,16 +272,13 @@ fn h_filter_8tap_8bpc_avx512_inner(
       Ok(i32::from(*checked_value))
     })?;
 
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
-      sum,
-      u32::from(sh),
-    )) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
+        sum,
+        u32::from(sh),
+      )) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -359,11 +353,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
   for col in (0..vector_columns).step_by(8) {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
+    let row_0 = mid.first().ok_or(RowLayoutError::Bounds)?;
     let checked_value_2 = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, 0).ok_or(RowLayoutError::Bounds)?;
-        checked_value_36
-      }),
+      row_0,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -371,11 +363,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m0 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_2));
+    let row_1 = mid.get(1).ok_or(RowLayoutError::Bounds)?;
     let checked_value_3 = <[_]>::get(
-      &(*{
-        let checked_value_37 = <[_]>::get(&*mid, 1).ok_or(RowLayoutError::Bounds)?;
-        checked_value_37
-      }),
+      row_1,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -383,11 +373,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m1 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_3));
+    let row_2 = mid.get(2).ok_or(RowLayoutError::Bounds)?;
     let checked_value_4 = <[_]>::get(
-      &(*{
-        let checked_value_38 = <[_]>::get(&*mid, 2).ok_or(RowLayoutError::Bounds)?;
-        checked_value_38
-      }),
+      row_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -395,11 +383,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m2 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_4));
+    let row_3 = mid.get(3).ok_or(RowLayoutError::Bounds)?;
     let checked_value_5 = <[_]>::get(
-      &(*{
-        let checked_value_39 = <[_]>::get(&*mid, 3).ok_or(RowLayoutError::Bounds)?;
-        checked_value_39
-      }),
+      row_3,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -407,11 +393,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m3 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_5));
+    let row_4 = mid.get(4).ok_or(RowLayoutError::Bounds)?;
     let checked_value_6 = <[_]>::get(
-      &(*{
-        let checked_value_40 = <[_]>::get(&*mid, 4).ok_or(RowLayoutError::Bounds)?;
-        checked_value_40
-      }),
+      row_4,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -419,11 +403,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m4 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_6));
+    let row_5 = mid.get(5).ok_or(RowLayoutError::Bounds)?;
     let checked_value_7 = <[_]>::get(
-      &(*{
-        let checked_value_41 = <[_]>::get(&*mid, 5).ok_or(RowLayoutError::Bounds)?;
-        checked_value_41
-      }),
+      row_5,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -431,11 +413,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m5 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_7));
+    let row_6 = mid.get(6).ok_or(RowLayoutError::Bounds)?;
     let checked_value_8 = <[_]>::get(
-      &(*{
-        let checked_value_42 = <[_]>::get(&*mid, 6).ok_or(RowLayoutError::Bounds)?;
-        checked_value_42
-      }),
+      row_6,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -443,11 +423,9 @@ fn v_filter_8tap_8bpc_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m6 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_8));
+    let row_7 = mid.get(7).ok_or(RowLayoutError::Bounds)?;
     let checked_value_10 = <[_]>::get(
-      &(*{
-        let checked_value_43 = <[_]>::get(&*mid, 7).ok_or(RowLayoutError::Bounds)?;
-        checked_value_43
-      }),
+      row_7,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -491,26 +469,16 @@ fn v_filter_8tap_8bpc_avx2_inner(
 
     let sum = try_convolve8(filter, |ordinal| {
       let Ok(tap) = console_core_number_conversion::index(ordinal);
-      let checked_value_2 = <[_]>::get(
-        &(*{
-          let checked_value_9 = <[_]>::get(&*mid, tap).ok_or(RowLayoutError::Bounds)?;
-          checked_value_9
-        }),
-        column_index,
-      )
-      .ok_or(RowLayoutError::Bounds)?;
+      let row_tap = mid.get(tap).ok_or(RowLayoutError::Bounds)?;
+      let checked_value_2 = <[_]>::get(row_tap, column_index).ok_or(RowLayoutError::Bounds)?;
       Ok(i32::from(*checked_value_2))
     })?;
 
     let output_sample = round_shift(sum, u32::from(sh)).clamp(0, max);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -581,11 +549,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
   for col in (0..vector_columns).step_by(16) {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
+    let row_0 = mid.first().ok_or(RowLayoutError::Bounds)?;
     let checked_value_2 = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, 0).ok_or(RowLayoutError::Bounds)?;
-        checked_value_36
-      }),
+      row_0,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -593,11 +559,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m0 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_2));
+    let row_1 = mid.get(1).ok_or(RowLayoutError::Bounds)?;
     let checked_value_3 = <[_]>::get(
-      &(*{
-        let checked_value_37 = <[_]>::get(&*mid, 1).ok_or(RowLayoutError::Bounds)?;
-        checked_value_37
-      }),
+      row_1,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -605,11 +569,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m1 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_3));
+    let row_2 = mid.get(2).ok_or(RowLayoutError::Bounds)?;
     let checked_value_4 = <[_]>::get(
-      &(*{
-        let checked_value_38 = <[_]>::get(&*mid, 2).ok_or(RowLayoutError::Bounds)?;
-        checked_value_38
-      }),
+      row_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -617,11 +579,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m2 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_4));
+    let row_3 = mid.get(3).ok_or(RowLayoutError::Bounds)?;
     let checked_value_5 = <[_]>::get(
-      &(*{
-        let checked_value_39 = <[_]>::get(&*mid, 3).ok_or(RowLayoutError::Bounds)?;
-        checked_value_39
-      }),
+      row_3,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -629,11 +589,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m3 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_5));
+    let row_4 = mid.get(4).ok_or(RowLayoutError::Bounds)?;
     let checked_value_6 = <[_]>::get(
-      &(*{
-        let checked_value_40 = <[_]>::get(&*mid, 4).ok_or(RowLayoutError::Bounds)?;
-        checked_value_40
-      }),
+      row_4,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -641,11 +599,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m4 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_6));
+    let row_5 = mid.get(5).ok_or(RowLayoutError::Bounds)?;
     let checked_value_7 = <[_]>::get(
-      &(*{
-        let checked_value_41 = <[_]>::get(&*mid, 5).ok_or(RowLayoutError::Bounds)?;
-        checked_value_41
-      }),
+      row_5,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -653,11 +609,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m5 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_7));
+    let row_6 = mid.get(6).ok_or(RowLayoutError::Bounds)?;
     let checked_value_8 = <[_]>::get(
-      &(*{
-        let checked_value_42 = <[_]>::get(&*mid, 6).ok_or(RowLayoutError::Bounds)?;
-        checked_value_42
-      }),
+      row_6,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -665,11 +619,9 @@ fn v_filter_8tap_8bpc_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m6 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_8));
+    let row_7 = mid.get(7).ok_or(RowLayoutError::Bounds)?;
     let checked_value_10 = <[_]>::get(
-      &(*{
-        let checked_value_43 = <[_]>::get(&*mid, 7).ok_or(RowLayoutError::Bounds)?;
-        checked_value_43
-      }),
+      row_7,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -711,26 +663,16 @@ fn v_filter_8tap_8bpc_avx512_inner(
 
     let sum = try_convolve8(filter, |ordinal| {
       let Ok(tap) = console_core_number_conversion::index(ordinal);
-      let checked_value_2 = <[_]>::get(
-        &(*{
-          let checked_value_9 = <[_]>::get(&*mid, tap).ok_or(RowLayoutError::Bounds)?;
-          checked_value_9
-        }),
-        column_index,
-      )
-      .ok_or(RowLayoutError::Bounds)?;
+      let row_tap = mid.get(tap).ok_or(RowLayoutError::Bounds)?;
+      let checked_value_2 = <[_]>::get(row_tap, column_index).ok_or(RowLayoutError::Bounds)?;
       Ok(i32::from(*checked_value_2))
     })?;
 
     let output_sample = round_shift(sum, u32::from(sh)).clamp(0, max);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -745,7 +687,7 @@ fn h_filter_8tap_8bpc_put_avx2_inner(
   filter: &[i8; 8],
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let Ok([pair_01, pair_23, pair_45, pair_67]) = pack_byte_tap_pairs(*filter);
   let coeff_01 = _mm256_set1_epi16(pair_01);
@@ -793,14 +735,10 @@ fn h_filter_8tap_8bpc_put_avx2_inner(
 
     let output_sample =
       ::core::primitive::i32::wrapping_shr(i32::wrapping_add(sum, 34), 6_u32).clamp(0, 255);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -815,7 +753,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
   filter: &[i8; 8],
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let Ok([pair_01, pair_23, pair_45, pair_67]) = pack_byte_tap_pairs(*filter);
   let coeff_01 = _mm512_set1_epi16(pair_01);
@@ -833,7 +771,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -842,7 +780,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s0 = x86_64::_mm256_loadu_si256(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(33)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -851,7 +789,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s1 = x86_64::_mm256_loadu_si256(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(2)).0..(Wrapping(column_index) + Wrapping(34)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -860,7 +798,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s2 = x86_64::_mm256_loadu_si256(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(3)).0..(Wrapping(column_index) + Wrapping(35)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -869,7 +807,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s3 = x86_64::_mm256_loadu_si256(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(4)).0..(Wrapping(column_index) + Wrapping(36)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -878,7 +816,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s4 = x86_64::_mm256_loadu_si256(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(5)).0..(Wrapping(column_index) + Wrapping(37)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -887,7 +825,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s5 = x86_64::_mm256_loadu_si256(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(6)).0..(Wrapping(column_index) + Wrapping(38)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -896,7 +834,7 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
     })?;
     let s6 = x86_64::_mm256_loadu_si256(checked_value_8);
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(7)).0..(Wrapping(column_index) + Wrapping(39)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -958,14 +896,10 @@ fn h_filter_8tap_8bpc_put_avx512_inner(
 
     let output_sample =
       ::core::primitive::i32::wrapping_shr(i32::wrapping_add(sum, 34), 6_u32).clamp(0, 255);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -981,7 +915,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
   filter: &[i8; 8],
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let pitch = u64::try_from(src_stride).map_err(|_| RowLayoutError::Bounds)?;
   let Ok(stride) = console_core_number_conversion::index(pitch);
   let c0 = _mm256_set1_epi32(<i32 as ::core::convert::From<::core::primitive::i8>>::from(
@@ -1035,14 +969,14 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)?;
     let row_0 = <&[u8; 8]>::try_from(checked_value_2).map_err(|_| RowLayoutError::Bounds)?;
     let p0 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_0));
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(stride) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping(stride) + Wrapping(column_index)).0) + Wrapping(8)).0,
     )
@@ -1050,7 +984,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_1 = <&[u8; 8]>::try_from(checked_value_3).map_err(|_| RowLayoutError::Bounds)?;
     let p1 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_1));
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(2) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(2) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1060,7 +994,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_2 = <&[u8; 8]>::try_from(checked_value_4).map_err(|_| RowLayoutError::Bounds)?;
     let p2 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_2));
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(3) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(3) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1070,7 +1004,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_3 = <&[u8; 8]>::try_from(checked_value_5).map_err(|_| RowLayoutError::Bounds)?;
     let p3 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_3));
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(4) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(4) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1080,7 +1014,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_4 = <&[u8; 8]>::try_from(checked_value_6).map_err(|_| RowLayoutError::Bounds)?;
     let p4 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_4));
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(5) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(5) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1090,7 +1024,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_5 = <&[u8; 8]>::try_from(checked_value_7).map_err(|_| RowLayoutError::Bounds)?;
     let p5 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_5));
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(6) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(6) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1100,7 +1034,7 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
     let row_6 = <&[u8; 8]>::try_from(checked_value_8).map_err(|_| RowLayoutError::Bounds)?;
     let p6 = _mm256_cvtepu8_epi32(x86_64::_mm_loadu_si64(row_6));
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(7) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(7) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -1156,14 +1090,10 @@ fn v_filter_8tap_8bpc_direct_avx2_inner(
 
     let output_sample =
       ::core::primitive::i32::wrapping_shr(i32::wrapping_add(sum, 32), 6_u32).clamp(0, 255);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -1179,7 +1109,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
   filter: &[i8; 8],
 ) -> Result<(), RowLayoutError> {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let c0 = _mm512_set1_epi32(<i32 as ::core::convert::From<::core::primitive::i8>>::from(
     match filter {
@@ -1235,7 +1165,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1244,7 +1174,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_2));
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(stride) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping(stride) + Wrapping(column_index)).0) + Wrapping(16)).0,
     )
@@ -1254,7 +1184,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p1 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_3));
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(2) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(2) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1266,7 +1196,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p2 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_4));
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(3) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(3) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1278,7 +1208,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p3 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_5));
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(4) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(4) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1290,7 +1220,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p4 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_6));
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(5) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(5) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1302,7 +1232,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p5 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_7));
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(6) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(6) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1314,7 +1244,7 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
     })?;
     let p6 = _mm512_cvtepu8_epi32(x86_64::_mm_loadu_si128(checked_value_8));
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(7) * Wrapping(stride)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(7) * Wrapping(stride)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -1371,14 +1301,10 @@ fn v_filter_8tap_8bpc_direct_avx512_inner(
 
     let output_sample =
       ::core::primitive::i32::wrapping_shr(i32::wrapping_add(sum, 32), 6_u32).clamp(0, 255);
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample)
-    {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(output_sample) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -1445,11 +1371,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
   for col in (0..vector_columns).step_by(8) {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
+    let row_0 = mid.first().ok_or(RowLayoutError::Bounds)?;
     let checked_value_2 = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, 0).ok_or(RowLayoutError::Bounds)?;
-        checked_value_36
-      }),
+      row_0,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1457,11 +1381,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m0 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_2));
+    let row_1 = mid.get(1).ok_or(RowLayoutError::Bounds)?;
     let checked_value_3 = <[_]>::get(
-      &(*{
-        let checked_value_37 = <[_]>::get(&*mid, 1).ok_or(RowLayoutError::Bounds)?;
-        checked_value_37
-      }),
+      row_1,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1469,11 +1391,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m1 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_3));
+    let row_2 = mid.get(2).ok_or(RowLayoutError::Bounds)?;
     let checked_value_4 = <[_]>::get(
-      &(*{
-        let checked_value_38 = <[_]>::get(&*mid, 2).ok_or(RowLayoutError::Bounds)?;
-        checked_value_38
-      }),
+      row_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1481,11 +1401,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m2 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_4));
+    let row_3 = mid.get(3).ok_or(RowLayoutError::Bounds)?;
     let checked_value_5 = <[_]>::get(
-      &(*{
-        let checked_value_39 = <[_]>::get(&*mid, 3).ok_or(RowLayoutError::Bounds)?;
-        checked_value_39
-      }),
+      row_3,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1493,11 +1411,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m3 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_5));
+    let row_4 = mid.get(4).ok_or(RowLayoutError::Bounds)?;
     let checked_value_6 = <[_]>::get(
-      &(*{
-        let checked_value_40 = <[_]>::get(&*mid, 4).ok_or(RowLayoutError::Bounds)?;
-        checked_value_40
-      }),
+      row_4,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1505,11 +1421,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m4 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_6));
+    let row_5 = mid.get(5).ok_or(RowLayoutError::Bounds)?;
     let checked_value_7 = <[_]>::get(
-      &(*{
-        let checked_value_41 = <[_]>::get(&*mid, 5).ok_or(RowLayoutError::Bounds)?;
-        checked_value_41
-      }),
+      row_5,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1517,11 +1431,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m5 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_7));
+    let row_6 = mid.get(6).ok_or(RowLayoutError::Bounds)?;
     let checked_value_8 = <[_]>::get(
-      &(*{
-        let checked_value_42 = <[_]>::get(&*mid, 6).ok_or(RowLayoutError::Bounds)?;
-        checked_value_42
-      }),
+      row_6,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1529,11 +1441,9 @@ fn v_filter_8tap_to_i16_avx2_inner(
       <&[i16; 8]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m6 = _mm256_cvtepi16_epi32(x86_64::_mm_loadu_si128(checked_value_8));
+    let row_7 = mid.get(7).ok_or(RowLayoutError::Bounds)?;
     let checked_value_10 = <[_]>::get(
-      &(*{
-        let checked_value_43 = <[_]>::get(&*mid, 7).ok_or(RowLayoutError::Bounds)?;
-        checked_value_43
-      }),
+      row_7,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1575,27 +1485,18 @@ fn v_filter_8tap_to_i16_avx2_inner(
 
     let sum = try_convolve8(filter, |ordinal| {
       let Ok(tap) = console_core_number_conversion::index(ordinal);
-      let checked_value_2 = <[_]>::get(
-        &(*{
-          let checked_value_9 = <[_]>::get(&*mid, tap).ok_or(RowLayoutError::Bounds)?;
-          checked_value_9
-        }),
-        column_index,
-      )
-      .ok_or(RowLayoutError::Bounds)?;
+      let row_tap = mid.get(tap).ok_or(RowLayoutError::Bounds)?;
+      let checked_value_2 = <[_]>::get(row_tap, column_index).ok_or(RowLayoutError::Bounds)?;
       Ok(i32::from(*checked_value_2))
     })?;
 
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
-      sum,
-      u32::from(sh),
-    )) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
+        sum,
+        u32::from(sh),
+      )) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())
@@ -1662,11 +1563,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
   for col in (0..vector_columns).step_by(16) {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
+    let row_0 = mid.first().ok_or(RowLayoutError::Bounds)?;
     let checked_value_2 = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, 0).ok_or(RowLayoutError::Bounds)?;
-        checked_value_36
-      }),
+      row_0,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1674,11 +1573,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m0 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_2));
+    let row_1 = mid.get(1).ok_or(RowLayoutError::Bounds)?;
     let checked_value_3 = <[_]>::get(
-      &(*{
-        let checked_value_37 = <[_]>::get(&*mid, 1).ok_or(RowLayoutError::Bounds)?;
-        checked_value_37
-      }),
+      row_1,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1686,11 +1583,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m1 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_3));
+    let row_2 = mid.get(2).ok_or(RowLayoutError::Bounds)?;
     let checked_value_4 = <[_]>::get(
-      &(*{
-        let checked_value_38 = <[_]>::get(&*mid, 2).ok_or(RowLayoutError::Bounds)?;
-        checked_value_38
-      }),
+      row_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1698,11 +1593,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m2 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_4));
+    let row_3 = mid.get(3).ok_or(RowLayoutError::Bounds)?;
     let checked_value_5 = <[_]>::get(
-      &(*{
-        let checked_value_39 = <[_]>::get(&*mid, 3).ok_or(RowLayoutError::Bounds)?;
-        checked_value_39
-      }),
+      row_3,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1710,11 +1603,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m3 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_5));
+    let row_4 = mid.get(4).ok_or(RowLayoutError::Bounds)?;
     let checked_value_6 = <[_]>::get(
-      &(*{
-        let checked_value_40 = <[_]>::get(&*mid, 4).ok_or(RowLayoutError::Bounds)?;
-        checked_value_40
-      }),
+      row_4,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1722,11 +1613,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m4 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_6));
+    let row_5 = mid.get(5).ok_or(RowLayoutError::Bounds)?;
     let checked_value_7 = <[_]>::get(
-      &(*{
-        let checked_value_41 = <[_]>::get(&*mid, 5).ok_or(RowLayoutError::Bounds)?;
-        checked_value_41
-      }),
+      row_5,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1734,11 +1623,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m5 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_7));
+    let row_6 = mid.get(6).ok_or(RowLayoutError::Bounds)?;
     let checked_value_8 = <[_]>::get(
-      &(*{
-        let checked_value_42 = <[_]>::get(&*mid, 6).ok_or(RowLayoutError::Bounds)?;
-        checked_value_42
-      }),
+      row_6,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1746,11 +1633,9 @@ fn v_filter_8tap_to_i16_avx512_inner(
       <&[i16; 16]>::try_from(_explicit_array_source).map_err(|_| RowLayoutError::Bounds)
     })?;
     let m6 = _mm512_cvtepi16_epi32(x86_64::_mm256_loadu_si256(checked_value_8));
+    let row_7 = mid.get(7).ok_or(RowLayoutError::Bounds)?;
     let checked_value_10 = <[_]>::get(
-      &(*{
-        let checked_value_43 = <[_]>::get(&*mid, 7).ok_or(RowLayoutError::Bounds)?;
-        checked_value_43
-      }),
+      row_7,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(RowLayoutError::Bounds)
@@ -1791,27 +1676,18 @@ fn v_filter_8tap_to_i16_avx512_inner(
 
     let sum = try_convolve8(filter, |ordinal| {
       let Ok(tap) = console_core_number_conversion::index(ordinal);
-      let checked_value_2 = <[_]>::get(
-        &(*{
-          let checked_value_9 = <[_]>::get(&*mid, tap).ok_or(RowLayoutError::Bounds)?;
-          checked_value_9
-        }),
-        column_index,
-      )
-      .ok_or(RowLayoutError::Bounds)?;
+      let row_tap = mid.get(tap).ok_or(RowLayoutError::Bounds)?;
+      let checked_value_2 = <[_]>::get(row_tap, column_index).ok_or(RowLayoutError::Bounds)?;
       Ok(i32::from(*checked_value_2))
     })?;
 
-    *{
-      let checked_value_18 =
-        <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)?;
-      checked_value_18
-    } = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
-      sum,
-      u32::from(sh),
-    )) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    *{ <[_]>::get_mut(&mut *dst_2, column_index).ok_or(RowLayoutError::Bounds)? } =
+      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(round_shift(
+        sum,
+        u32::from(sh),
+      )) {
+        ::core::result::Result::Ok(converted_position) => converted_position,
+      };
   }
 
   Ok(())

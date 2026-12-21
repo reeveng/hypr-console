@@ -1,18 +1,13 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Benchmarks of quadratic arclength approaches.
-
-#![allow(missing_docs, reason = "criterion emits undocumented functions")]
-
-// TODO: organize so there's less cut'n'paste from arclen_accuracy example.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
 use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv, QuadBez};
 
-// Based on http://www.malczak.linuxpl.com/blog/quadratic-bezier-curve-length/
 fn quad_arclen_analytical(q: QuadBez) -> f64 {
     let d2 = q.p0.to_vec2() - 2.0 * q.p1.to_vec2() + q.p2.to_vec2();
     let a = d2.hypot2();
@@ -31,8 +26,6 @@ fn quad_arclen_analytical(q: QuadBez) -> f64 {
             + a32 * (4.0 * c * a - b * b) * (((2.0 * a + b) * a2 + 2.0 * sabc) / (ba + c2)).ln())
 }
 
-/// Calculate arclength using Gauss-Legendre quadrature using formula from Behdad
-/// in <https://github.com/Pomax/BezierInfo-2/issues/77>
 fn gauss_arclen_3(q: QuadBez) -> f64 {
     let v0 = (-0.492943519233745 * q.p0.to_vec2()
         + 0.430331482911935 * q.p1.to_vec2()
@@ -64,8 +57,6 @@ fn awesome_quad_arclen3(q: QuadBez, accuracy: f64, depth: usize) -> f64 {
     }
 }
 
-/// Another implementation, using weights from
-/// <https://pomax.github.io/bezierinfo/legendre-gauss.html>
 fn gauss_arclen_n(q: QuadBez, coeffs: &[(f64, f64)]) -> f64 {
     let d = q.deriv();
     coeffs

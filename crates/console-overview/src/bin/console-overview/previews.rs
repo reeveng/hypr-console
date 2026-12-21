@@ -1,0 +1,339 @@
+//! One ordered capture, one reply and at most one follow-up. Every successful
+//! opening requests a refresh, even if the new desktop is empty. Publish::Latest
+//! then suppresses the previous opening's reply. Closing never waits for it.
+use std::collections::BTreeMap;
+use std::io;
+use std::os::fd::OwnedFd;
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
+
+use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
+use console_core_color::palette::Wearing;
+use console_core_computer_concepts::Equality;
+use console_core_never::Never;
+use console_core_shapes::Pixels;
+use console_core_state_machine::refresh::{Effect, Policy, Publish, Refresh, Request, State};
+use console_core_state_machine::{Machine, Service};
+use console_draw_painting::Frame;
+use console_draw_surface::{LocalWayland, Surface, standing::PreparedFrame};
+use console_operating_system_linux::{latch, run_shared};
+use console_overview::{CachedMetrics, Choosing, Overview, PlaceId, Scene, compose, pictures};
+
+use super::{Showing, Touch};
+
+const WIDEST: u32 = 480;
+type Reader = Refresh<Answer>;
+
+const POLICY: Policy = Policy {
+  publish: Publish::Latest,
+  reading: &[Service::Compositor, Service::Compute],
+  publishing: &[Service::Display],
+};
+
+struct Task {
+  laid: Box<Overview>,
+  front: Option<PlaceId>,
+  frame: Frame,
+}
+
+enum Answer {
+  Unavailable,
+  Ready {
+    task: Task,
+    pictures: BTreeMap<String, Pixels>,
+    painted: PreparedFrame,
+  },
+}
+
+fn geometry(surface: &Surface) -> Result<Option<Frame>, Never> {
+  let Ok(logical) = surface.logical();
+  let Ok(scale) = surface.scale();
+  Ok(logical.map(|points| {
+    let Ok(device) = scale.device(points);
+    Frame { points, device }
+  }))
+}
+
+impl Task {
+  fn requested(showing: &Showing, surface: &Surface) -> Result<Option<Self>, Never> {
+    let Ok(current) = geometry(surface);
+    Ok(match (showing, current) {
+      (Showing::Open { laid, front, .. }, Some(frame)) => laid
+        .cards
+        .iter()
+        .any(|card| !card.tiles.is_empty())
+        .then(|| Self {
+          laid: laid.clone(),
+          front: *front,
+          frame,
+        }),
+      (Showing::Edge { .. }, _) | (_, None) => None,
+    })
+  }
+
+  fn prepare(self, wearing: &Wearing, metrics: &CachedMetrics) -> Result<Answer, Never> {
+    let taken = match LocalWayland::run(pictures::capture(WIDEST)) {
+      Ok(taken) => taken,
+      Err(fault) => {
+        console_core_logging::warn!("overview capture: {fault}");
+        return Ok(Answer::Unavailable);
+      }
+    };
+    let pictures: BTreeMap<_, _> = taken
+      .into_iter()
+      .filter(|one| {
+        self
+          .laid
+          .cards
+          .iter()
+          .flat_map(|card| &card.tiles)
+          .any(|tile| tile.address == one.address)
+      })
+      .map(|one| (one.address, one.pixels))
+      .collect();
+
+    match Equality::from(pictures.is_empty()) {
+      Equality::Equal => return Ok(Answer::Unavailable),
+      Equality::Unequal => {}
+    }
+
+    let scene = Scene {
+      overview: &self.laid,
+      front: self.front,
+      pictures: &pictures,
+      wearing,
+      held: None,
+      landing: None,
+      resizing: None,
+      chosen: None,
+    };
+    let Ok(shapes) = compose(&scene, metrics);
+    let prepared = PreparedFrame::try_paint(self.frame.device, |target| {
+      shapes
+        .paint(target, self.frame, console_core_geometry::Point::default())
+        .map_err(io::Error::other)
+    });
+
+    match prepared {
+      Ok(painted) => Ok(Answer::Ready {
+        task: self,
+        pictures,
+        painted,
+      }),
+      Err(fault) => {
+        console_core_logging::warn!("painting previews: {fault}");
+        Ok(Answer::Unavailable)
+      }
+    }
+  }
+}
+
+impl Answer {
+  fn publish(
+    self,
+    showing: &mut Showing,
+    frame: Option<Frame>,
+  ) -> Result<Option<PreparedFrame>, Never> {
+    let (task, ready, painted) = match self {
+      Answer::Unavailable => return Ok(None),
+      Answer::Ready {
+        task,
+        pictures,
+        painted,
+      } => (task, pictures, painted),
+    };
+
+    match showing {
+      Showing::Edge { .. } => Ok(None),
+      Showing::Open {
+        laid,
+        front,
+        pictures,
+        touch,
+        choosing,
+      } => {
+        let same = *laid == task.laid && *front == task.front && frame == Some(task.frame);
+
+        match Equality::from(same) {
+          Equality::Unequal => return Ok(None),
+          Equality::Equal => *pictures = ready,
+        }
+
+        Ok(match (touch, choosing.as_ref()) {
+          (Touch::Lifted | Touch::Pressed { .. }, Choosing::Untouched) => Some(painted),
+          (Touch::Dragging(_) | Touch::Resizing { .. }, _)
+          | (_, Choosing::Window(_) | Choosing::Carrying(_)) => None,
+        })
+      }
+    }
+  }
+}
+
+pub(super) struct Previews {
+  reader: State,
+  worker: LatestValue<Task>,
+  replies: Receiver<Answer>,
+  pub(super) wake: OwnedFd,
+}
+
+impl Previews {
+  pub(super) fn start(wearing: Wearing) -> io::Result<Self> {
+    let pipe = latch::LocalWakeups::run(latch::pipe())?;
+    let (send, replies) = sync_channel(1);
+    let metrics = CachedMetrics::default();
+    let worker = HostWorkers::run(LatestValue::start(
+      "overview previews".to_owned(),
+      move |task: Task| {
+        let Ok(result) = task.prepare(&wearing, &metrics);
+
+        match send.try_send(result) {
+          Ok(()) => match run_shared(latch::signal(), &pipe.saying) {
+            Ok(()) => {}
+            Err(fault) => console_core_logging::warn!("waking overview: {fault}"),
+          },
+          Err(fault) => console_core_logging::debug!("delivering previews: {fault}"),
+        }
+
+        Ok(())
+      },
+    ))?;
+    let Ok(initial) = Reader::initial_transition(&POLICY, None);
+    Ok(Self {
+      reader: initial.state,
+      worker,
+      replies,
+      wake: pipe.waiting,
+    })
+  }
+
+  pub(super) fn opened(&mut self, showing: &mut Showing, surface: &Surface) -> Result<(), Never> {
+    let Ok(_read) = self.advance(Request::Refresh, showing, surface);
+    Ok(())
+  }
+
+  pub(super) fn receive(
+    &mut self,
+    showing: &mut Showing,
+    surface: &Surface,
+  ) -> Result<Option<PreparedFrame>, WorkerStopped> {
+    let Ok(()) = latch::LocalWakeups::run(latch::drain(&self.wake));
+
+    match self.replies.try_recv() {
+      Ok(answer) => {
+        let Ok(frame) = self.advance(Request::Completed(answer), showing, surface);
+        Ok(frame)
+      }
+      Err(TryRecvError::Empty) => Ok(None),
+      Err(TryRecvError::Disconnected) => Err(WorkerStopped),
+    }
+  }
+
+  fn advance(
+    &mut self,
+    request: Request<Answer>,
+    showing: &mut Showing,
+    surface: &Surface,
+  ) -> Result<Option<PreparedFrame>, Never> {
+    let Ok(turn) = Reader::transition(self.reader, request);
+    self.reader = turn.state;
+
+    for effect in turn.effects {
+      match effect {
+        Effect::Read(_) => {
+          let Ok(task) = Task::requested(showing, surface);
+          let submitted = match task {
+            Some(work) => Some(self.worker.submit(work)),
+            None => None,
+          };
+
+          match submitted {
+            Some(Ok(())) => {}
+            Some(Err(WorkerStopped)) | None => {
+              let Ok(rejected) = Reader::transition(self.reader, Request::Rejected);
+              self.reader = rejected.state;
+            }
+          }
+        }
+        Effect::Publish(_, answer) => {
+          let Ok(frame) = geometry(surface);
+          return answer.publish(showing, frame);
+        }
+      }
+    }
+
+    Ok(None)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_geometry::{Point, Size};
+  use console_overview::{Dragged, Stroke, overview};
+
+  #[test]
+  fn reopening_discards_the_in_flight_answer_and_coalesces_new_reads() {
+    let Ok(start) = Reader::initial_transition(&POLICY, None);
+    let Ok(first) = Reader::transition(start.state, Request::Refresh);
+    assert!(matches!(first.effects.as_slice(), [Effect::Read(_)]));
+    let Ok(second) = Reader::transition(first.state, Request::Refresh);
+    let Ok(third) = Reader::transition(second.state, Request::Refresh);
+    assert!(second.effects.is_empty() && third.effects.is_empty());
+    let Ok(old) = Reader::transition(third.state, Request::Completed(Answer::Unavailable));
+    assert!(matches!(old.effects.as_slice(), [Effect::Read(_)]));
+    let Ok(rejected) = Reader::transition(old.state, Request::Rejected);
+    let Ok(retry) = Reader::transition(rejected.state, Request::Refresh);
+    assert!(matches!(retry.effects.as_slice(), [Effect::Read(_)]));
+  }
+
+  #[test]
+  fn a_completed_frame_cannot_cover_a_drag_or_a_different_surface() -> io::Result<()> {
+    let size = Size {
+      width: 800,
+      height: 480,
+    };
+    let frame = Frame {
+      device: size,
+      points: size,
+    };
+    let Ok(laid) = overview(&[], size);
+    let answer = || -> io::Result<Answer> {
+      let painted = PreparedFrame::paint(size, |_| Ok(()))?;
+      Ok(Answer::Ready {
+        task: Task {
+          laid: Box::new(laid.clone()),
+          front: None,
+          frame,
+        },
+        pictures: BTreeMap::new(),
+        painted,
+      })
+    };
+    let opened = |touch| Showing::Open {
+      laid: Box::new(laid.clone()),
+      front: None,
+      touch,
+      choosing: Box::new(Choosing::Untouched),
+      pictures: BTreeMap::new(),
+    };
+    let finger = Point { x: 100.0, y: 120.0 };
+    let held = Dragged {
+      address: "held".to_owned(),
+      frame: laid.close,
+      stroke: Stroke {
+        from: finger,
+        at: finger,
+      },
+    };
+    let dragging_answer = answer()?;
+    let Ok(dragging) = dragging_answer.publish(&mut opened(Touch::Dragging(held)), Some(frame));
+    let resized_answer = answer()?;
+    let Ok(resized) = resized_answer.publish(&mut opened(Touch::Lifted), None);
+    let hidden_answer = answer()?;
+    let Ok(hidden) = hidden_answer.publish(&mut Showing::Edge { from: None }, Some(frame));
+    let idle_answer = answer()?;
+    let Ok(idle) = idle_answer.publish(&mut opened(Touch::Lifted), Some(frame));
+    assert!(dragging.is_none() && resized.is_none() && hidden.is_none());
+    assert!(idle.is_some());
+    Ok(())
+  }
+}

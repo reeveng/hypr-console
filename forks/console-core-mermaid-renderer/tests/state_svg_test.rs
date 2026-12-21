@@ -31,7 +31,6 @@ use merman_render::text::{
     DeterministicTextMeasurer, TextMeasurer, TextMetrics, TextStyle, WrapMode,
 };
 
-// These fixtures exercise the classic terminal contract; Mermaid 12 defaults are tested separately.
 fn classic_engine() -> MermaidEngine {
     MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
@@ -42,8 +41,6 @@ fn classic_engine() -> MermaidEngine {
     )
 }
 
-// Typed adapter fixtures select their Mermaid baseline through the recipe, leaving
-// external configuration free to own only the properties each case authors.
 fn classic_typed_engine() -> MermaidEngine {
     MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
@@ -620,8 +617,6 @@ fn render_strict_state_svg_with_theme_and_config(
         .unwrap_or_else(|error| panic!("parse strict {origin} State source: {error}"))
         .unwrap_or_else(|| panic!("detect strict {origin} State source"))
         .into_presentation();
-    // Raw recipe compatibility remains an escape hatch. These cases verify typed
-    // family terminals and exact family evidence independently of that residual.
     let session = RenderEnvironment::deterministic()
         .with_theme_portability_requirement(ThemePortabilityRequirement::BestEffort)
         .begin_session_with_theme(theme)
@@ -1741,9 +1736,6 @@ fn state_terminal_owner_config_for_origin(
         return config;
     }
 
-    // `theme-base` does not admit `stateBorder` as a source-authored variable. The State writer
-    // resolves that terminal through `stateBorder -> nodeBorder`, so the source witness must own
-    // the surviving fallback while the site witness continues to exercise the preferred path.
     let theme = config
         .get("theme")
         .and_then(serde_json::Value::as_str)
@@ -3285,7 +3277,6 @@ fn state_neo_composite_body_fill_uses_its_winning_background_owner() {
                     config["themeVariables"][body_key] = serde_json::json!(BODY_BACKGROUND);
                 }
                 for origin in ["site", "source"] {
-                    // Select the baseline at initialization so source fields own only their properties.
                     let mut baseline_config = if origin == "site" {
                         config.clone()
                     } else {
@@ -5057,8 +5048,6 @@ fn native_state_node_styled_start_anchor_uses_run_ink_union() {
             .descendants()
             .find(|node| node.has_tag_name("text"))
             .expect("native State node text");
-        // Start-anchored rows share their origin, not their individual advance centers.
-        // Keep the existing 8px shape padding on each side of the measured ink union.
         let ink_width = ink_right - ink_left;
         let shape_width = shape
             .attribute("width")
@@ -5120,8 +5109,6 @@ fn native_state_transition_styled_bbox_preserves_symmetric_padding() {
         .descendants()
         .find(|node| node.attribute("class") == Some("background"))
         .expect("edge label background");
-    // The italic tspan owns its leading space: advances are 32 + 30, with 10px right overhang.
-    // Centering the 62px row requires a 41px half-width, plus the existing 2px padding.
     assert_eq!(layout_label.width, 86.0, "{svg}");
     assert_eq!(background.attribute("width"), Some("86"), "{svg}");
     let label_x = label
@@ -5401,7 +5388,6 @@ fn native_state_transition_labels_share_layout_background_and_measured_text_orig
         );
         let ink_top_y = first_baseline_y + bbox_y - f64::from(font_size_px);
         assert!((ink_top_y - 2.0).abs() <= 1e-9, "{case}: {svg}");
-        // createText pads the terminal ink bbox by 2px and advances rows by 1.1em.
         let mut ink_bottom_y = f64::NEG_INFINITY;
         for ((index, row), line) in rows.iter().enumerate().zip(measured_text.lines()) {
             let visible = row
@@ -7545,7 +7531,6 @@ fn state_composite_paint_uses_large_and_multiline_title_measurements() {
                 };
                 let outer = rect("outer");
                 let inner = rect("inner");
-                // clusters.js reserves the full painted bbox plus the fixed border gap.
                 assert!(
                     (number(inner, "y") - number(outer, "y") - title_height - 2.0).abs() < 0.001,
                     "{layout}, html={html_labels}, title={title}"
@@ -7791,8 +7776,6 @@ Active --> Active: LOG
     let (label_x, label_y) = state_edge_label_position(svg, "edge1");
     let edge = layout.edges.iter().find(|edge| edge.id == "edge1").unwrap();
     let anchor = edge.label.as_ref().unwrap();
-    // This symmetric self-loop keeps the same route midpoint after cluster clipping.
-    // Mermaid 12.1 therefore preserves the layout anchor, including its label offset.
     let expected_x = anchor.x;
     let expected_y = anchor.y;
     let midpoint_y = (points[1].y + points[2].y) / 2.0;
@@ -8235,9 +8218,6 @@ fn state_svg_preserves_ordered_shadow_inputs_and_accumulated_bounds() {
 
 #[test]
 fn state_svg_plain_rect_radius_uses_effective_theme_for_both_label_modes() {
-    // Pinned roundedRect -> drawRect keeps State's preset radius 10 for numeric
-    // zero, while the truthy string "0" explicitly draws square corners.
-    // Theme Neo supplies radius 3 and Redux supplies 12, independently of look.
     for (look, theme, radius, expected) in [
         ("neo", "neo", None, 3.0),
         ("neo", "redux", None, 12.0),
@@ -8285,8 +8265,6 @@ fn state_svg_plain_rect_radius_uses_effective_theme_for_both_label_modes() {
 
 #[test]
 fn state_svg_small_terminal_shadow_uses_effective_theme_and_look() {
-    // stateStart/stateEnd choose the small filter using nodeShadow, independently
-    // of look=neo and dropShadow; a hand-drawn terminal never gets this override.
     for (look, theme, shadow, expected) in [
         ("neo", "neo", None, false),
         ("neo", "redux", None, true),

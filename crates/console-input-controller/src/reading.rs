@@ -65,7 +65,7 @@ enum Meant {
 }
 
 impl From {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn path_from_environment<Dependency: Locations>(
     self,
   ) -> impl portable::Effect<Option<String>, Never, Dependency> {
@@ -194,7 +194,7 @@ struct Stepping {
 enum Repeat {
   #[default]
   Idle,
-  Held(Stepping),
+  Pressed(Stepping),
 }
 
 enum PressStatus {
@@ -514,7 +514,7 @@ impl Controller {
 
         match repeats {
           RepeatMode::WhileHeld => {
-            self.repeat = Repeat::Held(Stepping {
+            self.repeat = Repeat::Pressed(Stepping {
               button,
               action: action.clone(),
               until: Seconds(STEP_AFTER),
@@ -545,7 +545,7 @@ impl Controller {
     };
 
     match &self.repeat {
-      Repeat::Held(held) => match Equality::from(held.button == button) {
+      Repeat::Pressed(held) => match Equality::from(held.button == button) {
         Equality::Equal => self.repeat = Repeat::Idle,
         Equality::Unequal => {}
       },
@@ -639,7 +639,7 @@ impl Controller {
 
   fn tick_repeat(&mut self, seconds: Seconds) -> Result<Vec<Effect>, Never> {
     let held = match &mut self.repeat {
-      Repeat::Held(held) => held,
+      Repeat::Pressed(held) => held,
       Repeat::Idle => return Ok(Vec::new()),
     };
 
@@ -662,7 +662,7 @@ impl Controller {
     let Ok(finger) = self.finger.wake();
 
     let stepping = match self.repeat {
-      Repeat::Held(_) => Wake::Within(POLL),
+      Repeat::Pressed(_) => Wake::Within(POLL),
       Repeat::Idle => Wake::OnInput,
     };
 

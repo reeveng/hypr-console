@@ -25,11 +25,11 @@ pub struct MovePaths<'a> {
 }
 
 pub enum Move {
-  Done,
+  Finished,
   Skipped,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn move_home<'a, Places: Locations, Files: FileSystem + Writer, Processes: Commands>(
   paths: HomeMove<'a>,
 ) -> impl Effect<Move, io::Error, (Places, Files, Processes)> + 'a {
@@ -77,7 +77,7 @@ fn checked_relative(path: &Path) -> io::Result<RelativePath<'_>> {
   RelativePath::new(path).map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn move_pictures<'a, Files: FileSystem + Writer, Processes: Commands>(
   paths: MovePaths<'a>,
 ) -> impl Effect<(), io::Error, (Files, Processes)> + 'a {
@@ -127,7 +127,7 @@ fn move_pictures_with(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sweep<'a, Files: FileSystem + Writer, Processes: Commands>(
   destination: &'a Path,
   patterns: &'a [String],
@@ -242,7 +242,7 @@ fn moved(
   commands: &mut impl Commands,
 ) -> io::Result<Move> {
   match rename_without_overwriting(from, to).run(files) {
-    Ok(()) => Ok(Move::Done),
+    Ok(()) => Ok(Move::Finished),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::CrossesDevices) {
       Ordering::Equal => move_across_mounts(MovePaths { from, to }, files, commands),
       Ordering::Less | Ordering::Greater => match (
@@ -283,7 +283,7 @@ fn checked_source(from: &Path, files: &mut impl FileSystem) -> io::Result<Move> 
   Ok(match filesystem::link_metadata(from).run(files) {
     Ok(_present) => Move::Skipped,
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      Ordering::Equal => Move::Done,
+      Ordering::Equal => Move::Finished,
       Ordering::Less | Ordering::Greater => {
         console_core_logging::warn!("cannot check migration source {}: {fault}", from.display());
         Move::Skipped

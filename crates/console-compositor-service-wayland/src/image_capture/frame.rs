@@ -58,14 +58,14 @@ enum Effect {
   Copy(WlBuffer),
   Ready { when: Duration, size: Size<u32> },
   Failed(FailureReason),
-  Refused(Violation),
+  Rejected(Violation),
 }
 
 impl EffectDependencies for Effect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
       Self::Copy(_) => &[Service::Display, Service::FileSystem, Service::Clock],
-      Self::Ready { .. } | Self::Failed(_) | Self::Refused(_) => &[Service::Display],
+      Self::Ready { .. } | Self::Failed(_) | Self::Rejected(_) => &[Service::Display],
     })
   }
 }
@@ -118,7 +118,7 @@ impl State {
   fn client(self, request: ClientRequest) -> Result<Turn, Never> {
     let (state, effect) = match (self, request) {
       (active @ (Self::Pending(_) | Self::Copying | Self::Finished), _) => {
-        (active, Some(Effect::Refused(Violation::AlreadyCaptured)))
+        (active, Some(Effect::Rejected(Violation::AlreadyCaptured)))
       }
       (Self::AwaitingBuffer | Self::Attached(_), ClientRequest::Attach(buffer)) => {
         (Self::Attached(buffer), None)
@@ -126,13 +126,13 @@ impl State {
       (waiting, ClientRequest::Damage(area)) => {
         let invalid =
           area.origin.x < 0 || area.origin.y < 0 || area.size.width <= 0 || area.size.height <= 0;
-        let fault = invalid.then_some(Effect::Refused(Violation::InvalidDamage));
+        let fault = invalid.then_some(Effect::Rejected(Violation::InvalidDamage));
 
         (waiting, fault)
       }
       (Self::AwaitingBuffer, ClientRequest::Capture(_)) => (
         Self::AwaitingBuffer,
-        Some(Effect::Refused(Violation::MissingBuffer)),
+        Some(Effect::Rejected(Violation::MissingBuffer)),
       ),
       (Self::Attached(buffer), ClientRequest::Capture(size)) => {
         let compatibility = buffer
@@ -174,7 +174,7 @@ impl Frame {
       Some(Effect::Ready { when, size }) => {
         let Ok(()) = self.ready(when, size);
       }
-      Some(Effect::Refused(problem)) => {
+      Some(Effect::Rejected(problem)) => {
         let (error, message) = match problem {
           Violation::AlreadyCaptured => {
             (Error::AlreadyCaptured, "the capture was already requested")

@@ -93,7 +93,7 @@ pub enum Status {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Job {
+pub enum Task {
   Scan,
   Cover,
   Selection,
@@ -133,7 +133,7 @@ pub enum Request {
   Select(Vec<(PathBuf, Visibility)>),
   Finished {
     id: u64,
-    job: Job,
+    job: Task,
     status: ExitStatus,
   },
 }
@@ -253,10 +253,10 @@ impl Management {
       },
       Request::Finished { id, job, status } => {
         let Ok(completion) = match job {
-          Job::Scan => self.scan.finished(id, status),
-          Job::Cover => self.cover.finished(id, status),
-          Job::Selection => self.saving.finished(id, status),
-          Job::Search => self.search_finished(id, status),
+          Task::Scan => self.scan.finished(id, status),
+          Task::Cover => self.cover.finished(id, status),
+          Task::Selection => self.saving.finished(id, status),
+          Task::Search => self.search_finished(id, status),
         };
 
         match completion {
@@ -417,6 +417,20 @@ impl Status {
   }
 }
 
+enum RecordingMatch {
+  Same,
+  Different,
+}
+
+impl From<bool> for RecordingMatch {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Same,
+      false => Self::Different,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -464,12 +478,12 @@ mod tests {
 
     let Ok((second_finished, _redraw)) = already_pending.update(Request::Finished {
       id: 2,
-      job: Job::Search,
+      job: Task::Search,
       status: ExitStatus::Failure(None),
     });
     let Ok((both_finished, _redraw)) = second_finished.update(Request::Finished {
       id: 1,
-      job: Job::Search,
+      job: Task::Search,
       status: ExitStatus::Success,
     });
     assert_eq!(
@@ -519,7 +533,7 @@ mod tests {
     assert!(opened_again.is_empty());
     let Ok((finished, _redraw)) = still_scanning.update(Request::Finished {
       id: 1,
-      job: Job::Scan,
+      job: Task::Scan,
       status: ExitStatus::Failure(None),
     });
     let Ok((still_finished, reopened)) = finished.update(Request::Opened);
@@ -536,24 +550,10 @@ mod tests {
     assert!(second.is_empty());
     let Ok((state_3, reply)) = state_2.update(Request::Finished {
       id: 0,
-      job: Job::Scan,
+      job: Task::Scan,
       status: ExitStatus::Success,
     });
     assert_eq!(state_3.scan, Status::Pending(1));
     assert!(reply.is_empty());
-  }
-}
-
-enum RecordingMatch {
-  Same,
-  Different,
-}
-
-impl From<bool> for RecordingMatch {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Same,
-      false => Self::Different,
-    }
   }
 }

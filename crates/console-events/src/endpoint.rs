@@ -106,6 +106,40 @@ impl Endpoint {
   }
 }
 
+fn bind(path: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
+  let occupied = match unix_stream::bind(path).run(host.sockets()) {
+    Ok(listener) => return Ok(listener),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::AddrInUse) {
+      Ordering::Equal => fault,
+      Ordering::Less | Ordering::Greater => return Err(fault),
+    },
+  };
+  let metadata = filesystem::link_metadata(path).run(host.files())?;
+
+  match FileType::from_raw_mode(metadata.mode()) {
+    FileType::Socket => {}
+    FileType::RegularFile
+    | FileType::Directory
+    | FileType::Symlink
+    | FileType::Fifo
+    | FileType::CharacterDevice
+    | FileType::BlockDevice
+    | FileType::Unknown => return Err(occupied),
+  }
+
+  match unix_stream::connect(path).run(host.sockets()) {
+    Ok(_listener) => Err(occupied),
+    Err(fault) => match fault.kind().cmp(&ErrorKind::ConnectionRefused) {
+      Ordering::Equal => {
+        filesystem::remove_file(path).run(host.files())?;
+
+        unix_stream::bind(path).run(host.sockets())
+      }
+      Ordering::Less | Ordering::Greater => Err(fault),
+    },
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use crate::host::LocalRelay;
@@ -182,39 +216,5 @@ mod tests {
     LocalFiles::run(filesystem::remove_folder_tree(&directory))?;
 
     Ok(())
-  }
-}
-
-fn bind(path: &Path, host: &mut impl Host) -> io::Result<UnixListener> {
-  let occupied = match unix_stream::bind(path).run(host.sockets()) {
-    Ok(listener) => return Ok(listener),
-    Err(fault) => match fault.kind().cmp(&ErrorKind::AddrInUse) {
-      Ordering::Equal => fault,
-      Ordering::Less | Ordering::Greater => return Err(fault),
-    },
-  };
-  let metadata = filesystem::link_metadata(path).run(host.files())?;
-
-  match FileType::from_raw_mode(metadata.mode()) {
-    FileType::Socket => {}
-    FileType::RegularFile
-    | FileType::Directory
-    | FileType::Symlink
-    | FileType::Fifo
-    | FileType::CharacterDevice
-    | FileType::BlockDevice
-    | FileType::Unknown => return Err(occupied),
-  }
-
-  match unix_stream::connect(path).run(host.sockets()) {
-    Ok(_listener) => Err(occupied),
-    Err(fault) => match fault.kind().cmp(&ErrorKind::ConnectionRefused) {
-      Ordering::Equal => {
-        filesystem::remove_file(path).run(host.files())?;
-
-        unix_stream::bind(path).run(host.sockets())
-      }
-      Ordering::Less | Ordering::Greater => Err(fault),
-    },
   }
 }

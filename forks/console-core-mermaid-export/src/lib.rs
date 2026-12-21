@@ -27,10 +27,6 @@ pub use fonts::{
     FontSource, NativeFontContext, NativeFontError, NativeFontLimits, NativeFontOptions,
 };
 
-/// Returns production Cousine regular, bold, and italic font bytes in that order.
-///
-/// Chain caller fonts before this iterator to give them precedence over bundled faces.
-/// The fonts' OFL license and provenance are retained in `assets/fonts/`.
 #[cfg(feature = "bundled-fonts")]
 pub fn bundled_font_data() -> impl Iterator<Item = Vec<u8>> {
     [
@@ -42,7 +38,6 @@ pub fn bundled_font_data() -> impl Iterator<Item = Vec<u8>> {
     .map(<[u8]>::to_vec)
 }
 
-/// Reports the actual feature-unified system-font discovery capability of this dependency.
 #[cfg(any(
     feature = "native-fonts",
     feature = "system-fonts",
@@ -152,7 +147,6 @@ pub enum ExportError {
     BackendWorkerPanic,
 }
 
-/// Stable resource metadata for an export failure.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -164,7 +158,6 @@ pub struct ExportResourceLimitDetails {
     pub cause: ExportResourceLimitCause,
 }
 
-/// Stable reason for an export resource rejection.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -175,7 +168,6 @@ pub enum ExportResourceLimitCause {
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 impl ExportError {
-    /// Returns transport-neutral resource metadata without exposing exporter-internal field names.
     #[must_use]
     pub fn resource_limit_details(&self) -> Option<ExportResourceLimitDetails> {
         let (limit_id, phase, actual, max, cause) = match self {
@@ -288,7 +280,6 @@ impl ExportError {
         })
     }
 
-    /// Returns the resource owner recorded by the originating adapter.
     #[must_use]
     pub fn resource_limit_provenance(&self) -> Option<OperationResourceProvenance> {
         match self {
@@ -447,26 +438,19 @@ pub const DEFAULT_MAX_RASTER_SIDE_LENGTH: u32 = 4096;
 #[cfg(any(feature = "png", feature = "jpeg"))]
 pub const DEFAULT_MAX_RASTER_PIXELS: u64 =
     (DEFAULT_MAX_RASTER_SIDE_LENGTH as u64) * (DEFAULT_MAX_RASTER_SIDE_LENGTH as u64);
-/// Aggregate pixels retained as localized PDF filter images before sampling is reduced.
 #[cfg(feature = "pdf")]
 pub const DEFAULT_MAX_PDF_FILTER_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
-/// Maximum intrinsic pixels accepted for one embedded raster image by default.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_DECODED_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
-/// Maximum aggregate intrinsic pixels accepted across embedded raster images by default.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_TOTAL_DECODED_IMAGE_PIXELS: u64 = 32 * 1024 * 1024;
-/// Maximum decoded data-URL bytes accepted for one embedded image before usvg parsing.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_EMBEDDED_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
-/// Maximum aggregate decoded data-URL bytes accepted before usvg parsing.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_TOTAL_EMBEDDED_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_SVG_ISOLATION_DEPTH: usize = 8;
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
-// Two sRGB shadows lower to at most ten standard SVG primitives. Keep this finite backend cap
-// aligned with that bounded composition; the separate total-primitive ceiling still applies.
 pub const DEFAULT_MAX_FILTER_PRIMITIVES_PER_FILTER: usize = 10;
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_TOTAL_FILTER_PRIMITIVES: usize = 128;
@@ -475,7 +459,6 @@ pub const DEFAULT_MAX_SVG_SUBROOTS: usize = 4096;
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 pub const DEFAULT_MAX_NESTED_SVG_IMAGES: usize = 64;
 
-/// Stable binding metadata for native export limits owned by this crate.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -593,8 +576,6 @@ const PDF_RESOURCE_LIMIT_DESCRIPTORS: [ExportResourceLimitDescriptor; 1] =
         minimum_value: 1,
     }];
 
-// These are backend recursion guards, not caller policy knobs. They remain active for the
-// trusted-input profile and are exposed only so resource failures have discoverable stable IDs.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 const SVG_CONVERSION_HARD_CAP_DESCRIPTORS: [ExportResourceLimitDescriptor; 5] = [
     ExportResourceLimitDescriptor {
@@ -639,7 +620,6 @@ const SVG_CONVERSION_HARD_CAP_DESCRIPTORS: [ExportResourceLimitDescriptor; 5] = 
     },
 ];
 
-/// Returns the export limits compiled into the concrete feature closure.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[must_use]
 pub fn export_resource_limit_descriptors() -> Vec<ExportResourceLimitDescriptor> {
@@ -653,7 +633,6 @@ pub fn export_resource_limit_descriptors() -> Vec<ExportResourceLimitDescriptor>
     descriptors
 }
 
-/// Returns the outputs that can enforce one export-owned resource limit.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[must_use]
 pub fn export_resource_limit_output_ids(stable_id: &str) -> Option<&'static [&'static str]> {
@@ -686,7 +665,6 @@ pub fn export_resource_limit_output_ids(stable_id: &str) -> Option<&'static [&'s
     None
 }
 
-/// Returns the profile value for an export-owned resource limit.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[must_use]
 pub fn export_resource_profile_value(
@@ -797,11 +775,6 @@ where
     settle_export_result(control, job(control))
 }
 
-/// Optional display box for target-aware rasterization.
-///
-/// Browser previews typically draw Mermaid SVG as vector content inside a container. A headless
-/// rasterizer has to allocate a full pixmap, so UI hosts should pass the visible container size
-/// here and use [`RasterOptions::scale`] for device-pixel ratio.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RasterFitBox {
@@ -837,7 +810,6 @@ impl RasterFitBox {
     }
 }
 
-/// Resource budget applied before allocating the output pixmap.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RasterSizeLimit {
@@ -896,7 +868,6 @@ impl Default for RasterSizeLimit {
 #[derive(Debug, Clone)]
 pub struct RasterOptions {
     pub scale: f32,
-    /// Optional solid color composited behind SVG pixels. This is not the diagram theme canvas.
     pub matte: Option<String>,
     pub jpeg_quality: u8,
     pub fit_to: Option<RasterFitBox>,
@@ -907,7 +878,6 @@ pub struct RasterOptions {
     pub font_context: Option<NativeFontContext>,
 }
 
-/// Resource budget checked before and after usvg resolves embedded images.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmbeddedImageLimit {
@@ -959,11 +929,6 @@ impl Default for EmbeddedImageLimit {
     }
 }
 
-/// Optional host-system font capability shared by native PNG, JPEG, and PDF exporters.
-///
-/// This static contract reports what a compiled backend can do. A concrete export consults this
-/// source only when its sealed font-source policy permits it; [`ExportFontPlan`] reports whether
-/// usvg actually selected a host face.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -975,7 +940,6 @@ pub struct SystemFontEnvironmentContract {
     pub resource_bounded: bool,
 }
 
-/// Embedded-image behavior shared by the native PNG, JPEG, and PDF exporters.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -986,20 +950,14 @@ pub struct EmbeddedImageEnvironmentContract {
     pub default_limits: EmbeddedImageLimit,
 }
 
-/// Runtime environment facts owned by a compiled export backend.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExportEnvironmentContract {
-    /// System font discovery available to this target, or `None` when it cannot discover fonts.
-    /// Availability does not imply that every operation consults or selects a system font.
     pub system_fonts: Option<SystemFontEnvironmentContract>,
     pub embedded_images: EmbeddedImageEnvironmentContract,
 }
 
-/// Returns the runtime environment contract for a compiled native export output.
-///
-/// SVG and ASCII do not pass through this exporter and therefore return `None`.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[must_use]
 pub fn output_environment_contract(output_id: &str) -> Option<ExportEnvironmentContract> {
@@ -1029,9 +987,6 @@ pub fn output_environment_contract(output_id: &str) -> Option<ExportEnvironmentC
     })
 }
 
-/// Structural limits checked on the parsed usvg tree before resvg or krilla-svg recurse through
-/// it. These limits complement output-pixel and embedded-image budgets; they do not claim to be a
-/// byte-exact model of third-party allocator behavior.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SvgConversionLimits {
@@ -1072,21 +1027,15 @@ impl Default for SvgConversionLimits {
     }
 }
 
-/// Controls how vector content is placed on a PDF page.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum PdfPagePolicy {
-    /// Use the SVG's intrinsic dimensions as the PDF page dimensions.
     #[default]
     FitSvg,
-    /// Scale the SVG uniformly to fit a fixed page and center it without cropping.
     Fixed { width_pt: f32, height_pt: f32 },
-    /// Match browser PDF sizing: constrain responsive SVG width in CSS pixels, then convert
-    /// CSS pixels to PDF points at 96 CSS pixels per inch.
     FitCssWidth { max_width_px: f32 },
 }
 
-/// Aggregate pixel budget for localized filter images retained in a vector PDF.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PdfFilterImageLimit {
@@ -1119,21 +1068,14 @@ impl Default for PdfFilterImageLimit {
     }
 }
 
-/// Vector PDF conversion options, intentionally separate from pixel allocation limits.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct PdfOptions {
-    /// PDF page sizing and content placement policy.
     pub page_policy: PdfPagePolicy,
-    /// Optional solid paint behind SVG content on the PDF page.
     pub page_paint: Option<String>,
-    /// Requested sampling scale for SVG filters embedded in the PDF.
     pub filter_scale: f32,
-    /// Aggregate budget for localized filter images retained in the PDF.
     pub filter_image_limit: PdfFilterImageLimit,
-    /// Header-derived pixel budget for embedded PNG/JPEG/GIF/WebP images.
     pub embedded_image_limit: EmbeddedImageLimit,
-    /// Structural budget shared with PNG/JPEG conversion.
     pub conversion_limits: SvgConversionLimits,
     #[cfg(feature = "native-fonts")]
     pub font_context: Option<NativeFontContext>,
@@ -1272,7 +1214,6 @@ pub struct RasterPlan {
     pub limited: bool,
 }
 
-/// Plan for localized SVG filter images embedded in a vector PDF.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfFilterImagePlan {
@@ -1284,7 +1225,6 @@ pub struct PdfFilterImagePlan {
     pub limited: bool,
 }
 
-/// Preflight facts for embedded image resources and decoded raster images.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmbeddedImagePlan {
@@ -1296,13 +1236,10 @@ pub struct EmbeddedImagePlan {
     pub total_pixels: u64,
 }
 
-/// Structural work discovered in the usvg tree before a recursive backend is entered.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SvgConversionPlan {
-    /// Total resolved usvg nodes traversed before backend conversion.
     pub tree_nodes: usize,
-    /// Maximum resolved `usvg` group depth observed before backend conversion.
     pub max_tree_depth: usize,
     pub max_isolation_depth: usize,
     pub filtered_groups: usize,
@@ -1311,7 +1248,6 @@ pub struct SvgConversionPlan {
     pub nested_svg_images: usize,
 }
 
-/// Solid RGBA color accepted by native export compositing.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportRgbaColor {
@@ -1351,7 +1287,6 @@ impl ExportRgbaColor {
     }
 }
 
-/// Concrete pixel output selected from one prepared raster tree.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1360,7 +1295,6 @@ pub enum RasterOutputKind {
     Jpeg,
 }
 
-/// Frozen resource, allocation, font, and compositing evidence for one raster export.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RasterExportReport {
@@ -1385,19 +1319,10 @@ impl RasterExportReport {
         self.native_filter_receipt
     }
 
-    /// Returns whether directional filter offsets may differ from their SVG transform.
-    ///
-    /// The native raster backend renders these effects with scale magnitudes and can lose
-    /// rotation, shear or reflection. Best-effort export still produces the diagram; callers
-    /// should disclose this paint-quality limitation or reject it under an exactness policy.
     pub const fn directional_filter_transform_residual(self) -> bool {
         self.directional_filter_transform_residual
     }
 
-    /// Returns whether converted HTML label styles can differ in the native CSS backend.
-    ///
-    /// This quality observation is retained from the sealed SVG's terminal validation. It does
-    /// not authorize resources, relax SVG safety, or prevent best-effort image encoding.
     pub const fn fallback_css_residual(self) -> bool {
         self.fallback_css_residual
     }
@@ -1422,12 +1347,10 @@ impl RasterExportReport {
         self.fonts
     }
 
-    /// Returns the effective output matte. JPEG always reports an opaque value.
     pub const fn matte(self) -> Option<ExportRgbaColor> {
         self.matte
     }
 
-    /// Returns whether the output format supplied the matte rather than the caller.
     pub const fn matte_defaulted(self) -> bool {
         self.matte_defaulted
     }
@@ -1445,7 +1368,6 @@ struct RasterReportSeed {
     fonts: ExportFontPlan,
 }
 
-/// PDF page geometry frozen before filter planning and encoding.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfPagePlan {
@@ -1484,7 +1406,6 @@ impl PdfPagePlan {
     }
 }
 
-/// Frozen resource, page, filter, font, and compositing evidence for one PDF export.
 #[cfg(feature = "pdf")]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PdfExportReport {
@@ -1515,27 +1436,14 @@ impl PdfExportReport {
         self.native_filter_fully_localized
     }
 
-    /// Returns whether offsets inside a localized filter image may paint in a different direction.
-    ///
-    /// Vector ancestor transforms remain supported. A transform on the rasterized group or its
-    /// descendants can expose the raster backend's offset limitation. Best-effort export still
-    /// produces the diagram and reports this paint-quality residual.
     pub const fn directional_filter_transform_residual(self) -> bool {
         self.directional_filter_transform_residual
     }
 
-    /// Returns whether a dimensionless SVG's derived PDF viewport can clip its layer bounds.
-    ///
-    /// This reports best-effort output without changing the sealed SVG. An explicit viewBox or
-    /// width and height define a caller-owned viewport and do not produce this residual.
     pub const fn implicit_viewport_clipping_residual(self) -> bool {
         self.implicit_viewport_clipping_residual
     }
 
-    /// Returns whether converted HTML label styles can differ in the native CSS backend.
-    ///
-    /// This quality observation is retained from the sealed SVG's terminal validation. It does
-    /// not authorize resources, relax SVG safety, or prevent best-effort PDF encoding.
     pub const fn fallback_css_residual(self) -> bool {
         self.fallback_css_residual
     }
@@ -1565,7 +1473,6 @@ impl PdfExportReport {
     }
 }
 
-/// Parsed raster input shared by sizing, memory scheduling, and image encoding.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 pub struct PreparedRaster {
     tree: usvg::Tree,
@@ -1582,12 +1489,10 @@ pub struct PreparedRaster {
 
 #[cfg(any(feature = "png", feature = "jpeg"))]
 impl PreparedRaster {
-    /// Returns the allocation plan computed before any output pixmap is created.
     pub const fn plan(&self) -> RasterPlan {
         self.report.raster
     }
 
-    /// Returns the embedded raster image plan computed from image headers.
     pub const fn embedded_image_plan(&self) -> EmbeddedImagePlan {
         self.report.embedded_images
     }
@@ -1596,11 +1501,6 @@ impl PreparedRaster {
         self.report.conversion
     }
 
-    /// Returns the complete report that would be used for the selected raster output.
-    ///
-    /// The report is frozen during preparation. JPEG's implicit white matte is reflected here;
-    /// the encoder still performs its format-specific dimension and opacity checks before bytes
-    /// are emitted.
     pub fn report_for_output(&self, output: RasterOutputKind) -> RasterExportReport {
         let matte_defaulted = matches!(output, RasterOutputKind::Jpeg) && self.matte.is_none();
         let matte = if matte_defaulted {
@@ -1633,27 +1533,19 @@ impl PreparedRaster {
         }
     }
 
-    /// Returns an advisory weight for scheduling parallel PNG jobs.
-    ///
-    /// This is not a hard memory bound for resvg internals.
     pub fn png_scheduling_weight_bytes(&self) -> u64 {
         encoding_scheduling_weight_bytes(self.report.raster, self.report.embedded_images, 8)
     }
 
-    /// Returns an advisory weight for scheduling parallel JPEG jobs.
-    ///
-    /// This is not a hard memory bound for resvg internals.
     pub fn jpeg_scheduling_weight_bytes(&self) -> u64 {
         encoding_scheduling_weight_bytes(self.report.raster, self.report.embedded_images, 10)
     }
 
-    /// Allocates and encodes the prepared image as PNG.
     #[cfg(feature = "png")]
     pub fn encode_png(self) -> Result<Vec<u8>> {
         self.encode_png_with_report().map(|(bytes, _)| bytes)
     }
 
-    /// Allocates and encodes PNG together with the exact resources and compositing evidence used.
     #[cfg(feature = "png")]
     pub fn encode_png_with_report(self) -> Result<(Vec<u8>, RasterExportReport)> {
         let control = self.control.clone();
@@ -1676,13 +1568,11 @@ impl PreparedRaster {
         })
     }
 
-    /// Allocates and encodes the prepared image as JPEG.
     #[cfg(feature = "jpeg")]
     pub fn encode_jpeg(self) -> Result<Vec<u8>> {
         self.encode_jpeg_with_report().map(|(bytes, _)| bytes)
     }
 
-    /// Allocates and encodes JPEG together with the exact resources and compositing evidence used.
     #[cfg(feature = "jpeg")]
     pub fn encode_jpeg_with_report(self) -> Result<(Vec<u8>, RasterExportReport)> {
         let control = self.control.clone();
@@ -1763,8 +1653,6 @@ impl PreparedRaster {
             tiny_skia::Transform::from_scale(scale, scale)
         };
 
-        // resvg is one opaque synchronous backend call. Cooperative cancellation is observed at
-        // its boundaries; hosts that need hard preemption must isolate the worker or process.
         export_checkpoint(control)?;
         resvg::render(&self.tree, transform, &mut pixmap.as_mut());
         export_checkpoint(control)?;
@@ -1784,7 +1672,6 @@ impl PreparedRaster {
     }
 }
 
-/// Parsed vector PDF input shared by page planning, memory scheduling, and encoding.
 #[cfg(feature = "pdf")]
 pub struct PreparedPdf {
     tree: usvg::Tree,
@@ -1799,17 +1686,14 @@ pub struct PreparedPdf {
 
 #[cfg(feature = "pdf")]
 impl PreparedPdf {
-    /// Returns the complete report frozen before PDF encoding.
     pub const fn report(&self) -> PdfExportReport {
         self.report
     }
 
-    /// Returns the localized filter allocation plan computed before PDF encoding.
     pub const fn filter_plan(&self) -> PdfFilterImagePlan {
         self.report.filters
     }
 
-    /// Returns the embedded raster image plan computed from image headers.
     pub const fn embedded_image_plan(&self) -> EmbeddedImagePlan {
         self.report.embedded_images
     }
@@ -1818,9 +1702,6 @@ impl PreparedPdf {
         self.report.conversion
     }
 
-    /// Returns an advisory weight for scheduling parallel PDF jobs.
-    ///
-    /// This is not a hard memory bound for krilla-svg or resvg internals.
     pub fn scheduling_weight_bytes(&self) -> u64 {
         const PDF_ENCODER_OVERHEAD_BYTES: u64 = 1024 * 1024;
         self.report
@@ -1832,12 +1713,10 @@ impl PreparedPdf {
             .saturating_add(RECURSIVE_SVG_BACKEND_STACK_BYTES as u64)
     }
 
-    /// Encodes the prepared tree as vector PDF, rasterizing only SVG filter regions.
     pub fn encode(self) -> Result<Vec<u8>> {
         self.encode_with_report().map(|(bytes, _)| bytes)
     }
 
-    /// Encodes PDF together with the exact resources, page, and filter evidence used.
     pub fn encode_with_report(self) -> Result<(Vec<u8>, PdfExportReport)> {
         let control = self.control.clone();
         #[cfg(feature = "native-fonts")]
@@ -1859,13 +1738,11 @@ impl PreparedPdf {
     }
 }
 
-/// Parses a sealed SVG once and prepares its bounded raster allocation plan.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 pub fn prepare_raster(svg: &ResvgCompatibleSvg, options: &RasterOptions) -> Result<PreparedRaster> {
     prepare_raster_controlled(svg, options, OperationControl::new())
 }
 
-/// Parses a sealed SVG using caller-owned cooperative cancellation/deadline state.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 pub fn prepare_raster_controlled(
     svg: &ResvgCompatibleSvg,
@@ -1973,13 +1850,11 @@ fn prepare_raster_source_on_backend_stack(
     })
 }
 
-/// Parses a sealed SVG once and prepares vector PDF page and filter allocation policy.
 #[cfg(feature = "pdf")]
 pub fn prepare_pdf(svg: &ResvgCompatibleSvg, options: &PdfOptions) -> Result<PreparedPdf> {
     prepare_pdf_controlled(svg, options, OperationControl::new())
 }
 
-/// Parses a sealed SVG for PDF using caller-owned cooperative cancellation/deadline state.
 #[cfg(feature = "pdf")]
 pub fn prepare_pdf_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2121,7 +1996,6 @@ pub fn svg_to_png(svg: &ResvgCompatibleSvg, options: &RasterOptions) -> Result<V
     svg_to_png_controlled(svg, options, OperationControl::new())
 }
 
-/// Encodes a sealed SVG as PNG using caller-owned cooperative cancellation/deadline state.
 #[cfg(feature = "png")]
 pub fn svg_to_png_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2131,7 +2005,6 @@ pub fn svg_to_png_controlled(
     prepare_raster_controlled(svg, options, control)?.encode_png()
 }
 
-/// Encodes a sealed SVG as PNG and returns the allocation plan used for the output pixmap.
 #[cfg(feature = "png")]
 pub fn svg_to_png_with_plan_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2144,7 +2017,6 @@ pub fn svg_to_png_with_plan_controlled(
     Ok((bytes, plan))
 }
 
-/// Encodes a sealed SVG as PNG and returns its allocation plan using a fresh control.
 #[cfg(feature = "png")]
 pub fn svg_to_png_with_plan(
     svg: &ResvgCompatibleSvg,
@@ -2166,7 +2038,6 @@ pub fn svg_to_jpeg(svg: &ResvgCompatibleSvg, options: &RasterOptions) -> Result<
     svg_to_jpeg_controlled(svg, options, OperationControl::new())
 }
 
-/// Encodes a sealed SVG as JPEG using caller-owned cooperative cancellation/deadline state.
 #[cfg(feature = "jpeg")]
 pub fn svg_to_jpeg_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2176,7 +2047,6 @@ pub fn svg_to_jpeg_controlled(
     prepare_raster_controlled(svg, options, control)?.encode_jpeg()
 }
 
-/// Encodes a sealed SVG as JPEG and returns the allocation plan used for the output pixmap.
 #[cfg(feature = "jpeg")]
 pub fn svg_to_jpeg_with_plan_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2189,7 +2059,6 @@ pub fn svg_to_jpeg_with_plan_controlled(
     Ok((bytes, plan))
 }
 
-/// Encodes a sealed SVG as JPEG and returns its allocation plan using a fresh control.
 #[cfg(feature = "jpeg")]
 pub fn svg_to_jpeg_with_plan(
     svg: &ResvgCompatibleSvg,
@@ -2211,7 +2080,6 @@ pub fn svg_raster_plan(svg: &ResvgCompatibleSvg, options: &RasterOptions) -> Res
     svg_raster_plan_controlled(svg, options, OperationControl::new())
 }
 
-/// Computes a sealed SVG raster plan using caller-owned cooperative cancellation/deadline state.
 #[cfg(any(feature = "png", feature = "jpeg"))]
 pub fn svg_raster_plan_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2231,7 +2099,6 @@ pub fn svg_to_pdf_with_options(svg: &ResvgCompatibleSvg, options: &PdfOptions) -
     svg_to_pdf_controlled(svg, options, OperationControl::new())
 }
 
-/// Encodes a sealed SVG as PDF using caller-owned cooperative cancellation/deadline state.
 #[cfg(feature = "pdf")]
 pub fn svg_to_pdf_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2241,7 +2108,6 @@ pub fn svg_to_pdf_controlled(
     prepare_pdf_controlled(svg, options, control)?.encode()
 }
 
-/// Encodes a sealed SVG as PDF and returns the filter-image plan used by the encoder.
 #[cfg(feature = "pdf")]
 pub fn svg_to_pdf_with_plan_controlled(
     svg: &ResvgCompatibleSvg,
@@ -2254,7 +2120,6 @@ pub fn svg_to_pdf_with_plan_controlled(
     Ok((bytes, plan))
 }
 
-/// Encodes a sealed SVG as PDF and returns its filter-image plan using a fresh control.
 #[cfg(feature = "pdf")]
 pub fn svg_to_pdf_with_plan(
     svg: &ResvgCompatibleSvg,
@@ -2332,8 +2197,6 @@ fn svg_tree_to_pdf(
             layout.offset.1,
         ));
     }
-    // krilla-svg performs one opaque synchronous draw. Cooperative cancellation is observed at
-    // the call boundaries; hard interruption requires host-level worker/process isolation.
     export_checkpoint(control)?;
     surface.draw_svg(
         svg_tree,
@@ -2589,10 +2452,6 @@ fn raster_filter_transforms_supported(
                 .flat_map(|filter| filter.primitives())
             {
                 export_checkpoint(control)?;
-                // resvg 0.47's scale_coordinates uses only scale magnitudes, so directional
-                // offsets lose rotation, shear and reflection. Report the residual without
-                // preventing best-effort output. PDF uses this rasterizer inside each filtered
-                // group, so its ancestor transforms remain outside this validation root.
                 let directional = match primitive.kind() {
                     usvg::filter::Kind::Offset(offset) => offset.dx() != 0.0 || offset.dy() != 0.0,
                     usvg::filter::Kind::DropShadow(shadow) => {
@@ -2629,8 +2488,6 @@ fn raster_filter_transforms_supported(
                         stack.push((nested.root(), transform));
                     }
                 }
-                // Borrow these owners directly: Node::subroots limits callback borrows to the
-                // callback body. resvg samples pattern paints in axis-aligned pixmaps.
                 usvg::Node::Path(path) => {
                     for paint in [
                         path.fill().map(|fill| fill.paint()),
@@ -2709,7 +2566,6 @@ fn plan_pdf_filter_images(
                 accepted = Some((candidate, pixels));
             }
             Some(_) => rejected = candidate,
-            // A zero-size backend image drops the entire group. It is not a valid budget fit.
             None => lower = candidate,
         }
     }
@@ -2752,12 +2608,8 @@ fn pdf_filtered_group_bounds(
     while let Some((group, parent_transform)) = stack.pop() {
         export_checkpoint(control)?;
         if !group.filters().is_empty() {
-            // krilla reapplies vector ancestor transforms after rasterization, but a transform
-            // on this group or its rasterized descendants still reaches resvg's offset bug.
             let directional_transform_residual =
                 !raster_filter_transforms_supported(group, control)?;
-            // Match krilla-svg 0.8.1's filter.rs before its f32 side cap and pixel rounding.
-            // Absolute bounds are insufficient: isolated PDF streams reset their current CTM.
             let local = group
                 .layer_bounding_box()
                 .transform(group.transform())
@@ -2773,9 +2625,6 @@ fn pdf_filtered_group_bounds(
                 scale: (actual.width() / local.width()).max(actual.height() / local.height()),
                 directional_transform_residual,
             });
-            // krilla-svg rasterizes this whole group through resvg and returns. Descendant
-            // filters contribute to that localized render, but they do not allocate a second
-            // krilla-owned PDF image and must not be counted as independent top-level groups.
             continue;
         }
 
@@ -2799,7 +2648,6 @@ fn pdf_filtered_group_bounds(
             stack.push((current.root(), usvg::Transform::identity()));
             mask = current.mask();
         }
-        // These operations start new krilla content streams with an identity CTM.
         if group.isolate()
             || group.opacity() != usvg::Opacity::ONE
             || group.mask().is_some()
@@ -2816,8 +2664,6 @@ fn pdf_filtered_group_bounds(
                         stack.push((nested.root(), transform));
                     }
                 }
-                // Pattern paints use separate streams, independent of the consuming path CTM.
-                // Keep tree-owner borrows instead of escaping Node::subroots callback borrows.
                 usvg::Node::Path(path) => {
                     for paint in [
                         path.fill().map(|fill| fill.paint()),
@@ -2842,7 +2688,6 @@ fn pdf_filtered_group_bounds(
 
 #[cfg(feature = "pdf")]
 fn pdf_clip_path_uses_mask(clip: &usvg::ClipPath, control: &OperationControl) -> Result<bool> {
-    // Match krilla-svg's native-clip admission; complex clips use a new masked content stream.
     let mut stack = vec![clip.root()];
     let mut rules = 0_usize;
     let mut nonzero = 0_usize;
@@ -2897,8 +2742,6 @@ fn pdf_native_filter_fully_localized(
         return Ok(false);
     }
 
-    // The receipt certifies typed applications, while krilla also localizes independent
-    // default-look filters. Match the plan against every actual PDF group, not only typed ones.
     let bounds = pdf_filtered_group_bounds(tree, page_scale, control)?;
     if bounds.len() != filter_plan.filtered_groups || bounds.len() < reference_count {
         return Ok(false);
@@ -3076,8 +2919,6 @@ fn plan_embedded_data_resources_with_occurrences(
 
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 fn is_embedded_image_element(local_name: &str) -> bool {
-    // usvg resolves both elements through the same image resolver. Match qualified-name aliases
-    // conservatively so namespace spelling cannot turn the preflight into a false-negative gate.
     local_name.eq_ignore_ascii_case("image") || local_name.eq_ignore_ascii_case("feImage")
 }
 
@@ -3148,9 +2989,6 @@ fn plan_embedded_images_in_group(
                 _ => {}
             }
 
-            // SVG images, clip paths, masks, patterns, and filter image primitives can own
-            // additional renderable trees. Walk those subroots as well so a hidden definition
-            // cannot bypass the decode budget.
             let mut subroot_result = Ok(());
             node.subroots(|subroot| {
                 if subroot_result.is_ok() {
@@ -3302,8 +3140,6 @@ fn parse_root_svg_metadata(svg: &str, control: &OperationControl) -> Result<Root
                 "height" if height.is_none() => {
                     height = Some(has_explicit_svg_length(value.as_ref()));
                 }
-                // usvg projects namespaced presentation attributes by local name, but parses the
-                // `style` declaration list only from the unbound XML attribute.
                 #[cfg(any(feature = "png", feature = "jpeg"))]
                 "style" if is_unbound_attribute && !style_seen => {
                     style_seen = true;
@@ -3387,10 +3223,6 @@ struct RasterGeometry {
 #[cfg(any(feature = "png", feature = "jpeg"))]
 fn raster_geometry_for_svg(metadata: RootSvgMetadata, tree: &usvg::Tree) -> (RasterGeometry, bool) {
     if metadata.has_view_box || metadata.has_explicit_size {
-        // `usvg`/`resvg` already apply the root viewBox transform (including translating the
-        // viewBox min corner to (0,0)) when building/rendering the tree. If we also translate
-        // by `-min_x/-min_y` here, diagrams with negative viewBox mins (e.g. kanban, gitGraph)
-        // get shifted fully out of the viewport and render as a blank/transparent pixmap.
         let size = tree.size();
         return (
             RasterGeometry {
@@ -3403,8 +3235,6 @@ fn raster_geometry_for_svg(metadata: RootSvgMetadata, tree: &usvg::Tree) -> (Ras
         );
     }
 
-    // Some Mermaid diagrams (e.g. `info`) don't emit a viewBox upstream.
-    // For raster formats, fall back to the rendered content bounds as computed by usvg.
     let bbox = tree.root().abs_layer_bounding_box();
     let w = bbox.width().max(1.0);
     let h = bbox.height().max(1.0);
@@ -3446,10 +3276,6 @@ fn raster_plan_for_geometry(
     validate_fit_box(options.fit_to)?;
     validate_size_limit(options.size_limit)?;
 
-    // Make scaling more intuitive/stable: at scale=1 we already round up to whole pixels, so for
-    // scale>1 prefer scaling the *rounded* base size. This avoids surprising off-by-one shrinkage
-    // when the viewBox/bounds are fractional (e.g. 342.36 * 2 = 684.72 -> ceil = 685, while
-    // ceil(342.36) * 2 = 686).
     let base_width_px = f64::from(geo.width).ceil().max(1.0);
     let base_height_px = f64::from(geo.height).ceil().max(1.0);
 
@@ -3719,7 +3545,6 @@ fn browser_like_font_resolver(
     }
 }
 
-/// Returns whether the native exporters can interpret a background color.
 #[cfg(any(feature = "png", feature = "jpeg", feature = "pdf"))]
 #[must_use]
 pub fn is_valid_export_color(text: &str) -> bool {
@@ -4790,8 +4615,6 @@ mod tests {
 
     #[test]
     fn rotated_foreign_object_text_and_background_export_at_the_transformed_position() {
-        // This is the same translate/rotate/translate shape used by LR Swimlane titles.
-        // A long colored label background provides font-independent pixel evidence.
         let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><g transform="translate(60 100) rotate(-90) translate(-40 -10)"><foreignObject width="80" height="20"><div xmlns="http://www.w3.org/1999/xhtml" style="background-color:#ff0000;color:#ffffff"><p>Support</p></div></foreignObject></g></svg>"##;
         let session = merman_render::environment::RenderEnvironment::deterministic()
             .begin_session()
@@ -5751,8 +5574,6 @@ mod tests {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><defs><filter id="identity"><feGaussianBlur stdDeviation="0"/></filter></defs><g transform="scale(5)" opacity=".5"><rect width="16" height="16" fill="red" filter="url(#identity)"/></g></svg>"##;
         let prepared = prepare_pdf(svg, &fixture_pdf_options()).unwrap();
         let plan = prepared.filter_plan();
-        // 16px * the default 1.2 filter region * 4 sampling = 76.8, rounded to 77.
-        // The opacity content stream is isolated before the parent's scale is reapplied.
         assert_eq!(plan.requested_image_pixels, 77 * 77);
         let pdf = prepared.encode().unwrap();
         let pdf = String::from_utf8_lossy(&pdf);
@@ -6079,8 +5900,6 @@ mod id_suffix_consumer_tests {
 <path id="diagram-barbEnd" d="M40 20H50V30Z"/>
 <path id="diagram-customEnd" class="override" d="M60 20H70V30Z"/>
 </svg>"##;
-        // Prove the transformed SVG repairs inheritance and suffix-only rules
-        // while retaining the later class override at equal specificity.
         let safe = merman_render::svg::finalize_resvg_svg(svg, &session).unwrap();
         for id in [
             "diagram-aggregationEnd",

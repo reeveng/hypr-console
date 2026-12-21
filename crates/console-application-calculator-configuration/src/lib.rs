@@ -122,7 +122,7 @@ impl SingleEffectMachine for Calculator {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<SettingsFile: File>(
   request: Request,
 ) -> impl console_program_runtime::Effect<Format, Error, SettingsFile> {

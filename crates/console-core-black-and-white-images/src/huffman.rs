@@ -368,7 +368,7 @@ pub(crate) fn symbol_table(
 
   (lengths.len() == wanted)
     .then_some(())
-    .ok_or_else(|| DecodeError::InvalidHuffmanCode)?;
+    .ok_or(DecodeError::InvalidHuffmanCode)?;
 
   let Ok(()) = reader.align();
 

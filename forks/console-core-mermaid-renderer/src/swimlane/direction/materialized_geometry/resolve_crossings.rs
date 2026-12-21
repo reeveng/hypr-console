@@ -142,7 +142,7 @@ fn crossing_snapshot(edges: &[WorkingEdge], replacements: &ReplacementMap) -> Cr
     for first in 0..edges.len() {
         let first_points = points_for(edges, first, replacements);
 
-        'over_second_2_: for second in first + 1..edges.len() {
+        'over_second_2_: for second in first.wrapping_add(1)..edges.len() {
             let pair_count = crossing_count_between_paths(
                 &first_points,
                 &points_for(edges, second, replacements),
@@ -155,7 +155,8 @@ fn crossing_snapshot(edges: &[WorkingEdge], replacements: &ReplacementMap) -> Cr
                 _ => {},
             }
 
-            count += pair_count;
+            match (pair_count, &mut count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             pairs.push(CrossingPair {
                 first,
                 second,
@@ -207,19 +208,19 @@ fn crossing_count_with_replacements(
         let first_changed = replacements.contains_key(&first);
         let first_points = points_for(edges, first, replacements);
 
-        'over_second_2: for second in first + 1..edges.len() {
+        'over_second_2: for second in first.wrapping_add(1)..edges.len() {
             if !first_changed && !replacements.contains_key(&second) {
                 continue 'over_second_2;
             }
 
-            replacement_affected += crossing_count_between_paths(
+            match (crossing_count_between_paths(
                 &first_points,
                 &points_for(edges, second, replacements),
-            );
+            ), &mut replacement_affected) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
-    Ok(current.count - current_affected + replacement_affected)
+    Ok(::core::primitive::usize::wrapping_add((::core::num::Wrapping(current.count) - ::core::num::Wrapping(current_affected)).0, replacement_affected))
 }
 
 #[must_use]
@@ -309,8 +310,9 @@ fn current_crossings_by_edge(snapshot: &CrossingSnapshot) -> IndexMap<usize, usi
     let mut result = IndexMap::new();
 
     for pair in &snapshot.pairs {
-        *result.entry(pair.first).or_default() += pair.count;
-        *result.entry(pair.second).or_default() += pair.count;
+        match (pair.count, &mut *result.entry(pair.first).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (pair.count, &mut *result.entry(pair.second).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     result
@@ -951,15 +953,13 @@ fn pair_candidates_for(
                 )
             })
             .sum();
-        let crossings = search.current.count
-            - match search
+        let crossings = (::core::num::Wrapping(search.current.count.wrapping_sub(match search
                 .crossing_count_by_edge
                 .get(&edge_index)
                 .copied() {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
-            }
-            + replacement_affected;
+            })) + ::core::num::Wrapping(replacement_affected)).0;
 
         if crossings <= search.current.count {
             candidates.push(ScoredCandidate {
@@ -983,15 +983,16 @@ fn pair_candidates_for(
     let mut retained = Vec::new();
 
     for candidate in candidates.into_iter().take(MAX_PAIR_CANDIDATES_PER_EDGE) {
+        let shared_track_conflicts = shared_track_conflicts_for(
+            edges,
+            edge_index,
+            &candidate.path,
+            &candidate.segments,
+            search.base_segments,
+            work_budget,
+        )?;
         retained.push(PairCandidate {
-            shared_track_conflicts: shared_track_conflicts_for(
-                edges,
-                edge_index,
-                &candidate.path,
-                &candidate.segments,
-                search.base_segments,
-                work_budget,
-            )?,
+            shared_track_conflicts,
             path: candidate.path,
             segments: candidate.segments,
             total_bends: candidate.total_bends,
@@ -1033,16 +1034,16 @@ fn pair_crossing_count(
             continue;
         }
 
-        replacement_affected += crossing_count_between_segments(
+        match (crossing_count_between_segments(
             &first_candidate.segments,
             &context.base_segments[&other_index],
-        ) + crossing_count_between_segments(
+        ).wrapping_add(crossing_count_between_segments(
             &second_candidate.segments,
             &context.base_segments[&other_index],
-        );
+        )), &mut replacement_affected) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
-    Ok(context.current.count - current_affected + replacement_affected)
+    Ok((::core::num::Wrapping((::core::num::Wrapping(context.current.count) - ::core::num::Wrapping(current_affected)).0) + ::core::num::Wrapping(replacement_affected)).0)
 }
 
 #[must_use]
@@ -1098,11 +1099,7 @@ fn score_pair_replacement(
             (second.edge_index, second_candidate.path.clone()),
         ]),
         crossings,
-        bends: context.current_bends
-            - context.base_bends[&first.edge_index]
-            - context.base_bends[&second.edge_index]
-            + first_candidate.total_bends
-            + second_candidate.total_bends,
+        bends: context.current_bends.wrapping_sub(context.base_bends[&first.edge_index]).wrapping_sub(context.base_bends[&second.edge_index]).wrapping_add(first_candidate.total_bends).wrapping_add(second_candidate.total_bends),
         length: context.current_length
             - context.base_lengths[&first.edge_index]
             - context.base_lengths[&second.edge_index]
@@ -1252,7 +1249,7 @@ fn best_paired_replacement(
             .collect();
 
         for first_index in 0..options.len() {
-            'over_second_index_3: for second_index in first_index + 1..options.len() {
+            'over_second_index_3: for second_index in first_index.wrapping_add(1)..options.len() {
                 work_budget.charge(1)?;
                 let first = options[first_index];
                 let second = options[second_index];

@@ -13,7 +13,13 @@ path = "src/lib.rs"
 name = "session-start"
 path = "src/bin/session-start.rs"
 
+[features]
+plasma = ["dep:console-session-plasma"]
+
 [dependencies]
+console-session-contract.workspace = true
+console-session-plasma = { workspace = true, optional = true }
+console-core-state-machine.workspace = true
 console-waiting.workspace = true
 console-operating-system-process-supervision-local.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }

@@ -228,6 +228,20 @@ pub fn runtime() -> Result<PathBuf, Never> {
   })
 }
 
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -242,20 +256,6 @@ mod tests {
       let Ok(refused) = child_name(name);
 
       assert!(refused.is_none(), "accepted {name:?}");
-    }
-  }
-}
-
-enum RegularFile {
-  Regular,
-  Other,
-}
-
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::Regular,
-      false => Self::Other,
     }
   }
 }

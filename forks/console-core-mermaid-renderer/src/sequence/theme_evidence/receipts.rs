@@ -28,12 +28,6 @@ pub(super) struct SequenceThemeEvidenceState {
     pub(super) unsupported_text: Option<crate::family::FamilyThemeOutcomes>,
 }
 
-/// Winner facts produced by the terminal Sequence Actor writer.
-///
-/// Static and ordinal winners remain separate because a static rule is resolved against the
-/// family default while ordinal selectors are evaluated against each concrete one-based actor
-/// ordinal. The writer resolves each ordinal exactly once and records every facet winner from
-/// that result; evidence finalization only consumes these facts and performs no selector scan.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceActorThemeReceipt {
     pub(super) static_winners: BTreeSet<(usize, ResolvedStyleProperty)>,
@@ -128,11 +122,6 @@ impl SequenceActorThemeReceipt {
     }
 }
 
-/// Winner and terminal-emission facts produced by the Sequence Lifeline writer.
-///
-/// Mermaid maps both Lifeline fill and stroke to `actorLineColor`, with an explicit stroke winner
-/// taking precedence over fill. Candidate and emitted counts remain separate so missing actor or
-/// layout paths cannot manufacture positive evidence from the generated CSS alone.
 #[derive(Debug, Clone, Default)]
 struct SequenceLineThemeReceipt {
     static_winners: BTreeSet<(usize, ResolvedStyleProperty)>,
@@ -223,7 +212,6 @@ impl SequenceLifelineThemeReceipt {
     }
 }
 
-/// Complete writer-owned emission facts for the Sequence Lifeline style tranche.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceLifelineThemeEmission {
     pub(super) paint_emitted: bool,
@@ -259,13 +247,6 @@ impl SequenceLifelineThemeEmission {
     }
 }
 
-/// Winner and terminal-emission facts produced by the Sequence Message line writer.
-///
-/// Message owns one shared Mermaid `signalColor` projection. The receipt retains both fill and
-/// stroke winners because an effective stroke takes precedence over fill, while a fill winner is
-/// projected into the same signal-color CSS declarations. Candidate and emitted counts stay
-/// separate so a compiled route cannot claim evidence unless every concrete terminal line or path
-/// reached the writer-owned checkpoint.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceMessageThemeReceipt {
     line: SequenceLineThemeReceipt,
@@ -319,7 +300,6 @@ impl SequenceMessageThemeReceipt {
     }
 }
 
-/// Complete writer-owned emission facts for Sequence Message signal color and width.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceMessageThemeEmission {
     pub(super) stroke_emitted: bool,
@@ -351,10 +331,6 @@ impl SequenceMessageThemeEmission {
     }
 }
 
-/// Winner, stylesheet, and concrete text facts for Sequence autonumber labels.
-///
-/// The number marker remains owned by Message stroke. This receipt proves only the independently
-/// styled `.sequenceNumber` text and records the exact fill emitted by the final CSS owner.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceNumberLabelThemeReceipt {
     pub(super) static_winners: BTreeSet<(usize, ResolvedStyleProperty)>,
@@ -407,7 +383,6 @@ impl SequenceNumberLabelThemeReceipt {
     }
 }
 
-/// Complete terminal facts for the SequenceNumberLabel fill route.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceNumberLabelThemeEmission {
     pub(super) fill_emitted: bool,
@@ -430,10 +405,6 @@ impl SequenceNumberLabelThemeEmission {
     }
 }
 
-/// Winner, stylesheet, and concrete `.labelBox` facts for Sequence control surfaces.
-///
-/// Frame lines and keyword polygons retain separate instances. Stylesheet ownership and
-/// actual terminal emission must agree; one surface cannot discharge the other.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceControlThemeReceipt {
     pub(crate) effect_requested: bool,
@@ -515,7 +486,6 @@ impl SequenceControlThemeReceipt {
     }
 }
 
-/// Complete terminal facts for the Sequence Loop fill/stroke tranche.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceControlThemeEmission {
     pub(super) fill_emitted: bool,
@@ -543,12 +513,6 @@ impl SequenceControlThemeEmission {
     }
 }
 
-/// Winner and terminal-emission facts produced by a Sequence static rectangle writer.
-///
-/// This receipt is deliberately narrower than the Actor receipt: the current direct tranche owns
-/// static Note paint, geometry and effects, and Activation fill and stroke. Each writer records
-/// the surfaces it actually emits so evidence cannot be manufactured from the compiled route
-/// matrix alone.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceStaticRectThemeReceipt {
     pub(super) static_winners: BTreeSet<(usize, ResolvedStyleProperty)>,
@@ -596,8 +560,6 @@ impl SequenceStaticRectThemeReceipt {
     }
 }
 
-/// Complete terminal emission facts for one Sequence static rectangle paint tranche.
-/// Complete writer-owned emission facts shared by Note and Activation rectangles.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceStaticRectThemeEmission {
     pub(super) surface_count: usize,
@@ -979,7 +941,6 @@ impl SequenceRoleTypographyReceipt {
     }
 }
 
-/// One operation-local receipt shared by every Sequence role-label terminal writer.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SequenceTypographyThemeReceipt {
     enabled: bool,
@@ -1019,8 +980,6 @@ impl SequenceTypographyThemeReceipt {
         }
     }
 
-    /// The only unclassified Sequence text is the diagram title, emitted without local font
-    /// overrides. Count that actual branch rather than interpreting the completed document.
     pub(crate) fn record_inherited_text(&self) {
         if self.enabled {
             self.base
@@ -1054,8 +1013,6 @@ impl SequenceTypographyThemeReceipt {
             .any(|role| role.base_property_terminal_incomplete(property))
     }
 
-    /// General Text fill is a fallback beneath the role-specific targets. Suppress it only
-    /// after every actual role surface proves its own winning fill reached the terminal output.
     #[must_use]
     pub(super) fn role_fills_cover_all_labels(&self) -> bool {
         self.role_label_candidate_count() != 0

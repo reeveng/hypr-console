@@ -386,13 +386,15 @@ pub(super) fn assign_divider_ids(
             continue;
         };
 
-        *index += 1;
+        match (1, &mut *index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let mut child = None;
 
         match stmt {
             StateStatement::State(st) => {
                 if st.ty == "divider" && st.id == "__divider__" {
-                    *cnt += 1;
+                    match (1, &mut *cnt) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     st.id = format!("divider-id-{cnt}");
                 }
 
@@ -401,7 +403,8 @@ pub(super) fn assign_divider_ids(
             StateStatement::Relation(relation) => {
                 for st in [&mut relation.state1, &mut relation.state2] {
                     if st.ty == "divider" && st.id == "__divider__" {
-                        *cnt += 1;
+                        match (1, &mut *cnt) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         st.id = format!("divider-id-{cnt}");
                     }
                 }

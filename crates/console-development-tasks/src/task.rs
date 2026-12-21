@@ -22,11 +22,6 @@ pub enum Task {
   Test,
   #[words(word = "guest-test", about = "run a test suite inside its NixOS guest")]
   GuestTest,
-  #[words(
-    word = "guest-workspace",
-    about = "prepare the test workspace path inside its NixOS guest"
-  )]
-  GuestWorkspace,
   #[words(word = "ready", about = "everything that must hold before a deploy")]
   Ready,
   #[words(

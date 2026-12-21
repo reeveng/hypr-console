@@ -190,47 +190,6 @@ impl<Acquire, Release> Resource<Acquire, Release> {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  enum Fault {
-    Use,
-    Cleanup,
-  }
-
-  #[test]
-  fn cleanup_uses_the_context_after_the_body_fails() {
-    let mut phases = Vec::new();
-    let Ok(resource) = acquire_release(
-      |context: &mut Vec<&str>| {
-        context.push("acquire");
-
-        Ok(())
-      },
-      |context: &mut Vec<&str>, (), exit: &Exit<(), Fault>| {
-        assert!(matches!(exit, Exit::Failure(Cause::Fail(Fault::Use))));
-        context.push("release");
-
-        Err(Fault::Cleanup)
-      },
-    );
-    let ended = resource.scoped_with_context(&mut phases, |context, ()| {
-      context.push("use");
-
-      Exit::Failure(Cause::Fail(Fault::Use))
-    });
-
-    assert_eq!(phases, ["acquire", "use", "release"]);
-    assert!(matches!(
-      ended,
-      Exit::Failure(Cause::Sequential(work, cleanup))
-        if matches!(*work, Cause::Fail(Fault::Use))
-          && matches!(*cleanup, Cause::Fail(Fault::Cleanup))
-    ));
-  }
-}
-
 #[cfg(feature = "host")]
 #[must_use]
 #[cfg_attr(
@@ -245,6 +204,82 @@ fn outcome<Input, A, E>(input: Input, run: impl FnOnce(Input) -> Result<A, E>) -
     Ok(Ok(value)) => Exit::Success(value),
     Ok(Err(error)) => Exit::Failure(Cause::Fail(error)),
     Err(payload) => Exit::Failure(Cause::Die(Defect::Panic(payload))),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  enum ResourceError {
+    Use,
+    Cleanup,
+  }
+
+  #[cfg(feature = "host")]
+  #[test]
+  fn unwinding_still_releases_once_and_preserves_a_second_panic() {
+    let mut phases = Vec::new();
+    let Ok(resource) = acquire_release(
+      |context: &mut Vec<&str>| {
+        context.push("acquire");
+
+        Ok(())
+      },
+      |context: &mut Vec<&str>, (), exit: &Exit<(), ResourceError>| {
+        assert!(matches!(exit, Exit::Failure(Cause::Die(Defect::Panic(_)))));
+        context.push("release");
+
+        std::panic::resume_unwind(Box::new("cleanup failed"))
+      },
+    );
+    let ended = resource.scoped_with_context(&mut phases, |context, ()| {
+      context.push("use");
+
+      std::panic::resume_unwind(Box::new("body failed"))
+    });
+
+    assert_eq!(phases, ["acquire", "use", "release"]);
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(work, cleanup))
+        if matches!(*work, Cause::Die(Defect::Panic(_)))
+          && matches!(*cleanup, Cause::Die(Defect::Panic(_)))
+    ));
+  }
+
+  #[test]
+  fn cleanup_uses_the_context_after_the_body_fails() {
+    let mut phases = Vec::new();
+    let Ok(resource) = acquire_release(
+      |context: &mut Vec<&str>| {
+        context.push("acquire");
+
+        Ok(())
+      },
+      |context: &mut Vec<&str>, (), exit: &Exit<(), ResourceError>| {
+        assert!(matches!(
+          exit,
+          Exit::Failure(Cause::Fail(ResourceError::Use))
+        ));
+        context.push("release");
+
+        Err(ResourceError::Cleanup)
+      },
+    );
+    let ended = resource.scoped_with_context(&mut phases, |context, ()| {
+      context.push("use");
+
+      Exit::Failure(Cause::Fail(ResourceError::Use))
+    });
+
+    assert_eq!(phases, ["acquire", "use", "release"]);
+    assert!(matches!(
+      ended,
+      Exit::Failure(Cause::Sequential(work, cleanup))
+        if matches!(*work, Cause::Fail(ResourceError::Use))
+          && matches!(*cleanup, Cause::Fail(ResourceError::Cleanup))
+    ));
   }
 }
 
@@ -263,3 +298,7 @@ fn outcome<Input, A, E>(input: Input, run: impl FnOnce(Input) -> Result<A, E>) -
     Err(error) => Exit::Failure(Cause::Fail(error)),
   }
 }
+
+#[cfg(all(kani, not(feature = "host")))]
+#[path = "../proofs/resource.rs"]
+mod proofs;

@@ -41,7 +41,10 @@ impl DeviceSelection {
   pub fn display(card: impl std::os::fd::AsFd) -> io::Result<Self> {
     let node = console_operating_system_files::transactions::descriptor_metadata(&card)?;
 
-    Ok(Self::Display { major: rustix::fs::major(node.st_rdev), minor: rustix::fs::minor(node.st_rdev) })
+    Ok(Self::Display {
+      major: rustix::fs::major(node.st_rdev),
+      minor: rustix::fs::minor(node.st_rdev),
+    })
   }
 }
 
@@ -71,13 +74,27 @@ impl Vulkan {
     let commands = Commands::open(&device)?;
     let pipeline = Pipeline::open(&device)?;
     let storage_words = device.limits.max_storage_buffer_range.wrapping_div(4);
-    let resources = QueueResources { commands, pipeline, upload: None, download: None, external: None, device };
+    let resources = QueueResources {
+      commands,
+      pipeline,
+      upload: None,
+      download: None,
+      external: None,
+      device,
+    };
 
-    Ok(Self { resources: Some(ManuallyDrop::new(resources)), storage_words, words: Vec::new() })
+    Ok(Self {
+      resources: Some(ManuallyDrop::new(resources)),
+      storage_words,
+      words: Vec::new(),
+    })
   }
 
   pub fn graphics_buffer_support(&self) -> Result<GraphicsBufferSupport, Never> {
-    let external = self.resources.as_ref().and_then(|resources| resources.device.external_memory.as_ref());
+    let external = self
+      .resources
+      .as_ref()
+      .and_then(|resources| resources.device.external_memory.as_ref());
 
     Ok(match external {
       Some(_loader) => GraphicsBufferSupport::Import,
@@ -118,7 +135,11 @@ impl Vulkan {
     resources.render(scene, &mut self.words, bytes, pixels, Buffer::read_bytes)
   }
 
-  pub fn snapshot(&mut self, descriptor: BorrowedFd<'_>, layout: LinearLayout) -> io::Result<Vec<u8>> {
+  pub fn snapshot(
+    &mut self,
+    descriptor: BorrowedFd<'_>,
+    layout: LinearLayout,
+  ) -> io::Result<Vec<u8>> {
     let resources = active_resources(self.resources.as_mut())?;
 
     resources.snapshot(descriptor, layout)
@@ -148,67 +169,105 @@ impl QueueResources {
     }
 
     let [columns, rows, _] = self.device.limits.max_compute_work_group_count;
-    (width.div_ceil(8) <= columns && height.div_ceil(8) <= rows).then_some(())
+    (width.div_ceil(8) <= columns && height.div_ceil(8) <= rows)
+      .then_some(())
       .ok_or_else(|| io::Error::other("damage region exceeds Vulkan dispatch limits"))?;
     let Ok(word_count) = fixed_index(words.len());
     let usage = vk::BufferUsageFlags::STORAGE_BUFFER;
-    let input = buffer(&self.device, &mut self.upload, word_count.saturating_mul(4), usage)?;
-    let output = buffer(&self.device, &mut self.download, required.saturating_mul(4), usage | vk::BufferUsageFlags::TRANSFER_DST)?;
+    let input = buffer(
+      &self.device,
+      &mut self.upload,
+      word_count.saturating_mul(4),
+      usage,
+    )?;
+    let output = buffer(
+      &self.device,
+      &mut self.download,
+      required.saturating_mul(4),
+      usage | vk::BufferUsageFlags::TRANSFER_DST,
+    )?;
     input.write(words)?;
     let pipeline = &self.pipeline;
-    self.commands.submit(self.device.queue, Completion::Bounded, |command| {
-      let Ok(()) = pipeline.record(command, input, output, target);
-    })?;
+    self
+      .commands
+      .submit(self.device.queue, Completion::Bounded, |command| {
+        let Ok(()) = pipeline.record(command, input, output, target);
+      })?;
 
     read(output, pixels)
   }
 
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
-    expect(explicit058_contain_unsafe, reason = "the importer records raw Vulkan ownership transfers and restricts the copy to the DMA-BUF layout validated against both allocations")
+    expect(
+      explicit058_contain_unsafe,
+      reason = "the importer records raw Vulkan ownership transfers and restricts the copy to the DMA-BUF layout validated against both allocations"
+    )
   )]
-  fn snapshot(&mut self, descriptor: BorrowedFd<'_>, layout: LinearLayout) -> io::Result<Vec<u8>> {
+  fn snapshot(
+    &mut self,
+    descriptor: BorrowedFd<'_>,
+    layout: LinearLayout,
+  ) -> io::Result<Vec<u8>> {
     let plan = layout.validate()?;
     self.commands.ready()?;
     let fence = dma::read_fence(descriptor).run(&mut dma::LocalFenceSource)?;
     dma::wait_for_fence(fence).run(&mut LocalPolling)?;
     let source = dma::import(&self.device, descriptor, plan)?;
-    let Ok(required) = plan.packed_bytes();
-    let length = checked_index(required).map_err(io::Error::other)?;
-    let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
-    let output = buffer(&self.device, &mut self.download, required, usage)?;
-    let mut pixels = Vec::new();
-
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(explicit088_no_arriving_length, reason = "the validated copy plan determines the requested byte count and the Vulkan staging allocation checked it against the device storage limit")
-    )]
-    {
-      pixels.try_reserve_exact(length).map_err(io::Error::other)?;
-      pixels.resize(length, 0);
-    }
-
+    let (output, mut pixels) = snapshot_output(&self.device, &mut self.download, plan)?;
     let imported = self.external.insert(source);
-    let transfer = vk::BufferMemoryBarrier::default().buffer(imported.handle).size(vk::WHOLE_SIZE);
-    let acquire = [transfer.src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
-      .dst_queue_family_index(self.device.family).dst_access_mask(vk::AccessFlags::TRANSFER_READ)];
-    let release = [transfer.src_queue_family_index(self.device.family)
-      .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL).src_access_mask(vk::AccessFlags::TRANSFER_READ)];
-    let host = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+    let transfer = vk::BufferMemoryBarrier::default()
+      .buffer(imported.handle)
+      .size(vk::WHOLE_SIZE);
+    let acquire = [transfer
+      .src_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+      .dst_queue_family_index(self.device.family)
+      .dst_access_mask(vk::AccessFlags::TRANSFER_READ)];
+    let release = [transfer
+      .src_queue_family_index(self.device.family)
+      .dst_queue_family_index(vk::QUEUE_FAMILY_EXTERNAL)
+      .src_access_mask(vk::AccessFlags::TRANSFER_READ)];
+    let host = [vk::MemoryBarrier::default()
+      .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
       .dst_access_mask(vk::AccessFlags::HOST_READ)];
     let raw = &self.device.raw;
-    let copied = self.commands.submit(self.device.queue, Completion::Blocking, |mut command| {
-      // SAFETY: The producer fence is complete. The copy regions were bounded against the imported and destination allocations.
-      unsafe {
-        raw.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER,
-          vk::DependencyFlags::empty(), &[], &acquire, &[]);
-        let Ok(()) = plan.copy_regions(&mut command, |recording, regions| raw.cmd_copy_buffer(*recording, imported.handle, output.handle, regions));
-        raw.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-          vk::DependencyFlags::empty(), &[], &release, &[]);
-        raw.cmd_pipeline_barrier(command, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::HOST,
-          vk::DependencyFlags::empty(), &host, &[], &[]);
-      }
-    });
+    let copied = self
+      .commands
+      .submit(self.device.queue, Completion::Blocking, |mut command| {
+        // SAFETY: The producer fence is complete. The copy regions were bounded against the imported and destination allocations.
+        unsafe {
+          raw.cmd_pipeline_barrier(
+            command,
+            vk::PipelineStageFlags::TOP_OF_PIPE,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &acquire,
+            &[],
+          );
+          let Ok(()) = plan.copy_regions(&mut command, |recording, regions| {
+            raw.cmd_copy_buffer(*recording, imported.handle, output.handle, regions)
+          });
+          raw.cmd_pipeline_barrier(
+            command,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::DependencyFlags::empty(),
+            &[],
+            &release,
+            &[],
+          );
+          raw.cmd_pipeline_barrier(
+            command,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::HOST,
+            vk::DependencyFlags::empty(),
+            &host,
+            &[],
+            &[],
+          );
+        }
+      });
 
     self.commands.drain()?;
     let _retired = self.external.take();
@@ -217,7 +276,6 @@ impl QueueResources {
 
     Ok(pixels)
   }
-
 }
 
 impl Drop for Vulkan {
@@ -229,7 +287,9 @@ impl Drop for Vulkan {
 
     match resources.commands.drain() {
       Ok(()) => drop(ManuallyDrop::into_inner(resources)),
-      Err(fault) => console_core_logging::warn!("retaining Vulkan resources whose submission could not be retired: {fault}"),
+      Err(fault) => console_core_logging::warn!(
+        "retaining Vulkan resources whose submission could not be retired: {fault}"
+      ),
     }
   }
 }
@@ -238,9 +298,42 @@ fn active_resources<Access>(resources: Option<Access>) -> io::Result<Access> {
   resources.ok_or_else(|| io::Error::other("Vulkan queue has been retired"))
 }
 
-fn buffer<'slot>(device: &Device, storage: &'slot mut Option<Buffer>, size: u64, usage: vk::BufferUsageFlags) -> io::Result<&'slot mut Buffer> {
+fn snapshot_output<'slot>(
+  device: &Device,
+  storage: &'slot mut Option<Buffer>,
+  plan: dma::CopyPlan,
+) -> io::Result<(&'slot mut Buffer, Vec<u8>)> {
+  let Ok(required) = plan.packed_bytes();
+  let length = checked_index(required).map_err(io::Error::other)?;
+  let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+  let output = buffer(device, storage, required, usage)?;
+  let mut pixels = Vec::new();
+
+  #[cfg_attr(
+    dylint_lib = "explicit088_no_arriving_length",
+    expect(
+      explicit088_no_arriving_length,
+      reason = "the validated copy plan determines the requested byte count and the Vulkan staging allocation checked it against the device storage limit"
+    )
+  )]
+  {
+    pixels.try_reserve_exact(length).map_err(io::Error::other)?;
+    pixels.resize(length, 0);
+  }
+
+  Ok((output, pixels))
+}
+
+fn buffer<'slot>(
+  device: &Device,
+  storage: &'slot mut Option<Buffer>,
+  size: u64,
+  usage: vk::BufferUsageFlags,
+) -> io::Result<&'slot mut Buffer> {
   let maximum = u64::from(device.limits.max_storage_buffer_range);
-  (size <= maximum).then_some(()).ok_or_else(|| io::Error::other("Vulkan storage exceeds the device limit"))?;
+  (size <= maximum)
+    .then_some(())
+    .ok_or_else(|| io::Error::other("Vulkan storage exceeds the device limit"))?;
 
   match storage.as_ref().map(|buffer| buffer.bytes.cmp(&size)) {
     Some(Ordering::Equal | Ordering::Greater) => {}
@@ -254,18 +347,25 @@ fn buffer<'slot>(device: &Device, storage: &'slot mut Option<Buffer>, size: u64,
     }
   }
 
-  storage.as_mut().ok_or_else(|| io::Error::other("Vulkan storage was not allocated"))
+  storage
+    .as_mut()
+    .ok_or_else(|| io::Error::other("Vulkan storage was not allocated"))
 }
 
 #[must_use]
 #[cfg_attr(
   dylint_lib = "explicit002_infallible_result",
-  expect(explicit002_infallible_result, reason = "Result::map_err needs a callback returning the converted error itself at the Vulkan boundary")
+  expect(
+    explicit002_infallible_result,
+    reason = "Result::map_err needs a callback returning the converted error itself at the Vulkan boundary"
+  )
 )]
 fn fault(value: vk::Result) -> io::Error {
   let kind = match value {
     vk::Result::TIMEOUT => io::ErrorKind::TimedOut,
-    vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY => io::ErrorKind::OutOfMemory,
+    vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY => {
+      io::ErrorKind::OutOfMemory
+    }
     _ => io::ErrorKind::Other,
   };
 

@@ -138,7 +138,7 @@ impl Selection {
           PrefixMatch::Found => Err(Box::new(io::Error::other(format!(
             "unknown argument {word:?}. {HELP}"
           )))),
-          PrefixMatch::Missing => {
+          PrefixMatch::NotFound => {
             self.targets.push(text.to_owned());
 
             Ok(Next::Option)
@@ -232,12 +232,12 @@ fn selected(suite: &Path, names: Vec<String>) -> Result<Vec<String>, Failure> {
   Ok(selected)
 }
 
-struct Job {
+struct Task {
   name: String,
   executable: PathBuf,
 }
 
-fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
+fn build_targets(plan: &Plan) -> Result<Vec<Task>, Failure> {
   let Ok(mut rustc) = Program::Rustc.command();
   rustc.arg("-vV").current_dir(&plan.root);
   let compiler = console_program_lifetime::Effect::run(
@@ -295,7 +295,7 @@ fn build_targets(plan: &Plan) -> Result<Vec<Job>, Failure> {
     let executable = executables
       .remove(name)
       .ok_or_else(|| io::Error::other(format!("Cargo produced no executable for {name}")))?;
-    jobs.push(Job {
+    jobs.push(Task {
       name: name.clone(),
       executable,
     });
@@ -407,7 +407,7 @@ fn seed(name: &str) -> Result<Option<&'static str>, Never> {
     reason = "job names come from the isolated Cargo manifest and match its declared targets"
   )
 )]
-fn campaign(plan: &Plan, job: &Job) -> Result<(), Failure> {
+fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
   let fixtures = plan.suite.join("corpus").join(&job.name);
   let recorded = plan.build.join("corpus").join(&job.name);
   let artifacts = plan.build.join("artifacts").join(&job.name);
@@ -498,7 +498,7 @@ fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Fail
   }
 }
 
-fn campaigns(plan: &Plan, jobs: &[Job]) -> Result<(), Failure> {
+fn campaigns(plan: &Plan, jobs: &[Task]) -> Result<(), Failure> {
   let limit = NonZeroU32::MIN.saturating_add(1);
   let Ok(cores) = Cores::limited(limit);
   let results = for_each(cores, jobs, |job| campaign(plan, job))?;
@@ -530,11 +530,11 @@ enum State {
 
 enum Effect {
   Build,
-  Run(Vec<Job>),
+  Run(Vec<Task>),
 }
 
 enum Reply {
-  Built(Result<Vec<Job>, Failure>),
+  Built(Result<Vec<Task>, Failure>),
   Ran(Result<(), Failure>),
 }
 
@@ -593,14 +593,14 @@ fn run(words: Vec<OsString>) -> Result<(), Failure> {
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

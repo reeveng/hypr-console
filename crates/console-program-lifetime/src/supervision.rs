@@ -17,14 +17,14 @@ pub trait Supervision {
   fn in_group(&mut self, command: &mut Self::Command) -> Result<Self::Group, Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn alongside<Provider: Supervision>(
   command: &mut Provider::Command,
 ) -> impl Effect<Provider::Child, Provider::Error, Provider> {
   move |provider: &mut Provider| provider.alongside(command)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn in_group<Provider: Supervision>(
   command: &mut Provider::Command,
 ) -> impl Effect<Provider::Group, Provider::Error, Provider> {

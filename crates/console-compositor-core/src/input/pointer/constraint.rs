@@ -11,7 +11,7 @@ use core::cmp::Ordering;
 #[derive(Clone, Copy)]
 pub enum Lifetime {
   Oneshot,
-  Persistent,
+  Reusable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,14 +95,13 @@ impl SingleEffectMachine for Constraint {
       (Self::Active(Lifetime::Oneshot), Request::Outside | Request::Release) => {
         (Self::Finished, Some(Effect::Deactivate))
       }
-      (Self::Active(Lifetime::Persistent), Request::Outside) => (
-        Self::Waiting(Lifetime::Persistent),
-        Some(Effect::Deactivate),
-      ),
-      (Self::Active(Lifetime::Persistent), Request::Release) => {
+      (Self::Active(Lifetime::Reusable), Request::Outside) => {
+        (Self::Waiting(Lifetime::Reusable), Some(Effect::Deactivate))
+      }
+      (Self::Active(Lifetime::Reusable), Request::Release) => {
         (Self::Released, Some(Effect::Deactivate))
       }
-      (Self::Released, Request::Outside) => (Self::Waiting(Lifetime::Persistent), None),
+      (Self::Released, Request::Outside) => (Self::Waiting(Lifetime::Reusable), None),
       (unchanged, _) => (unchanged, None),
     };
     Ok(SingleTransition {

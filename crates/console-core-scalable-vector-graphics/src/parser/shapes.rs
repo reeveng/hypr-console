@@ -281,12 +281,13 @@ fn convert_line(
 fn convert_polyline(
   node: SvgNode,
 ) -> core::result::Result<Option<Path>, console_core_never::Never> {
-  let builder = match {
+  let builder = {
     let Ok(explicit_value) = points_to_path(node, "Polyline");
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(finish) = builder.finish();
@@ -297,12 +298,13 @@ fn convert_polyline(
 fn convert_polygon(
   node: SvgNode,
 ) -> core::result::Result<Option<Path>, console_core_never::Never> {
-  let mut builder = match {
+  let mut builder = {
     let Ok(explicit_value) = points_to_path(node, "Polygon");
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
   let Ok(()) = builder.close();
 

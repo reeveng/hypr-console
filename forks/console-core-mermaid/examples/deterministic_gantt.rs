@@ -10,7 +10,6 @@ Alpha polish: active, p2, after p1, 3d
 "#;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Relative Gantt dates depend on today and the local offset; fix both for snapshots.
     let runtime_policy = RuntimePolicy::deterministic()
         .try_with_fixed_local_offset_minutes(0)?
         .with_fixed_today(Some(CivilDate::new(2026, 2, 15).expect("valid fixed date")));

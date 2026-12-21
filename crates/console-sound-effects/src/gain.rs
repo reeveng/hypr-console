@@ -68,13 +68,13 @@ fn directory(services: &mut impl GainServices) -> io::Result<PathBuf> {
   Ok(runtime.join(DIRECTORY))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prepare<Dependency: GainServices>()
 -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
   install(Plugin::Gain)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prepare_playback_processors<Dependency: GainServices>()
 -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
   install(Plugin::Playback)
@@ -85,7 +85,7 @@ enum Plugin {
   Playback,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn install<Dependency: GainServices>(
   plugin: Plugin,
 ) -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
@@ -284,7 +284,7 @@ fn render(effect: MeterEffect, output: &mut impl Write) -> io::Result<()> {
   output.flush()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn watch<Dependency: GainServices>(
   output: &mut impl Write,
 ) -> impl console_core_atomic_writes::Effect<(), io::Error, Dependency> {
@@ -294,7 +294,8 @@ pub fn watch<Dependency: GainServices>(
 fn watch_with(output: &mut impl Write, services: &mut impl GainServices) -> io::Result<()> {
   let at = directory(services)?;
   let Ok(clock) = services.waiting_clock();
-  let watching = iterate(
+
+  iterate(
     (Display::default(), clock, output, services),
     |(mut display, mut timer, stream, services_2)| {
       let reading = refresh(&mut display, &at, &timer, stream, services_2.files());
@@ -308,9 +309,7 @@ fn watch_with(output: &mut impl Write, services: &mut impl GainServices) -> io::
       })
     },
   )
-  .map_err(io::Error::other)?;
-
-  watching
+  .map_err(io::Error::other)?
 }
 
 fn refresh(

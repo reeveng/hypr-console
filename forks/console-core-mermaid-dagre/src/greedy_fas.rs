@@ -101,7 +101,7 @@ fn pop_valid_bucket(
     current: &HashMap<String, (BucketKind, u128)>,
     alive: &HashSet<String>,
 ) -> Option<String> {
-    while let Some((v, generation)) = bucket.pop_back() {
+    for (v, generation) in ::core::iter::from_fn(|| bucket.pop_back()) {
         match {
             ::core::primitive::bool::then_some(alive.contains(&v) && current.get(&v) == Some(&(kind, generation)), ())
         } {
@@ -144,15 +144,15 @@ where
         ::core::option::Option::None => {},
     }
 
-    // Aggregate multi-edges into a simple graph with summed weights.
-    //
-    // Note: Upstream Dagre preserves Graphlib's JavaScript property-enumeration order for
-    // `g.nodes()` / `g.edges()` and the derived `inEdges(v)` / `outEdges(v)` traversals.
-    // GreedyFAS is sensitive to that order because it uses stable queues
-    // (`List.enqueue` + `List.dequeue`).
-    //
-    // For parity, keep node initialization in `g.node_ids()` order and keep the aggregated
-    // adjacency order based on the *first occurrence* of each `(v, w)` in `g.edges()`.
+
+
+
+
+
+
+
+
+
     let node_ids = g.node_ids();
     let mut in_w: HashMap<String, i128> = HashMap::default();
     let mut out_w: HashMap<String, i128> = HashMap::default();
@@ -195,7 +195,7 @@ where
         buckets.assign(v, &in_w, &out_w);
     }
 
-    // Build adjacency for the aggregated graph (for efficient updates).
+
     let mut in_edges: HashMap<String, Vec<(String, i128)>> = HashMap::default();
     let mut out_edges: HashMap<String, Vec<(String, i128)>> = HashMap::default();
 
@@ -330,12 +330,12 @@ where
     };
 
     while !work.alive.is_empty() {
-        // Drain sinks (out == 0).
+
         while let Some(v) = work.buckets.pop_sink(&*work.alive) {
             work.remove_node(&v);
         }
 
-        // Drain sources (in == 0).
+
         while let Some(v) = work.buckets.pop_source(&*work.alive) {
             work.remove_node(&v);
         }
@@ -349,21 +349,21 @@ where
             ::core::option::Option::None => {},
         }
 
-        // Pick a node from the highest non-extreme bucket and collect its predecessor edges.
+
         let picked = work.buckets.pop_highest_score(&*work.alive);
 
         let Some(v) = picked else {
-            // Should not happen, but avoid an infinite loop.
+
             let v = node_ids
                 .iter()
                 .find(|id| work.alive.contains(*id))
                 .cloned()
                 .or_else(|| work.alive.iter().next().cloned());
-            let v = match v {
+            let v_2 = match v {
                 Some(matched_v) => matched_v,
                 ::core::option::Option::None => break,
             };
-            work.remove_node(&v);
+            work.remove_node(&v_2);
             continue;
         };
 
@@ -372,7 +372,7 @@ where
         results.extend(preds);
     }
 
-    // Expand multi-edges back to concrete edge keys from the original graph.
+
     let mut out: Vec<EdgeKey> = Vec::new();
 
     for (v, w) in results {

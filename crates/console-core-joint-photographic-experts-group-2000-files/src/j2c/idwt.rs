@@ -234,7 +234,6 @@ struct BandRows<'a> {
 }
 
 impl<'a> BandRows<'a> {
-  #[must_use]
   fn next(&mut self) -> Result<(&'a [f32], &'a [f32])> {
     let Ok(first_width) = wrapped_index(self.widths.first);
     let Ok(second_width) = wrapped_index(self.widths.second);
@@ -570,9 +569,9 @@ fn lift_columns(
     };
     let following = below.get(..width);
     let (before, after) = match (previous, following) {
-      (Some(before), Some(after)) => (&*before, &*after),
-      (Some(before), None) => (&*before, &*before),
-      (None, Some(after)) => (&*after, &*after),
+      (Some(before), Some(after)) => (before, after),
+      (Some(before), None) => (before, before),
+      (None, Some(after)) => (after, after),
       (None, None) => {
         return Err(crate::error::DecodeError::Decoding(
           DecodingError::InvalidPrecinct,

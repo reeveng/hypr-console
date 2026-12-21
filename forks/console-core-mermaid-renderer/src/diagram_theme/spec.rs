@@ -11,8 +11,6 @@ use super::semantic::ThemeRuleSet;
 use super::typography::TypographySpec;
 use super::{FontCatalogSpec, ThemeCompileValidationError};
 
-/// Restricted Mermaid compatibility inputs retained as an escape hatch for upstream variables.
-/// Renderer selection, look, HTML labels, and output policy deliberately do not belong here.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MermaidThemeCompatibility {
     theme: Option<MermaidThemeId>,
@@ -20,10 +18,6 @@ pub struct MermaidThemeCompatibility {
     variables: BTreeMap<String, MermaidThemeValue>,
 }
 
-/// A bounded scalar accepted by Mermaid's upstream `themeVariables` compatibility lane.
-///
-/// Structured colors, typography, effects, and resources belong to the typed theme spec. This
-/// union only preserves the scalar JSON values Mermaid itself consumes for compatibility fields.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MermaidThemeValue {
     String(String),
@@ -56,7 +50,6 @@ impl From<bool> for MermaidThemeValue {
 }
 
 impl MermaidThemeCompatibility {
-    /// Parses and selects an upstream Mermaid theme name.
     pub fn with_theme(self, theme: impl AsRef<str>) -> Result<Self, ThemeCompileValidationError> {
         let theme_2 = MermaidThemeId::parse(theme.as_ref()).map_err(|error| {
             ThemeCompileValidationError::UnsupportedMermaidTheme {
@@ -67,23 +60,16 @@ impl MermaidThemeCompatibility {
         Ok(self.with_theme_id(theme_2))
     }
 
-    /// Selects an already validated theme from the pinned Mermaid catalog.
     #[must_use]
     pub fn with_theme_id(mut self, theme: MermaidThemeId) -> Self {
         self.theme = Some(theme);
         self
     }
 
-    /// Sets Mermaid's mirrored root and `themeVariables.darkMode` compatibility value.
-    /// Repeating the same value is idempotent; assigning a conflicting value fails closed.
     pub fn with_dark_mode(self, dark_mode: bool) -> Result<Self, ThemeCompileValidationError> {
         self.with_canonical_dark_mode(dark_mode, "mermaid.darkMode")
     }
 
-    /// Adds one upstream Mermaid `themeVariables` scalar.
-    ///
-    /// `darkMode` is reserved and must be a boolean. It is normalized into the same canonical
-    /// slot as [`Self::with_dark_mode`] so the root and `themeVariables` views cannot diverge.
     pub fn with_variable(
         mut self,
         key: impl Into<String>,

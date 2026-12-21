@@ -140,13 +140,7 @@ pub fn parse_ptl(
         let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u8>(bits);
         numeric_value
       };
-      let flag = matches!(
-        {
-          let checked_value_18 = r.read_flag()?;
-          checked_value_18
-        },
-        Bit::One
-      );
+      let flag = matches!({ r.read_flag()? }, Bit::One);
       p.tier = flag;
       p.profile_idc = {
         let bits = r.read_bits(5)?;
@@ -155,21 +149,9 @@ pub fn parse_ptl(
       };
       let bits = r.read_bits(32)?;
       p.compatibility = bits;
-      let r_flag = matches!(
-        {
-          let checked_value_19 = r.read_flag()?;
-          checked_value_19
-        },
-        Bit::One
-      );
+      let r_flag = matches!({ r.read_flag()? }, Bit::One);
       p.progressive_source = r_flag;
-      let checked_value = matches!(
-        {
-          let checked_value_20 = r.read_flag()?;
-          checked_value_20
-        },
-        Bit::One
-      );
+      let checked_value = matches!({ r.read_flag()? }, Bit::One);
       p.interlaced_source = checked_value;
       r.skip(2)?;
       r.skip(43)?;
@@ -1022,13 +1004,7 @@ fn read_sps_format(r: &mut BitReader) -> Result<SpsFormat> {
   let chroma_format_idc = r.read_ue()?;
   ensure(chroma_format_idc <= 3, || "chroma_format_idc out of range")?;
   let separate_colour_plane = match chroma_format_idc {
-    3 => matches!(
-      {
-        let checked_value_18 = r.read_flag()?;
-        checked_value_18
-      },
-      Bit::One
-    ),
+    3 => matches!({ r.read_flag()? }, Bit::One),
     _ => false,
   };
   let width = r.read_ue()?;
@@ -1193,10 +1169,7 @@ fn read_sps_tools(
       let authored = r.read_flag()?;
 
       scaling_list = Some(match authored {
-        Bit::One => {
-          let lists = ScalingList::parse(r)?;
-          lists
-        }
+        Bit::One => ScalingList::parse(r)?,
         Bit::Zero => {
           let Ok(default_lists) = ScalingList::default_lists();
           default_lists
@@ -1228,10 +1201,8 @@ fn read_sps_tools(
       pcm_bit_depth_chroma = u32::wrapping_add(checked_value_11, 1);
       let checked_value_12 = r.read_ue()?;
       log2_min_pcm = u32::wrapping_add(checked_value_12, 3);
-      log2_max_pcm = u32::wrapping_add(log2_min_pcm, {
-        let checked_value_15 = r.read_ue()?;
-        checked_value_15
-      });
+      let size_delta = r.read_ue()?;
+      log2_max_pcm = u32::wrapping_add(log2_min_pcm, size_delta);
       let checked_value_3 = r.read_flag()?;
       pcm_loop_filter_disabled = checked_value_3;
       ensure(
@@ -1293,13 +1264,7 @@ fn read_sps_references(r: &mut BitReader, format: &SpsFormat) -> Result<SpsRefer
 
       for _ in 0..n {
         let r_bits = r.read_bits(log2_max_poc_lsb)?;
-        let r_flag = matches!(
-          {
-            let checked_value_28 = r.read_flag()?;
-            checked_value_28
-          },
-          Bit::One
-        );
+        let r_flag = matches!({ r.read_flag()? }, Bit::One);
         lt_ref_pics.push((r_bits, r_flag));
       }
     }
@@ -1728,14 +1693,10 @@ fn read_pps_tiles(r: &mut BitReader) -> Result<PpsTiles> {
     Bit::One => {}
     Bit::Zero => {
       result.spacing = TileSpacing::Explicit;
-      result.column_widths = {
-        let checked_value_16 = read_tile_spans(r, result.num_tile_columns)?;
-        checked_value_16
-      };
-      result.row_heights = {
-        let checked_value_17 = read_tile_spans(r, result.num_tile_rows)?;
-        checked_value_17
-      };
+      let widths = read_tile_spans(r, result.num_tile_columns)?;
+      result.column_widths = widths;
+      let heights = read_tile_spans(r, result.num_tile_rows)?;
+      result.row_heights = heights;
     }
   }
 
@@ -1765,13 +1726,7 @@ struct PpsDeblocking {
 }
 
 fn read_pps_deblocking(r: &mut BitReader) -> Result<PpsDeblocking> {
-  let loop_filter_across_slices = matches!(
-    {
-      let checked_value_23 = r.read_flag()?;
-      checked_value_23
-    },
-    Bit::One
-  );
+  let loop_filter_across_slices = matches!({ r.read_flag()? }, Bit::One);
   let checked_value_24 = r.read_flag()?;
   let deblocking_control_present = SyntaxField::from(checked_value_24);
   let (

@@ -33,7 +33,7 @@ pub struct Bounds {
 pub enum History {
   NoProfiles,
   NoReader,
-  Unreadable,
+  Invalid,
   Read {
     rankings: Rankings,
     coverage: Coverage,
@@ -47,7 +47,7 @@ impl History {
       Self::NoReader => {
         BrowserHistory::Message("Browser history requires the system SQLite reader")
       }
-      Self::Unreadable => BrowserHistory::Message("Could not read browser history"),
+      Self::Invalid => BrowserHistory::Message("Could not read browser history"),
       Self::Read { rankings, coverage } => BrowserHistory::Pages {
         ranked: match scope {
           Scope::Today => &rankings.today,
@@ -214,7 +214,7 @@ fn read(
       ::core::cmp::Ordering::Equal => return Ok(History::NoReader),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         console_core_logging::warn!("Habits could not start the system SQLite reader: {fault}");
-        return Ok(History::Unreadable);
+        return Ok(History::Invalid);
       }
     },
   };
@@ -252,7 +252,7 @@ fn read(
 
   match collected.into_inner() {
     Ok(current) => match current.successful {
-      0 => Ok(History::Unreadable),
+      0 => Ok(History::Invalid),
       count => match Equality::from(count == profile_count) {
         Equality::Equal => current.snapshot(Coverage::Complete),
         Equality::Unequal => current.snapshot(Coverage::Incomplete),
@@ -260,7 +260,7 @@ fn read(
     },
     Err(_poisoned) => {
       console_core_logging::warn!("Habits browser history results were interrupted");
-      Ok(History::Unreadable)
+      Ok(History::Invalid)
     }
   }
 }

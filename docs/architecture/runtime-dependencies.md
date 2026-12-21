@@ -8,7 +8,7 @@
 | Wayland client protocols | `console-wayland`. The optional Hyprland thumbnail and color transform bindings live in `console-compositor`. |
 | Night Light | `console-night-light` builds `console-warm` and sends per-output color transforms to Hyprland. |
 | Steam Game Mode switching | `console-session-cachyos` implements `console-session::SwitchBackend`. It builds the installed session buttons and the Steam compatibility switcher. The handheld profile in `machines.conf` supplies the Gamescope configuration and systemd units. |
-| Next login session | `console-session-plasma` implements `console-session::LoginBackend`. The login window links it to read the PlasmaLogin autologin selection written during the Steam handoff. |
+| Next login session | The login window enables the `plasma` feature of `console-session` and reads the autologin entry through `LoginBackend`. |
 | `pacman` | `console-package-manager-pacman` through `console-package-manager::system`. The package list and handheld policy live in the deployment manifests. |
 | `nix` | `console-package-manager-nix` through `console-package-manager::user`. The Console Store supplies the path to its per-user profile. |
 | `mise` | `console-package-manager-mise` through `console-package-manager::tools`. `just dev-tools` uses the checkout's `mise.toml` and `mise.lock`. |
@@ -20,6 +20,46 @@
 The ownership tests in `crates/console-architecture/tests/dependencies` read the current source and configuration. They check named Rust program variants, common literal executable arguments, and direct Cargo Wayland dependencies. They also check commands in systemd units and drop-ins, desktop entries, Hypridle and Lua hooks, and Nix bootstrap configuration. Run `just map-check` to check the saved map and its rules in a NixOS guest.
 
 ## Crate dependency policy
+
+### One home per responsibility
+
+Describe the outcome a caller needs. Give that responsibility one public home.
+An application, service or development tool can also own an outcome. A component
+implements part of its home's responsibility. Callers outside the family use
+the public home, which can expose distinct operations for each protocol or
+select a provider for the target.
+
+For example, `console-core-networking` owns communication with remote peers.
+A new transport under `console-core-networking-` belongs to that home.
+`console-network-service` owns the lifetime of a running interface and calls
+the networking API. A local process exchanging messages with the service
+uses the local IPC contract.
+
+Before adding a package, look for the responsibility in
+[homes.json](../../crates/console-architecture/tests/dependencies/homes.json).
+
+1. Reuse an existing home when it already promises the outcome. Register new
+   component prefixes in [`CRATE_FACADES`](../../crates/console-architecture/tests/dependencies/responsibilities.rs).
+2. For a distinct responsibility, add a `[package, intent]` entry to the catalog.
+   Describe what callers can rely on. Review whether an existing entry promises
+   the same thing in different words.
+3. Run `cargo test -p console-architecture --no-default-features --test the_rules responsibilities`.
+   It checks the workspace and standalone Cargo packages under `crates`, `forks`
+   and `tools`. Every package must be either a declared home or a component of
+   exactly one family. Checks include optional, target, development and build
+   dependencies, using the original package name even for renamed imports.
+
+The test rejects missing, stale and duplicate home declarations, blank intents,
+repeated intent text and direct dependencies that bypass a facade. When a
+provider needs types from its own facade, put the shared types in a component
+that both can import. For example, `console-session-contract` owns the login
+trait and `console-session` exposes it alongside the selected provider.
+Use features to keep partial consumers small. The parser fuzz targets use
+the audio metadata and video parser APIs without pulling in the playback
+registry or AV1 decoder. Exercise shared outcomes and failures on each provider
+with contract tests.
+
+### Dependency tiers
 
 The dependency policy classifies workspace packages as portable libraries, shared libraries and services, privileged adapters, applications, or development tools. Portable packages can use shared abstractions, with a separate compiler audit for transitive host access. Production dependencies cannot reach development tools. The ownership checks also require explicit consumers for the external process launcher, boot selection, and the Linux facade’s opt-in raw input feature.
 

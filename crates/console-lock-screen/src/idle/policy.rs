@@ -17,15 +17,15 @@ pub struct Timer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Display {
   On,
-  Dimmed,
+  Dim,
   Off,
 }
 
-pub type Session = console_compositor_core::session::Protection;
+pub type Session = console_compositor::native::Protection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sleep {
-  Awake,
+  Active,
   AwaitingLock,
   Preparing,
 }
@@ -33,13 +33,13 @@ pub enum Sleep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Inhibition {
   Clear,
-  Held,
+  Acquired,
 }
 
 impl From<bool> for Inhibition {
   fn from(inhibited: bool) -> Self {
     match inhibited {
-      true => Self::Held,
+      true => Self::Acquired,
       false => Self::Clear,
     }
   }
@@ -116,7 +116,7 @@ impl State {
   fn inhibited(&self) -> Result<Inhibition, Never> {
     Ok(match (self.logind_idle, self.screen_saver) {
       (Inhibition::Clear, Inhibition::Clear) => Inhibition::Clear,
-      (Inhibition::Held, _) | (_, Inhibition::Held) => Inhibition::Held,
+      (Inhibition::Acquired, _) | (_, Inhibition::Acquired) => Inhibition::Acquired,
     })
   }
 
@@ -149,7 +149,7 @@ impl State {
     let Ok(blank) = self.timing(Action::Blank);
     let wanted = match (self.due.contains(&dim), self.due.contains(&blank)) {
       (_, true) => Display::Off,
-      (true, false) => Display::Dimmed,
+      (true, false) => Display::Dim,
       (false, false) => Display::On,
     };
     self.display(wanted, effects)
@@ -180,8 +180,8 @@ impl State {
     let Ok(inhibition) = self.inhibited();
 
     match (inhibition, self.sleep) {
-      (Inhibition::Held, _) | (_, Sleep::AwaitingLock | Sleep::Preparing) => Ok(()),
-      (Inhibition::Clear, Sleep::Awake) => {
+      (Inhibition::Acquired, _) | (_, Sleep::AwaitingLock | Sleep::Preparing) => Ok(()),
+      (Inhibition::Clear, Sleep::Active) => {
         let _inserted = self.due.insert(timer);
 
         match (timer.profile == self.power).then_some(timer.action) {
@@ -200,13 +200,13 @@ impl State {
     let Ok(inhibition) = self.inhibited();
 
     match (changed, inhibition, self.sleep) {
-      (true, Inhibition::Clear, Sleep::Awake) => {
+      (true, Inhibition::Clear, Sleep::Active) => {
         let Ok(()) = self.display_due(effects);
         let Ok(()) = self.lock_due(effects);
         self.suspend_due(effects)
       }
       (false, _, _)
-      | (_, Inhibition::Held, _)
+      | (_, Inhibition::Acquired, _)
       | (_, _, Sleep::AwaitingLock | Sleep::Preparing) => Ok(()),
     }
   }
@@ -233,12 +233,14 @@ impl State {
     let Ok(after) = self.inhibited();
 
     match (before, after) {
-      (Inhibition::Clear, Inhibition::Held) => {
+      (Inhibition::Clear, Inhibition::Acquired) => {
         let Ok(()) = self.reset();
         self.display(Display::On, effects)
       }
-      (Inhibition::Held, Inhibition::Clear) => effects.offer(Effect::ResetTimers),
-      (Inhibition::Clear, Inhibition::Clear) | (Inhibition::Held, Inhibition::Held) => Ok(()),
+      (Inhibition::Acquired, Inhibition::Clear) => effects.offer(Effect::ResetTimers),
+      (Inhibition::Clear, Inhibition::Clear) | (Inhibition::Acquired, Inhibition::Acquired) => {
+        Ok(())
+      }
     }
   }
 
@@ -259,7 +261,7 @@ impl State {
         effects.offer(Effect::ReleaseSleepDelay)
       }
       (Sleep::AwaitingLock, Session::Securing, Session::Unlocked) => self.lock(effects),
-      (Sleep::Awake | Sleep::Preparing, _, _)
+      (Sleep::Active | Sleep::Preparing, _, _)
       | (Sleep::AwaitingLock, Session::Unlocked | Session::Locked, Session::Unlocked)
       | (Sleep::AwaitingLock, _, Session::Securing) => Ok(()),
     }
@@ -267,7 +269,7 @@ impl State {
 
   fn preparing(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
     match self.sleep {
-      Sleep::Awake => {
+      Sleep::Active => {
         let Ok(()) = effects.offer(Effect::ReportSleep(Sleep::Preparing));
 
         match (self.lock_before_sleep, self.session) {
@@ -290,10 +292,10 @@ impl State {
   }
 
   fn resumed(&mut self, effects: &mut Queue<Effect>) -> Result<(), Never> {
-    self.sleep = Sleep::Awake;
+    self.sleep = Sleep::Active;
     self.display = Display::On;
     let Ok(()) = self.reset();
-    let Ok(()) = effects.offer(Effect::ReportSleep(Sleep::Awake));
+    let Ok(()) = effects.offer(Effect::ReportSleep(Sleep::Active));
     let Ok(()) = effects.offer(Effect::ResetTimers);
     let Ok(()) = effects.offer(Effect::Display(Display::On));
 
@@ -329,7 +331,7 @@ impl Machine for Idle {
       lock_before_sleep: input.lock_before_sleep,
       session: Session::Unlocked,
       display: Display::On,
-      sleep: Sleep::Awake,
+      sleep: Sleep::Active,
       logind_idle: input.logind_idle,
       screen_saver: Inhibition::Clear,
       due: BTreeSet::new(),
@@ -357,6 +359,20 @@ impl Machine for Idle {
     };
 
     Ok(state)
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
   }
 }
 
@@ -438,7 +454,7 @@ mod tests {
           Effect::ReleaseSleepDelay
         ],
         vec![
-          Effect::ReportSleep(Sleep::Awake),
+          Effect::ReportSleep(Sleep::Active),
           Effect::ResetTimers,
           Effect::Display(Display::On),
           Effect::HoldSleepDelay
@@ -485,7 +501,7 @@ mod tests {
         vec![],
         vec![Effect::ReportSleep(Sleep::Preparing)],
         vec![
-          Effect::ReportSleep(Sleep::Awake),
+          Effect::ReportSleep(Sleep::Active),
           Effect::ResetTimers,
           Effect::Display(Display::On),
         ],
@@ -550,13 +566,13 @@ mod tests {
       Ok(vec![
         vec![],
         vec![],
-        vec![Effect::Display(Display::Dimmed)],
+        vec![Effect::Display(Display::Dim)],
         vec![Effect::Display(Display::Off)],
-        vec![Effect::Display(Display::Dimmed)],
+        vec![Effect::Display(Display::Dim)],
         vec![],
         vec![Effect::Display(Display::Off), Effect::Suspend],
         vec![],
-        vec![Effect::Display(Display::Dimmed)],
+        vec![Effect::Display(Display::Dim)],
         vec![Effect::Display(Display::On)],
         vec![Effect::Suspend],
       ]),
@@ -573,8 +589,8 @@ mod tests {
             action: Action::Dim,
             profile: Profile::PluggedIn
           }),
-          Request::Inhibit(Inhibitor::Logind, Inhibition::Held),
-          Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Held),
+          Request::Inhibit(Inhibitor::Logind, Inhibition::Acquired),
+          Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Acquired),
           Request::Idled(Timer {
             action: Action::Blank,
             profile: Profile::PluggedIn
@@ -594,7 +610,7 @@ mod tests {
       ),
       Ok(vec![
         vec![],
-        vec![Effect::Display(Display::Dimmed)],
+        vec![Effect::Display(Display::Dim)],
         vec![Effect::Display(Display::On)],
         vec![],
         vec![],
@@ -605,19 +621,5 @@ mod tests {
         vec![Effect::Suspend],
       ]),
     );
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

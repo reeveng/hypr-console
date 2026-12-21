@@ -61,12 +61,12 @@ pub struct Alone {
   _holding: UnixListener,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn taking<Dependency: Listeners>() -> impl Effect<Alone, Unapplied, Dependency> {
   claim(NAME)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn claim<Dependency: Listeners>(name: &str) -> impl Effect<Alone, Unapplied, Dependency> {
   move |sockets: &mut Dependency| {
     let who = SocketAddr::from_abstract_name(name.as_bytes())

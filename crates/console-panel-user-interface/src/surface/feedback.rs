@@ -20,7 +20,7 @@ enum Scene {
   #[default]
   Uncached,
   Pending(u32),
-  Painted {
+  Rendered {
     marker: u32,
     frame: Frame,
     place: Place,
@@ -63,7 +63,7 @@ impl Backdrop {
 
   pub(super) fn reusable_marker(&self) -> Result<Option<u32>, Never> {
     Ok(match self.scene {
-      Scene::Painted { marker, .. } => Some(marker),
+      Scene::Rendered { marker, .. } => Some(marker),
       Scene::Uncached | Scene::Pending(_) => None,
     })
   }
@@ -79,7 +79,7 @@ impl Backdrop {
     let (start, previous) = match std::mem::take(&mut self.scene) {
       Scene::Uncached => return onto_region(output, frame, shapes, origin),
       Scene::Pending(marker) => (marker, None),
-      Scene::Painted {
+      Scene::Rendered {
         marker,
         frame: old,
         place: at,
@@ -146,7 +146,7 @@ impl Backdrop {
 
     match saved {
       Some(under) => {
-        self.scene = Scene::Painted {
+        self.scene = Scene::Rendered {
           marker: start,
           frame,
           place,
@@ -163,7 +163,7 @@ impl Backdrop {
   #[doc = "Bound the marker with an extra device pixel for antialiasing on each edge."]
   pub(super) fn marker_area(&self, shapes: &[Shape]) -> Result<Option<Area>, UnboundedMarker> {
     let (frame, place) = match self.scene {
-      Scene::Painted { frame, place, .. } => (frame, place),
+      Scene::Rendered { frame, place, .. } => (frame, place),
       Scene::Uncached | Scene::Pending(_) => return Err(UnboundedMarker),
     };
     Self::bounds(frame, place, shapes)
@@ -236,7 +236,7 @@ impl Backdrop {
     marker: &[Shape],
   ) -> Result<Visible, SurfaceError> {
     let (frame, place, old_area) = match self.scene {
-      Scene::Painted {
+      Scene::Rendered {
         frame,
         place,
         covered,
@@ -303,7 +303,7 @@ impl Backdrop {
     marker: &[Shape],
   ) -> io::Result<()> {
     let (frame, place, covered, under) = match &mut self.scene {
-      Scene::Painted {
+      Scene::Rendered {
         frame,
         place,
         covered,

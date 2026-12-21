@@ -7,12 +7,14 @@
 //! waiting for a result that the failed job can no longer publish.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
+
+use super::inbox::Inbox;
+use super::lifecycle::Running;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_parallel_execution::Workers;
 
 use crate::HostWorkers;
 
@@ -40,24 +42,23 @@ impl FifoPool {
 
     let Ok(capacity) = index(QUEUED_PICTURES);
     let (jobs, receive) = mpsc::sync_channel(capacity);
-    let queue = Arc::new(Mutex::new(receive));
+    let queue = Arc::new(Inbox::new(receive));
 
-    for number in 0..width {
+    let started = Running::acquire(&HostWorkers, jobs, name, width, || {
       let worker_queue = Arc::clone(&queue);
-      let started = HostWorkers.start(format!("{name}-{number}"), move || {
-        match serve(&worker_queue) {
-          Ok(()) => {}
-          Err(Endless) => drop(worker_queue),
-        }
-      });
-
-      match started {
-        Ok(worker) => drop(worker),
-        Err(_could_not_start_pool) => return Ok(None),
+      move || match serve(&worker_queue) {
+        Ok(()) => {}
+        Err(Endless) => drop(worker_queue),
       }
-    }
+    });
 
-    Ok(Some(Self { jobs }))
+    Ok(match started {
+      Ok(pool) => {
+        drop(pool.workers);
+        Some(Self { jobs: pool.input })
+      }
+      Err(_could_not_start_pool) => None,
+    })
   }
 
   pub fn submit(&self, job: impl FnOnce() + Send + 'static) -> Result<(), Never> {
@@ -70,25 +71,9 @@ impl FifoPool {
   }
 }
 
-fn serve(queue: &Mutex<mpsc::Receiver<Task>>) -> Result<(), Endless> {
+fn serve(queue: &Inbox<Task>) -> Result<(), Endless> {
   iterate(queue, |pending| {
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the decoder owns the only sender; releasing it wakes the idle workers, and the receiver guard is released before any job runs"
-      )
-    )]
-    let next = {
-      let receiver = match pending.lock() {
-        Ok(receiver) => receiver,
-        Err(poisoned) => poisoned.into_inner(),
-      };
-
-      receiver.recv()
-    };
-
-    let job = match next {
+    let job = match pending.next() {
       Ok(job) => job,
       Err(_pool_closed) => return Ok(Step::Halt(())),
     };

@@ -177,7 +177,7 @@ impl ReadArgs for U8Or16 {
 impl ComputeSize for U8Or16 {
   fn compute_size(max_entry_index: &u16) -> Result<u64, ReadError> {
     Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&(*max_entry_index), &(256)) {
+      match ::core::cmp::PartialOrd::partial_cmp(max_entry_index, &(256)) {
         Some(::core::cmp::Ordering::Less) => 1,
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => 2,
       },
@@ -298,7 +298,7 @@ impl<'a> EntryData<'a> {
 }
 
 impl<'a> PatchMapFormat1<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -435,13 +435,12 @@ impl Iterator for GidToEntryIter<'_> {
 
     let cur_gid = self.gid;
 
-    match (1, &mut self.gid) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.gid);
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     match ::core::cmp::PartialOrd::partial_cmp(&(cur_gid), &(self.glyph_count)) {
@@ -479,7 +478,7 @@ impl Iterator for GidToEntryIter<'_> {
 }
 
 impl<'a> GlyphPatches<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -634,9 +633,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -678,9 +675,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -729,9 +724,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -741,14 +734,14 @@ mod tests {
       match outcome_feature_map {
         Ok(Some(matched_feature_map)) => matched_feature_map,
         Ok(None) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "should have a non null feature map."
-          )));
+          return Err(crate::test_support::Failure::from(
+            "should have a non null feature map.",
+          ));
         }
         Err(_unreadable_feature_map) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "should have a non null feature map."
-          )));
+          return Err(crate::test_support::Failure::from(
+            "should have a non null feature map.",
+          ));
         }
       }
     };
@@ -809,9 +802,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -830,9 +821,7 @@ mod tests {
     let map_2 = match table_2 {
       Ift::Format1(matched_map_2) => matched_map_2,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -851,9 +840,7 @@ mod tests {
     let map_3 = match table_3 {
       Ift::Format1(matched_map_3) => matched_map_3,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -878,9 +865,7 @@ mod tests {
     let map = match table {
       Ift::Format2(matched_map) => matched_map,
       crate::tables::ift::Ift::Format1(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 2."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 2."));
       }
     };
 
@@ -899,9 +884,7 @@ mod tests {
     let map_2 = match table_2 {
       Ift::Format2(matched_map_2) => matched_map_2,
       crate::tables::ift::Ift::Format1(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 2."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 2."));
       }
     };
 
@@ -920,9 +903,7 @@ mod tests {
     let map_3 = match table_3 {
       Ift::Format2(matched_map_3) => matched_map_3,
       crate::tables::ift::Ift::Format1(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 2."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 2."));
       }
     };
 
@@ -943,9 +924,9 @@ mod tests {
     }) {
       Err(err) => err,
       Ok(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Read should have failed due to invalid format number."
-        )));
+        return Err(crate::test_support::Failure::from(
+          "Read should have failed due to invalid format number.",
+        ));
       }
     };
 
@@ -968,9 +949,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -996,9 +975,7 @@ mod tests {
     let map = match table {
       Ift::Format1(matched_map) => matched_map,
       crate::tables::ift::Ift::Format2(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Not format 1."
-        )));
+        return Err(crate::test_support::Failure::from("Not format 1."));
       }
     };
 
@@ -1381,9 +1358,7 @@ mod tests {
     ) {
       Err(err) => err,
       Ok(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Expected to fail."
-        )));
+        return Err(crate::test_support::Failure::from("Expected to fail."));
       }
     };
     assert_eq!(ReadError::OutOfBounds, err);

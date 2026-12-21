@@ -2399,6 +2399,20 @@ impl Default for Rav1dRefmvsDSPContext {
   }
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -2446,19 +2460,5 @@ mod tests {
     }
 
     Ok(())
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

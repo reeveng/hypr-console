@@ -20,21 +20,15 @@ const SUPPORTED_VERSION_TUPLE_V1: ThemeAuthoringVersionTupleDetailsV1 =
         expansion_version: THEME_CONTRACT_V1.expansion_version(),
     };
 
-/// One closed, fatal version 1 theme-materialization diagnostic.
-///
-/// The display message is serialized for people but is deliberately excluded from equality. A
-/// diagnostic's stable identity is its code, severity, path, and typed details.
 #[derive(Debug, Clone)]
 pub struct ThemeMaterializationDiagnosticV1 {
     wire: ThemeMaterializationDiagnosticWireV1,
 }
 
 impl ThemeMaterializationDiagnosticV1 {
-    /// Maximum encoded JSON Pointer length accepted by this diagnostic contract.
     #[doc(hidden)]
     pub const MAX_PATH_BYTES: usize = MAX_DIAGNOSTIC_PATH_BYTES_V1;
 
-    /// Creates an unsupported authoring-version tuple diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn unsupported_version_tuple(
@@ -53,12 +47,11 @@ impl ThemeMaterializationDiagnosticV1 {
                     },
                     supported: [SUPPORTED_VERSION_TUPLE_V1],
                 },
-                message: message.into(),
+                message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             },
         )
     }
 
-    /// Creates an invalid definition-JSON diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn invalid_definition_json(
@@ -70,14 +63,13 @@ impl ThemeMaterializationDiagnosticV1 {
                 severity: ThemeMaterializationSeverityV1::Error,
                 path: String::new(),
                 details: InvalidDefinitionJsonDetailsV1 {
-                    reason_id: reason_id.into(),
+                    reason_id: <_ as ::core::convert::Into<::std::string::String>>::into(reason_id),
                 },
-                message: message.into(),
+                message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             },
         )
     }
 
-    /// Creates an invalid token-value diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn invalid_token_value(
@@ -87,15 +79,14 @@ impl ThemeMaterializationDiagnosticV1 {
     ) -> Self {
         Self::from_wire(ThemeMaterializationDiagnosticWireV1::InvalidTokenValue {
             severity: ThemeMaterializationSeverityV1::Error,
-            path: path.into(),
+            path: <_ as ::core::convert::Into<::std::string::String>>::into(path),
             details: InvalidTokenValueDetailsV1 {
-                expected_domain_id: expected_domain_id.into(),
+                expected_domain_id: <_ as ::core::convert::Into<::std::string::String>>::into(expected_domain_id),
             },
-            message: message.into(),
+            message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
         })
     }
 
-    /// Creates an empty authored-series diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn empty_series(message: impl Into<String>) -> Self {
@@ -103,11 +94,10 @@ impl ThemeMaterializationDiagnosticV1 {
             severity: ThemeMaterializationSeverityV1::Error,
             path: EMPTY_SERIES_PATH_V1.to_owned(),
             details: EmptySeriesDetailsV1 {},
-            message: message.into(),
+            message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
         })
     }
 
-    /// Creates an authored-rule budget diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn rule_budget_exceeded(
@@ -120,15 +110,14 @@ impl ThemeMaterializationDiagnosticV1 {
             severity: ThemeMaterializationSeverityV1::Error,
             path: RULE_BUDGET_PATH_V1.to_owned(),
             details: RuleBudgetExceededDetailsV1 {
-                limit_id: limit_id.into(),
+                limit_id: <_ as ::core::convert::Into<::std::string::String>>::into(limit_id),
                 actual: wire_count(actual),
                 max: wire_count(max),
             },
-            message: message.into(),
+            message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
         })
     }
 
-    /// Creates a duplicate authored-palette target diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn duplicate_palette_target(
@@ -141,18 +130,17 @@ impl ThemeMaterializationDiagnosticV1 {
         Self::from_wire(
             ThemeMaterializationDiagnosticWireV1::DuplicatePaletteTarget {
                 severity: ThemeMaterializationSeverityV1::Error,
-                path: path.into(),
+                path: <_ as ::core::convert::Into<::std::string::String>>::into(path),
                 details: DuplicatePaletteTargetDetailsV1 {
-                    target_id: target_id.into(),
+                    target_id: <_ as ::core::convert::Into<::std::string::String>>::into(target_id),
                     first_authored_index: wire_count(first_authored_index),
                     duplicate_authored_index: wire_count(duplicate_authored_index),
                 },
-                message: message.into(),
+                message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             },
         )
     }
 
-    /// Creates an unsupported effect-reference diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn effect_reference_not_supported(
@@ -163,16 +151,15 @@ impl ThemeMaterializationDiagnosticV1 {
         Self::from_wire(
             ThemeMaterializationDiagnosticWireV1::EffectReferenceNotSupported {
                 severity: ThemeMaterializationSeverityV1::Error,
-                path: path.into(),
+                path: <_ as ::core::convert::Into<::std::string::String>>::into(path),
                 details: EffectReferenceNotSupportedDetailsV1 {
                     authored_index: wire_count(authored_index),
                 },
-                message: message.into(),
+                message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             },
         )
     }
 
-    /// Creates a materialization resource-limit diagnostic for renderer adapters.
     #[doc(hidden)]
     #[must_use]
     pub fn resource_limit_exceeded(
@@ -185,18 +172,17 @@ impl ThemeMaterializationDiagnosticV1 {
         Self::from_wire(
             ThemeMaterializationDiagnosticWireV1::ResourceLimitExceeded {
                 severity: ThemeMaterializationSeverityV1::Error,
-                path: path.into(),
+                path: <_ as ::core::convert::Into<::std::string::String>>::into(path),
                 details: ResourceLimitExceededDetailsV1 {
-                    limit_id: limit_id.into(),
+                    limit_id: <_ as ::core::convert::Into<::std::string::String>>::into(limit_id),
                     actual: wire_count(actual),
                     max: wire_count(max),
                 },
-                message: message.into(),
+                message: <_ as ::core::convert::Into<::std::string::String>>::into(message),
             },
         )
     }
 
-    /// Returns the stable diagnostic code.
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match &self.wire {
@@ -227,26 +213,21 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the only severity admitted by the version 1 fatal wire.
     #[must_use]
     pub const fn severity(&self) -> &'static str {
         "error"
     }
 
-    /// Returns the bounded RFC 6901 JSON Pointer to the failed authoring value.
-    /// Resource errors in oversized unknown paths identify the nearest bounded ancestor.
     #[must_use]
     pub fn path(&self) -> &str {
         self.wire.path()
     }
 
-    /// Returns the bounded, non-identity display message.
     #[must_use]
     pub fn message(&self) -> &str {
         self.wire.message()
     }
 
-    /// Returns the rejected version tuple when this is an unsupported-version diagnostic.
     #[must_use]
     pub const fn actual_version_tuple(&self) -> Option<(u32, u32)> {
         match &self.wire {
@@ -260,7 +241,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the stable coarse JSON rejection reason when present.
     #[must_use]
     pub fn reason_id(&self) -> Option<&str> {
         match &self.wire {
@@ -271,7 +251,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the expected value-domain identifier when present.
     #[must_use]
     pub fn expected_domain_id(&self) -> Option<&str> {
         match &self.wire {
@@ -282,7 +261,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the stable resource or rule limit identifier when present.
     #[must_use]
     pub fn limit_id(&self) -> Option<&str> {
         match &self.wire {
@@ -296,7 +274,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the observed bounded count when present.
     #[must_use]
     pub const fn actual(&self) -> Option<u64> {
         match &self.wire {
@@ -310,7 +287,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the admitted maximum count when present.
     #[must_use]
     pub const fn max(&self) -> Option<u64> {
         match &self.wire {
@@ -324,7 +300,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the duplicated palette target identifier when present.
     #[must_use]
     pub fn target_id(&self) -> Option<&str> {
         match &self.wire {
@@ -335,7 +310,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the first authored palette index when present.
     #[must_use]
     pub const fn first_authored_index(&self) -> Option<u64> {
         match &self.wire {
@@ -346,7 +320,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the duplicate authored palette index when present.
     #[must_use]
     pub const fn duplicate_authored_index(&self) -> Option<u64> {
         match &self.wire {
@@ -357,7 +330,6 @@ impl ThemeMaterializationDiagnosticV1 {
         }
     }
 
-    /// Returns the authored rule index when present.
     #[must_use]
     pub const fn authored_index(&self) -> Option<u64> {
         match &self.wire {
@@ -431,9 +403,6 @@ impl<'de> Deserialize<'de> for ThemeMaterializationDiagnosticV1 {
     }
 }
 
-/// The closed version 1 fatal theme-materialization error envelope.
-///
-/// Version 1 contains exactly one diagnostic and never carries a partial materialized spec.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ThemeMaterializationErrorV1 {
     schema_version: u32,
@@ -441,7 +410,6 @@ pub struct ThemeMaterializationErrorV1 {
 }
 
 impl ThemeMaterializationErrorV1 {
-    /// Creates a fatal error envelope from exactly one renderer diagnostic.
     #[doc(hidden)]
     #[must_use]
     pub const fn from_diagnostic(diagnostic: ThemeMaterializationDiagnosticV1) -> Self {
@@ -451,25 +419,21 @@ impl ThemeMaterializationErrorV1 {
         }
     }
 
-    /// Returns the materialization-error envelope schema version.
     #[must_use]
     pub const fn schema_version(&self) -> u32 {
         self.schema_version
     }
 
-    /// Returns the version 1 fixed-width diagnostic array.
     #[must_use]
     pub const fn diagnostics(&self) -> &[ThemeMaterializationDiagnosticV1; 1] {
         &self.diagnostics
     }
 
-    /// Returns the only fatal diagnostic in this envelope.
     #[must_use]
     pub const fn diagnostic(&self) -> &ThemeMaterializationDiagnosticV1 {
         &self.diagnostics[0]
     }
 
-    /// Consumes the envelope and returns its only fatal diagnostic.
     #[must_use]
     pub fn into_diagnostic(self) -> ThemeMaterializationDiagnosticV1 {
         let [diagnostic] = self.diagnostics;
@@ -736,7 +700,7 @@ fn validate_json_pointer(path: &str) -> Result<(), &'static str> {
             ::core::primitive::bool::then_some(bytes[index] == b'~', ())
         } {
             ::core::option::Option::Some(()) => {
-                index += 1;
+                index = ::core::primitive::usize::wrapping_add(index, 1);
 
                 match {
                     ::core::primitive::bool::then_some(index == bytes.len() || !matches!(bytes[index], b'0' | b'1'), ())
@@ -750,7 +714,7 @@ fn validate_json_pointer(path: &str) -> Result<(), &'static str> {
             ::core::option::Option::None => {},
         }
 
-        index += 1;
+        index = ::core::primitive::usize::wrapping_add(index, 1);
     }
 
     Ok(())

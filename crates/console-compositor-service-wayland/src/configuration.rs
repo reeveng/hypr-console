@@ -396,7 +396,9 @@ impl Settings {
 
   fn compile(document: Document) -> io::Result<Self> {
     for rule in &document.window_rules {
-      rule.validate().map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+      rule
+        .validate()
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
     }
 
     let virtual_outputs = document
@@ -740,7 +742,7 @@ impl Watch {
   ) -> io::Result<Change> {
     let notice = run_shared(changed(&self.folders), &self.directories)?;
     let change = match notice {
-      Some(FileInvalidation::Changed(entry)) => {
+      Some(FileInvalidation::Modified(entry)) => {
         let changed = Path::new(OsStr::from_bytes(entry.as_ref()));
         let relevant = path.starts_with(changed)
           || self

@@ -1,3 +1,9 @@
+use crate::explicit_answers::{
+  ActionReadiness, Alternatives, LowerBound, Minimum, PatternMatch, Requirements,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+
 use super::aat::layout::DELETED_GLYPH;
 use alloc::boxed::Box;
 use console_core_font_reading::{
@@ -20,44 +26,47 @@ use super::ot_shape_plan::ShapePlan;
 use super::{Shaper, hb_mask_t};
 use crate::U32Set;
 
-pub(crate) fn get_class(machine: &aat::StateTable, glyph_id: GlyphId, cache: &ClassCache) -> u8 {
-  match cache.get({
-    let Ok(value) = glyph_id.to_u32();
+#[must_use]
+pub(crate) fn get_class(
+  machine: &aat::StateTable,
+  glyph_id: GlyphId,
+  cache: Option<&ClassCache>,
+) -> Result<u8, console_core_never::Never> {
+  let Ok(key) = glyph_id.to_u32();
+
+  match cache {
+    Some(entries) => match entries.get(key) {
+      Ok(Some(known)) => return console_core_number_conversion::wrapped::<_, u8>(known),
+      Ok(None) => {}
+    },
+    None => {}
+  }
+
+  let klass = match machine.class({
+    let Ok(value) = GlyphId16::new({
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>({
+        let Ok(value) = glyph_id.to_u32();
+        value
+      });
+      migrated_value
+    });
     value
   }) {
-    Some(klass) => {
-      return ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(klass);
-        migrated_value
+    Ok(value) => value,
+    Err(_unclassified_glyph) => aat::class::OUT_OF_BOUNDS,
+  };
+
+  match cache {
+    Some(entries) => {
+      let Ok(()) = entries.set(crate::arguments::CacheMapping {
+        key,
+        value: u32::from(klass),
       });
     }
     None => {}
   }
-  let klass = machine
-    .class({
-      let Ok(value) = GlyphId16::new(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>({
-            let Ok(value) = glyph_id.to_u32();
-            value
-          });
-          migrated_value
-        }),
-      );
-      value
-    })
-    .unwrap_or(aat::class::OUT_OF_BOUNDS);
-  cache.set(
-    {
-      let Ok(value) = glyph_id.to_u32();
-      value
-    },
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(klass);
-      migrated_value
-    }),
-  );
-  klass
+
+  Ok(klass)
 }
 
 pub fn hb_ot_layout_kern(
@@ -65,110 +74,143 @@ pub fn hb_ot_layout_kern(
   face: &Shaper,
   scale: Scale,
   buffer: &mut hb_buffer_t,
-) -> Option<()> {
-  let mut c = AatApplyContext::new(plan, face, scale, buffer);
+) -> Result<Option<()>, console_core_never::Never> {
+  let Ok(mut c) = AatApplyContext::new(plan, face, scale, buffer);
 
-  let (kern, subtable_caches) = c.face.aat_tables.kern.as_ref()?;
+  let (kern, subtable_caches) = match c.face.aat_tables.kern.as_ref() {
+    Some(explicit_value) => explicit_value,
+    None => return Ok(None),
+  };
 
   let mut subtable_idx = 0;
 
   let mut seen_cross_stream = false;
+
   for subtable in kern.subtables() {
-    let subtable = match subtable {
-      Ok(subtable) => subtable,
-      Err(_) => continue,
+    let subtable_3 = match subtable {
+      Ok(subtable_2) => subtable_2,
+      Err(_invalid_subtable) => continue,
     };
 
-    let subtable_cache = subtable_caches.get(subtable_idx);
-    let subtable_cache = match subtable_cache.as_ref() {
-      Some(subtable_cache) => subtable_cache,
-      None => {
-        break;
-      }
+    let subtable_cache = subtable_caches.get({
+      let Ok(position) = console_core_number_conversion::index(subtable_idx);
+      position
+    });
+    let subtable_cache_3 = match subtable_cache.as_ref() {
+      Some(subtable_cache_2) => subtable_cache_2,
+      None => break,
     };
-    subtable_idx += 1;
+    subtable_idx = u64::wrapping_add(subtable_idx, 1);
 
-    match subtable.is_variable() {
-      true => {
-        continue;
-      }
-      false => {}
+    match crate::explicit_answers::Flag::from(subtable_3.is_variable()) {
+      crate::explicit_answers::Flag::Set => continue,
+      crate::explicit_answers::Flag::Clear => {}
     }
 
-    match c.buffer.direction.is_horizontal() != subtable.is_horizontal() {
-      true => {
-        continue;
-      }
-      false => {}
+    let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
+
+    match Equality::from(
+      matches!(
+        is_horizontal,
+        crate::explicit_answers::Orientation::Horizontal
+      ) == subtable_3.is_horizontal(),
+    ) {
+      Equality::Unequal => continue,
+      Equality::Equal => {}
     }
 
-    c.first_set = Some(&subtable_cache.first_set);
-    c.second_set = Some(&subtable_cache.second_set);
-    c.machine_class_cache = Some(&subtable_cache.class_cache);
-    c.start_end_safe_to_break = subtable_cache.start_end_safe_to_break;
+    c.first_set = Some(&subtable_cache_3.first_set);
+    c.second_set = Some(&subtable_cache_3.second_set);
+    c.machine_class_cache = Some(&subtable_cache_3.class_cache);
+    c.start_end_safe_to_break = subtable_cache_3.start_end_safe_to_break;
 
-    match !c.buffer_intersects_machine() {
-      true => {
-        continue;
-      }
-      false => {}
+    let Ok(buffer_intersects_machine) = c.buffer_intersects_machine();
+
+    match buffer_intersects_machine {
+      crate::explicit_answers::Overlap::Disjoint => continue,
+      crate::explicit_answers::Overlap::Overlapping => {}
     }
 
-    let reverse = c.buffer.direction.is_backward();
-    let is_cross_stream = subtable.is_cross_stream();
+    let Ok(is_backward) = c.buffer.direction.is_backward();
+    let reverse = matches!(is_backward, crate::explicit_answers::Flow::Backward);
+    let is_cross_stream = subtable_3.is_cross_stream();
 
-    match !seen_cross_stream && is_cross_stream {
-      true => {
+    match Requirements::from(!seen_cross_stream && is_cross_stream) {
+      Requirements::Met => {
         seen_cross_stream = true;
 
-        for pos in &mut c.buffer.pos {
-          pos.set_attach_type(attach_type::CURSIVE);
-          pos.set_attach_chain(match c.buffer.direction.is_forward() {
-            true => -1,
-            false => 1,
-          });
-        }
+        let Ok(()) = begin_cross_stream(c.buffer);
       }
-      false => {}
+      Requirements::Unmet => {}
     }
 
-    let kind = match subtable.kind() {
+    let kind = match subtable_3.kind() {
       Ok(kind) => kind,
-      Err(_) => {
-        continue;
-      }
+      Err(_unknown_subtable_kind) => continue,
     };
 
-    match reverse != c.buffer_is_reversed {
-      true => {
-        c.reverse_buffer();
+    match Equality::from(reverse == c.buffer_is_reversed) {
+      Equality::Unequal => {
+        let Ok(()) = c.reverse_buffer();
       }
-      false => {}
+      Equality::Equal => {}
     }
 
     match kind {
-      SubtableKind::Format0(format0) if plan.requested_kerning => {
-        apply_simple_kerning(&mut c, &format0, is_cross_stream);
+      SubtableKind::Format0(format0) => {
+        match crate::explicit_answers::Flag::from(plan.requested_kerning) {
+          crate::explicit_answers::Flag::Set => {
+            let Ok(()) = apply_simple_kerning(
+              &mut c,
+              &format0,
+              crate::explicit_answers::KerningAxis::from(is_cross_stream),
+            );
+          }
+          crate::explicit_answers::Flag::Clear => {}
+        }
       }
       SubtableKind::Format1(format1) => {
-        apply_state_machine_kerning(&mut c, &format1, is_cross_stream);
+        let Ok(()) = apply_state_machine_kerning(
+          &mut c,
+          &format1,
+          crate::explicit_answers::KerningAxis::from(is_cross_stream),
+        );
       }
-      SubtableKind::Format2(format2) if plan.requested_kerning => {
-        apply_simple_kerning(&mut c, &format2, is_cross_stream);
+      SubtableKind::Format2(format2) => {
+        match crate::explicit_answers::Flag::from(plan.requested_kerning) {
+          crate::explicit_answers::Flag::Set => {
+            let Ok(()) = apply_simple_kerning(
+              &mut c,
+              &format2,
+              crate::explicit_answers::KerningAxis::from(is_cross_stream),
+            );
+          }
+          crate::explicit_answers::Flag::Clear => {}
+        }
       }
-      SubtableKind::Format3(format3) if plan.requested_kerning => {
-        apply_simple_kerning(&mut c, &format3, is_cross_stream);
+      SubtableKind::Format3(format3) => {
+        match crate::explicit_answers::Flag::from(plan.requested_kerning) {
+          crate::explicit_answers::Flag::Set => {
+            let Ok(()) = apply_simple_kerning(
+              &mut c,
+              &format3,
+              crate::explicit_answers::KerningAxis::from(is_cross_stream),
+            );
+          }
+          crate::explicit_answers::Flag::Clear => {}
+        }
       }
-      _ => {}
     }
   }
-  match c.buffer_is_reversed {
-    true => {
-      c.reverse_buffer();
+
+  match crate::explicit_answers::Flag::from(c.buffer_is_reversed) {
+    crate::explicit_answers::Flag::Set => {
+      let Ok(()) = c.reverse_buffer();
     }
-    false => {}
+    crate::explicit_answers::Flag::Clear => {}
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
 fn machine_kern<F>(
@@ -176,130 +218,163 @@ fn machine_kern<F>(
   scale: Scale,
   buffer: &mut hb_buffer_t,
   kern_mask: hb_mask_t,
-  cross_stream: bool,
+  kerning_axis: crate::explicit_answers::KerningAxis,
   get_kerning: F,
-) where
+) -> Result<(), ::console_core_never::Never>
+where
   F: Fn(u32, u32) -> i32,
 {
-  buffer.unsafe_to_concat(None, None);
-  let mut ctx = hb_ot_apply_context_t::new(TableIndex::GPOS, face, scale, buffer);
-  ctx.set_lookup_mask(kern_mask);
-  ctx.lookup_props = u32::from(lookup_flags::IGNORE_MARKS);
-  ctx.update_matchers();
+  let cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
 
-  let horizontal = ctx.buffer.direction.is_horizontal();
+  let Ok(()) = buffer.unsafe_to_concat(None, None);
+  let Ok(mut ctx) = hb_ot_apply_context_t::new(TableIndex::Positioning, face, scale, buffer);
+  let Ok(()) = ctx.set_lookup_mask(kern_mask);
+  ctx.lookup_props = u32::from(lookup_flags::IGNORE_MARKS);
+  let Ok(()) = ctx.update_matchers();
+
+  let Ok(is_horizontal) = ctx.buffer.direction.is_horizontal();
+  let horizontal = matches!(
+    is_horizontal,
+    crate::explicit_answers::Orientation::Horizontal
+  );
   let use_x_scale = horizontal ^ cross_stream;
   let mut i = 0;
-  let mut iter = skipping_iterator_t::new(&mut ctx, false);
-  while i < iter.buffer.len {
-    match (iter.buffer.info[i].mask & kern_mask) == 0 {
-      true => {
-        i += 1;
-        continue;
+  let Ok(mut iter) =
+    skipping_iterator_t::new(&mut ctx, crate::explicit_answers::MatchScope::Input);
+
+  {
+    let i_steps = i..iter.buffer.len;
+
+    for _i_step in i_steps {
+      match Requirements::from(i < iter.buffer.len) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
       }
-      false => {}
-    }
 
-    iter.reset_fast(i);
-
-    let mut unsafe_to = 0;
-    match !iter.next(Some(&mut unsafe_to)) {
-      true => {
-        i += 1;
-        continue;
-      }
-      false => {}
-    }
-
-    let j = iter.index();
-
-    let info = &iter.buffer.info;
-    let kern = get_kerning(info[i].glyph_id, info[j].glyph_id);
-    let kern = match use_x_scale {
-      true => scale.scale_x(kern),
-      false => scale.scale_y(kern),
-    };
-    let pos = &mut iter.buffer.pos;
-    match kern != 0 {
-      true => {
-        match horizontal {
-          true => match cross_stream {
-            true => {
-              pos[j].y_offset = kern;
-              iter.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
-            }
-            false => {
-              let kern1 = kern >> 1;
-              let kern2 = kern - kern1;
-              pos[i].x_advance = pos[i].x_advance.saturating_add(kern1);
-              pos[j].x_advance = pos[j].x_advance.saturating_add(kern2);
-              pos[j].x_offset = pos[j].x_offset.saturating_add(kern2);
-            }
-          },
-          false => match cross_stream {
-            true => {
-              pos[j].x_offset = kern;
-              iter.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
-            }
-            false => {
-              let kern1 = kern >> 1;
-              let kern2 = kern - kern1;
-              pos[i].y_advance = pos[i].y_advance.saturating_add(kern1);
-              pos[j].y_advance = pos[j].y_advance.saturating_add(kern2);
-              pos[j].y_offset = pos[j].y_offset.saturating_add(kern2);
-            }
-          },
+      match Equality::from(
+        (match iter.buffer.info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
         }
-
-        iter.buffer.unsafe_to_break(Some(i), Some(j + 1));
+        .mask
+          & kern_mask)
+          == 0,
+      ) {
+        Equality::Equal => {
+          i = u64::wrapping_add(i, 1);
+          continue;
+        }
+        Equality::Unequal => {}
       }
-      false => {}
+
+      let Ok(()) = iter.reset_fast(i);
+
+      let mut unsafe_to = 0;
+
+      let Ok(next) = iter.next(Some(&mut unsafe_to));
+
+      match next {
+        crate::explicit_answers::Movement::Stopped => {
+          i = u64::wrapping_add(i, 1);
+          continue;
+        }
+        crate::explicit_answers::Movement::Moved => {}
+      }
+
+      let Ok(j) = iter.index();
+
+      let info = &iter.buffer.info;
+      let kern = get_kerning(
+        match info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+        }
+        .glyph_id,
+        match info.font_record(j) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+        }
+        .glyph_id,
+      );
+      let kern_2 = match crate::explicit_answers::Flag::from(use_x_scale) {
+        crate::explicit_answers::Flag::Set => {
+          let Ok(explicit_value) = scale.scale_x(kern);
+          explicit_value
+        }
+        crate::explicit_answers::Flag::Clear => {
+          let Ok(explicit_value) = scale.scale_y(kern);
+          explicit_value
+        }
+      };
+
+      match adjust_pair(
+        iter.buffer,
+        i..=j,
+        crate::explicit_answers::Orientation::from(horizontal),
+        crate::explicit_answers::KerningAxis::from(cross_stream),
+        kern_2,
+      ) {
+        Ok(()) => {}
+        Err(limit) => return buffer.record_limit(limit),
+      }
+
+      i = j;
     }
 
-    i = j;
+    Ok(())
   }
 }
 
 fn apply_simple_kerning<T: SimpleKerning>(
   c: &mut AatApplyContext,
   subtable: &T,
-  is_cross_stream: bool,
-) {
-  let first_set = c.first_set.as_ref().unwrap();
-  let second_set = c.second_set.as_ref().unwrap();
+  kerning_axis: crate::explicit_answers::KerningAxis,
+) -> Result<(), ::console_core_never::Never> {
+  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
 
-  machine_kern(
+  let (first_set, second_set) = match (c.first_set, c.second_set) {
+    (Some(first), Some(second)) => (first, second),
+    (None, _) | (Some(_), None) => return Ok(()),
+  };
+
+  let Ok(()) = machine_kern(
     c.face,
     c.scale,
     c.buffer,
     c.plan.kern_mask,
-    is_cross_stream,
-    |left, right| {
-      if !({
+    crate::explicit_answers::KerningAxis::from(is_cross_stream),
+    |left, right| match Alternatives::from(
+      !({
         let Ok(value) = first_set.contains(left);
+
         matches!(value, console_core_integer_sets::Presence::Present)
       }) || !({
         let Ok(value) = second_set.contains(right);
+
         matches!(value, console_core_integer_sets::Presence::Present)
-      }) {
-        0
-      } else {
-        subtable
-          .simple_kerning(left.into(), right.into())
-          .unwrap_or(0)
-      }
+      }),
+    ) {
+      Alternatives::Any => 0,
+      Alternatives::None => match subtable.simple_kerning(
+        <::console_core_font_reading::types::GlyphId as ::core::convert::From<u32>>::from(left),
+        <::console_core_font_reading::types::GlyphId as ::core::convert::From<u32>>::from(right),
+      ) {
+        Some(present) => present,
+        None => 0,
+      },
     },
   );
+  Ok(())
 }
 
 struct StateMachineDriver {
-  stack: [usize; 8],
-  depth: usize,
+  stack: [u64; 8],
+  depth: u64,
 }
 
 pub trait CollectGlyphs {
-  /// For each valid index, read the value of type `T`.
-  /// If `filter(&value)` returns true, insert the index into `set`.
+  #[doc = " For each valid index, read the value of type `T`."]
+  #[doc = " If `filter(&value)` returns true, insert the index into `set`."]
   fn collect_glyphs_filtered<F>(&self, _set: &mut U32Set, _num_glyphs: u32, _filter: F)
   where
     F: Fn(u8) -> bool;
@@ -310,113 +385,138 @@ impl CollectGlyphs for aat::ClassSubtable<'_> {
   where
     F: Fn(u8) -> bool,
   {
-    let first_glyph = ({
+    let first_glyph = {
       let Ok(own_first_glyph) = self.first_glyph();
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(own_first_glyph);
       migrated_value
-    });
+    };
     let Ok(class_array) = self.class_array();
+
     for (i, class) in class_array.iter().enumerate() {
-      let gid = first_glyph
-        + ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
-          migrated_value
-        });
-      match filter(*class) {
-        true => {
-          set.insert(gid);
+      let gid = u32::wrapping_add(first_glyph, {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
+        migrated_value
+      });
+
+      match PatternMatch::from(filter(*class)) {
+        PatternMatch::Matched => {
+          let Ok(_) = set.insert(gid);
         }
-        false => {}
+        PatternMatch::Mismatched => {}
       }
     }
   }
 }
 
-fn collect_initial_glyphs(machine: &aat::StateTable, glyphs: &mut U32Set, num_glyphs: u32) {
+fn collect_initial_glyphs(
+  machine: &aat::StateTable,
+  glyphs: &mut U32Set,
+  num_glyphs: u32,
+) -> Result<(), console_core_never::Never> {
   let mut classes = U32Set::default();
 
-  let class_table = machine.header.class_table().ok();
-  let class_table = match class_table {
-    Some(class_table) => class_table,
-    None => {
-      return;
-    }
+  let class_table = match machine.header.class_table() {
+    Ok(value) => Some(value),
+    Err(_invalid_class_definition) => None,
+  };
+  let class_table_3 = match class_table {
+    Some(class_table_2) => class_table_2,
+    None => return Ok(()),
   };
 
   let Ok(n_classes) = machine.header.state_size();
+
   for i in 0..n_classes {
-    match machine.entry(
-      START_OF_TEXT,
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(i);
-        migrated_value
-      }),
-    ) {
+    match machine.entry(START_OF_TEXT, {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(i);
+      migrated_value
+    }) {
       Ok(entry) => {
-        match entry.new_state == START_OF_TEXT
-          && !entry.is_action_initiable()
-          && !entry.is_actionable()
-        {
-          true => {
-            continue;
-          }
-          false => {}
+        match Requirements::from(
+          entry.new_state == START_OF_TEXT
+            && !matches!(
+              {
+                let Ok(explicit_value) = entry.is_action_initiable();
+                explicit_value
+              },
+              crate::explicit_answers::ActionStart::Possible
+            )
+            && !matches!(
+              {
+                let Ok(explicit_value) = entry.is_actionable();
+                explicit_value
+              },
+              ActionReadiness::Ready
+            ),
+        ) {
+          Requirements::Met => continue,
+          Requirements::Unmet => {}
         }
-        classes.insert(
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
-            migrated_value
-          }),
-        );
+
+        let Ok(_) = classes.insert({
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
+          migrated_value
+        });
       }
-      Err(_) => {}
+      Err(_invalid_state_entry) => continue,
     }
   }
 
   let filter = |class: u8| {
-    ({
-      let Ok(value) = classes.contains(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(class);
-          migrated_value
-        }),
-      );
-      matches!(value, console_core_integer_sets::Presence::Present)
-    })
+    let Ok(value) = classes.contains({
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(class);
+      migrated_value
+    });
+
+    matches!(value, console_core_integer_sets::Presence::Present)
   };
 
-  match (filter(aat::class::DELETED_GLYPH)) {
-    true => {
-      glyphs.insert(DELETED_GLYPH);
+  match PatternMatch::from(filter(aat::class::DELETED_GLYPH)) {
+    PatternMatch::Matched => {
+      let Ok(_) = glyphs.insert(DELETED_GLYPH);
     }
-    false => {}
+    PatternMatch::Mismatched => {}
   }
 
-  class_table.collect_glyphs_filtered(glyphs, num_glyphs, filter);
+  class_table_3.collect_glyphs_filtered(glyphs, num_glyphs, filter);
+
+  Ok(())
 }
 
-fn collect_start_end_safe_to_break(machine: &aat::StateTable) -> u64 {
+#[must_use]
+fn collect_start_end_safe_to_break(
+  machine: &aat::StateTable,
+) -> Result<u64, console_core_never::Never> {
   let mut result = 0u64;
+
   for state in 0..64 {
     let bit = match machine.entry(state, aat::class::END_OF_TEXT) {
-      Ok(entry) => !entry.is_actionable(),
-      Err(_) => true,
-    };
-    match bit {
-      true => {
-        result |= 1 << state;
+      Ok(entry) => {
+        let Ok(is_actionable) = entry.is_actionable();
+
+        !matches!(is_actionable, ActionReadiness::Ready)
       }
-      false => {}
+      Err(_invalid_state_entry) => true,
+    };
+
+    match crate::explicit_answers::Flag::from(bit) {
+      crate::explicit_answers::Flag::Set => {
+        result |= u64::wrapping_shl(1, u32::from(state));
+      }
+      crate::explicit_answers::Flag::Clear => {}
     }
   }
-  result
+
+  Ok(result)
 }
 
 fn apply_state_machine_kerning(
   c: &mut AatApplyContext,
   subtable: &aat::StateTable,
-  is_cross_stream: bool,
-) {
+  kerning_axis: crate::explicit_answers::KerningAxis,
+) -> Result<(), ::console_core_never::Never> {
+  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
+
   let mut driver = StateMachineDriver {
     stack: [0; 8],
     depth: 0,
@@ -424,72 +524,131 @@ fn apply_state_machine_kerning(
 
   let mut state = START_OF_TEXT;
   c.buffer.idx = 0;
-  loop {
-    let class = match c.buffer.idx < c.buffer.len {
-      true => get_class(
-        subtable,
-        c.buffer.cur(0).as_glyph(),
-        c.machine_class_cache.unwrap(),
-      ),
-      false => aat::class::END_OF_TEXT,
-    };
 
-    let entry = match subtable.entry(state, class) {
-      Ok(entry) => entry,
-      Err(_) => {
-        break;
-      }
-    };
+  {
+    let extra = c.buffer.max_ops.max(0).unsigned_abs();
+    let step_limit = c
+      .buffer
+      .len
+      .saturating_add(u64::from(extra))
+      .saturating_add(1);
 
-    let next_state = entry.new_state;
-
-    let is_safe_to_break = !entry.is_actionable()
-      && (state == START_OF_TEXT || (!entry.has_advance() && next_state == START_OF_TEXT) || {
-        match subtable.entry(START_OF_TEXT, class) {
-          Ok(wouldbe_entry) => {
-            !wouldbe_entry.is_actionable()
-              && (next_state == wouldbe_entry.new_state
-                && entry.has_advance() == wouldbe_entry.has_advance())
-          }
-          Err(_) => false,
+    for step in 0..=step_limit {
+      match Equality::from(step == step_limit) {
+        Equality::Equal => {
+          return c.buffer.record_limit(crate::BufferLimit::Operations);
         }
-      })
-      && (match state < 64 {
-        true => (c.start_end_safe_to_break & (1 << state)) != 0,
-        false => match subtable.entry(state, aat::class::END_OF_TEXT) {
-          Ok(end_entry) => !end_entry.is_actionable(),
-          Err(_) => false,
-        },
-      });
-
-    match !is_safe_to_break && c.buffer.backtrack_len() > 0 && c.buffer.idx < c.buffer.len {
-      true => {
-        c.buffer.unsafe_to_break_from_outbuffer(
-          Some(c.buffer.backtrack_len() - 1),
-          Some(c.buffer.idx + 1),
-        );
+        Equality::Unequal => {}
       }
-      false => {}
+
+      let class = match LowerBound::from(c.buffer.idx < c.buffer.len) {
+        LowerBound::Below => {
+          let current = match c.buffer.cur(0) {
+            Ok(glyph) => glyph,
+            Err(limit) => return c.buffer.record_limit(limit),
+          };
+          let Ok(gid) = current.as_glyph();
+          let Ok(class) = get_class(subtable, gid, c.machine_class_cache);
+          class
+        }
+        LowerBound::NotBelow => aat::class::END_OF_TEXT,
+      };
+
+      let entry = match subtable.entry(state, class) {
+        Ok(entry) => entry,
+        Err(_invalid_state_entry) => break,
+      };
+
+      let next_state = entry.new_state;
+
+      let Ok(is_actionable) = entry.is_actionable();
+      let Ok(advance) = entry.has_advance();
+      let is_safe_to_break = !matches!(is_actionable, ActionReadiness::Ready)
+        && (state == START_OF_TEXT
+          || (matches!(advance, crate::explicit_answers::Presence::Absent)
+            && next_state == START_OF_TEXT)
+          || {
+            match subtable.entry(START_OF_TEXT, class) {
+              Ok(wouldbe_entry) => {
+                let Ok(wouldbe_entry_is_actionable) = wouldbe_entry.is_actionable();
+
+                let Ok(would_advance) = wouldbe_entry.has_advance();
+                !matches!(wouldbe_entry_is_actionable, ActionReadiness::Ready)
+                  && next_state == wouldbe_entry.new_state
+                  && advance == would_advance
+              }
+              Err(_invalid_state_entry) => false,
+            }
+          })
+        && (match LowerBound::from(state < 64) {
+          LowerBound::Below => {
+            let Ok(state_u32) = console_core_number_conversion::wrapped::<_, u32>(state);
+            (c.start_end_safe_to_break & u64::wrapping_shl(1, state_u32)) != 0
+          }
+          LowerBound::NotBelow => match subtable.entry(state, aat::class::END_OF_TEXT) {
+            Ok(end_entry) => {
+              let Ok(end_entry_is_actionable) = end_entry.is_actionable();
+
+              !matches!(end_entry_is_actionable, ActionReadiness::Ready)
+            }
+            Err(_invalid_state_entry) => false,
+          },
+        });
+
+      match Requirements::from(
+        !is_safe_to_break
+          && ({
+            let Ok(explicit_value) = c.buffer.backtrack_len();
+            explicit_value
+          }) > 0
+          && c.buffer.idx < c.buffer.len,
+      ) {
+        Requirements::Met => {
+          let Ok(()) = c.buffer.unsafe_to_break_from_outbuffer(
+            Some(
+              ({
+                let Ok(explicit_value) = c.buffer.backtrack_len();
+                explicit_value
+              })
+              .wrapping_sub(1),
+            ),
+            Some(c.buffer.idx.wrapping_add(1)),
+          );
+        }
+        Requirements::Unmet => {}
+      }
+
+      let Ok(()) = state_machine_transition(
+        c,
+        subtable,
+        &entry,
+        crate::explicit_answers::KerningAxis::from(is_cross_stream),
+        &mut driver,
+      );
+
+      state = next_state;
+
+      match Minimum::from(c.buffer.idx >= c.buffer.len) {
+        Minimum::Reached => break,
+        Minimum::NotReached => {}
+      }
+
+      c.buffer.max_ops = i32::wrapping_sub(c.buffer.max_ops, 1);
+
+      let Ok(has_advance) = entry.has_advance();
+
+      match Alternatives::from(
+        matches!(has_advance, crate::explicit_answers::Presence::Present)
+          || c.buffer.max_ops <= 0,
+      ) {
+        Alternatives::Any => {
+          let Ok(()) = c.buffer.next_glyph();
+        }
+        Alternatives::None => {}
+      }
     }
 
-    state_machine_transition(c, subtable, &entry, is_cross_stream, &mut driver);
-
-    state = next_state;
-
-    match c.buffer.idx >= c.buffer.len {
-      true => {
-        break;
-      }
-      false => {}
-    }
-
-    c.buffer.max_ops -= 1;
-    match entry.has_advance() || c.buffer.max_ops <= 0 {
-      true => {
-        c.buffer.next_glyph();
-      }
-      false => {}
-    }
+    Ok(())
   }
 }
 
@@ -498,179 +657,179 @@ fn state_machine_transition(
   c: &mut AatApplyContext,
   subtable: &aat::StateTable,
   entry: &aat::StateEntry,
-  is_cross_stream: bool,
+  kerning_axis: crate::explicit_answers::KerningAxis,
   driver: &mut StateMachineDriver,
-) {
+) -> Result<(), console_core_never::Never> {
+  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
+
   let scale = c.scale;
-  let use_x_scale = c.buffer.direction.is_horizontal() ^ is_cross_stream;
+  let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
+  let use_x_scale = matches!(
+    is_horizontal,
+    crate::explicit_answers::Orientation::Horizontal
+  ) ^ is_cross_stream;
   let buffer = &mut *c.buffer;
   let kern_mask = c.plan.kern_mask;
 
-  match entry.has_push() {
-    true => match driver.depth < driver.stack.len() {
-      true => {
-        driver.stack[driver.depth] = buffer.idx;
-        driver.depth += 1;
-      }
-      false => {
-        driver.depth = 0;
-      }
-    },
-    false => {}
-  }
+  let Ok(has_push) = entry.has_push();
 
-  match entry.has_offset() && driver.depth != 0 {
-    true => {
-      let mut value_offset = entry.value_offset();
-      let mut value = match subtable.read_value::<i16>(
-        ({
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-            ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped_index(value_offset);
-              migrated_value
-            }),
-          );
-          value
-        }),
-      ) {
-        Ok(value) => value,
-        Err(_) => {
+  match has_push {
+    crate::explicit_answers::Presence::Present => {
+      let Ok(len_count) = console_core_number_conversion::fixed_index(driver.stack.len());
+
+      match LowerBound::from(driver.depth < len_count) {
+        LowerBound::Below => {
+          *match driver.stack.font_record_mut(driver.depth) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return c.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+          } = buffer.idx;
+          driver.depth = driver.depth.wrapping_add(1);
+        }
+        LowerBound::NotBelow => {
           driver.depth = 0;
-          return;
-        }
-      };
-
-      let mut last = false;
-      while !last && driver.depth != 0 {
-        driver.depth -= 1;
-        let idx = driver.stack[driver.depth];
-        let mut v = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value);
-          migrated_value
-        });
-        value_offset = value_offset.wrapping_add(2);
-        value = subtable
-          .read_value::<i16>(
-            ({
-              let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-                ({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped_index(value_offset);
-                  migrated_value
-                }),
-              );
-              value
-            }),
-          )
-          .unwrap_or(0);
-        match idx >= buffer.len {
-          true => {
-            continue;
-          }
-          false => {}
-        }
-
-        last = v & 1 != 0;
-        v &= !1;
-        let scaled_v = match use_x_scale {
-          true => scale.scale_x(v),
-          false => scale.scale_y(v),
-        };
-
-        let mut has_gpos_attachment = false;
-        let glyph_mask = buffer.info[idx].mask;
-        let pos = &mut buffer.pos[idx];
-
-        match buffer.direction.is_horizontal() {
-          true => match is_cross_stream {
-            true => match v == -0x8000 {
-              true => {
-                pos.set_attach_type(0);
-                pos.set_attach_chain(0);
-                pos.y_offset = 0;
-              }
-              false => match pos.attach_type() != 0 {
-                true => {
-                  pos.y_offset = pos.y_offset.saturating_add(scaled_v);
-                  has_gpos_attachment = true;
-                }
-                false => {}
-              },
-            },
-            false => match glyph_mask & kern_mask != 0 {
-              true => {
-                pos.x_advance = pos.x_advance.saturating_add(scaled_v);
-                pos.x_offset = pos.x_offset.saturating_add(scaled_v);
-              }
-              false => {}
-            },
-          },
-          false => match is_cross_stream {
-            true => match v == -0x8000 {
-              true => {
-                pos.set_attach_type(0);
-                pos.set_attach_chain(0);
-                pos.x_offset = 0;
-              }
-              false => match pos.attach_type() != 0 {
-                true => {
-                  pos.x_offset = pos.x_offset.saturating_add(scaled_v);
-                  has_gpos_attachment = true;
-                }
-                false => {}
-              },
-            },
-            false => match glyph_mask & kern_mask != 0 {
-              true => match pos.y_offset == 0 {
-                true => {
-                  pos.y_advance = pos.y_advance.saturating_add(scaled_v);
-                  pos.y_offset = pos.y_offset.saturating_add(scaled_v);
-                }
-                false => {}
-              },
-              false => {}
-            },
-          },
-        }
-
-        match has_gpos_attachment {
-          true => {
-            buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
-          }
-          false => {}
         }
       }
     }
-    false => {}
+    crate::explicit_answers::Presence::Absent => {}
   }
+
+  let Ok(has_offset) = entry.has_offset();
+
+  match Requirements::from(
+    matches!(has_offset, crate::explicit_answers::Presence::Present) && driver.depth != 0,
+  ) {
+    Requirements::Unmet => return Ok(()),
+    Requirements::Met => {}
+  }
+
+  let Ok(mut value_offset) = entry.value_offset();
+  let mut value = match subtable.read_value::<i16>({
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_offset);
+    migrated_value
+  }) {
+    Ok(value) => value,
+    Err(_invalid_kerning_value) => {
+      driver.depth = 0;
+      return Ok(());
+    }
+  };
+
+  let mut last = false;
+
+  let component_steps = 0..driver.depth;
+
+  for _component_step in component_steps {
+    match Requirements::from(!last && driver.depth != 0) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
+
+    driver.depth = driver.depth.wrapping_sub(1);
+    let idx = *match driver.stack.font_record(driver.depth) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return c.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+    let Ok(mut v) = console_core_number_conversion::wrapped::<_, i32>(value);
+    value_offset = value_offset.wrapping_add(2);
+    let Ok(value_offset_u64) = console_core_number_conversion::wrapped::<_, u64>(value_offset);
+    value = match subtable.read_value::<i16>(value_offset_u64) {
+      Ok(value_2) => value_2,
+      Err(_invalid_kerning_value) => 0,
+    };
+
+    match Minimum::from((idx) >= buffer.len) {
+      Minimum::Reached => continue,
+      Minimum::NotReached => {}
+    }
+
+    last = v & 1 != 0;
+    v &= !1;
+
+    let scaled_v = match crate::explicit_answers::Flag::from(use_x_scale) {
+      crate::explicit_answers::Flag::Set => {
+        let Ok(explicit_value) = scale.scale_x(v);
+        explicit_value
+      }
+      crate::explicit_answers::Flag::Clear => {
+        let Ok(explicit_value) = scale.scale_y(v);
+        explicit_value
+      }
+    };
+
+    let glyph_mask = match buffer.info.font_record(idx) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return c.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    }
+    .mask;
+    let pos = match buffer.pos.font_record_mut(idx) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return c.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+
+    let Ok(orientation) = buffer.direction.is_horizontal();
+    let Ok(attachment) = adjust_state_position(
+      pos,
+      orientation,
+      kerning_axis,
+      crate::explicit_answers::Flag::from(glyph_mask & kern_mask != 0),
+      KernAdjustment {
+        raw: v,
+        scaled: scaled_v,
+      },
+    );
+
+    match attachment {
+      crate::explicit_answers::Presence::Present => {
+        buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
+      }
+      crate::explicit_answers::Presence::Absent => {}
+    }
+  }
+
+  Ok(())
 }
 
 trait KernStateEntryExt {
   fn flags(&self) -> u16;
 
-  fn is_action_initiable(&self) -> bool {
-    self.flags() & 0x8000 != 0
+  #[must_use]
+  fn is_action_initiable(
+    &self,
+  ) -> Result<crate::explicit_answers::ActionStart, console_core_never::Never> {
+    Ok(crate::explicit_answers::ActionStart::from(
+      self.flags() & 0x8000 != 0,
+    ))
   }
 
-  fn is_actionable(&self) -> bool {
-    self.flags() & 0x3FFF != 0
+  #[must_use]
+  fn is_actionable(&self) -> Result<ActionReadiness, console_core_never::Never> {
+    Ok(ActionReadiness::from(self.flags() & 0x3FFF != 0))
   }
 
-  fn has_offset(&self) -> bool {
-    self.flags() & 0x3FFF != 0
+  #[must_use]
+  fn has_offset(&self) -> Result<crate::explicit_answers::Presence, console_core_never::Never> {
+    Ok(crate::explicit_answers::Presence::from(
+      self.flags() & 0x3FFF != 0,
+    ))
   }
 
-  fn value_offset(&self) -> u16 {
-    self.flags() & 0x3FFF
+  #[must_use]
+  fn value_offset(&self) -> Result<u16, console_core_never::Never> {
+    Ok(self.flags() & 0x3FFF)
   }
 
-  fn has_advance(&self) -> bool {
-    self.flags() & 0x4000 == 0
+  #[must_use]
+  fn has_advance(&self) -> Result<crate::explicit_answers::Presence, console_core_never::Never> {
+    Ok(crate::explicit_answers::Presence::from(
+      self.flags() & 0x4000 == 0,
+    ))
   }
 
-  fn has_push(&self) -> bool {
-    self.flags() & 0x8000 != 0
+  #[must_use]
+  fn has_push(&self) -> Result<crate::explicit_answers::Presence, console_core_never::Never> {
+    Ok(crate::explicit_answers::Presence::from(
+      self.flags() & 0x8000 != 0,
+    ))
   }
 }
 
@@ -684,11 +843,12 @@ impl SimpleKerning for Subtable0<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     self.kerning(left, right)
   }
+
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
     let Ok(pairs) = self.pairs();
 
     for &pair in pairs {
-      first_set.insert({
+      let Ok(_) = first_set.insert({
         let Ok(value) = ({
           let Ok(value) = pair.left.get();
           value
@@ -696,7 +856,7 @@ impl SimpleKerning for Subtable0<'_> {
         .to_u32();
         value
       });
-      second_set.insert({
+      let Ok(_) = second_set.insert({
         let Ok(value) = ({
           let Ok(value) = pair.right.get();
           value
@@ -712,37 +872,36 @@ impl SimpleKerning for Subtable2<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     self.kerning(left, right)
   }
+
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
     let left_classes = &self.left_offset_table;
     let right_classes = &self.right_offset_table;
 
-    let first_glyph = ({
+    let first_glyph = {
       let Ok(left_classes_first_glyph) = left_classes.first_glyph();
       let Ok(value) = left_classes_first_glyph.to_u32();
       value
+    };
+    let last_glyphs = u32::wrapping_add(first_glyph, {
+      let Ok(n_glyphs) = left_classes.n_glyphs();
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
+      migrated_value
     });
-    let last_glyphs = (first_glyph)
-      + ({
-        let Ok(n_glyphs) = left_classes.n_glyphs();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
-        migrated_value
-      });
-    first_set.insert_range((first_glyph)..=last_glyphs);
+    let Ok(()) = first_set.insert_range((first_glyph)..=last_glyphs);
 
-    let first_glyph = ({
+    let first_glyph_2 = {
       let Ok(right_classes_first_glyph) = right_classes.first_glyph();
       let Ok(value) = right_classes_first_glyph.to_u32();
       value
+    };
+    let last_glyphs_2 = u32::wrapping_add(first_glyph_2, {
+      let Ok(n_glyphs) = right_classes.n_glyphs();
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
+      migrated_value
     });
-    let last_glyphs = (first_glyph)
-      + ({
-        let Ok(n_glyphs) = right_classes.n_glyphs();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(n_glyphs.saturating_sub(1));
-        migrated_value
-      });
-    second_set.insert_range((first_glyph)..=last_glyphs);
+    let Ok(()) = second_set.insert_range((first_glyph_2)..=last_glyphs_2);
   }
 }
 
@@ -750,8 +909,9 @@ impl SimpleKerning for Subtable3<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     self.kerning(left, right)
   }
+
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
-    first_set.insert_range(
+    let Ok(()) = first_set.insert_range(
       0..=({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) =
@@ -759,7 +919,7 @@ impl SimpleKerning for Subtable3<'_> {
         migrated_value
       }),
     );
-    second_set.insert_range(
+    let Ok(()) = second_set.insert_range(
       0..=({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) =
@@ -778,18 +938,26 @@ pub(crate) struct KernSubtableCache {
 }
 
 impl KernSubtableCache {
-  pub(crate) fn new(subtable: &Subtable, num_glyphs: u32) -> Self {
+  #[must_use]
+  pub(crate) fn new(
+    subtable: &Subtable,
+    num_glyphs: u32,
+  ) -> Result<Self, console_core_never::Never> {
     let mut start_end_safe_to_break = 0u64;
     let mut first_set = U32Set::default();
     let mut second_set = U32Set::default();
+
     match subtable.kind() {
       Ok(kind) => match &kind {
         SubtableKind::Format0(format0) => {
           format0.collect_glyphs(&mut first_set, &mut second_set, num_glyphs);
         }
         SubtableKind::Format1(format1) => {
-          start_end_safe_to_break = collect_start_end_safe_to_break(format1);
-          collect_initial_glyphs(format1, &mut first_set, num_glyphs);
+          start_end_safe_to_break = {
+            let Ok(explicit_value) = collect_start_end_safe_to_break(format1);
+            explicit_value
+          };
+          let Ok(()) = collect_initial_glyphs(format1, &mut first_set, num_glyphs);
         }
         SubtableKind::Format2(format2) => {
           format2.collect_glyphs(&mut first_set, &mut second_set, num_glyphs);
@@ -798,13 +966,215 @@ impl KernSubtableCache {
           format3.collect_glyphs(&mut first_set, &mut second_set, num_glyphs);
         }
       },
-      Err(_) => {}
+      Err(_unknown_subtable_kind) => start_end_safe_to_break = 0,
     }
-    KernSubtableCache {
+
+    Ok(KernSubtableCache {
       start_end_safe_to_break,
       first_set,
       second_set,
-      class_cache: Box::new(ClassCache::new()),
+      class_cache: Box::new({
+        let Ok(explicit_value) = ClassCache::new();
+        explicit_value
+      }),
+    })
+  }
+}
+
+pub(crate) fn begin_cross_stream(
+  buffer: &mut hb_buffer_t,
+) -> Result<(), console_core_never::Never> {
+  let Ok(flow) = buffer.direction.is_forward();
+  let chain = match flow {
+    crate::explicit_answers::Flow::Forward => -1,
+    crate::explicit_answers::Flow::Backward => 1,
+  };
+
+  for pos in &mut buffer.pos {
+    let Ok(()) = pos.set_attach_type(attach_type::CURSIVE);
+    let Ok(()) = pos.set_attach_chain(chain);
+  }
+
+  Ok(())
+}
+
+pub(crate) fn adjust_pair(
+  buffer: &mut hb_buffer_t,
+  pair: core::ops::RangeInclusive<u64>,
+  orientation: crate::explicit_answers::Orientation,
+  axis: crate::explicit_answers::KerningAxis,
+  amount: i32,
+) -> Result<(), crate::BufferLimit> {
+  use crate::explicit_answers::{KerningAxis, Orientation};
+
+  match amount {
+    0 => return Ok(()),
+    _ => {}
+  }
+
+  let (first, last) = pair.into_inner();
+  let positions = &mut buffer.pos;
+
+  match axis {
+    KerningAxis::Across => {
+      let pos = positions.glyph_record_mut(last)?;
+
+      match orientation {
+        Orientation::Horizontal => pos.y_offset = amount,
+        Orientation::Vertical => pos.x_offset = amount,
+      }
+
+      buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_GPOS_ATTACHMENT;
+    }
+    KerningAxis::Along => {
+      let leading = amount.wrapping_shr(1);
+      let trailing = amount.wrapping_sub(leading);
+      let left = positions.glyph_record_mut(first)?;
+
+      match orientation {
+        Orientation::Horizontal => left.x_advance = left.x_advance.saturating_add(leading),
+        Orientation::Vertical => left.y_advance = left.y_advance.saturating_add(leading),
+      }
+
+      let right = positions.glyph_record_mut(last)?;
+
+      match orientation {
+        Orientation::Horizontal => {
+          right.x_advance = right.x_advance.saturating_add(trailing);
+          right.x_offset = right.x_offset.saturating_add(trailing);
+        }
+        Orientation::Vertical => {
+          right.y_advance = right.y_advance.saturating_add(trailing);
+          right.y_offset = right.y_offset.saturating_add(trailing);
+        }
+      }
     }
   }
+
+  let Ok(()) = buffer.unsafe_to_break(Some(first), Some(last.wrapping_add(1)));
+  Ok(())
+}
+
+pub(crate) struct KernAdjustment {
+  pub raw: i32,
+  pub scaled: i32,
+}
+
+pub(crate) fn adjust_state_position(
+  pos: &mut GlyphPosition,
+  orientation: crate::explicit_answers::Orientation,
+  axis: crate::explicit_answers::KerningAxis,
+  enabled: crate::explicit_answers::Flag,
+  adjustment: KernAdjustment,
+) -> Result<crate::explicit_answers::Presence, console_core_never::Never> {
+  use crate::explicit_answers::{Flag, KerningAxis, Orientation, Presence};
+  const RESET_CROSS_STREAM: i32 = -0x8000;
+  let amount = adjustment.scaled;
+
+  match (axis, enabled) {
+    (KerningAxis::Across, _) => {
+      match adjustment.raw {
+        RESET_CROSS_STREAM => {
+          let Ok(()) = pos.set_attach_type(0);
+          let Ok(()) = pos.set_attach_chain(0);
+
+          match orientation {
+            Orientation::Horizontal => pos.y_offset = 0,
+            Orientation::Vertical => pos.x_offset = 0,
+          }
+
+          return Ok(Presence::Absent);
+        }
+        _ => {}
+      }
+
+      let Ok(attachment) = pos.attach_type();
+
+      match attachment {
+        0 => return Ok(Presence::Absent),
+        _ => {}
+      }
+
+      match orientation {
+        Orientation::Horizontal => pos.y_offset = pos.y_offset.saturating_add(amount),
+        Orientation::Vertical => pos.x_offset = pos.x_offset.saturating_add(amount),
+      }
+
+      Ok(Presence::Present)
+    }
+    (KerningAxis::Along, Flag::Clear) => Ok(Presence::Absent),
+    (KerningAxis::Along, Flag::Set) => {
+      match orientation {
+        Orientation::Horizontal => {
+          pos.x_advance = pos.x_advance.saturating_add(amount);
+          pos.x_offset = pos.x_offset.saturating_add(amount);
+        }
+        Orientation::Vertical => match pos.y_offset {
+          0 => {
+            pos.y_advance = pos.y_advance.saturating_add(amount);
+            pos.y_offset = pos.y_offset.saturating_add(amount);
+          }
+          _ => {}
+        },
+      }
+
+      Ok(Presence::Absent)
+    }
+  }
+}
+
+#[test]
+fn negative_kerning_splits_odd_adjustments_between_glyphs() -> Result<(), BufferLimit> {
+  use crate::explicit_answers::{KerningAxis, Orientation};
+  let Ok(mut buffer) = hb_buffer_t::new();
+  buffer.ensure(2)?;
+  buffer.len = 2;
+  adjust_pair(
+    &mut buffer,
+    0..=1,
+    Orientation::Horizontal,
+    KerningAxis::Along,
+    -5,
+  )?;
+  let (first, last) = match buffer.pos.as_slice() {
+    [first, last, ..] => (first, last),
+    [] | [_] => return Err(BufferLimit::GlyphIndex),
+  };
+  assert_eq!(
+    (first.x_advance, last.x_advance, last.x_offset),
+    (-3, -2, -2)
+  );
+  Ok(())
+}
+
+#[test]
+fn cross_stream_reset_detaches_the_glyph() -> Result<(), console_core_never::Never> {
+  use crate::explicit_answers::{Flag, KerningAxis, Orientation, Presence};
+  let mut pos = GlyphPosition::default();
+  let Ok(()) = pos.set_attach_type(attach_type::CURSIVE);
+  let Ok(()) = pos.set_attach_chain(-1);
+  let Ok(added) = adjust_state_position(
+    &mut pos,
+    Orientation::Vertical,
+    KerningAxis::Across,
+    Flag::Clear,
+    KernAdjustment { raw: 12, scaled: 6 },
+  );
+  assert_eq!(added, Presence::Present);
+  assert_eq!(pos.x_offset, 6);
+  let Ok(reset) = adjust_state_position(
+    &mut pos,
+    Orientation::Vertical,
+    KerningAxis::Across,
+    Flag::Clear,
+    KernAdjustment {
+      raw: -0x8000,
+      scaled: -0x4000,
+    },
+  );
+  let Ok(chain) = pos.attach_chain();
+  let Ok(kind) = pos.attach_type();
+  assert_eq!(reset, Presence::Absent);
+  assert_eq!((pos.x_offset, chain, kind), (0, 0, 0));
+  Ok(())
 }

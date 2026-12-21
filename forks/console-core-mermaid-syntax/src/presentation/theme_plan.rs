@@ -7,12 +7,10 @@ use super::{MermaidEngine, SiteConfigInitialization, SourcePresentationConfig};
 use crate::MermaidConfig;
 use merman_model::presentation::{ThemeCompatibilityRecipe, ThemeCompatibilityRecipeError};
 
-/// Invalid bounded Mermaid compatibility input for an installed source theme.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(transparent)]
 pub struct ThemeCompatibilityPlanError(#[from] ThemeCompatibilityRecipeError);
 
-/// Source installation state for a compiled theme, including its initialization cache.
 #[derive(Clone)]
 pub struct ThemeCompatibilityPlan {
     recipe: ThemeCompatibilityRecipe,
@@ -38,7 +36,6 @@ impl ThemeCompatibilityPlan {
         Ok(Self::from_recipe(recipe))
     }
 
-    /// Installs an already normalized shared recipe without a second recipe definition.
     #[must_use]
     pub fn from_recipe(recipe: ThemeCompatibilityRecipe) -> Self {
         let compatibility_config =
@@ -57,7 +54,6 @@ impl ThemeCompatibilityPlan {
 }
 
 impl ThemeCompatibilityPlan {
-    /// Installs one compiled theme's complete compatibility plan on a source engine.
     #[must_use]
     pub(super) fn install(&self, mut engine: MermaidEngine) -> MermaidEngine {
         engine.theme_compatibility_config = Some(self.compatibility_config.clone());

@@ -54,8 +54,6 @@ pub(crate) fn checked_adapter_mul(
     })
 }
 
-// Heavy-light decomposition keeps hierarchy preprocessing and retained memory linear while making
-// repeated common-ancestor queries logarithmic in branching depth (and constant on a heavy chain).
 pub(crate) struct HierarchyIndex<'a> {
     ids: Vec<&'a str>,
     index_by_id: HashMap<&'a str, usize>,
@@ -199,8 +197,6 @@ impl<'a> HierarchyIndex<'a> {
         self.ids[index]
     }
 
-    /// Resolve the direct child on a descendant-to-ancestor path. None is the synthetic root.
-    /// The caller obtains the ancestor from this index, so each branch stays in the same tree.
     pub(crate) fn child_on_path(
         &self,
         mut descendant: usize,
@@ -240,8 +236,6 @@ impl<'a> HierarchyIndex<'a> {
             return Ok(None);
         };
 
-        // Mermaid's findCommonAncestor is endpoint-inclusive, except that a self edge resolves to
-        // the endpoint's parent (None here represents Mermaid's synthetic root).
         if left == right {
             return Ok(self.parent[left]);
         }
@@ -315,9 +309,6 @@ impl UnmarkedHierarchyPaths {
     }
 }
 
-/// Mermaid render.ts configureCrossHierarchyEdges/setIncludeChildrenPolicy. Both endpoints
-/// and their common ancestor are included; only containers on those paths lose isolation.
-/// Callers retain ownership of parent normalization and explicit algorithm metadata.
 pub(crate) fn include_children<'a>(
     nodes: impl Iterator<Item = (&'a str, Option<&'a str>)> + Clone,
     node_count: usize,
@@ -341,9 +332,6 @@ pub(crate) fn include_children<'a>(
         return Ok(HashSet::new());
     }
     let hierarchy = HierarchyIndex::build(nodes, node_count, work_control)?;
-    // Cross-parent edges override direction-induced SeparateChildren on both endpoint-to-LCA
-    // paths. Mermaid's walk includes both endpoints and the common ancestor; path compression may
-    // skip only nodes already marked by an earlier edge.
     charge_adapter_work(work_control, hierarchy.len())?;
     let mut unmarked = UnmarkedHierarchyPaths::new(hierarchy.len());
     let mut include_children = HashSet::new();

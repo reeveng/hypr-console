@@ -63,7 +63,9 @@ impl TimelineDb {
 
     fn add_task(&mut self, period: &str) {
         let id = self.next_id;
-        self.next_id += 1;
+
+        match (1, &mut self.next_id) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.tasks.push(TimelineTask {
             id,
             section: self.current_section.clone(),
@@ -216,7 +218,7 @@ impl<'source> TimelineSource<'source> {
 
     #[must_use]
     fn end(self) -> usize {
-        self.start + self.text.len()
+        self.start.wrapping_add(self.text.len())
     }
 
     #[must_use]
@@ -228,7 +230,7 @@ impl<'source> TimelineSource<'source> {
     fn subslice(self, start: usize, end: usize) -> Self {
         debug_assert!(start <= end);
         debug_assert!(end <= self.text.len());
-        Self::new(&self.text[start..end], self.start + start)
+        Self::new(&self.text[start..end], (::core::num::Wrapping(self.start) + ::core::num::Wrapping(start)).0)
     }
 
     #[must_use]
@@ -340,7 +342,7 @@ fn parse_colon_directive<'source>(
     let (_, after_keyword) = parse_keyword_prefix(line, keyword)?;
     let after_keyword_2 = after_keyword.trim_start();
     let after_colon = after_keyword_2.text.strip_prefix(':')?;
-    let after_colon_2 = TimelineSource::new(after_colon, after_keyword_2.start + 1).trim_start();
+    let after_colon_2 = TimelineSource::new(after_colon, after_keyword_2.start.wrapping_add(1)).trim_start();
 
     let terminator = after_colon_2
         .text
@@ -400,7 +402,7 @@ fn parse_acc_descr_block(
         }
     };
 
-    let mut rest = TimelineSource::new(rest, after_keyword.start + 1);
+    let mut rest = TimelineSource::new(rest, after_keyword.start.wrapping_add(1));
     let mut content_spans = Vec::new();
     let mut text = String::new();
 
@@ -414,7 +416,7 @@ fn parse_acc_descr_block(
             }
 
             text.push_str(content.text);
-            let closing = SourceSpan::new(rest.start + close, rest.start + close + 1);
+            let closing = SourceSpan::new(rest.start.wrapping_add(close), rest.start.wrapping_add(close).wrapping_add(1));
             cursor.resume_same_line_at(closing.end);
             let _span = content_spans
                 .first()
@@ -458,8 +460,8 @@ fn parse_acc_descr_block(
                 }
 
                 text.push_str(content.text);
-                closing = Some(SourceSpan::new(rest.start + close, rest.start + close + 1));
-                cursor.resume_same_line_at(rest.start + close + 1);
+                closing = Some(SourceSpan::new(rest.start.wrapping_add(close), rest.start.wrapping_add(close).wrapping_add(1)));
+                cursor.resume_same_line_at(rest.start.wrapping_add(close).wrapping_add(1));
                 break;
             },
             ::core::option::Option::None => {},
@@ -571,7 +573,7 @@ fn parse_timeline_events<'source>(
                 },
             }
 
-            source.text[offset + 1..]
+            source.text[::core::primitive::usize::wrapping_add(offset, 1)..]
                 .chars()
                 .next()
                 .is_some_and(char::is_whitespace)
@@ -1006,7 +1008,9 @@ fn parse_timeline_semantic_source(
             ::core::option::Option::None => {},
         }
 
-        match parse_acc_descr_block(&mut lines, line, control)? {
+        let acc_descr_block = parse_acc_descr_block(&mut lines, line, control)?;
+
+        match acc_descr_block {
             Some(parsed) => {
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts

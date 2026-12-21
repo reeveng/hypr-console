@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 
 type DagreGraph = Graph<NodeLabel, EdgeLabel, GraphLabel>;
 
-/// Usecase retains the three shared-Dagre segments; it is absent from the source merge allowlist.
 pub(super) fn expand_self_loops(
     nodes: &mut Vec<UsecaseNodePlan>,
     edges: &mut Vec<UsecaseEdgePlan>,
@@ -91,22 +90,22 @@ pub(super) fn expand_self_loops(
         first.id = format!("{}-cyclic-special-1", edge.source);
         first.original_id = Some(edge.id.clone());
         first.self_loop_node = Some(edge.source.clone());
-        first.target = helper_ids[0].clone();
+        first.target = (*match &helper_ids { [element, ..] => element }).clone();
         first.label = None;
         first.end_marker = None;
         let mut middle = edge.clone();
         middle.id = format!("{}-cyclic-special-mid", edge.source);
         middle.original_id = Some(edge.id.clone());
         middle.self_loop_node = Some(edge.source.clone());
-        middle.source = helper_ids[0].clone();
-        middle.target = helper_ids[1].clone();
+        middle.source = (*match &helper_ids { [element, ..] => element }).clone();
+        middle.target = (*match &helper_ids { [_, element, ..] => element }).clone();
         middle.start_marker = None;
         middle.end_marker = None;
         let mut last = edge;
         last.original_id = Some(last.id.clone());
         last.self_loop_node = Some(last.source.clone());
         last.id = format!("{}-cyclic-special-2", last.source);
-        last.source = helper_ids[1].clone();
+        last.source = (*match &helper_ids { [_, element, ..] => element }).clone();
         last.label = None;
         last.start_marker = None;
 
@@ -375,7 +374,7 @@ pub(super) fn layout(
         }
     }
 
-    let bounds = painted_bounds(&nodes, &edges, &plan_by_id, title_margins);
+    let ::core::result::Result::Ok(bounds) = painted_bounds(&nodes, &edges, &plan_by_id, title_margins);
     drop(edge_by_id);
 
     for plan in edge_plans.iter_mut() {
@@ -544,7 +543,7 @@ fn project(
         ));
     }
 
-    let bounds = painted_bounds(&nodes, &edges, plans, margins);
+    let ::core::result::Result::Ok(bounds) = painted_bounds(&nodes, &edges, plans, margins);
     Ok(Fragment {
         nodes,
         edges,
@@ -553,14 +552,13 @@ fn project(
     })
 }
 
-#[must_use]
 fn painted_bounds(
     nodes: &[LayoutNode],
     edges: &[LayoutEdge],
     plans: &HashMap<&str, &UsecaseNodePlan>,
     margins: TitleMargins,
-) -> Option<Bounds> {
-    Bounds::from_points(
+) -> ::core::result::Result<Option<Bounds>, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(Bounds::from_points(
         nodes
             .iter()
             .flat_map(|node| {
@@ -620,5 +618,5 @@ fn painted_bounds(
                         ]
                     }),
             ),
-    )
+    ))
 }

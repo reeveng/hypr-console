@@ -154,7 +154,7 @@ pub struct Journal {
 }
 
 impl Journal {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Dependency: PanelStorage>() -> impl Effect<Self, io::Error, Dependency> {
     |storage: &mut Dependency| {
       let Ok(found) = LiveNote::find(storage.places());
@@ -189,7 +189,7 @@ impl Journal {
     Ok(Self { live, worker })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remember<Dependency: PanelStorage>(
     &self,
     open: Option<&LeftOpen>,
@@ -232,7 +232,7 @@ fn record(open: Option<&LeftOpen>) -> Result<String, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remember_directly<Dependency: PanelStorage>(
   open: Option<&LeftOpen>,
   published: impl FnOnce(),
@@ -266,7 +266,7 @@ fn remember_with(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: PanelStorage>() -> impl Effect<Option<LeftOpen>, Never, Dependency> {
   |storage: &mut Dependency| load_with(storage)
 }
@@ -290,7 +290,7 @@ fn load_with(storage: &mut impl PanelStorage) -> Result<Option<LeftOpen>, Never>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn started<CommandPlatform: Platform>(
   program: InternalProgram,
   arguments: Vec<String>,

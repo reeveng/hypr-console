@@ -290,7 +290,6 @@ fn pinned_baseline_uses_one_catalog_for_all_registry_projections() {
     let header_ids = ids(diagram_header_facts().iter().map(|fact| fact.diagram_type));
 
     let mut expected_detector_ids = ids(crate::family::detector_facts().iter().map(|fact| fact.id));
-    // Front-matter enters the detector registry as a protocol adapter, not as a Mermaid family.
     expected_detector_ids.insert("---");
     assert_eq!(detector_ids, expected_detector_ids);
     assert_eq!(

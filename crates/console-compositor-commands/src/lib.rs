@@ -442,7 +442,9 @@ mod tests {
     let named: Command = serde_json::from_value(request.clone())?;
     let returned = serde_json::to_value(named)?;
     let returned_default = serde_json::to_value(binding_default)?;
-    let invalid = serde_json::from_value::<BindingCommand>(json!({"action": "toggle_special_workspace", "name": "\n"}));
+    let invalid = serde_json::from_value::<BindingCommand>(
+      json!({"action": "toggle_special_workspace", "name": "\n"}),
+    );
     let validation = invalid.map_err(|fault| fault.classify());
 
     assert!(matches!(

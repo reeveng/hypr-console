@@ -12,10 +12,10 @@ fn treemap_group_decimal(value: &str) -> String {
     let (integer, fraction) = unsigned
         .split_once('.')
         .map_or((unsigned, ""), |(integer, fraction)| (integer, fraction));
-    let mut grouped = String::with_capacity(value.len() + integer.len().wrapping_div(3));
+    let mut grouped = String::with_capacity(value.len().wrapping_add(integer.len().wrapping_div(3)));
 
     for (index, digit) in integer.bytes().enumerate() {
-        if index != 0 && (integer.len() - index).is_multiple_of(3) {
+        if index != 0 && integer.len().wrapping_sub(index).is_multiple_of(3) {
             grouped.push(',');
         }
 
@@ -74,7 +74,7 @@ fn treemap_trim_decimal(mut value: String) -> String {
             value.pop();
         }
 
-        if value.len() == dot + 1 {
+        if value.len() == ::core::primitive::usize::wrapping_add(dot, 1) {
             value.pop();
         }
     }
@@ -121,15 +121,15 @@ fn treemap_format_significant(value: f64, precision: usize) -> String {
         };
         format!("{mantissa}e{exponent}", exponent = exponent_2)
     } else {
-        let decimal_position = exponent + 1;
+        let decimal_position = ::core::primitive::i32::wrapping_add(exponent, 1);
 
         if decimal_position <= 0 {
-            format!("0.{}{}", "0".repeat((-decimal_position) as usize), digits)
+            format!("0.{}{}", "0".repeat(::core::primitive::i32::wrapping_neg(decimal_position) as usize), digits)
         } else if decimal_position as usize >= digits.len() {
             format!(
                 "{}{}",
                 digits,
-                "0".repeat(decimal_position as usize - digits.len())
+                "0".repeat((::core::num::Wrapping(decimal_position as usize) - ::core::num::Wrapping(digits.len())).0)
             )
         } else {
             let split_at = decimal_position as usize;
@@ -186,7 +186,7 @@ fn treemap_format_scientific(value: f64, precision: usize) -> String {
 #[must_use]
 fn treemap_format_precision(format_str: &str) -> Option<usize> {
     let dot = format_str.find('.')?;
-    let digits = format_str[dot + 1..]
+    let digits = format_str[::core::primitive::usize::wrapping_add(dot, 1)..]
         .chars()
         .take_while(char::is_ascii_digit)
         .collect::<String>();
@@ -213,7 +213,7 @@ fn treemap_is_valid_but_unsupported_d3_format(format_str: &str) -> bool {
         return false;
     }
 
-    let prefix = &format_str_2[..format_str_2.len() - type_char.len_utf8()];
+    let prefix = &format_str_2[..format_str_2.len().wrapping_sub(type_char.len_utf8())];
     prefix.chars().all(|character| {
         character.is_ascii_digit()
             || matches!(
@@ -959,7 +959,7 @@ pub(crate) fn render_treemap_diagram_svg(
                         break 'inner_while_2;
                     }
 
-                    candidate.truncate(candidate.len() - ellipsis.len());
+                    candidate.truncate(candidate.len().wrapping_sub(ellipsis.len()));
                 }
             }
 

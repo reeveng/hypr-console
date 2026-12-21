@@ -98,10 +98,6 @@ pub(crate) fn layout_flowchart_elk_typed(
     )
 }
 
-/// Lays out a Flowchart through ELK using the render operation's captured seed.
-///
-/// This is intentionally crate-private. The public typed function above is a raw diagnostic API
-/// and fails closed when source configuration uses ELK's `randomSeed = 0` sentinel.
 #[cfg(test)]
 pub(crate) fn layout_flowchart_elk_typed_with_operation_seed(
     model: &FlowchartModel,
@@ -149,9 +145,6 @@ pub(crate) fn layout_flowchart_elk_typed_with_render_labels_and_operation_seed(
         execution.edge_style_plan,
         Some(&mut work_control),
     )?;
-    // The graph builder is a public diagnostic seam and therefore preserves Mermaid's raw edge
-    // ids. The operation-local ELK adapter binds occurrence-safe transport ids only after that
-    // seam, using the linear work tranche charged at graph preparation.
     bind_flowchart_elk_transport_ids(model, render_label_sources, &mut graph)?;
     let orientation = {
         let mut layout_work = Some(&mut work_control);
@@ -391,8 +384,6 @@ fn flowchart_layout_from_elk_with_render_labels_and_work_control(
                 message: format!("ELK layout returned unknown node {}", node.id),
             });
         };
-        // Frame contraction changes only the painted container. Provider edge points already
-        // use the original owner's absolute origin and must not follow this translation.
         let frame = group_frames.get(node.id.as_str());
         out_nodes.push(LayoutNode {
             id: node.id,
@@ -406,8 +397,6 @@ fn flowchart_layout_from_elk_with_render_labels_and_work_control(
         });
     }
 
-    // Mermaid's applyElkEdgeLayout aligns small nodes before constructing any edge points.
-    // Keep ELK's routes intact: a clamped port defines the line onto which its node must move.
     let alignment_work = checked_adapter_add(
         &work_control,
         out_nodes.len(),
@@ -522,7 +511,6 @@ fn flowchart_layout_from_elk_with_render_labels_and_work_control(
         )?;
         checked_adapter_add(&work_control, total, edge_work)
     })?;
-    // Reject the complete user-sized projection tranche before reserving its output vector.
     charge_adapter_work(&mut work_control, edge_projection_work)?;
     let mut out_edges = Vec::with_capacity(layout.edges.len());
     let mut edge_owners = Vec::with_capacity(layout.edges.len());
@@ -612,8 +600,6 @@ fn flowchart_layout_from_elk_with_render_labels_and_work_control(
     })
 }
 
-// Pinned Mermaid elk/render.ts: alignDegenerateNodeToAnchor. The 12px margin is also
-// configured by merman-layout-elk; only sides shorter than twice that margin are affected.
 fn align_degenerate_node_to_anchor(node: &mut LayoutNode, anchor: &elk::Point, aligned: &mut bool) {
     let top = node.y - node.height / 2.0;
     let bottom = node.y + node.height / 2.0;
@@ -622,7 +608,6 @@ fn align_degenerate_node_to_anchor(node: &mut LayoutNode, anchor: &elk::Point, a
     if side >= 24.0 || *aligned {
         return;
     }
-    // Even a negligible first adjustment claims the node; later edges must not move it.
     *aligned = true;
     let delta = if along_width {
         anchor.x - node.x
@@ -643,8 +628,6 @@ fn flowchart_elk_dom_node_order_by_root(
     graph: &elk::Graph,
     work_control: &mut Option<&mut ElkOperationWorkControl>,
 ) -> Result<HashMap<String, Vec<String>>> {
-    // Mermaid's flat paint list is stably sorted after layout, independently from ELK's
-    // recursive graph traversal. Admit that sorting work before retaining output ids.
     let sort_work = comparison_sort_work_units(graph.nodes.len(), work_control)?;
     let dom_work = checked_adapter_add(
         work_control,
@@ -656,8 +639,6 @@ fn flowchart_elk_dom_node_order_by_root(
     Ok(std::iter::once((String::new(), ids)).collect())
 }
 
-/// Matches Mermaid 12.1's `orderNodesForElkPaint`: groups first by parent depth,
-/// followed by leaves in their original flat input order.
 fn mermaid_elk_paint_order(graph: &elk::Graph) -> Vec<String> {
     let node_index_by_id = graph
         .nodes
@@ -685,8 +666,6 @@ fn mermaid_elk_paint_order(graph: &elk::Graph) -> Vec<String> {
         .collect()
 }
 
-/// Computes group-parent depth without recursion or repeated ancestor scans.
-/// The generation guard also bounds malformed diagnostic graphs with cycles.
 fn mermaid_elk_group_depths(
     graph: &elk::Graph,
     node_index_by_id: &HashMap<&str, usize>,
@@ -717,7 +696,6 @@ fn mermaid_elk_group_depths(
                     state[index] = 2;
                 }
 
-                // Match the upstream visited-set guard: enter a cycle once, then stop.
                 let mut prefix_depth = cycle_len;
                 for &index in path[..cycle_start].iter().rev() {
                     depths[index] = prefix_depth;
@@ -825,12 +803,6 @@ fn polyline_midpoint(points: &[LayoutPoint]) -> Option<LayoutPoint> {
     }
 }
 
-/// Builds the ELK input graph from paired immutable Flowchart presentation data.
-///
-/// Flowchart labels retain source spelling that is not recoverable from the public semantic
-/// model alone (for example an authored `&lt;` versus a literal `<`). Accepting the parsed artifact
-/// keeps those declared facts paired with the effective configuration and prevents diagnostics from
-/// silently measuring a different createText payload than the normal render pipeline.
 #[cfg(test)]
 pub(crate) fn build_flowchart_elk_graph(
     parsed: &PresentationDiagram,
@@ -1004,9 +976,6 @@ fn build_flowchart_elk_graph_with_render_labels_and_work_control(
     edge_style_plan: &crate::svg::FlowchartEdgeStylePlan,
     mut work_control: Option<&mut ElkOperationWorkControl>,
 ) -> Result<elk::Graph> {
-    // Mermaid's FlowDB projects collapsed subgraphs before handing data to any layout backend.
-    // Keep the public typed model lossless, but give ELK the same visible graph. The projected
-    // model retains subgraph declaration ordinals so source-backed title bindings remain valid.
     if let Some(projected_model) =
         project_collapsed_flowchart_model(model, render_label_sources, &mut work_control)?
     {
@@ -1095,9 +1064,6 @@ fn project_collapsed_flowchart_model(
             })
         })
         .collect();
-    // Keep the original subgraph vector length/order. Render-label sources are keyed by the
-    // declaration ordinal, and filtering hidden descendants here would make later titles read
-    // the wrong source-backed spelling (especially for nested collapsed subgraphs).
     projected.subgraphs = model
         .subgraphs
         .iter()
@@ -1142,8 +1108,6 @@ fn build_flowchart_elk_graph_with_render_labels_and_work_control_inner(
 ) -> Result<elk::Graph> {
     let render_model = FlowchartRenderModelRef::new(model, render_label_sources);
     let model = &render_model;
-    // Shape validation only walks nodes. Charge that tranche before the validation scan; the
-    // hierarchy and edge tranches are charged by their actual owners below.
     charge_adapter_work(&mut work_control, model.nodes.len())?;
     super::validate_flowchart_model_shapes(model)?;
     let effective_config_value = effective_config.as_value();
@@ -1262,8 +1226,6 @@ fn build_flowchart_elk_graph_with_render_labels_and_work_control_inner(
         svg_label_sidecar,
     };
     let mut inserted_ids: HashSet<&str> = HashSet::new();
-    // FlowDB emits subgraphs in reverse storage order before leaf vertices, and Mermaid derives
-    // sibling lists by filtering that canonical array without sorting. Preserve that order here.
     for &(subgraph_index, sg) in canonical_subgraphs.iter().rev() {
         charge_adapter_work(&mut work_control, 1)?;
         if render_label_sources
@@ -1452,9 +1414,6 @@ fn first_elk_parent_cycle_assignment(
     parent_by_id: &HashMap<String, String>,
     work_control: &mut Option<&mut ElkOperationWorkControl>,
 ) -> Result<Option<(String, String)>> {
-    // ELK does not materialize a Graphlib compound graph, so it must validate the final FlowDB
-    // parent map itself. Preserve Mermaid's reverse-subgraph assignment order, but keep this check
-    // local to the ELK adapter instead of restoring Dagre's obsolete duplicate preflight.
     charge_adapter_work(work_control, model.subgraphs.len())?;
     let mut assigned = HashSet::with_capacity(model.subgraphs.len());
     let mut assignments = Vec::with_capacity(model.subgraphs.len());
@@ -1476,12 +1435,6 @@ fn first_elk_parent_cycle_assignment(
     }
 
     let node_capacity = checked_adapter_mul(work_control, assignments.len(), 2)?;
-    // Each retained assignment child has at most one final parent. In that functional graph, an
-    // assignment closes a Graphlib parent cycle exactly when it is the latest Mermaid-order edge
-    // on one directed cycle. Peel every acyclic node with Kahn's algorithm, then select the
-    // earliest such closing edge across the remaining cycles. This preserves Graphlib's
-    // observable error order without adding a logarithmic union-find term to otherwise linear ELK
-    // hierarchy preparation.
     let node_work = checked_adapter_mul(work_control, node_capacity, 12)?;
     let assignment_work = checked_adapter_mul(work_control, assignments.len(), 4)?;
     charge_adapter_work(
@@ -1649,17 +1602,11 @@ fn subgraph_label(
         classes,
         styles,
     );
-    // Collapsed groups become node terminals. Prepare their actual source font before the
-    // occurrence sidecar seals the shared measurement and writer artifact.
     if let Some(structural) = &structural {
         structural.apply_to_content(&mut text_style.style);
     }
-    // createGraph's unwrapGroupLabels measures ordinary groups at the same unbounded width
-    // used by the cluster painter. Markdown and collapsed leaf labels retain their wrapping.
     let max_width_px =
         (label_type == "markdown" || collapsed).then_some(ctx.cluster_title_wrapping_width);
-    // The layout and writer share this occurrence-scoped artifact. Re-entering a width-sensitive
-    // backend for emission would allow the terminal XHTML to diverge from the measured geometry.
     let metrics = measure_flowchart_svg_label_for_layout_with_terminal_foreground(
         ctx.svg_label_sidecar,
         Some(owner),
@@ -1848,7 +1795,6 @@ fn edge_label(
                 measurer: ctx.measurer,
                 raw_label: label_text,
                 label_type,
-                // Mermaid wraps the temporary SVG text before applying `labelStyle`.
                 style: edge_parent.as_ref(),
                 max_width_px: Some(ctx.edge_label_wrapping_width),
                 wrap_mode: ctx.edge_wrap_mode,
@@ -1965,8 +1911,6 @@ fn subgraph_to_elk_node(
         width: 0.0,
         height: 0.0,
         parent,
-        // Use the resolved dir, not has_explicit_dir: FlowDB may populate it through inheritDir,
-        // and Mermaid applies SeparateChildren whenever that resolved direction exists.
         direction: sg.dir.as_deref().map(dir_to_elk_direction),
         hierarchy_handling: if include_children_groups.contains(sg.id.as_str()) {
             Some(elk::HierarchyHandling::IncludeChildren)
@@ -2423,7 +2367,6 @@ C["$$x$$"] -->|"$$x$$"| D
         assert_eq!(graph.edges.len(), 3);
 
         let sidecar = builder.finish();
-        // Group ids resolve to their prepared title, never the shadowed ordinary node label.
         assert_eq!(
             sidecar.node_owner("Group", false),
             Some(FlowchartSvgLabelOwner::SubgraphTitle(0))
@@ -2775,8 +2718,6 @@ C["$$x$$"] -->|"$$x$$"| D
                 }],
             }],
         };
-        // internalEdgePoints uses route sections, not edge-label boxes. A distant provider
-        // label must preserve its absolute position without preventing frame contraction.
         for label_x in [110.0, 260.0] {
             let mut provider = provider.clone();
             provider.edges[0].labels[0].x = label_x;
@@ -2999,7 +2940,6 @@ C["$$x$$"] -->|"$$x$$"| D
                 let measurer = crate::text::DeterministicTextMeasurer::default();
                 let graph = build_flowchart_elk_graph(&model, &config, &measurer, None).unwrap();
                 let mut provider_graph = graph.clone();
-                // The collapsed root-level G -> X -> G cycle reverses only X -> C.
                 if enabled {
                     provider_graph.edges[3].source = "C".into();
                     provider_graph.edges[3].target = "X".into();
@@ -3056,7 +2996,6 @@ C["$$x$$"] -->|"$$x$$"| D
             ],
             vec![edge("L-A-B", "A", "B", None)],
         );
-        // Keep this threshold at the provider boundary, not the optional feedback pre-pass.
         let config = crate::test_support::presentation_config(serde_json::json!({
             "elk": { "orientFeedbackEdges": false }
         }));
@@ -3119,8 +3058,6 @@ C["$$x$$"] -->|"$$x$$"| D
         let ancestor_work_32 = cross_32 - local_32;
         assert!(ancestor_work_16 > 0);
         assert!(ancestor_work_32 > ancestor_work_16);
-        // Each added chain-level scope contributes nine HLD-index units, one DSU slot, and one
-        // first-time path mark. The heavy-chain LCA query itself stays constant for this topology.
         assert_eq!(ancestor_work_32 - ancestor_work_16, (32 - 16) * 11);
     }
 
@@ -3146,9 +3083,6 @@ C["$$x$$"] -->|"$$x$$"| D
 
     #[test]
     fn flowchart_elk_projection_work_has_an_independent_exact_budget() {
-        // 5 source-index rows + 2 projected nodes + 5 alignment units + 2 layout-index rows
-        // + 7 edge units + 12 bounds units + 7 DOM-order units: two index/depth scans,
-        // one root-map entry, and 2 * ceil(log2(2)) stable-sort work units.
         const EXPECTED_PROJECTION_WORK: usize = 5 + 2 + 5 + 2 + 7 + 12 + (2 * 2 + 1 + 2);
 
         let (model, graph, layout) = projection_fixture();
@@ -3189,7 +3123,6 @@ C["$$x$$"] -->|"$$x$$"| D
     #[test]
     fn flowchart_elk_projection_rejection_does_not_advance_past_completed_work() {
         const WORK_BEFORE_DOM_ORDER: usize = 33;
-        // The two-node index/depth work and sort must be admitted as one tranche.
         const DOM_ORDER_WORK: usize = 2 * 2 + 1 + 2;
 
         let (model, graph, layout) = projection_fixture();
@@ -3223,8 +3156,6 @@ C["$$x$$"] -->|"$$x$$"| D
 
     #[test]
     fn flowchart_elk_projection_rejects_the_complete_edge_tranche_atomically() {
-        // 6 source-index rows + 2 projected nodes + 8 alignment units + 2 layout-index rows.
-        // Two seven-unit edges must be accepted together before the output allocation starts.
         const WORK_BEFORE_EDGES: usize = 18;
         const ONE_EDGE_WORK: usize = 7;
 
@@ -3727,8 +3658,6 @@ C["$$x$$"] -->|"$$x$$"| D
             port_alignment: None,
             label: None,
         };
-        // Mermaid represents a collapsed subgraph as a synthetic leaf. Its hidden descendants do
-        // not enter this flat ELK list, so the visible collapsed node follows ordinary leaf order.
         let graph = elk::Graph {
             nodes: vec![
                 node("before", elk::NodeKind::Leaf),
@@ -4185,8 +4114,6 @@ C["$$x$$"] -->|"$$x$$"| D
         )
         .expect("graph");
         let layout = elk::layout(&graph).expect("layout");
-        // Mermaid 12's committed SVG data-points retain the source router's choice of
-        // which crossing edge to split. Both edges share the same endpoint coordinates.
         for (id, expected) in [
             (
                 "L_b2_c3_0",

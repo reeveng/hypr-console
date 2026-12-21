@@ -69,6 +69,20 @@ pub fn hash(palette: &str) -> Result<String, Never> {
   hex::encode(&digest, Case::Lower)
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -176,19 +190,5 @@ mod tests {
   fn what_is_packed_is_what_the_hash_is_of() {
     assert_eq!(hash(PALETTE), hash(PALETTE));
     assert_ne!(hash(PALETTE), hash(":root { --pink: #000000; }"));
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

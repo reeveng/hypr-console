@@ -80,13 +80,12 @@ impl StemSnaps {
 
     for (value, target_value) in values.take(MAX_STEM_SNAPS).zip(&mut snaps.values) {
       *target_value = value;
-      match (1, &mut snaps.len) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut snaps.len);
+        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 

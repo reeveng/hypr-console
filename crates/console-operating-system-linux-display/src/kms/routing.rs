@@ -13,24 +13,20 @@ pub(super) fn assign<Controller: Copy + Eq + Hash>(
   choices: &[Vec<Controller>],
 ) -> Result<Vec<Option<Controller>>, Never> {
   let mut owners = HashMap::new();
+  let mut assigned = vec![None; choices.len()];
 
   for (position, _) in choices.iter().enumerate() {
     let Ok(connector) = fitted::<_, u64>(position);
     let Ok(path) = augment(choices, &owners, connector);
 
-    for (controller, assigned) in path {
-      let _previous = owners.insert(controller, assigned);
-    }
-  }
+    for (controller, owner) in path {
+      let _previous = owners.insert(controller, owner);
+      let Ok(at) = index(owner);
 
-  let mut assigned = vec![None; choices.len()];
-
-  for (controller, connector) in owners {
-    let Ok(at) = index(connector);
-
-    match assigned.get_mut(at) {
-      Some(slot) => *slot = Some(controller),
-      None => {}
+      match assigned.get_mut(at) {
+        Some(slot) => *slot = Some(controller),
+        None => {}
+      }
     }
   }
 

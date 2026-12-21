@@ -95,18 +95,18 @@ impl Default for RoutingPolicy {
 #[derive(Default)]
 struct Samples {
   elapsed: VecDeque<Duration>,
-  probe: Backoff,
-  retry: Backoff,
+  probe: RetryDelay,
+  retry: RetryDelay,
   mismatch: bool,
 }
 
 #[derive(Default)]
-struct Backoff {
+struct RetryDelay {
   interval: u64,
   due: u64,
 }
 
-impl Backoff {
+impl RetryDelay {
   fn advance(&mut self, turn: u64, policy: RoutingPolicy) -> Result<(), Never> {
     let limit = policy.max_probe_interval.get();
     let initial = policy.probe_every.get().min(limit);
@@ -225,7 +225,7 @@ impl History {
     }
 
     samples.elapsed.push_back(elapsed);
-    samples.retry = Backoff::default();
+    samples.retry = RetryDelay::default();
     Ok(())
   }
 
@@ -325,7 +325,7 @@ impl History {
     } = &mut self.samples;
 
     for samples in [serial, cpu, vulkan] {
-      samples.probe = Backoff::default();
+      samples.probe = RetryDelay::default();
 
       match samples.elapsed.len() {
         0 => {}
@@ -647,7 +647,7 @@ mod tests {
       let Ok(()) = state.history.record(backend, Duration::from_millis(millis));
     }
 
-    state.history.samples.vulkan.probe = Backoff {
+    state.history.samples.vulkan.probe = RetryDelay {
       interval: 256,
       due: 256,
     };

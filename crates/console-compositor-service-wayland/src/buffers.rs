@@ -11,7 +11,7 @@ use console_wayland::server::{WEnum, protocol::wl_shm};
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const MAX_SIDE: u32 = 4096;
@@ -34,6 +34,104 @@ pub struct Frame {
   pub size: Size<u32>,
   pub pixels: Vec<u8>,
   pub format: PixelFormat,
+}
+
+#[doc = "Pin the inode so its number cannot be recycled while a snapshot is held."]
+#[doc = "Only packed, whole-file sRGB subsurfaces participate in this cache."]
+pub(crate) struct SealedSource {
+  _pin: File,
+  device: u64,
+  inode: u64,
+  size: Size<u32>,
+  format: PixelFormat,
+}
+
+impl SealedSource {
+  pub(crate) fn identify(buffer: &Buffer) -> Result<Option<Self>, Never> {
+    use rustix::fs::{SealFlags, fcntl_get_seals};
+
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let bytes = u64::from(buffer.stride).saturating_mul(u64::from(buffer.size.height));
+
+    match Equality::from(
+      buffer.offset == 0
+        && buffer.stride == buffer.size.width.saturating_mul(PIXEL_BYTES)
+        && bytes <= LIMIT,
+    ) {
+      Equality::Unequal => return Ok(None),
+      Equality::Equal => {}
+    }
+
+    let required = SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW;
+
+    let seals = match fcntl_get_seals(&buffer.file) {
+      Ok(flags) => flags,
+      Err(_not_sealable) => return Ok(None),
+    };
+
+    match Equality::from(seals.contains(required)) {
+      Equality::Unequal => return Ok(None),
+      Equality::Equal => {}
+    }
+
+    let metadata = match run_shared(filesystem::file_metadata(), &buffer.file) {
+      Ok(info) => info,
+      Err(_unknown_extent) => return Ok(None),
+    };
+
+    match Equality::from(metadata.len() == bytes) {
+      Equality::Unequal => return Ok(None),
+      Equality::Equal => {}
+    }
+
+    match buffer.file.read_exact_at(&mut [0], 0) {
+      Ok(()) => {}
+      Err(_unreadable_descriptor) => return Ok(None),
+    }
+
+    let pin = match buffer.file.try_clone() {
+      Ok(file) => file,
+      Err(_cannot_pin_inode) => return Ok(None),
+    };
+
+    Ok(Some(Self {
+      _pin: pin,
+      device: metadata.dev(),
+      inode: metadata.ino(),
+      size: buffer.size,
+      format: buffer.format,
+    }))
+  }
+}
+
+#[doc = "One retired frame. Mutable updates never replace a reusable opening."]
+#[derive(Default)]
+pub(crate) struct SparePixels(Option<(SealedSource, Frame)>);
+
+impl SparePixels {
+  pub(crate) fn retire(
+    &mut self,
+    source: Option<SealedSource>,
+    frame: Option<Frame>,
+  ) -> Result<(), Never> {
+    match (source, frame) {
+      (Some(sealed), Some(pixels)) => self.0 = Some((sealed, pixels)),
+      (None, _) | (Some(_), None) => {}
+    }
+
+    Ok(())
+  }
+
+  pub(crate) fn take(&mut self, source: &SealedSource) -> Result<Option<Frame>, Never> {
+    let matching = self.0.take_if(|(old, _)| {
+      old.device == source.device
+        && old.inode == source.inode
+        && old.size == source.size
+        && old.format == source.format
+    });
+
+    Ok(matching.map(|(_, frame)| frame))
+  }
 }
 
 #[derive(Debug)]
@@ -410,16 +508,11 @@ impl Buffer {
     Ok(())
   }
 
-  fn read_region_into(
-    &self,
-    pixels: &mut [u8],
-    rect: Rectangle<u32>,
-  ) -> Result<(), io::Error> {
+  fn read_region_into(&self, pixels: &mut [u8], rect: Rectangle<u32>) -> Result<(), io::Error> {
     let row_bytes = self.size.width.saturating_mul(PIXEL_BYTES);
     let span_bytes = rect.size.width.saturating_mul(PIXEL_BYTES);
-    let wide_contiguous = Equality::from(
-      self.stride == row_bytes && span_bytes.saturating_mul(4) >= row_bytes,
-    );
+    let wide_contiguous =
+      Equality::from(self.stride == row_bytes && span_bytes.saturating_mul(4) >= row_bytes);
 
     match wide_contiguous {
       Equality::Equal => {
@@ -466,14 +559,19 @@ impl Buffer {
   }
 }
 
-fn clip_damage(
-  rect: Rectangle<u32>,
-  size: Size<u32>,
-) -> Result<Option<Rectangle<u32>>, Never> {
+fn clip_damage(rect: Rectangle<u32>, size: Size<u32>) -> Result<Option<Rectangle<u32>>, Never> {
   let left = rect.origin.x.min(size.width);
   let top = rect.origin.y.min(size.height);
-  let right = rect.origin.x.saturating_add(rect.size.width).min(size.width);
-  let bottom = rect.origin.y.saturating_add(rect.size.height).min(size.height);
+  let right = rect
+    .origin
+    .x
+    .saturating_add(rect.size.width)
+    .min(size.width);
+  let bottom = rect
+    .origin
+    .y
+    .saturating_add(rect.size.height)
+    .min(size.height);
   let width = right.saturating_sub(left);
   let height = bottom.saturating_sub(top);
 
@@ -539,6 +637,145 @@ fn checked_length(file: &File, raw_size: i32) -> Result<u64, BufferError> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_the_same_immutable_pixels_and_layout_can_reuse_a_snapshot() -> io::Result<()> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let flags = MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING;
+    let descriptor = memfd_create("panel", flags)?;
+    let mut buffer = Buffer {
+      file: File::from(descriptor),
+      offset: 0,
+      stride: 4,
+      size: Size {
+        width: 1,
+        height: 2,
+      },
+      format: PixelFormat::Premultiplied,
+    };
+    buffer.file.write_all_at(&[1, 2, 3, 4, 5, 6, 7, 8], 0)?;
+    fcntl_add_seals(&buffer.file, SealFlags::SHRINK | SealFlags::GROW)?;
+    let Ok(unsealed) = SealedSource::identify(&buffer);
+    assert!(unsealed.is_none());
+    fcntl_add_seals(&buffer.file, SealFlags::WRITE)?;
+    let Ok(source) = SealedSource::identify(&buffer);
+    let frame = buffer.read()?;
+    let allocation = frame.pixels.as_ptr();
+    let mut spare = SparePixels::default();
+    let Ok(()) = spare.retire(source, Some(frame));
+    let second = memfd_create("other", flags)?;
+    let original = core::mem::replace(&mut buffer.file, File::from(second));
+    buffer.file.write_all_at(&[9; 8], 0)?;
+    fcntl_add_seals(
+      &buffer.file,
+      SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW,
+    )?;
+    let Ok(other) = SealedSource::identify(&buffer);
+    let second_source = other.ok_or_else(|| io::Error::other("sealed second file"))?;
+    let Ok(different_file) = spare.take(&second_source);
+    assert!(different_file.is_none());
+    let duplicate = original.try_clone()?;
+    buffer.file = duplicate;
+    buffer.offset = 1;
+    let Ok(offset) = SealedSource::identify(&buffer);
+    assert!(offset.is_none());
+    buffer.offset = 0;
+    buffer.stride = 8;
+    let Ok(padded) = SealedSource::identify(&buffer);
+    assert!(padded.is_none());
+    buffer.stride = 4;
+    buffer.format = PixelFormat::Opaque;
+    let Ok(changed) = SealedSource::identify(&buffer);
+    let opaque = changed.ok_or_else(|| io::Error::other("sealed opaque view"))?;
+    let Ok(different_format) = spare.take(&opaque);
+    assert!(different_format.is_none());
+    buffer.format = PixelFormat::Premultiplied;
+    let Ok(same) = SealedSource::identify(&buffer);
+    let matching = same.ok_or_else(|| io::Error::other("sealed duplicate"))?;
+    let Ok(hit) = spare.take(&matching);
+    let reused = hit.ok_or_else(|| io::Error::other("matching immutable buffer"))?;
+    assert_eq!(reused.pixels.as_ptr(), allocation);
+    assert_eq!(reused.pixels, [1, 2, 3, 4, 5, 6, 7, 8]);
+    Ok(())
+  }
+
+  fn reuse(buffer: &Buffer, spare: &mut SparePixels) -> io::Result<()> {
+    let Ok(identified) = SealedSource::identify(buffer);
+    let source = identified.ok_or_else(|| io::Error::other("expected sealed source"))?;
+    let Ok(hit) = spare.take(&source);
+    let frame = hit.ok_or_else(|| io::Error::other("expected matching frame"))?;
+    let Ok(()) = spare.retire(Some(source), Some(std::hint::black_box(frame)));
+
+    Ok(())
+  }
+
+  #[test]
+  #[ignore = "opt-in Criterion benchmark of first-frame shared memory imports"]
+  #[cfg_attr(
+    dylint_lib = "explicit047_no_captured_permission",
+    expect(
+      explicit047_no_captured_permission,
+      reason = "Criterion owns the iteration callback and supplies no argument for the retained allocation"
+    )
+  )]
+  fn benchmark_panel_buffer() -> io::Result<()> {
+    use console_core_time::Duration;
+    use criterion::{BenchmarkId, Criterion};
+    use std::hint::black_box;
+
+    let mut runner = Criterion::default()
+      .without_plots()
+      .sample_size(30)
+      .warm_up_time(Duration::from_millis(300))
+      .measurement_time(Duration::from_secs(2));
+    let mut group = runner.benchmark_group("panel_buffer");
+
+    for (name, width, height) in [("headless", 744_u32, 352), ("handheld", 2380, 1200)] {
+      let fd = rustix::fs::memfd_create(
+        "panel-benchmark",
+        rustix::fs::MemfdFlags::CLOEXEC | rustix::fs::MemfdFlags::ALLOW_SEALING,
+      )?;
+      let buffer = Buffer {
+        file: File::from(fd),
+        offset: 0,
+        stride: width.saturating_mul(PIXEL_BYTES),
+        size: Size { width, height },
+        format: PixelFormat::Premultiplied,
+      };
+      let pixels = frame_pixels(buffer.size)?;
+      buffer.file.write_all_at(&pixels, 0)?;
+      let mut spare = SparePixels::default();
+      use rustix::fs::SealFlags;
+      rustix::fs::fcntl_add_seals(
+        &buffer.file,
+        SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW,
+      )?;
+      let Ok(source) = SealedSource::identify(&buffer);
+      let initial = buffer.read()?;
+      let Ok(()) = spare.retire(source, Some(initial));
+      let failure = std::cell::Cell::new(None);
+      let _fresh = group.bench_function(BenchmarkId::new("fresh", name), |bench| {
+        bench.iter(|| match buffer.read() {
+          Ok(frame) => drop(black_box(frame)),
+          Err(fault) => failure.set(Some(fault)),
+        })
+      });
+      let _sealed = group.bench_function(BenchmarkId::new("sealed", name), |bench| {
+        bench.iter(|| match reuse(black_box(&buffer), &mut spare) {
+          Ok(()) => {}
+          Err(fault) => failure.set(Some(fault)),
+        })
+      });
+
+      match failure.take() {
+        Some(fault) => return Err(fault),
+        None => {}
+      }
+    }
+
+    group.finish();
+    Ok(())
+  }
 
   #[test]
   fn scaling_across_bands_preserves_the_sample_origin_and_file_offset() -> io::Result<()> {
@@ -638,7 +875,10 @@ mod tests {
       file: File::from(descriptor),
       offset: 0,
       stride: 8,
-      size: Size { width: 2, height: 2 },
+      size: Size {
+        width: 2,
+        height: 2,
+      },
       format: PixelFormat::Premultiplied,
     };
     let pixels = [0x33, 0x66, 0xaa, 0xff].repeat(4);
@@ -650,7 +890,10 @@ mod tests {
     });
     let damage = Rectangle {
       origin: Point { x: 0, y: 0 },
-      size: Size { width: 1, height: 1 },
+      size: Size {
+        width: 1,
+        height: 1,
+      },
     };
 
     let refreshed_damage = buffer.read_into(&mut slot, Some(damage))?;

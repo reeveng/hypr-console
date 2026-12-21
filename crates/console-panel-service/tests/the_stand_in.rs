@@ -12,6 +12,7 @@
 //! against a nested desktop and reads back what it drew, and that check does not
 //! know or care which side of this socket drew it -- which is the point.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
@@ -45,7 +46,7 @@ fn arguments(words: &[&str]) -> Result<Vec<String>, Never> {
 }
 
 struct Host {
-  at: PathBuf,
+  at: TemporaryPath,
   heard: Receiver<io::Result<Request>>,
 }
 
@@ -58,27 +59,14 @@ impl Host {
   }
 }
 
-impl Drop for Host {
-  fn drop(&mut self) {
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&self.at),
-    ) {
-      Ok(()) => {}
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!("removing the test panel socket: {fault}")
-        }
-      },
-    }
-  }
-}
-
 fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
   let at = somewhere(named)?;
   let listening = console_operating_system_linux::unix_stream::LocalSocket::run(
     console_operating_system_linux::unix_stream::bind(&at),
   )?;
+  let Ok(socket) = TemporaryPath::file(at, |_, fault| {
+    console_core_logging::warn!("removing test panel socket: {fault}")
+  });
   listening.set_nonblocking(true)?;
   let (say, heard) = sync_channel(1);
 
@@ -88,7 +76,7 @@ fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
   }))?;
   let Ok(()) = let_go(host);
 
-  Ok(Host { at, heard })
+  Ok(Host { at: socket, heard })
 }
 
 fn answer_one(mut listening: UnixListener, answer: &[u8]) -> io::Result<Request> {

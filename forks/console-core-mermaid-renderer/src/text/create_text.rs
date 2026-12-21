@@ -2,8 +2,6 @@
 
 use super::is_ecmascript_whitespace;
 
-/// Borrowed tokens equivalent to Mermaid's non-Markdown
-/// `line.trim().match(/<[^>]+>|[^\s<>]+/g)` operation.
 pub(crate) struct NonMarkdownSvgWords<'a> {
     line: &'a str,
     offset: usize,
@@ -36,11 +34,13 @@ impl<'a> Iterator for NonMarkdownSvgWords<'a> {
                 '<' => {
                     if !self.closing_angle_exhausted {
                         if let Some(relative_end) = rest[1..].find('>') {
-                            let end = relative_end + 1;
+                            let end = ::core::primitive::usize::wrapping_add(relative_end, 1);
 
                             if end > 1 {
                                 let token = &rest[..=end];
-                                self.offset += end + 1;
+
+                                match (end.wrapping_add(1), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                                 return Some(token);
                             }
                         } else {
@@ -51,19 +51,22 @@ impl<'a> Iterator for NonMarkdownSvgWords<'a> {
                         }
                     }
 
-                    self.offset += character.len_utf8();
+                    match (character.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 _ => {},
             }
 
             if character == '>' || is_ecmascript_whitespace(character) {
-                self.offset += character.len_utf8();
+                match (character.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             let start = self.offset;
-            self.offset += character.len_utf8();
+
+            match (character.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             'inner_while_2: while self.offset < self.line.len() {
                 let next = self.line[self.offset..]
@@ -75,7 +78,7 @@ impl<'a> Iterator for NonMarkdownSvgWords<'a> {
                     break 'inner_while_2;
                 }
 
-                self.offset += next.len_utf8();
+                match (next.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             return Some(&self.line[start..self.offset]);

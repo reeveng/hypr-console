@@ -456,8 +456,8 @@ impl StepBadges {
 
                 if end.is_some_and(|marker| marker != "none") {
                     obstacles.push(arrow_obstacle(
-                        global(&points[points.len() - 1]),
-                        global(&points[points.len() - 2]),
+                        global(&points[points.len().wrapping_sub(1)]),
+                        global(&points[points.len().wrapping_sub(2)]),
                     ));
                 }
             }
@@ -521,9 +521,10 @@ impl StepBadges {
             let checked_value_2 = step_color(ctx, edge.key, ctx.edge_theme.stroke_value(precedence, true))?;
             let color = checked_value_2
                 .to_owned();
+            let edge_root = hierarchy.edge_root(edge.key)?;
             result
                 .by_root
-                .entry(hierarchy.edge_root(edge.key)?.unwrap_or("").to_owned())
+                .entry(edge_root.unwrap_or("").to_owned())
                 .or_default()
                 .push(result.badges.len());
             result.badges.push(Badge {

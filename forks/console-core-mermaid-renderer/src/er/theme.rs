@@ -26,7 +26,6 @@ pub(crate) use terminal::{ErAttributeTextRole, ErEntityThemeReceipt};
 
 type ErStyleDeclaration = crate::diagram_theme::PreparedSourceStyleDeclaration;
 
-/// ER's resolved base-size owner, shared unchanged by preparation, layout, SVG, and evidence.
 #[derive(Debug)]
 pub(crate) struct ErBaseFontSizePlan {
     font_size_css: Box<str>,
@@ -110,8 +109,6 @@ impl ErBaseFontSizePlan {
     }
 }
 
-/// Mermaid source styles resolved once for an ER entity. The theme plan and SVG writer consume the
-/// same declaration set so source ownership cannot drift between admission and emission.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ErEntitySourceStyle {
     rect_declarations: Vec<ErStyleDeclaration>,
@@ -356,8 +353,6 @@ fn last_source_style_value<'a>(
         .map(ErStyleDeclaration::value)
 }
 
-/// ER terminal paint resolved once for the semantic model and shared by layout, SVG, and terminal
-/// theme evidence.
 #[derive(Debug)]
 pub(crate) struct ErEntityThemePlan {
     css_binding: css_binding::ErCssBinding,
@@ -429,7 +424,7 @@ impl ErEntityThemePlan {
             .flat_map(|_| model.entities.values())
             .enumerate()
             .filter(|(_, entity)| visible_entity_ids.contains(entity.id.as_str()))
-            .map(|(index, _)| (index + 1, ThemeVariant::Default))
+            .map(|(index, _)| (::core::primitive::usize::wrapping_add(index, 1), ThemeVariant::Default))
             .collect::<Vec<_>>();
         let entity_count = entity_terminal_occurrences.len();
         let entity_source_styles = model
@@ -574,7 +569,7 @@ impl ErEntityThemePlan {
         }
 
         let source_owns_font_family = entity_terminal_occurrences.iter().any(|(ordinal, _)| {
-            entity_source_styles[ordinal - 1]
+            entity_source_styles[::core::primitive::usize::wrapping_sub(*(ordinal), 1)]
                 .text_value("font-family")
                 .is_some()
         }) || visible_subgraph_styles
@@ -642,11 +637,11 @@ impl ErEntityThemePlan {
             BTreeMap::<(usize, ThemeTarget, ResolvedStyleProperty), ThemeCapability>::new();
 
         for (ordinal, _) in &entity_terminal_occurrences {
-            let entity_index = ordinal - 1;
+            let entity_index = ::core::primitive::usize::wrapping_sub(*(ordinal), 1);
             let style = theme.style_with_work_meter(
                 ThemeTarget::Entity,
                 ThemeVariant::Default,
-                Some(entity_index + 1),
+                Some(entity_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -710,18 +705,19 @@ impl ErEntityThemePlan {
             let mut text_style = theme.style_with_work_meter(
                 ThemeTarget::Text,
                 ThemeVariant::Default,
-                Some(text_index + 1),
+                Some(text_index.wrapping_add(1)),
                 work_meter,
             )?;
 
             if target == ThemeTarget::Title {
 
-                text_style.merge_from(&theme.style_with_work_meter(
+                let style_with_work_meter = theme.style_with_work_meter(
                     ThemeTarget::Title,
                     ThemeVariant::Default,
                     Some(1),
                     work_meter,
-                )?);
+                )?;
+                text_style.merge_from(&style_with_work_meter);
             }
 
             'inner_for_2: for (property, origin) in text_style.winner_rule_properties() {
@@ -794,7 +790,7 @@ impl ErEntityThemePlan {
             let style = theme.style_with_work_meter(
                 ThemeTarget::Table,
                 variant,
-                Some(table_index + 1),
+                Some(table_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -837,7 +833,7 @@ impl ErEntityThemePlan {
             let relation_style = theme.style_with_work_meter(
                 ThemeTarget::Relation,
                 ThemeVariant::Default,
-                Some(relationship_index + 1),
+                Some(relationship_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -1156,8 +1152,10 @@ impl ErEntityThemePlan {
             return None;
         }
 
-        self.table_rows
-            .get(&ErTableRowTerminalId::new(entity_id, row_index))?
+        let table_row = self.table_rows
+            .get(&ErTableRowTerminalId::new(entity_id, row_index))?;
+
+        table_row
             .as_ref()
             .map(|expected| (expected.rule_index, expected.css.as_str()))
     }

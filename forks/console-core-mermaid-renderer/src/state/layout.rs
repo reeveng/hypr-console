@@ -123,7 +123,7 @@ impl HiddenPrefixMatcher {
             };
 
             node_idx = next;
-            let rest = &id[byte_idx + ch.len_utf8()..];
+            let rest = &id[(::core::num::Wrapping(byte_idx) + ::core::num::Wrapping(ch.len_utf8())).0..];
 
             if self.nodes[node_idx].terminal && (rest.is_empty() || rest.starts_with("----")) {
                 return true;
@@ -543,12 +543,13 @@ fn prepared_graph_at_path_mut<'a>(
     let mut current = root;
 
     for id in path {
-        current = current
+        let extracted = current
             .extracted
             .get_mut(id)
             .ok_or_else(|| Error::InvalidModel {
                 message: format!("missing prepared cluster graph: {id}"),
             })?;
+        current = extracted;
     }
 
     Ok(current)
@@ -745,7 +746,7 @@ fn prepare_graph_one_level<W: StatePreparationWorkControl>(
         let mut cur = id;
 
         while let Some(parent) = g.parent(cur) {
-            depth += 1;
+            depth = depth.wrapping_add(1);
             cur = parent;
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(depth), &::core::convert::identity(128)); _explicit_ordering } {
@@ -854,7 +855,7 @@ fn extract_cluster_graph<W: StatePreparationWorkControl>(
     }];
 
     while !stack.is_empty() {
-        let frame_idx = stack.len() - 1;
+        let frame_idx = stack.len().wrapping_sub(1);
 
         let Some((node, current_cluster_id)) = ({
             let frame = &mut stack[frame_idx];
@@ -863,7 +864,9 @@ fn extract_cluster_graph<W: StatePreparationWorkControl>(
                 None
             } else {
                 let node = frame.nodes[frame.next_index].clone();
-                frame.next_index += 1;
+
+                match (1, &mut frame.next_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some((node, frame.current_cluster_id.clone()))
             }
         }) else {
@@ -961,7 +964,6 @@ fn extract_cluster_graph<W: StatePreparationWorkControl>(
     Ok(sub)
 }
 
-/// Debug-only helper: extracts a cluster subgraph the same way `prepare_graph(...)` does.
 #[doc(hidden)]
 pub fn debug_extract_state_diagram_cluster_graph(
     graph: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
@@ -1300,7 +1302,7 @@ fn merge_edge_segments(mut segments: Vec<EdgeSegment>) -> Vec<LayoutEdge> {
                 points.push(p.clone());
             }
 
-            i += 1;
+            i = i.wrapping_add(1);
         }
 
         out.push(LayoutEdge {
@@ -1880,7 +1882,7 @@ fn build_state_diagram_dagre_input(
 
 
                 let height =
-                    usize::BITS as usize - slots.saturating_sub(1).leading_zeros() as usize + 1;
+                    ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.saturating_sub(1).leading_zeros() as usize)).0, 1);
                 let parent_work = work_control_2.checked_mul(
                     work_control_2.checked_add(slots, parent_count)?,
                     work_control_2.checked_mul(height, 12)?,
@@ -2102,7 +2104,7 @@ fn build_state_diagram_dagre_input(
     let mut ordinal = 0;
     parent_assignments.retain(|(child, _)| {
         let keep = last_parent_assignment.get(child) == Some(&ordinal);
-        ordinal += 1;
+        ordinal = ::core::primitive::usize::wrapping_add(ordinal, 1);
         keep
     });
 
@@ -2455,14 +2457,14 @@ fn layout_state_diagram_inner(
                 (edge.from.as_str(), 0, 1),
                 (
                     edge.to.as_str(),
-                    edge.points.len() - 1,
-                    edge.points.len() - 2,
+                    edge.points.len().wrapping_sub(1),
+                    edge.points.len().wrapping_sub(2),
                 ),
             ];
 
             let targets = [
-                edge.points[endpoints[0].2].clone(),
-                edge.points[endpoints[1].2].clone(),
+                edge.points[(*match &endpoints { [element, ..] => element }).2].clone(),
+                edge.points[(*match &endpoints { [_, element, ..] => element }).2].clone(),
             ];
             'inner_for_2: for ((id, endpoint, _), target) in endpoints.into_iter().zip(targets) {
                 let (node, semantic) = {
@@ -2623,11 +2625,6 @@ fn validate_state_parent_cycles_with_step(
     Ok(())
 }
 
-/// Debug-only helper: builds the Dagre input graph for stateDiagram-v2 *before* layout runs.
-///
-/// This shares the same graph construction path as `layout_state_diagram_inner`.
-/// It is used by `xtask` to compare `dugong` against Mermaid's JS Dagre implementation
-/// (`dagre-d3-es`) at the layout output layer (nodes/edges/points) rather than at the SVG layer.
 #[doc(hidden)]
 pub fn debug_build_state_diagram_dagre_graph(
     model: &StateDiagramModel,

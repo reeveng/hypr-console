@@ -50,8 +50,6 @@ fn render_with_retained_recipe_baseline(
         .unwrap()
         .remove("theme")
         .unwrap_or(json!("default"));
-    // These fixtures deliberately retain the classic Default/Base recipe instead of
-    // Mermaid 12's family-default Redux palette. Account for that compatibility field.
     let spec = spec.clone().with_mermaid_compatibility(
         MermaidThemeCompatibility::default()
             .with_theme(base.as_str().unwrap())
@@ -144,7 +142,6 @@ fn cluster_label_fill_directly_reaches_both_css_terminals_in_default_and_base() 
                                 .contains(&format!("{selector}{{color:#ab3257;}}"))
                         );
                     }
-                    // The generic text rule still owns Alpha; Title owns no remaining terminal.
                     assert_evidence(rendered, 2, 1, 0);
                 }
             }
@@ -444,7 +441,6 @@ fn cluster_label_effect_binding_preserves_residuals_and_honors_a_cleared_effect(
                 ThemePortabilityRequirement::BestEffort,
             )
             .unwrap();
-            // Clear is itself unsupported, while the binding it suppresses is not applicable.
             assert_evidence(rendered, 0, usize::from(clear), 1);
             assert!(
                 render_with_retained_recipe_baseline(
@@ -476,7 +472,6 @@ fn cluster_label_config_ownership_follows_the_actual_theme_dependency() {
                 ThemePortabilityRequirement::RequirePortable,
             )
             .unwrap();
-            // Base derives titleColor from tertiaryTextColor; Default derives it from textColor.
             let owned = base == "base";
             let color = if owned { "#135790" } else { "#ab3257" };
             assert!(
@@ -525,7 +520,6 @@ fn cluster_label_absent_or_stroke_only_preserves_the_existing_text_title_fill_or
                             .output()
                             .contains(&format!(".cluster-label text{{fill:{color};}}"))
                     );
-                    // Text always owns Alpha. Its later fill also owns the cluster when Title is earlier.
                     assert_evidence(
                         rendered,
                         1 + usize::from(title_last),

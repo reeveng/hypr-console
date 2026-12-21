@@ -84,11 +84,11 @@ impl NormalizedFallbackText {
             .iter()
             .take_while(move |run| run.range.start < source_end)
             .filter_map(move |run| {
-                let start = run.range.start.max(source_start) - source_start;
+                let start = ::core::primitive::usize::wrapping_sub(run.range.start.max(source_start), source_start);
                 let end = if selected_hyphen && run.range.end >= source_end {
                     text.len()
                 } else {
-                    run.range.end.min(source_end) - source_start
+                    ::core::primitive::usize::wrapping_sub(run.range.end.min(source_end), source_start)
                 };
 
                 if start >= end {
@@ -152,7 +152,7 @@ impl NormalizedFallbackText {
 
                 for run in self.runs_for_range(text, range, selected_hyphen) {
                     let start = run.offset;
-                    let end = start + run.text.len();
+                    let end = start.wrapping_add(run.text.len());
 
                     match group {
                         Some((typography, previous_start, previous_end))
@@ -221,10 +221,10 @@ fn replace_with_checkpoint<E>(
     let mut cursor = 0usize;
 
     while let Some(relative) = find_with_checkpoints(&input[cursor..], needle, checkpoint)? {
-        let start = cursor + relative;
+        let start = cursor.wrapping_add(relative);
         output.push_str(&input[cursor..start]);
         output.push_str(replacement);
-        cursor = start + needle.len();
+        cursor = start.wrapping_add(needle.len());
     }
 
     output.push_str(&input[cursor..]);

@@ -39,7 +39,7 @@ pub trait WallClock {
   fn now(&self) -> Result<UnixTime, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wall_time<'dependency, TimeSource: WallClock + ?Sized>()
 -> impl Effect<UnixTime, Never, &'dependency TimeSource> {
   |clock: &mut &'dependency TimeSource| clock.now()

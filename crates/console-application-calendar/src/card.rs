@@ -9,6 +9,8 @@
 //! Each month's tab carries the localized name and year. The rows
 //! start with the weekday names and highlight today in the month that holds it.
 
+use std::sync::mpsc::{self, Receiver, TryRecvError, TrySendError};
+
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_panel_user_interface::card::{Card, Door};
@@ -34,37 +36,123 @@ pub fn door(_argv: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(_argv: &[String]) -> Result<Card, Never> {
-  let Ok(calendar) = console_operating_system_calendar_local::local();
-
-  match calendar {
-    Some(source) => card_with(crate::local::LocalCalendar(source)),
-    None => unavailable(),
-  }
+  Months::default().open()
 }
 
 pub fn card_with(source: impl Source + Clone + Send + Sync + 'static) -> Result<Card, Never> {
-  let Ok(now) = today(&source);
-  let at = match now {
-    Some(day) => {
-      let Ok(month) = day.month();
-      month
+  Months::default().open_with(source)
+}
+
+#[doc = "Only the host retains the three localized grids surrounding today's"]
+#[doc = "month. Each opening asks for today's date and creates fresh pages."]
+#[derive(Default)]
+pub struct Months {
+  finished: Option<Receiver<Grids>>,
+}
+
+#[derive(Default)]
+struct Grids(Vec<(Month, Grid)>);
+
+impl Months {
+  pub fn open(&mut self) -> Result<Card, Never> {
+    let Ok(calendar) = console_operating_system_calendar_local::local();
+
+    match calendar {
+      Some(source) => self.open_with(crate::local::LocalCalendar(source)),
+      None => unavailable(),
     }
-    None => return unavailable(),
-  };
-  let Ok(opening) = month_page(at, &source);
-  let current = match opening {
-    Some(page) => page,
-    None => return unavailable(),
-  };
-  let title = current.title.clone();
-  let Ok(card) = Card::new(move || {
-    let Ok(before) = neighbor(at, Neighbor::Before, &source);
-    let Ok(after) = neighbor(at, Neighbor::After, &source);
+  }
 
-    before.into_iter().chain([current]).chain(after).collect()
-  });
+  #[doc = "Build adjacent months on the drawing worker and reuse only a completed set of grids."]
+  fn open_with(
+    &mut self,
+    source: impl Source + Clone + Send + Sync + 'static,
+  ) -> Result<Card, Never> {
+    let Ok(now) = today(&source);
+    let at = match now {
+      Some(day) => {
+        let Ok(month) = day.month();
+        month
+      }
+      None => return unavailable(),
+    };
+    let Ok(before) = at.before();
+    let Ok(after) = at.after();
+    let mut grids = match self.finished.take().map(|last| last.try_recv()) {
+      Some(Ok(grids)) => grids,
+      None | Some(Err(TryRecvError::Disconnected | TryRecvError::Empty)) => Grids::default(),
+    };
+    grids
+      .0
+      .retain(|(month, _)| [before, at, after].contains(month));
 
-  card.opening_at(Some(&title))
+    let Ok(opening) = grids.page(at, now, &source);
+    let current = match opening {
+      Some(page) => page,
+      None => return unavailable(),
+    };
+    let title = current.title.clone();
+    let (save, finished) = mpsc::sync_channel(1);
+    self.finished = Some(finished);
+    let Ok(card) = Card::new(move || {
+      let Ok(previous) = grids.adjacent(at, Neighbor::Before, &source);
+      let Ok(next) = grids.adjacent(at, Neighbor::After, &source);
+
+      match save.try_send(grids) {
+        Ok(()) => {}
+        Err(TrySendError::Disconnected(unused) | TrySendError::Full(unused)) => drop(unused),
+      }
+
+      previous.into_iter().chain([current]).chain(next).collect()
+    });
+    card.opening_at(Some(&title))
+  }
+}
+
+impl Grids {
+  fn adjacent(
+    &mut self,
+    at: Month,
+    direction: Neighbor,
+    source: &(impl Source + Clone + Send + Sync + 'static),
+  ) -> Result<Option<Page>, Never> {
+    let Ok(month) = match direction {
+      Neighbor::Before => at.before(),
+      Neighbor::After => at.after(),
+    };
+
+    match (month.year > 0 && month != at).then_some(month) {
+      Some(available) => self.page(available, None, source),
+      None => Ok(None),
+    }
+  }
+
+  fn page(
+    &mut self,
+    at: Month,
+    opening_day: Option<Day>,
+    source: &(impl Source + Clone + Send + Sync + 'static),
+  ) -> Result<Option<Page>, Never> {
+    let grid = match self.0.iter().find(|(month, _)| *month == at) {
+      Some((_, grid)) => grid.clone(),
+      None => match source.grid(at) {
+        Ok(grid) => {
+          self.0.push((at, grid.clone()));
+          grid
+        }
+        Err(fault) => {
+          console_core_logging::warn!(
+            "Calendar could not load {}-{}: {fault}",
+            at.year,
+            at.month
+          );
+          return Ok(None);
+        }
+      },
+    };
+    let Ok(page) = tab(at, grid, opening_day, source.clone());
+    Ok(Some(page))
+  }
 }
 
 fn unavailable() -> Result<Card, Never> {
@@ -74,44 +162,17 @@ fn unavailable() -> Result<Card, Never> {
   })
 }
 
-fn neighbor(
-  at: Month,
-  direction: Neighbor,
-  source: &(impl Source + Clone + Send + Sync + 'static),
-) -> Result<Option<Page>, Never> {
-  let Ok(month) = match direction {
-    Neighbor::Before => at.before(),
-    Neighbor::After => at.after(),
-  };
-
-  match (month.year > 0 && month != at).then_some(month) {
-    Some(available) => month_page(available, source),
-    None => Ok(None),
-  }
-}
-
-fn month_page(
-  at: Month,
-  source: &(impl Source + Clone + Send + Sync + 'static),
-) -> Result<Option<Page>, Never> {
-  match source.grid(at) {
-    Ok(grid) => {
-      let Ok(page) = tab(at, grid, source.clone());
-      Ok(Some(page))
-    }
-    Err(fault) => {
-      console_core_logging::warn!("Calendar could not load {}-{}: {fault}", at.year, at.month);
-      Ok(None)
-    }
-  }
-}
-
 fn tab(
   at: Month,
   grid: Grid,
+  opening_day: Option<Day>,
   source: impl Source + Clone + Send + Sync + 'static,
 ) -> Result<Page, Never> {
   let title = grid.said.clone();
+  let initial = opening_day.map(|day| {
+    let Ok(current) = rows(&grid, at, Some(day));
+    current
+  });
   let clock = source.clone();
   let compute = move || {
     let Ok(now) = today(&clock);
@@ -121,9 +182,12 @@ fn tab(
   };
   let Ok(rows) = Rows::computed(compute.clone());
   let Ok(page) = Page::new(&title, rows);
-  let Ok(preview) = page.meanwhile(compute);
+  let Ok(preview) = match initial {
+    Some(current) => page.meanwhile(move || current.clone()),
+    None => page.meanwhile(compute),
+  };
 
-  preview.with_neighbors(move |direction| neighbor(at, direction, &source))
+  preview.with_neighbors(move |direction| Grids::default().adjacent(at, direction, &source))
 }
 
 fn rows(grid: &Grid, at: Month, today: Option<Day>) -> Result<Vec<Row>, Never> {
@@ -218,6 +282,49 @@ mod tests {
         weeks: vec![["", "", "", "", "", "1", "2"].map(String::from).to_vec()],
       })
     }
+  }
+
+  #[derive(Clone, Copy)]
+  struct NextDay;
+
+  impl Source for NextDay {
+    type Error = &'static str;
+
+    fn today(&self) -> Result<Day, Self::Error> {
+      Ok(Day {
+        year: 2027,
+        month: 1,
+        day: 1,
+      })
+    }
+
+    fn grid(&self, _at: Month) -> Result<Grid, Self::Error> {
+      Err("all three grids should already be available")
+    }
+  }
+
+  #[test]
+  fn reopening_reuses_the_three_grids_but_highlights_the_new_day()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let mut months = Months::default();
+    let Ok(first) = months.open_with(January);
+    drop((first.build)());
+    let Ok(second) = months.open_with(NextDay);
+    let pages = (second.build)();
+    assert_eq!(pages.len(), 3);
+    let preview = pages
+      .get(1)
+      .and_then(|current| current.meanwhile.as_ref())
+      .ok_or("missing preview")?;
+    let shown = preview();
+    let marked: Vec<_> = shown
+      .iter()
+      .flat_map(|row| row.cells.iter())
+      .filter(|cell| cell.now == Active::Yes)
+      .map(|cell| cell.says.as_str())
+      .collect();
+    assert_eq!(marked, ["1"]);
+    Ok(())
   }
 
   #[test]

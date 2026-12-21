@@ -19,8 +19,6 @@ pub(crate) use theme::{
     UsecaseCssBinding, UsecaseThemePlan, UsecaseThemeReceipt, UsecaseThemeStyle,
 };
 
-/// Mermaid's nonMarkdownToHTML/nonMarkdownToLines treat a literal \n as a line break.
-/// Keep the source label intact for accessibility while sharing its rendered text with measurement.
 #[must_use]
 pub(crate) fn normalize_plain_label_line_breaks(text: &str) -> std::borrow::Cow<'_, str> {
     if text.contains("\\n") {
@@ -41,14 +39,12 @@ pub struct UsecaseDiagramLayout {
 pub(crate) struct UsecaseLabelPlan {
     pub text: String,
     pub label_type: UsecaseLabelType,
-    /// Text bbox before the SVG edge background or node minimum-width box is applied.
     pub text_metrics: TextMetrics,
     pub metrics: TextMetrics,
     pub style: TextStyle,
     pub max_width: Option<f64>,
     pub styles: indexmap::IndexMap<String, String>,
     pub theme_style: UsecaseThemeStyle,
-    /// Final HTML terminal shared by measurement and emission, including effective Markdown config.
     pub html: Option<Arc<measure::UsecasePreparedHtmlLabel>>,
 }
 
@@ -145,7 +141,6 @@ impl UsecasePreparedArtifact {
     }
 }
 
-/// The literal source Mermaid passes to createText, before selecting its math branch.
 #[must_use]
 pub(crate) fn create_text_source(text: &str, kind: UsecaseLabelType) -> std::borrow::Cow<'_, str> {
     match kind {

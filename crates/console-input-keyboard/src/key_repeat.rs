@@ -17,6 +17,7 @@ pub const TYPING: Cadence = Cadence {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatMode {
+  Deleting,
   Repeating,
   Once,
 }
@@ -54,6 +55,56 @@ mod tests {
       .ok_or("a duration longer than the clock holds")?;
 
     Ok(long)
+  }
+
+  #[test]
+  fn deletion_speeds_up_after_ten_presses_and_resets_on_release_or_interruption()
+  -> Result<(), Failure> {
+    let Ok(start) =
+      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let mut repeat = KeyRepeat::default();
+    let fast = Duration::from_millis(45);
+    let mut now = start;
+
+    for key in [14, 14, 111] {
+      assert_eq!(repeat.pressed(0, key, TYPING, now), Ok(Press::New));
+      let Ok(()) = repeat.deleting();
+      assert_eq!(repeat.until(now), Ok(Some(TYPING.delay)));
+      let first = after(now, TYPING.delay)?;
+
+      for step in 0..8 {
+        let elapsed = times(TYPING.interval, step)?;
+        let at = after(first, elapsed)?;
+        assert_eq!(repeat.due(at), Ok(Some(key)));
+        let Ok(()) = repeat.deleting();
+        assert_eq!(repeat.until(at), Ok(Some(TYPING.interval)));
+      }
+
+      let elapsed = times(TYPING.interval, 8)?;
+      let tenth = after(first, elapsed)?;
+      assert_eq!(repeat.due(tenth), Ok(Some(key)));
+      assert_eq!(repeat.until(tenth), Ok(Some(fast)));
+      let late = after(tenth, TYPING.delay)?;
+      assert_eq!(repeat.due(late), Ok(Some(key)));
+      assert_eq!(repeat.due(late), Ok(None));
+      assert_eq!(repeat.until(late), Ok(Some(fast)));
+      let Ok(()) = repeat.released(0);
+      now = late;
+    }
+
+    let Ok(_) = repeat.pressed(0, 14, TYPING, now);
+    let Ok(()) = repeat.deleting();
+    let Ok(_) = repeat.pressed(1, 16, TYPING, now);
+    let first = after(now, TYPING.delay)?;
+
+    for step in 0..12 {
+      let elapsed = times(TYPING.interval, step)?;
+      let at = after(first, elapsed)?;
+      assert_eq!(repeat.due(at), Ok(Some(16)));
+      assert_eq!(repeat.until(at), Ok(Some(TYPING.interval)));
+    }
+
+    Ok(())
   }
 
   #[test]

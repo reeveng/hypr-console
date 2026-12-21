@@ -89,8 +89,6 @@ fn gitgraph_node_palette_with_static_stroke_theme(
         .expect("compile GitGraph Node palette with static stroke")
 }
 
-// Keep this as a named function: Rust 1.95 miscompiles repeated default-patch
-// moves through the equivalent local closure in the winning-property matrix.
 fn gitgraph_font_patch(mut patch: ThemeStylePatch) -> ThemeStylePatch {
     patch.typography.font_stack =
         Specified::Value(FontStack::single("UnsupportedCommitBackgroundFont").unwrap());
@@ -3818,8 +3816,6 @@ fn gitgraph_node_stroke_respects_gradient_fallback_and_explicit_stop_owners() {
         if let Some(primary_border) = primary_border {
             config["themeVariables"]["primaryBorderColor"] = json!(primary_border);
         }
-        // Null overrides are ignored during config/theme merging. A boolean survives explicit
-        // replay and makes the renderer select its string-only primaryBorderColor fallback.
         render_source_and_site_paint_fixture_cases(
             source,
             config.clone(),

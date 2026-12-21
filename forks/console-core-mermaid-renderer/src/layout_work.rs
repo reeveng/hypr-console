@@ -5,11 +5,6 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::Arc;
 
-/// One renderer-owned adapter shared by the Dagre and ELK lower layout kernels.
-///
-/// The kernels expose different neutral control traits, but both are owned by the same render
-/// operation and must consume one cumulative resource budget. Keeping the concrete adapter here
-/// prevents each family from inventing a subtly different sticky-error or overflow mapping.
 pub(crate) struct OperationLayoutWorkControl {
     meter: Arc<OperationWorkMeter>,
     rejection: RefCell<Option<OperationWorkError>>,
@@ -47,7 +42,6 @@ impl OperationLayoutWorkControl {
         Ok(())
     }
 
-    /// Keeps prepared-text accounting attached to the artifact that owns the retained bytes.
     pub(crate) fn reserve_prepared_text_retained_bytes(
         &self,
         bytes: usize,

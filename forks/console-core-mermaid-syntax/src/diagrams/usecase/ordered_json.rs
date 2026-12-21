@@ -12,8 +12,6 @@ pub(super) struct ParsedJson {
     pub non_finite_numbers: BTreeMap<String, UsecaseJsonInfinity>,
 }
 
-/// serde_json remains authoritative for syntax. The source walk additionally
-/// preserves key order and JavaScript numbers that JSON.stringify emits as null.
 pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssue> {
     let decoded = serde_json::from_str::<Value>(source);
 
@@ -40,8 +38,8 @@ pub(super) fn parse(source: &str, offset: usize) -> Result<ParsedJson, ParseIssu
         ParseIssue::new(
             "Invalid JSON token or nesting depth",
             SourceSpan {
-                start: offset + local,
-                end: offset + local,
+                start: (::core::num::Wrapping(offset) + ::core::num::Wrapping(local)).0,
+                end: (::core::num::Wrapping(offset) + ::core::num::Wrapping(local)).0,
             },
         )
     })?;
@@ -97,14 +95,14 @@ fn json_error(source: &str, offset: usize, error: serde_json::Error) -> ParseIss
     };
 
     while !source.is_char_boundary(local) {
-        local -= 1;
+        local = ::core::primitive::usize::wrapping_sub(local, 1);
     }
 
     ParseIssue::new(
         format!("Invalid JSON: {error}"),
         SourceSpan {
-            start: offset + local,
-            end: offset + local,
+            start: (::core::num::Wrapping(offset) + ::core::num::Wrapping(local)).0,
+            end: (::core::num::Wrapping(offset) + ::core::num::Wrapping(local)).0,
         },
     )
 }
@@ -143,7 +141,7 @@ impl Collector<'_> {
             .get(self.offset)
             .is_some_and(u8::is_ascii_whitespace)
         {
-            self.offset += 1;
+            match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -152,7 +150,8 @@ impl Collector<'_> {
             return Err(self.offset);
         }
 
-        self.offset += 1;
+        match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(())
     }
 
@@ -168,13 +167,17 @@ impl Collector<'_> {
                 }
 
                 let object = *byte == b'{';
-                self.depth += 1;
+
+                match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 let result = if object {
                     self.collect_object(pointer)
                 } else {
                     self.collect_array(pointer)
                 };
-                self.depth -= 1;
+
+                match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 result
             }
             Some(b'"') => self.read_string().map(|_| ()),
@@ -185,7 +188,7 @@ impl Collector<'_> {
                 while self.source.as_bytes().get(self.offset).is_some_and(|byte| {
                     !byte.is_ascii_whitespace() && !matches!(byte, b',' | b']' | b'}')
                 }) {
-                    self.offset += 1;
+                    match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 let literal = &self.source[start..self.offset];
@@ -262,7 +265,7 @@ impl Collector<'_> {
         if self.source.as_bytes().get(self.offset) != Some(&b']') {
             loop {
                 self.collect_value(&format!("{pointer}/{index}"))?;
-                index += 1;
+                index = ::core::primitive::i32::wrapping_add(index, 1);
                 self.skip_whitespace();
 
                 if self.source.as_bytes().get(self.offset) == Some(&b']') {

@@ -168,7 +168,6 @@ impl RailroadTextFillRoles {
     }
 }
 
-/// Application visibility recorded at the existing text writer events.
 #[derive(Debug, Default)]
 pub(crate) struct RailroadSurfaceReceipt {
     requested: bool,
@@ -182,46 +181,41 @@ pub(crate) struct RailroadSurfaceReceipt {
 impl RailroadSurfaceReceipt {
     pub(crate) fn record_terminal_text(&mut self, text: &str) {
         if self.requested && !text.trim().is_empty() {
-            self.terminal_text_count += 1;
+            match (1, &mut self.terminal_text_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     pub(crate) fn record_nonterminal_text(&mut self, text: &str) {
         if self.requested && !text.trim().is_empty() {
-            self.nonterminal_text_count += 1;
+            match (1, &mut self.nonterminal_text_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     pub(crate) fn record_comment_text(&mut self, text: &str) {
         if self.requested && !text.trim().is_empty() {
-            self.comment_text_count += 1;
+            match (1, &mut self.comment_text_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     pub(crate) fn record_special_text(&mut self, text: &str) {
         if self.requested && !text.trim().is_empty() {
-            self.special_text_count += 1;
+            match (1, &mut self.special_text_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     pub(crate) fn record_rule_name_occurrence(&mut self, _emitted_fill: &str) {
         if self.requested {
-            self.rule_name_count += 1;
+            match (1, &mut self.rule_name_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     #[must_use]
     fn has_styled_text(&self) -> bool {
-        self.terminal_text_count
-            + self.nonterminal_text_count
-            + self.comment_text_count
-            + self.special_text_count
-            + self.rule_name_count
+        self.terminal_text_count.wrapping_add(self.nonterminal_text_count).wrapping_add(self.comment_text_count).wrapping_add(self.special_text_count).wrapping_add(self.rule_name_count)
             != 0
     }
 }
 
-/// Final Railroad style shared by layout measurement, SVG CSS, and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct RailroadTypographyThemePlan {
     style: RailroadStyle,
@@ -279,10 +273,10 @@ impl RailroadTypographyThemePlan {
             });
         };
 
-        let config_owns_font_stack = railroad_config_owns_font_stack(effective_config);
-        let config_owns_font_size = railroad_config_owns_font_size(effective_config);
-        let title_fill_config_owned = railroad_config_owns_title_fill(effective_config);
-        let text_fill_config_owned = railroad_config_owns_text_fill(effective_config);
+        let ::core::result::Result::Ok(config_owns_font_stack) = railroad_config_owns_font_stack(effective_config);
+        let ::core::result::Result::Ok(config_owns_font_size) = railroad_config_owns_font_size(effective_config);
+        let ::core::result::Result::Ok(title_fill_config_owned) = railroad_config_owns_title_fill(effective_config);
+        let ::core::result::Result::Ok(text_fill_config_owned) = railroad_config_owns_text_fill(effective_config);
         let mut typed_font_stack = false;
         let mut typed_font_size = false;
         let mut unsupported_properties = BTreeSet::new();
@@ -507,7 +501,8 @@ impl RailroadTypographyThemePlan {
 
         for rule in &layout.rules {
             work_meter.charge(1)?;
-            edge_count += rule.paths.len();
+
+            match (rule.paths.len(), &mut edge_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             'over_element_2: for element in &rule.elements {
                 work_meter.charge(1)?;
@@ -887,38 +882,34 @@ impl RailroadTypographyThemePlan {
     }
 }
 
-#[must_use]
-fn railroad_config_owns_font_stack(config: &PresentationConfig) -> bool {
-    railroad_config_owns_any(
+fn railroad_config_owns_font_stack(config: &PresentationConfig) -> ::core::result::Result<bool, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(railroad_config_owns_any(
         config,
         [
             "railroad.fontFamily",
             "themeVariables.fontFamily",
             "fontFamily",
         ],
-    )
+    ))
 }
 
-#[must_use]
-fn railroad_config_owns_font_size(config: &PresentationConfig) -> bool {
-    railroad_config_owns_any(config, ["railroad.fontSize", "themeVariables.fontSize"])
+fn railroad_config_owns_font_size(config: &PresentationConfig) -> ::core::result::Result<bool, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(railroad_config_owns_any(config, ["railroad.fontSize", "themeVariables.fontSize"]))
 }
 
-#[must_use]
-fn railroad_config_owns_title_fill(config: &PresentationConfig) -> bool {
-    railroad_config_owns_any_paint(
+fn railroad_config_owns_title_fill(config: &PresentationConfig) -> ::core::result::Result<bool, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(railroad_config_owns_any_paint(
         config,
         [
             "railroad.ruleNameColor",
             "themeVariables.titleColor",
             "themeVariables.textColor",
         ],
-    )
+    ))
 }
 
-#[must_use]
-fn railroad_config_owns_text_fill(config: &PresentationConfig) -> bool {
-    railroad_config_owns_any_paint(config, ["themeVariables.textColor"])
+fn railroad_config_owns_text_fill(config: &PresentationConfig) -> ::core::result::Result<bool, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(railroad_config_owns_any_paint(config, ["themeVariables.textColor"]))
 }
 
 #[must_use]

@@ -10,10 +10,6 @@ use crate::object::Stream;
 use crate::object::dict::keys::*;
 use crate::object::{Object, ObjectLike};
 use crate::reader::ReaderContext;
-#[cfg(not(feature = "std"))]
-use core::cell::OnceCell;
-#[cfg(feature = "std")]
-use std::sync::OnceLock;
 use crate::transform::Transform;
 use crate::util::FloatExt;
 use crate::xref::XRef;
@@ -21,7 +17,11 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, btree_map::Entry};
 use alloc::vec;
 use alloc::vec::Vec;
+#[cfg(not(feature = "std"))]
+use core::cell::OnceCell;
 use core::ops::Deref;
+#[cfg(feature = "std")]
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
 struct PagesContext {

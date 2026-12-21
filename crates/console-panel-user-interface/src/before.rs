@@ -35,17 +35,20 @@
 //! reply as it came off the wire, which the tab reads back with the reading it
 //! gave the live one -- the rule above, held for an answer that was never text.
 
-use std::path::PathBuf;
+use console_core_time::Duration;
+use std::{io, path::PathBuf};
 
 use console_core_atomic_writes::{Effect, filesystem};
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_places::Base;
-use console_operating_system_linux::program_runtime::commands::{Linux, Timing};
+use console_operating_system_linux::program_runtime::commands::Linux;
 use console_program_contract::{Command, ExitStatus};
 use console_program_runtime::commands::{self, Platform, Streams};
 
 use crate::notes::{LocalNotes, PanelStorage};
+
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub trait ObservationServices {
   type Storage: PanelStorage;
@@ -66,7 +69,7 @@ pub struct LocalObservations {
 impl LocalObservations {
   pub fn new() -> Result<Self, Never> {
     let Ok(storage) = LocalNotes::new();
-    let Ok(commands) = Linux::new(Timing::Background);
+    let Ok(commands) = Linux::for_queries(QUERY_TIMEOUT);
     Ok(Self { storage, commands })
   }
 
@@ -126,7 +129,7 @@ fn filed(note: &str) -> Result<String, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn kept<Dependency: ObservationServices>(
   note: &str,
 ) -> impl Effect<Vec<u8>, Never, Dependency> {
@@ -149,7 +152,7 @@ fn read_note(note: &str, observations: &mut impl ObservationServices) -> Result<
   Ok(said)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn last<Dependency: ObservationServices>(
   note: &str,
 ) -> impl Effect<String, Never, Dependency> {
@@ -163,32 +166,47 @@ pub fn last<Dependency: ObservationServices>(
   }
 }
 
-#[must_use]
-pub fn run_and_note<'note, Dependency: ObservationServices>(
-  note: &'note str,
+#[must_use = "this effect does nothing until it is run"]
+pub fn query<Dependency: ObservationServices>(
   program: Program,
-  rest: &'note [&'note str],
-) -> impl Effect<String, Never, Dependency> + 'note {
+  rest: &[&str],
+) -> impl Effect<String, io::Error, Dependency>
+where
+  Dependency::Commands: Platform<Error = io::Error>,
+{
   move |observations: &mut Dependency| {
     let Ok(command) = Command::external(program, rest);
-    let result = commands::run(&command, Streams::COLLECT).run(observations.commands());
+    let answer = commands::run(&command, Streams::COLLECT).run(observations.commands())?;
 
-    match result {
-      Ok(answer) => match answer.status {
-        ExitStatus::Success => {
-          let said = answer.output.trim().to_owned();
-          let Ok(()) = keep(note, said.as_bytes()).run(observations);
-
-          Ok(said)
-        }
-        ExitStatus::Failure(_) | ExitStatus::Interrupt => last(note).run(observations),
-      },
-      Err(_would_not_start) => last(note).run(observations),
+    match answer.status {
+      ExitStatus::Success => Ok(answer.output.trim().to_owned()),
+      ExitStatus::Failure(_) | ExitStatus::Interrupt => Err(io::Error::other(format!(
+        "{program:?} failed ({:?})",
+        answer.status
+      ))),
     }
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
+pub fn run_and_note<'note, Dependency: ObservationServices>(
+  note: &'note str,
+  program: Program,
+  rest: &'note [&'note str],
+) -> impl Effect<String, Never, Dependency> + 'note
+where
+  Dependency::Commands: Platform<Error = io::Error>,
+{
+  move |observations: &mut Dependency| match query(program, rest).run(observations) {
+    Ok(said) => {
+      let Ok(()) = keep(note, said.as_bytes()).run(observations);
+      Ok(said)
+    }
+    Err(_unavailable) => last(note).run(observations),
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
 pub fn keep<'note, Dependency: ObservationServices>(
   note: &'note str,
   said: &'note [u8],
@@ -248,6 +266,20 @@ fn write_note(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_stalled_query_times_out_and_the_next_empty_answer_is_successful() -> io::Result<()> {
+    let Ok(mut observations) = LocalObservations::new();
+    let Ok(short) = Linux::for_queries(Duration::from_millis(100));
+    observations.commands = short;
+    let stalled = query(Program::Sleep, &["2"]).run(&mut observations);
+    assert!(matches!(stalled, Err(fault) if fault.kind() == io::ErrorKind::TimedOut));
+
+    let empty = query(Program::Cat, &[]).run(&mut observations)?;
+    assert_eq!(empty, "");
+
+    Ok(())
+  }
 
   #[test]
   fn a_question_is_filed_under_a_name_any_filesystem_would_take() {

@@ -21,7 +21,6 @@ pub(super) struct SnapshotState {
     bytes: usize,
 }
 
-/// Initial bytes are immutable and shared; later admissions belong to one operation.
 pub(super) struct FontSourceRegistry {
     initial: Arc<InitialSources>,
     pub(super) snapshots: Mutex<SnapshotState>,
@@ -106,7 +105,6 @@ impl FontSourceRegistry {
         let mut state = self.snapshots.lock().map_err(|_| {
             NativeFontError::Measurement("font snapshot state is poisoned".to_owned())
         })?;
-        // Already admitted bytes remain usable even if their file disappears later.
         let key_path = if let Some(key) = self
             .initial
             .aliases
@@ -242,7 +240,6 @@ pub(super) fn snapshot_cmap(
         limits.max_system_cmap_table_bytes,
     )?;
     if let Some(parsed) = rustybuzz::ttf_parser::cmap::Table::parse(table) {
-        // Bound repeated encoding records too: an input can alias one large subtable many times.
         check_limit(
             "system-cmap-subtables",
             usize::from(parsed.subtables.len()),
@@ -251,7 +248,6 @@ pub(super) fn snapshot_cmap(
     }
     let actual = metadata_bytes.saturating_add(table.len());
     check_limit("system-cmap-bytes", actual, limits.max_system_cmap_bytes)?;
-    // Keep bounded cmap bytes, never expand declared ranges using an unstoppable callback.
     let result = table.to_vec();
     *metadata_bytes = actual;
     control.terminal_checkpoint_at(OperationPhase::Admission)?;
@@ -265,7 +261,6 @@ pub(super) fn read_bounded(
     phase: OperationPhase,
 ) -> Result<Vec<u8>, NativeFontError> {
     control.terminal_checkpoint_at(phase)?;
-    // Recheck ancestors as well as the leaf when delayed materialization opens a source.
     for ancestor in path.ancestors() {
         if ancestor.as_os_str().is_empty() {
             continue;
@@ -322,9 +317,7 @@ mod tests {
             std::thread::current().id()
         ));
         fs::create_dir(&root).unwrap();
-        // Resolve host temp-directory aliases before constructing a regular font source.
         let root = fs::canonicalize(root).unwrap();
-        // Dot segments keep the candidate path distinct from its canonical registry key.
         let path = root.join(".").join("font.ttf");
         let bytes = fs::read(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fonts/Cousine-Regular.ttf"),

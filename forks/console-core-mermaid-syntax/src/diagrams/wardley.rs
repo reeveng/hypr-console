@@ -688,8 +688,8 @@ fn parse_wardley_ast(
 
         let (statement, statement_start) = if !header_decided {
             header_decided = true;
-            let leading = visible.len() - visible.trim_start().len();
-            let header_start = line_start + leading;
+            let leading = visible.len().wrapping_sub(visible.trim_start().len());
+            let header_start = line_start.wrapping_add(leading);
 
             let Some(rest) = visible.trim_start().strip_prefix(HEADER) else {
                 remember_wardley_problem(
@@ -711,7 +711,7 @@ fn parse_wardley_ast(
                     &mut first_problem,
                     WardleyParseProblem::new(
                         "expected whitespace or end of line after wardley-beta header",
-                        SourceSpan::new(header_start, header_start + HEADER.len()),
+                        SourceSpan::new(header_start, header_start.wrapping_add(HEADER.len())),
                     ),
                 );
                 continue;
@@ -722,19 +722,19 @@ fn parse_wardley_ast(
             if editor_demand.captures_rich() {
                 editor_facts.push_directive_prefix(HEADER);
             }
-            let body_start = header_start + HEADER.len();
+            let body_start = header_start.wrapping_add(HEADER.len());
             (rest, body_start)
         } else {
-            let leading = visible.len() - visible.trim_start().len();
-            (&visible[leading..], line_start + leading)
+            let leading = visible.len().wrapping_sub(visible.trim_start().len());
+            (&visible[leading..], line_start.wrapping_add(leading))
         };
 
         if statement.trim().is_empty() {
             continue;
         }
 
-        let leading = statement.len() - statement.trim_start().len();
-        let statement_start = statement_start + leading;
+        let leading = statement.len().wrapping_sub(statement.trim_start().len());
+        let statement_start = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(leading)).0;
         let statement = &statement[leading..];
 
         match parse_langium_common(code, statement_start) {
@@ -756,7 +756,7 @@ fn parse_wardley_ast(
                     },
                 }
 
-                offset = statement_start + parsed.consumed;
+                offset = statement_start.wrapping_add(parsed.consumed);
                 continue;
             },
             ::core::option::Option::None => {},
@@ -1098,21 +1098,21 @@ fn parse_pipeline(
         };
     };
 
-    let leading = body.len() - body.trim_start().len();
-    let opening_start = pipeline_body_start + leading + open_brace;
+    let leading = body.len().wrapping_sub(body.trim_start().len());
+    let opening_start = pipeline_body_start.wrapping_add(leading).wrapping_add(open_brace);
 
-    if !trimmed[open_brace + 1..].trim().is_empty() {
+    if !trimmed[open_brace.wrapping_add(1)..].trim().is_empty() {
         remember_wardley_problem(
             &mut first_problem,
             WardleyParseProblem::new(
                 "unexpected tokens after wardley pipeline opening brace",
-                SourceSpan::new(opening_start + 1, pipeline_body_start + body.len()),
+                SourceSpan::new(opening_start.wrapping_add(1), pipeline_body_start.wrapping_add(body.len())),
             ),
         );
     }
 
     let parent_raw = &trimmed[..open_brace];
-    let parent = match parse_name(parent_raw, pipeline_body_start + leading) {
+    let parent = match parse_name(parent_raw, pipeline_body_start.wrapping_add(leading)) {
         Ok(parent) => {
             #[cfg(feature = "editor-facts")]
             if editor_demand.captures_rich() {
@@ -1153,19 +1153,18 @@ fn parse_pipeline(
             continue;
         }
 
-        let leading = visible.len() - visible.trim_start().len();
-        let absolute = line_start + leading;
+        let leading = visible.len().wrapping_sub(visible.trim_start().len());
+        let absolute = line_start.wrapping_add(leading);
 
         match trimmed_line.strip_prefix('}') {
             Some(after_closing) => {
                 if !after_closing.is_empty() {
-                    let trailing_start = absolute + 1 + after_closing.len()
-                        - after_closing.trim_start_matches([' ', '\t']).len();
+                    let trailing_start = absolute.wrapping_add(1).wrapping_add(after_closing.len()).wrapping_sub(after_closing.trim_start_matches([' ', '\t']).len());
                     remember_wardley_problem(
                         &mut first_problem,
                         WardleyParseProblem::new(
                             "unexpected tokens after wardley pipeline closing brace",
-                            SourceSpan::new(trailing_start, absolute + trimmed_line.len()),
+                            SourceSpan::new(trailing_start, absolute.wrapping_add(trimmed_line.len())),
                         ),
                     );
                 }
@@ -1175,7 +1174,7 @@ fn parse_pipeline(
                         &mut first_problem,
                         WardleyParseProblem::new(
                             "wardley pipeline requires at least one component",
-                            SourceSpan::new(absolute, absolute + 1),
+                            SourceSpan::new(absolute, absolute.wrapping_add(1)),
                         ),
                     );
                 }
@@ -1198,7 +1197,7 @@ fn parse_pipeline(
         }
 
         let Some(component_body) = keyword_body(trimmed_line, "component") else {
-            let span = SourceSpan::new(absolute, absolute + trimmed_line.len());
+            let span = SourceSpan::new(absolute, absolute.wrapping_add(trimmed_line.len()));
             remember_wardley_problem(
                 &mut first_problem,
                 WardleyParseProblem::new("expected component or '}' inside wardley pipeline", span),
@@ -1263,15 +1262,15 @@ impl<'input> WardleyCursor<'input> {
 
     #[must_use]
     fn absolute(&self) -> usize {
-        self.base + self.pos
+        self.base.wrapping_add(self.pos)
     }
 
     fn skip_ws(&mut self) {
-        self.pos += self
+        match (self
             .remaining()
             .bytes()
             .take_while(|byte| matches!(byte, b' ' | b'\t'))
-            .count();
+            .count(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn consume_char(
@@ -1283,7 +1282,8 @@ impl<'input> WardleyCursor<'input> {
         let start = self.absolute();
 
         if self.remaining().starts_with(expected) {
-            self.pos += expected.len_utf8();
+            match (expected.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Ok(())
         } else {
             Err(WardleyParseProblem::new(
@@ -1320,7 +1320,7 @@ impl<'input> WardleyCursor<'input> {
         let has_dot = bytes.get(consumed) == Some(&b'.');
 
         if has_dot {
-            consumed += 1;
+            consumed = consumed.wrapping_add(1);
             let fractional = bytes[consumed..]
                 .iter()
                 .take_while(|byte| byte.is_ascii_digit())
@@ -1330,36 +1330,36 @@ impl<'input> WardleyCursor<'input> {
                 0 => {
                     return Err(WardleyParseProblem::new(
                         format!("expected digits after decimal point in {context}"),
-                        SourceSpan::new(token_start, token_start + consumed),
+                        SourceSpan::new(token_start, token_start.wrapping_add(consumed)),
                     ));
                 },
                 _ => {},
             }
 
-            consumed += fractional;
+            match (fractional, &mut consumed) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if kind == WardleyNumberKind::Decimal && !has_dot {
             return Err(WardleyParseProblem::new(
                 format!("expected decimal {context}"),
-                SourceSpan::new(token_start, token_start + consumed),
+                SourceSpan::new(token_start, token_start.wrapping_add(consumed)),
             ));
         }
 
         if kind == WardleyNumberKind::Integer && has_dot {
             return Err(WardleyParseProblem::new(
                 format!("expected integer {context}"),
-                SourceSpan::new(token_start, token_start + consumed),
+                SourceSpan::new(token_start, token_start.wrapping_add(consumed)),
             ));
         }
 
         let token = &self.remaining()[..consumed];
-        let token_span = SourceSpan::new(token_start, token_start + consumed);
+        let token_span = SourceSpan::new(token_start, token_start.wrapping_add(consumed));
 
         if !has_dot && token.len() > 1 && token.starts_with('0') {
             return Err(WardleyParseProblem::new(
                 format!("invalid leading zero in {context}"),
-                SourceSpan::new(token_start, token_start + consumed),
+                SourceSpan::new(token_start, token_start.wrapping_add(consumed)),
             ));
         }
 
@@ -1370,17 +1370,19 @@ impl<'input> WardleyCursor<'input> {
         {
             return Err(WardleyParseProblem::new(
                 format!("invalid {context}"),
-                SourceSpan::new(token_start, token_start + consumed + 1),
+                SourceSpan::new(token_start, token_start.wrapping_add(consumed).wrapping_add(1)),
             ));
         }
 
         let value = token.parse::<f64>().map_err(|_| {
             WardleyParseProblem::new(
                 format!("invalid {context}"),
-                SourceSpan::new(token_start, token_start + consumed),
+                SourceSpan::new(token_start, token_start.wrapping_add(consumed)),
             )
         })?;
-        self.pos += consumed;
+
+        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(SpannedNumber {
             value,
             span: token_span,
@@ -1396,13 +1398,13 @@ impl<'input> WardleyCursor<'input> {
         let negative = self.remaining().starts_with('-');
 
         if negative {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let number = self.take_number(WardleyNumberKind::Integer, context)?;
         let magnitude = number.value as i64;
         Ok((
-            if negative { -magnitude } else { magnitude },
+            if negative { ::core::primitive::i64::wrapping_neg(magnitude) } else { magnitude },
             SourceSpan::new(start, number.span.end),
         ))
     }
@@ -1413,7 +1415,7 @@ impl<'input> WardleyCursor<'input> {
         if self.remaining().is_empty() {
             Ok(())
         } else {
-            let span = SourceSpan::new(self.absolute(), self.base + self.input.len());
+            let span = SourceSpan::new(self.absolute(), self.base.wrapping_add(self.input.len()));
             Err(WardleyParseProblem::new(
                 format!("unexpected trailing tokens in {context}"),
                 span,
@@ -1449,7 +1451,8 @@ fn parse_evolution(
     let mut stages = Vec::with_capacity(ranges.len());
 
     for (start, end) in ranges {
-        stages.push(parse_evolution_stage(&body[start..end], base + start)?);
+        let evolution_stage = parse_evolution_stage(&body[start..end], (::core::num::Wrapping(base) + ::core::num::Wrapping(start)).0)?;
+        stages.push(evolution_stage);
     }
 
     Ok(WardleyEvolutionAst { stages })
@@ -1476,7 +1479,7 @@ fn parse_evolution_stage(
     let name = parse_name(&primary[..name_end], trimmed_start)?;
     let boundary = match boundary_at {
         Some(at) => {
-            let mut cursor = WardleyCursor::new(&primary[at + 1..], trimmed_start + at + 1);
+            let mut cursor = WardleyCursor::new(&primary[::core::primitive::usize::wrapping_add(at, 1)..], ::core::primitive::usize::wrapping_add(trimmed_start, at).wrapping_add(1));
             let number = cursor.take_number(
                 WardleyNumberKind::Decimal,
                 "wardley evolution stage boundary",
@@ -1491,8 +1494,8 @@ fn parse_evolution_stage(
     let second_name = match slash {
         Some(slash_2) => {
             Some(parse_name(
-                &trimmed[slash_2 + 1..],
-                trimmed_start + slash_2 + 1,
+                &trimmed[::core::primitive::usize::wrapping_add(slash_2, 1)..],
+                ::core::primitive::usize::wrapping_add(trimmed_start, slash_2).wrapping_add(1),
             )?)
         },
         ::core::option::Option::None => {
@@ -1517,7 +1520,7 @@ fn parse_positioned_node(
         )
     })?;
     let name = parse_name(&body[..bracket], base)?;
-    let mut cursor = WardleyCursor::new(&body[bracket..], base + bracket);
+    let mut cursor = WardleyCursor::new(&body[bracket..], (::core::num::Wrapping(base) + ::core::num::Wrapping(bracket)).0);
     let (visibility, evolution) = take_position_pair(
         &mut cursor,
         WardleyNumberKind::Decimal,
@@ -1542,7 +1545,7 @@ fn parse_component(
         )
     })?;
     let name = parse_name(&body[..bracket], base)?;
-    let mut cursor = WardleyCursor::new(&body[bracket..], base + bracket);
+    let mut cursor = WardleyCursor::new(&body[bracket..], (::core::num::Wrapping(base) + ::core::num::Wrapping(bracket)).0);
     let (visibility, evolution) = take_position_pair(
         &mut cursor,
         WardleyNumberKind::Decimal,
@@ -1579,7 +1582,7 @@ fn parse_pipeline_component(
         )
     })?;
     let name = parse_name(&body[..bracket], base)?;
-    let mut cursor = WardleyCursor::new(&body[bracket..], base + bracket);
+    let mut cursor = WardleyCursor::new(&body[bracket..], (::core::num::Wrapping(base) + ::core::num::Wrapping(bracket)).0);
     cursor.consume_char('[', "before wardley pipeline component evolution")?;
     let evolution = cursor.take_number(
         WardleyNumberKind::Decimal,
@@ -1622,7 +1625,8 @@ fn parse_optional_label(
         }
     };
 
-    cursor.pos += cursor.remaining().len() - rest.len();
+    match (cursor.remaining().len().wrapping_sub(rest.len()), &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     cursor.consume_char('[', "after wardley label")?;
     let (offset_x, _offset_x_span) = cursor.take_signed_integer("wardley label X offset")?;
     cursor.consume_char(',', "between wardley label offsets")?;
@@ -1652,16 +1656,16 @@ fn parse_optional_strategy(
     let Some(close) = cursor.remaining().find(')') else {
         return Err(WardleyParseProblem::new(
             "unterminated wardley component decorator",
-            SourceSpan::new(start, cursor.base + cursor.input.len()),
+            SourceSpan::new(start, cursor.base.wrapping_add(cursor.input.len())),
         ));
     };
 
     let token = cursor.remaining()[1..close].trim();
     let token_leading =
-        cursor.remaining()[1..close].len() - cursor.remaining()[1..close].trim_start().len();
+        cursor.remaining()[1..close].len().wrapping_sub(cursor.remaining()[1..close].trim_start().len());
     let token_span = SourceSpan::new(
-        start + 1 + token_leading,
-        start + 1 + token_leading + token.len(),
+        start.wrapping_add(1).wrapping_add(token_leading),
+        start.wrapping_add(1).wrapping_add(token_leading).wrapping_add(token.len()),
     );
 
     if token == "inertia" {
@@ -1676,11 +1680,13 @@ fn parse_optional_strategy(
         _ => {
             return Err(WardleyParseProblem::new(
                 "expected build, buy, outsource, or market wardley source strategy",
-                SourceSpan::new(start + 1, start + close),
+                SourceSpan::new(start.wrapping_add(1), start.wrapping_add(close)),
             ));
         }
     };
-    cursor.pos += close + 1;
+
+    match (close.wrapping_add(1), &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     Ok(Some((strategy, token_span)))
 }
 
@@ -1692,8 +1698,9 @@ fn parse_optional_inertia(
 
     match keyword_body(cursor.remaining(), "inertia") {
         Some(rest) => {
-            cursor.pos += cursor.remaining().len() - rest.len();
-            let span = SourceSpan::new(start, start + "inertia".len());
+            match (cursor.remaining().len().wrapping_sub(rest.len()), &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let span = SourceSpan::new(start, start.wrapping_add("inertia".len()));
             return Ok(Some(span));
         },
         ::core::option::Option::None => {},
@@ -1703,7 +1710,8 @@ fn parse_optional_inertia(
         return Ok(None);
     }
 
-    cursor.pos += 1;
+    match (1, &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     cursor.skip_ws();
     let keyword_start = cursor.absolute();
 
@@ -1721,12 +1729,13 @@ fn parse_optional_inertia(
     {
         return Err(WardleyParseProblem::new(
             "expected inertia inside wardley component inertia annotation",
-            SourceSpan::new(keyword_start, keyword_start + "inertia".len()),
+            SourceSpan::new(keyword_start, keyword_start.wrapping_add("inertia".len())),
         ));
     }
 
-    cursor.pos += "inertia".len();
-    let keyword = SourceSpan::new(keyword_start, keyword_start + "inertia".len());
+    match ("inertia".len(), &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+    let keyword = SourceSpan::new(keyword_start, keyword_start.wrapping_add("inertia".len()));
     cursor.skip_ws();
     let close = cursor.absolute();
 
@@ -1737,7 +1746,8 @@ fn parse_optional_inertia(
         ));
     }
 
-    cursor.pos += 1;
+    match (1, &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     Ok(Some(keyword))
 }
 
@@ -1749,11 +1759,10 @@ fn parse_evolve(
     let target_start = trimmed
         .rfind([' ', '\t'])
         .map(|index| {
-            index
-                + trimmed[index..]
+            (::core::num::Wrapping(index) + ::core::num::Wrapping(trimmed[index..]
                     .bytes()
                     .take_while(|byte| matches!(byte, b' ' | b'\t'))
-                    .count()
+                    .count())).0
         })
         .ok_or_else(|| {
             WardleyParseProblem::new(
@@ -1762,7 +1771,7 @@ fn parse_evolve(
             )
         })?;
     let component = parse_name(&trimmed[..target_start], trimmed_start)?;
-    let mut cursor = WardleyCursor::new(&trimmed[target_start..], trimmed_start + target_start);
+    let mut cursor = WardleyCursor::new(&trimmed[target_start..], ::core::primitive::usize::wrapping_add(trimmed_start, target_start));
     let target = cursor.take_number(
         WardleyNumberKind::Decimal,
         "wardley component evolution target",
@@ -1775,7 +1784,7 @@ fn parse_note(body: &str, base: usize) -> std::result::Result<WardleyNoteAst, Wa
     let (trimmed, trimmed_start) = trim_horizontal(body, base);
     let (text, consumed) =
         parse_wardley_quoted_text(trimmed, trimmed_start, "expected quoted wardley note text")?;
-    let mut cursor = WardleyCursor::new(&trimmed[consumed..], trimmed_start + consumed);
+    let mut cursor = WardleyCursor::new(&trimmed[consumed..], ::core::primitive::usize::wrapping_add(trimmed_start, consumed));
     let (visibility, evolution) = take_position_pair(
         &mut cursor,
         WardleyNumberKind::Decimal,
@@ -1822,7 +1831,9 @@ fn parse_annotation(
         text_start,
         "expected quoted wardley annotation text",
     )?;
-    cursor.pos += consumed;
+
+    match (consumed, &mut cursor.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     cursor.expect_end("wardley annotation")?;
     Ok(WardleyAnnotationAst {
         number: number.value as u64,
@@ -1865,10 +1876,10 @@ fn parse_link(
     };
 
     let from = parse_name(&link_body[..operator_start], statement_start)?;
-    let mut cursor = operator_start + first_operator.len();
+    let mut cursor = (::core::num::Wrapping(operator_start) + ::core::num::Wrapping(first_operator.len())).0;
 
     while link_body[cursor..].starts_with([' ', '\t']) {
-        cursor += 1;
+        cursor = cursor.wrapping_add(1);
     }
 
     let mut from_port = None;
@@ -1881,7 +1892,8 @@ fn parse_link(
             && !is_link_port(second)
         {
             arrow = Some(second.to_string());
-            cursor += second.len();
+
+            match (second.len(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     } else {
         arrow = Some(first_operator.to_string());
@@ -1889,7 +1901,7 @@ fn parse_link(
 
     let target_raw = &link_body[cursor..];
     let (target_without_port, to_port) = split_trailing_link_port(target_raw);
-    let target_base = statement_start + cursor;
+    let target_base = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(cursor)).0;
     let to = parse_name(target_without_port, target_base)?;
 
     Ok(WardleyLinkAst {
@@ -1915,19 +1927,19 @@ fn split_link_label(
         }
     };
 
-    let raw = &statement[index + 1..];
+    let raw = &statement[::core::primitive::usize::wrapping_add(index, 1)..];
 
     if raw.is_empty() {
         return Err(WardleyParseProblem::new(
             "expected wardley link label after ';'",
-            SourceSpan::new(statement_start + index, statement_start + index + 1),
+            SourceSpan::new((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(index)).0, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(index)).0, 1)),
         ));
     }
 
-    let (trimmed, _start) = trim_horizontal(raw, statement_start + index + 1);
+    let (trimmed, _start) = trim_horizontal(raw, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(index)).0, 1));
     let label = SpannedText {
         text: trimmed.to_string(),
-        span: SourceSpan::new(statement_start + index, statement_start + statement.len()),
+        span: SourceSpan::new((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(index)).0, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement.len())).0),
         #[cfg(feature = "editor-facts")]
         selection: SourceSpan::new(_start, _start + trimmed.len()),
         #[cfg(feature = "editor-facts")]
@@ -1947,13 +1959,17 @@ fn find_link_operator(input: &str) -> Option<(usize, &str)> {
 
         if escaped {
             escaped = false;
-            index += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if quote.is_some() && ch == '\\' {
             escaped = true;
-            index += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1964,22 +1980,24 @@ fn find_link_operator(input: &str) -> Option<(usize, &str)> {
                 ::core::option::Option::Some(_) => {}
             }
 
-            index += ch.len_utf8();
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if quote.is_none()
             && let Some(operator) = link_operator_at(input, index)
         {
-            if is_link_port(operator) && input[index + operator.len()..].trim().is_empty() {
-                index += operator.len();
+            if is_link_port(operator) && input[index.wrapping_add(operator.len())..].trim().is_empty() {
+                match (operator.len(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             return Some((index, operator));
         }
 
-        index += ch.len_utf8();
+        match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     None
@@ -1992,7 +2010,7 @@ fn link_operator_at(input: &str, index: usize) -> Option<&str> {
     if let Some(label_body) = rest.strip_prefix("+'")
         && let Some(close) = label_body.find('\'')
     {
-        let suffix_start = 2 + close + 1;
+        let suffix_start = ::core::primitive::usize::wrapping_add(2, close).wrapping_add(1);
         let suffix = &rest[suffix_start..];
         let suffix_len = if suffix.starts_with("<>") {
             2
@@ -2003,7 +2021,7 @@ fn link_operator_at(input: &str, index: usize) -> Option<&str> {
         };
 
         if suffix_len > 0 {
-            return Some(&rest[..suffix_start + suffix_len]);
+            return Some(&rest[..suffix_start.wrapping_add(suffix_len)]);
         }
     }
 
@@ -2051,13 +2069,13 @@ fn parse_operatorless_link(
     if first_len == trimmed.len() {
         return Err(WardleyParseProblem::new(
             "expected a second wardley link endpoint",
-            SourceSpan::new(start + first_len, start + first_len),
+            SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(first_len)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(first_len)).0),
         ));
     }
 
     let remainder = &trimmed[first_len..];
-    let remainder_leading = remainder.len() - remainder.trim_start_matches([' ', '\t']).len();
-    let target_start = start + first_len + remainder_leading;
+    let remainder_leading = remainder.len().wrapping_sub(remainder.trim_start_matches([' ', '\t']).len());
+    let target_start = (::core::num::Wrapping(start) + ::core::num::Wrapping(first_len)).0.wrapping_add(remainder_leading);
     let target_raw = &remainder[remainder_leading..];
     let (target, to_port) = split_trailing_link_port(target_raw);
     let to = parse_name(target, target_start)?;
@@ -2074,10 +2092,11 @@ fn wardley_lexical_name_len(input: &str) -> Option<usize> {
 
     if first.is_ascii_alphabetic() {
         let mut cursor = first.len_utf8();
-        cursor += input[cursor..]
+
+        match (input[cursor..]
             .bytes()
             .take_while(|byte| is_name_continuation(<char as ::core::convert::From<::core::primitive::u8>>::from(*byte)))
-            .count();
+            .count(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         loop {
             let whitespace = input[cursor..]
@@ -2092,7 +2111,7 @@ fn wardley_lexical_name_len(input: &str) -> Option<usize> {
                 _ => {},
             }
 
-            let word_start = cursor + whitespace;
+            let word_start = cursor.wrapping_add(whitespace);
 
             let next = {
                 let optional_next = input[word_start..].chars().next();
@@ -2107,11 +2126,12 @@ fn wardley_lexical_name_len(input: &str) -> Option<usize> {
                 break;
             }
 
-            cursor = word_start + next.len_utf8();
-            cursor += input[cursor..]
+            cursor = word_start.wrapping_add(next.len_utf8());
+
+            match (input[cursor..]
                 .bytes()
                 .take_while(|byte| is_name_continuation(<char as ::core::convert::From<::core::primitive::u8>>::from(*byte)))
-                .count();
+                .count(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         return Some(cursor);
@@ -2124,7 +2144,7 @@ fn wardley_lexical_name_len(input: &str) -> Option<usize> {
             .count();
 
         while input[..len].ends_with('-') {
-            len -= 1;
+            len = len.wrapping_sub(1);
         }
 
         return (len > 0).then_some(len);
@@ -2147,7 +2167,7 @@ fn parse_name(input: &str, base: usize) -> std::result::Result<SpannedText, Ward
         let Some(parsed) = parse_langium_string(trimmed, start) else {
             return Err(WardleyParseProblem::new(
                 "unterminated quoted wardley name",
-                SourceSpan::new(start, start + trimmed.len()),
+                SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0),
             ));
         };
 
@@ -2163,7 +2183,7 @@ fn parse_name(input: &str, base: usize) -> std::result::Result<SpannedText, Ward
         if parsed.consumed != trimmed.len() {
             return Err(WardleyParseProblem::new(
                 "unexpected tokens after quoted wardley name",
-                SourceSpan::new(start + parsed.consumed, start + trimmed.len()),
+                SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(parsed.consumed)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0),
             ));
         }
 
@@ -2173,13 +2193,13 @@ fn parse_name(input: &str, base: usize) -> std::result::Result<SpannedText, Ward
     if !is_valid_wardley_bare_name(trimmed) {
         return Err(WardleyParseProblem::new(
             format!("invalid unquoted wardley name: {trimmed}"),
-            SourceSpan::new(start, start + trimmed.len()),
+            SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0),
         ));
     }
 
     let text = SpannedText {
         text: trimmed.to_string(),
-        span: SourceSpan::new(start, start + trimmed.len()),
+        span: SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0),
         #[cfg(feature = "editor-facts")]
         selection: SourceSpan::new(start, start + trimmed.len()),
         #[cfg(feature = "editor-facts")]
@@ -2200,14 +2220,14 @@ fn parse_wardley_quoted_text(
     else {
         return Err(WardleyParseProblem::new(
             context,
-            SourceSpan::new(start, start + input.len()),
+            SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(input.len())).0),
         ));
     };
 
     let Some(parsed) = parse_langium_string(input, start) else {
         return Err(WardleyParseProblem::new(
             context,
-            SourceSpan::new(start, start + input.len()),
+            SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(input.len())).0),
         ));
     };
 
@@ -2339,13 +2359,17 @@ fn split_unquoted_token(
 
         if escaped {
             escaped = false;
-            index += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if quote.is_some() && ch == '\\' {
             escaped = true;
-            index += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -2356,25 +2380,28 @@ fn split_unquoted_token(
                 ::core::option::Option::Some(_) => {}
             }
 
-            index += ch.len_utf8();
+            match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if quote.is_none() && input[index..].starts_with(token) {
             ranges.push((segment_start, index));
-            index += token.len();
+
+            match (token.len(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             segment_start = index;
             continue;
         }
 
-        index += ch.len_utf8();
+        match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     match quote {
         ::core::option::Option::Some(_) => {
             return Err(WardleyParseProblem::new(
                 "unterminated quoted wardley value",
-                SourceSpan::new(base, base + input.len()),
+                SourceSpan::new(base, (::core::num::Wrapping(base) + ::core::num::Wrapping(input.len())).0),
             ));
         },
         ::core::option::Option::None => {},
@@ -2431,19 +2458,19 @@ fn keyword_body<'a>(input: &'a str, keyword: &str) -> Option<&'a str> {
 
 #[must_use]
 fn body_start(statement: &str, statement_start: usize, body: &str) -> usize {
-    statement_start + statement.len() - body.len()
+    (::core::num::Wrapping((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement.len())).0) - ::core::num::Wrapping(body.len())).0
 }
 
 #[must_use]
 fn trim_horizontal(input: &str, base: usize) -> (&str, usize) {
-    let leading = input.len() - input.trim_start_matches([' ', '\t']).len();
-    (input.trim_matches([' ', '\t']), base + leading)
+    let leading = input.len().wrapping_sub(input.trim_start_matches([' ', '\t']).len());
+    (input.trim_matches([' ', '\t']), (::core::num::Wrapping(base) + ::core::num::Wrapping(leading)).0)
 }
 
 #[must_use]
 fn trimmed_span(input: &str, base: usize) -> SourceSpan {
     let (trimmed, start) = trim_horizontal(input, base);
-    SourceSpan::new(start, start + trimmed.len())
+    SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed.len())).0)
 }
 
 fn build_wardley_model_controlled(
@@ -2750,9 +2777,12 @@ fn to_coordinates(
     evolution: SpannedNumber,
     context: &str,
 ) -> std::result::Result<WardleyPoint, WardleyParseProblem> {
+    let x = to_percent(evolution, &format!("{context} evolution"))?;
+    let y = to_percent(visibility, &format!("{context} visibility"))?;
+
     Ok(WardleyPoint {
-        x: to_percent(evolution, &format!("{context} evolution"))?,
-        y: to_percent(visibility, &format!("{context} visibility"))?,
+        x,
+        y,
     })
 }
 

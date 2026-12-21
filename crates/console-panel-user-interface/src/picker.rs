@@ -269,10 +269,12 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
 }
 
 fn read(mut handle: &File) -> Result<String, Never> {
-  Ok(match filesystem::read_lock_record::<4096>().run(&mut handle) {
-    Ok(record) => record,
-    Err(_record_cannot_be_read) => String::new(),
-  })
+  Ok(
+    match filesystem::read_lock_record::<4096>().run(&mut handle) {
+      Ok(record) => record,
+      Err(_record_cannot_be_read) => String::new(),
+    },
+  )
 }
 
 fn write_owner(handle: &mut File, name: &str) -> Result<(), Never> {
@@ -337,11 +339,10 @@ pub fn console_put_away() -> Result<Away, Never> {
 }
 
 fn told_to_go(where_: &Path) -> Result<Away, Never> {
-  let handle =
-    match LocalFiles::run(filesystem::open_lock_record(where_, LockRecord::Existing)) {
-      Ok(handle) => handle,
-      Err(_unreadable) => return Ok(Away::None),
-    };
+  let handle = match LocalFiles::run(filesystem::open_lock_record(where_, LockRecord::Existing)) {
+    Ok(handle) => handle,
+    Err(_unreadable) => return Ok(Away::None),
+  };
 
   let Ok(took) = take(&handle);
 
@@ -429,6 +430,40 @@ pub fn alone_once_drawn(name: &str, again: Again) -> Result<Alone, Never> {
   choosing(name, again, Handover::OnceDrawn, &path)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum WindowOwner {
+  Live,
+  Absent,
+}
+
+#[doc = "An unlocked record may have survived a crash. Only a live owner with the same door can handle a repeated launch."]
+pub(crate) fn existing_window(app: &str) -> Result<WindowOwner, Never> {
+  let Ok(path) = where_for(app);
+
+  existing_owner(&path, app)
+}
+
+fn existing_owner(path: &Path, app: &str) -> Result<WindowOwner, Never> {
+  let handle = match LocalFiles::run(filesystem::open_lock_record(path, LockRecord::Existing)) {
+    Ok(record) => record,
+    Err(_missing) => return Ok(WindowOwner::Absent),
+  };
+  let Ok(record) = read(&handle);
+  let Ok((pid, name)) = holder(&record);
+
+  match (pid, name.cmp(app)) {
+    (1.., std::cmp::Ordering::Equal) => {
+      Ok(match filesystem::try_lock_shared().run(&mut &handle) {
+        Err(std::fs::TryLockError::WouldBlock) => WindowOwner::Live,
+        Ok(()) | Err(std::fs::TryLockError::Error(_)) => WindowOwner::Absent,
+      })
+    }
+    (..=0, _) | (_, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
+      Ok(WindowOwner::Absent)
+    }
+  }
+}
+
 pub fn alone_as(app: &str, asked: &[String]) -> Result<Alone, Never> {
   let Ok(path) = where_for(app);
   let door = std::iter::once(app)
@@ -454,17 +489,26 @@ fn choosing(name: &str, again: Again, handover: Handover, path: &Path) -> Result
   let Ok(started) = SystemMonotonicClock::observe();
   let _asking = Stopwatch(started);
   let Ok(door_name) = door(name);
-  let Ok(mut held) = lock();
 
-  match held.as_ref().map(|_| Alone::Yes) {
-    Some(alone) => return Ok(alone),
-    None => {}
+  {
+    let Ok(current) = lock();
+
+    match current.as_ref().map(|_| Alone::Yes) {
+      Some(alone) => return Ok(alone),
+      None => {}
+    }
   }
 
   let mut handle = match open_picker(path) {
     Ok(handle) => handle,
     Err(_unreadable) => return Ok(Alone::Yes),
   };
+  let Ok(mut held) = lock();
+
+  match held.as_ref().map(|_| Alone::Yes) {
+    Some(alone) => return Ok(alone),
+    None => {}
+  }
 
   let Ok(took) = take(&handle);
 
@@ -736,6 +780,25 @@ pub fn gone() -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn reopening_requires_a_live_lock_for_the_same_invocation()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::fresh("reopen-window"),
+    )?;
+    let path = fresh.join("files.lock");
+    assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
+    let mut handle = open_picker(&path)?;
+    assert_eq!(take(&handle), Ok(Took::It));
+    write_lock_record(&mut handle, "files /folder")?;
+    assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
+    write_lock_record(&mut handle, "files")?;
+    assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Live));
+    drop(handle);
+    assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
+    Ok(())
+  }
 
   #[test]
   fn the_lock_lives_under_the_sessions_own_runtime() {

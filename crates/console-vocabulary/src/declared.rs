@@ -84,7 +84,7 @@ pub struct Declared {
 }
 
 impl Declared {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: FileSystem>(at: &Path) -> impl Effect<Declared, Unread, Dependency> {
     move |files: &mut Dependency| {
       let said = read_text(at)

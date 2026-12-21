@@ -186,7 +186,7 @@ pub(in crate::svg::parity) fn roughjs_paths_for_svg_path(
         let mut idx = 0usize;
         opset.ops.retain(|op| {
             let keep = idx == 0 || op.op != roughr::core::OpType::Move;
-            idx += 1;
+            idx = idx.wrapping_add(1);
             keep
         });
         opset

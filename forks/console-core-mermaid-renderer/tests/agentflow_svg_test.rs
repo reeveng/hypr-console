@@ -152,8 +152,6 @@ fn agentflow_connectors_and_collapsed_flows_keep_visible_routes() {
                 "{backend}: authored self-loop must survive collapse: {edges:?}"
             );
         } else {
-            // Mermaid 12.2 Dagre merges self-loops only for its fixed diagram-type allowlist.
-            // Agentflow retains all three helper segments after collapsed-node projection.
             for (id, from, to) in [
                 ("worker-cyclic-special-1", "worker", "worker---worker---1"),
                 (

@@ -30,7 +30,7 @@ pub enum Producer {
 
 impl SharedFrame<'_> {
   #[doc = "Check whether the buffer's writer has finished, without waiting. The caller can poll the descriptor for read readiness before retrying a buffer whose writer is still running."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn producer<Poll: Polling>(&self) -> impl Effect<Producer, io::Error, Poll> + '_ {
     move |polling: &mut Poll| {
       let mut watched = [PollFd::from_borrowed_fd(self.descriptor, PollFlags::IN)];
@@ -40,7 +40,7 @@ impl SharedFrame<'_> {
       match wake {
         Wake::Ready => match Readiness::from(descriptor.revents()) {
           Readiness::Readable => Ok(Producer::Ready),
-          Readiness::Quiet => Ok(Producer::Writing),
+          Readiness::Idle => Ok(Producer::Writing),
           Readiness::Failed => Err(io::Error::other(
             "the shared graphics buffer became unavailable",
           )),
@@ -315,7 +315,10 @@ mod tests {
     const SIGNAL: [u8; 8] = 1_u64.to_le_bytes();
     #[cfg(target_endian = "big")]
     const SIGNAL: [u8; 8] = 1_u64.to_be_bytes();
-    assert_eq!(rustix::io::write(&card.descriptor, &SIGNAL), Ok(SIGNAL.len()));
+    assert_eq!(
+      rustix::io::write(&card.descriptor, &SIGNAL),
+      Ok(SIGNAL.len())
+    );
 
     let ready = source.producer().run(&mut polling)?;
     assert_eq!(ready, Producer::Ready);

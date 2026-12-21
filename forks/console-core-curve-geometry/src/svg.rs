@@ -1,7 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! SVG path representation.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use alloc::vec::Vec;
 use core::error::Error;
@@ -15,40 +15,31 @@ use crate::{Arc, BezPath, ParamCurve, PathEl, PathSeg, Point, Vec2};
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-// Note: the SVG arc logic is heavily adapted from https://github.com/nical/lyon
-
-/// A single SVG arc segment.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SvgArc {
-    /// The arc's start point.
     pub from: Point,
-    /// The arc's end point.
     pub to: Point,
-    /// The arc's radii, where the vector's x-component is the radius in the
-    /// positive x direction after applying `x_rotation`.
     pub radii: Vec2,
-    /// How much the arc is rotated, in radians.
     pub x_rotation: f64,
-    /// Does this arc sweep through more than π radians?
     pub large_arc: bool,
-    /// Determines if the arc should begin moving at positive angles.
     pub sweep: bool,
 }
 
 impl BezPath {
-    /// Create a `BezPath` with segments corresponding to the sequence of
-    /// `PathSeg`s
+    #[must_use]
     pub fn from_path_segments(segments: impl Iterator<Item = PathSeg>) -> BezPath {
         let mut path_elements = Vec::new();
         let mut current_pos = None;
 
         for segment in segments {
             let start = segment.start();
+
             if Some(start) != current_pos {
                 path_elements.push(PathEl::MoveTo(start));
             }
+
             path_elements.push(match segment {
                 PathSeg::Line(l) => PathEl::LineTo(l.p1),
                 PathSeg::Quad(q) => PathEl::QuadTo(q.p1, q.p2),
@@ -61,24 +52,21 @@ impl BezPath {
         BezPath::from_vec(path_elements)
     }
 
-    /// Convert the path to an SVG path string representation.
-    ///
-    /// The current implementation doesn't take any special care to produce a
-    /// short string (reducing precision, using relative movement).
     #[cfg(feature = "std")]
+    #[must_use]
     pub fn to_svg(&self) -> String {
         let mut buffer = Vec::new();
         self.write_to(&mut buffer).unwrap();
         String::from_utf8(buffer).unwrap()
     }
 
-    /// Write the SVG representation of this path to the provided buffer.
     #[cfg(feature = "std")]
     pub fn write_to<W: Write>(&self, mut writer: W) -> io::Result<()> {
         for (i, el) in self.elements().iter().enumerate() {
             if i > 0 {
                 write!(writer, " ")?;
             }
+
             match *el {
                 PathEl::MoveTo(p) => write!(writer, "M{},{}", p.x, p.y)?,
                 PathEl::LineTo(p) => write!(writer, "L{},{}", p.x, p.y)?,
@@ -95,11 +83,6 @@ impl BezPath {
         Ok(())
     }
 
-    /// Try to parse a bezier path from an SVG path element.
-    ///
-    /// This is implemented on a best-effort basis, intended for cases where the
-    /// user controls the source of paths, and is not intended as a replacement
-    /// for a general, robust SVG parser.
     pub fn from_svg(data: &str) -> Result<BezPath, SvgParseError> {
         let mut lexer = SvgLexer::new(data);
         let mut path = BezPath::new();
@@ -107,16 +90,21 @@ impl BezPath {
         let mut last_ctrl = None;
         let mut first_pt = Point::ORIGIN;
         let mut implicit_moveto = None;
+
         while let Some(c) = lexer.get_cmd(last_cmd) {
             if c != b'm' && c != b'M' {
                 if path.elements().is_empty() {
                     return Err(SvgParseError::UninitializedPath);
                 }
 
-                if let Some(pt) = implicit_moveto.take() {
-                    path.move_to(pt);
+                match implicit_moveto.take() {
+                    Some(pt) => {
+                        path.move_to(pt);
+                    },
+                    ::core::option::Option::None => {},
                 }
             }
+
             match c {
                 b'm' | b'M' => {
                     implicit_moveto = None;
@@ -125,7 +113,7 @@ impl BezPath {
                     lexer.last_pt = pt;
                     first_pt = pt;
                     last_ctrl = Some(pt);
-                    last_cmd = c - (b'M' - b'L');
+                    last_cmd = ::core::primitive::u8::wrapping_sub(c, ::core::primitive::u8::wrapping_sub(b'M', b'L'));
                 }
                 b'l' | b'L' => {
                     let pt = lexer.get_maybe_relative(c)?;
@@ -137,9 +125,14 @@ impl BezPath {
                 b'h' | b'H' => {
                     let mut x = lexer.get_number()?;
                     lexer.opt_comma();
-                    if c == b'h' {
-                        x += lexer.last_pt.x;
+
+                    match c {
+                        b'h' => {
+                            x += lexer.last_pt.x;
+                        },
+                        _ => {},
                     }
+
                     let pt = Point::new(x, lexer.last_pt.y);
                     path.line_to(pt);
                     lexer.last_pt = pt;
@@ -149,9 +142,14 @@ impl BezPath {
                 b'v' | b'V' => {
                     let mut y = lexer.get_number()?;
                     lexer.opt_comma();
-                    if c == b'v' {
-                        y += lexer.last_pt.y;
+
+                    match c {
+                        b'v' => {
+                            y += lexer.last_pt.y;
+                        },
+                        _ => {},
                     }
+
                     let pt = Point::new(lexer.last_pt.x, y);
                     path.line_to(pt);
                     lexer.last_pt = pt;
@@ -200,7 +198,8 @@ impl BezPath {
                 }
                 b'a' | b'A' => {
                     let radii = lexer.get_number_pair()?;
-                    let x_rotation = lexer.get_number()?.to_radians();
+                    let checked_value = lexer.get_number()?;
+                    let x_rotation = checked_value.to_radians();
                     lexer.opt_comma();
                     let large_arc = lexer.get_flag()?;
                     lexer.opt_comma();
@@ -218,7 +217,7 @@ impl BezPath {
 
                     match Arc::from_svg_arc(&svg_arc) {
                         Some(arc) => {
-                            // TODO: consider making tolerance configurable
+
                             arc.to_cubic_beziers(0.1, |p1, p2, p3| {
                                 path.curve_to(p1, p2, p3);
                             });
@@ -237,24 +236,20 @@ impl BezPath {
                     lexer.last_pt = first_pt;
                     implicit_moveto = Some(first_pt);
                 }
-                _ => return Err(SvgParseError::UnknownCommand(c as char)),
+                _ => return Err(SvgParseError::UnknownCommand(<char as ::core::convert::From<::core::primitive::u8>>::from(c))),
             }
         }
+
         Ok(path)
     }
 }
 
-/// An error which can be returned when parsing an SVG.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SvgParseError {
-    /// A number was expected.
     Wrong,
-    /// The input string ended while still expecting input.
     UnexpectedEof,
-    /// Encountered an unknown command letter.
     UnknownCommand(char),
-    /// Encountered a command that precedes expected 'moveto' command.
     UninitializedPath,
 }
 
@@ -280,6 +275,7 @@ struct SvgLexer<'a> {
 }
 
 impl SvgLexer<'_> {
+    #[must_use]
     fn new(data: &str) -> SvgLexer<'_> {
         SvgLexer {
             data,
@@ -293,87 +289,112 @@ impl SvgLexer<'_> {
             if !(c == b' ' || c == 9 || c == 10 || c == 12 || c == 13) {
                 break;
             }
-            self.ix += 1;
+
+            match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
     fn get_cmd(&mut self, last_cmd: u8) -> Option<u8> {
         self.skip_ws();
-        if let Some(c) = self.get_byte() {
-            if c.is_ascii_lowercase() || c.is_ascii_uppercase() {
-                return Some(c);
-            } else if last_cmd != 0 && (c == b'-' || c == b'.' || c.is_ascii_digit()) {
-                // Plausible number start
-                self.unget();
-                return Some(last_cmd);
-            } else {
-                self.unget();
-            }
+
+        match self.get_byte() {
+            Some(c) => {
+                if c.is_ascii_lowercase() || c.is_ascii_uppercase() {
+                    return Some(c);
+                } else if last_cmd != 0 && (c == b'-' || c == b'.' || c.is_ascii_digit()) {
+
+                    self.unget();
+                    return Some(last_cmd);
+                } else {
+                    self.unget();
+                }
+            },
+            ::core::option::Option::None => {},
         }
+
         None
     }
 
     fn get_byte(&mut self) -> Option<u8> {
         self.data.as_bytes().get(self.ix).map(|&c| {
-            self.ix += 1;
+            match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             c
         })
     }
 
     fn unget(&mut self) {
-        self.ix -= 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn get_number(&mut self) -> Result<f64, SvgParseError> {
         self.skip_ws();
         let start = self.ix;
         let c = self.get_byte().ok_or(SvgParseError::UnexpectedEof)?;
+
         if !(c == b'-' || c == b'+') {
             self.unget();
         }
+
         let mut digit_count = 0;
         let mut seen_period = false;
-        while let Some(c) = self.get_byte() {
-            if c.is_ascii_digit() {
-                digit_count += 1;
-            } else if c == b'.' && !seen_period {
+
+        while let Some(c_2) = self.get_byte() {
+            if c_2.is_ascii_digit() {
+                digit_count = ::core::primitive::i32::wrapping_add(digit_count, 1);
+            } else if c_2 == b'.' && !seen_period {
                 seen_period = true;
             } else {
                 self.unget();
                 break;
             }
         }
-        if let Some(c) = self.get_byte() {
-            if c == b'e' || c == b'E' {
-                let mut c = self.get_byte().ok_or(SvgParseError::Wrong)?;
-                if c == b'-' || c == b'+' {
-                    c = self.get_byte().ok_or(SvgParseError::Wrong)?;
-                }
-                if !c.is_ascii_digit() {
-                    return Err(SvgParseError::Wrong);
-                }
-                while let Some(c) = self.get_byte() {
-                    if !c.is_ascii_digit() {
-                        self.unget();
-                        break;
+
+        match self.get_byte() {
+            Some(c_3) => {
+                if c_3 == b'e' || c_3 == b'E' {
+                    let mut c_4 = self.get_byte().ok_or(SvgParseError::Wrong)?;
+
+                    if c_4 == b'-' || c_4 == b'+' {
+                        let checked_value = self.get_byte().ok_or(SvgParseError::Wrong)?;
+                        c_4 = checked_value;
                     }
+
+                    if !c_4.is_ascii_digit() {
+                        return Err(SvgParseError::Wrong);
+                    }
+
+                    while let Some(c_5) = self.get_byte() {
+                        if !c_5.is_ascii_digit() {
+                            self.unget();
+                            break;
+                        }
+                    }
+                } else {
+                    self.unget();
                 }
-            } else {
-                self.unget();
-            }
+            },
+            ::core::option::Option::None => {},
         }
-        if digit_count > 0 {
-            self.data[start..self.ix]
-                .parse()
-                .map_err(|_| SvgParseError::Wrong)
-        } else {
-            Err(SvgParseError::Wrong)
+
+        match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(digit_count), &::core::convert::identity(0)); _explicit_ordering } {
+            ::core::cmp::Ordering::Greater => {
+                self.data[start..self.ix]
+                    .parse()
+                    .map_err(|_| SvgParseError::Wrong)
+            },
+            ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+                Err(SvgParseError::Wrong)
+            },
         }
     }
 
     fn get_flag(&mut self) -> Result<bool, SvgParseError> {
         self.skip_ws();
-        match self.get_byte().ok_or(SvgParseError::UnexpectedEof)? {
+
+        let checked_value = self.get_byte().ok_or(SvgParseError::UnexpectedEof)?;
+
+        match checked_value {
             b'0' => Ok(false),
             b'1' => Ok(true),
             _ => Err(SvgParseError::Wrong),
@@ -390,6 +411,7 @@ impl SvgLexer<'_> {
 
     fn get_maybe_relative(&mut self, cmd: u8) -> Result<Point, SvgParseError> {
         let pt = self.get_number_pair()?;
+
         if cmd.is_ascii_lowercase() {
             Ok(self.last_pt + pt.to_vec2())
         } else {
@@ -399,29 +421,32 @@ impl SvgLexer<'_> {
 
     fn opt_comma(&mut self) {
         self.skip_ws();
-        if let Some(c) = self.get_byte() {
-            if c != b',' {
-                self.unget();
-            }
+
+        match self.get_byte() {
+            Some(c) => {
+                match c {
+                    b',' => {},
+                    _ => {
+                        self.unget();
+                    },
+                }
+            },
+            ::core::option::Option::None => {},
         }
     }
 }
 
 impl SvgArc {
-    /// Checks that arc is actually a straight line.
-    ///
-    /// In this case, it can be replaced with a `LineTo`.
+    #[must_use]
     pub fn is_straight_line(&self) -> bool {
         self.radii.x.abs() <= 1e-5 || self.radii.y.abs() <= 1e-5 || self.from == self.to
     }
 }
 
 impl Arc {
-    /// Creates an `Arc` from a `SvgArc`.
-    ///
-    /// Returns `None` if `arc` is actually a straight line.
+    #[must_use]
     pub fn from_svg_arc(arc: &SvgArc) -> Option<Arc> {
-        // Have to check this first, otherwise `sum_of_sq` will be 0.
+
         if arc.is_straight_line() {
             return None;
         }
@@ -436,19 +461,20 @@ impl Arc {
         let hs_x = (arc.from.x + arc.to.x) * 0.5;
         let hs_y = (arc.from.y + arc.to.y) * 0.5;
 
-        // F6.5.1
+
         let p = Vec2::new(
             cos_phi * hd_x + sin_phi * hd_y,
             -sin_phi * hd_x + cos_phi * hd_y,
         );
 
-        // Sanitize the radii.
-        // If rf > 1 it means the radii are too small for the arc to
-        // possibly connect the end points. In this situation we scale
-        // them up according to the formula provided by the SVG spec.
 
-        // F6.6.2
+
+
+
+
+
         let rf = p.x * p.x / (rx * rx) + p.y * p.y / (ry * ry);
+
         if rf > 1.0 {
             let scale = rf.sqrt();
             rx *= scale;
@@ -462,7 +488,7 @@ impl Arc {
 
         debug_assert!(sum_of_sq != 0.0);
 
-        // F6.5.2
+
         let sign_coe = if arc.large_arc == arc.sweep {
             -1.0
         } else {
@@ -472,7 +498,7 @@ impl Arc {
         let transformed_cx = coe * rxpy / ry;
         let transformed_cy = -coe * rypx / rx;
 
-        // F6.5.3
+
         let center = Point::new(
             cos_phi * transformed_cx - sin_phi * transformed_cy + hs_x,
             sin_phi * transformed_cx + cos_phi * transformed_cy + hs_y,
@@ -524,12 +550,12 @@ mod tests {
         assert_eq!(path.segments().count(), 3);
     }
 
-    // Regression test for #51
+
     #[test]
     #[allow(clippy::float_cmp)]
     fn test_parse_svg_arc_pie() {
         let path = BezPath::from_svg("M 100 100 h 25 a 25 25 0 1 0 -25 25 z").unwrap();
-        // Approximate figures, but useful for regression testing
+
         assert_eq!(path.area().round(), -1473.0);
         assert_eq!(path.perimeter(1e-6).round(), 168.0);
     }
@@ -620,7 +646,7 @@ mod tests {
     }
 
     use rand::prelude::*;
-    // Suppress the unused_crate_dependencies lint for getrandom.
+
     #[cfg(all(
         target_arch = "wasm32",
         target_vendor = "unknown",

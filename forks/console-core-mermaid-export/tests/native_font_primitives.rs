@@ -258,7 +258,6 @@ fn malformed_collection_directory_is_rejected_before_face_loading() {
         .create_new(true)
         .open(&path)
         .unwrap();
-    // The collection claims two faces, but its required offset directory is truncated.
     std::io::Write::write_all(&mut file, b"ttcf\0\x01\0\0\0\0\0\x02").unwrap();
     drop(file);
     let result = NativeFontOptions::default()

@@ -36,10 +36,6 @@ pub(super) fn topology_build_count() -> usize {
     TOPOLOGY_BUILD_COUNT.with(Cell::get)
 }
 
-/// Immutable hierarchy-derived graph used by every randomized run of one layout invocation.
-///
-/// It intentionally excludes mutable geometry and adjusted ideal lengths, so a rerun can reuse
-/// the expensive transformed adjacency without observing stale spring state.
 #[derive(Debug)]
 pub(super) struct SpectralTopology {
     real_node_count: usize,
@@ -119,7 +115,7 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
         ::core::cmp::Ordering::Greater => {},
     }
 
-    // Upstream skips spectral when the transformed graph has 1 or 2 nodes.
+
     match node_size {
         2 => {
             work_control.charge(
@@ -136,8 +132,8 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
                 },
             }
 
-            // Place the second node to the right of the first node using an ideal edge length.
-            // This matches upstream spectral.js' fallback path.
+
+
             let ideal = match edges
                 .iter()
                 .filter(|edge| edge.a < n_real && edge.b < n_real)
@@ -177,18 +173,18 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
         n_real,
     )?)?;
 
-    // Column sampling matrix (squared shortest-path distances).
-    // Keep this as a plain Vec-backed matrix to match upstream JS operation order more closely.
+
+
     let mut c: Vec<Vec<f64>> = vec![vec![0.0; sample_size]; node_size];
     let mut samples: Vec<usize> = vec![0; sample_size];
     let mut min_dist: Vec<f64> = vec![INFINITY_HOPS; node_size];
 
-    // Greedy sampling (Mermaid default): pick a random first sample, then repeatedly pick the node
-    // that maximizes the minimum distance to the already-sampled set.
-    //
-    // Note: any "seed offset" to match upstream Mermaid baseline RNG consumption should be
-    // applied *outside* spectral, at the layout invocation level, so reruns (`layout.run()` twice)
-    // do not double-advance the RNG stream.
+
+
+
+
+
+
     let mut sample = rng.next_usize(node_size);
     min_dist.fill(INFINITY_HOPS);
 
@@ -204,7 +200,7 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
         );
     }
 
-    // Square distances for C.
+
     for i in 0..node_size {
         for j in 0..sample_size {
             let v = c[i][j];
@@ -212,7 +208,7 @@ pub(super) fn apply_spectral_start_positions<W: WorkControl + ?Sized>(
         }
     }
 
-    // PHI is the intersection of sampled rows/columns.
+
     let mut phi: Vec<Vec<f64>> = vec![vec![0.0; sample_size]; sample_size];
 
     for i in 0..sample_size {
@@ -258,7 +254,7 @@ fn checked_ceil_log2(value: usize) -> usize {
             1
         },
         ::core::cmp::Ordering::Greater => {
-            (usize::BITS - (value - 1).leading_zeros()) as usize
+            ::core::primitive::u32::wrapping_sub(usize::BITS, (::core::num::Wrapping(value) - ::core::num::Wrapping(1)).0.leading_zeros()) as usize
         },
     }
 }
@@ -287,8 +283,8 @@ fn topology_build_work_units(
     let hierarchy_work = elements
         .checked_mul(hierarchy_levels)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
-    // Per edge the indexed projection can perform one depth-alignment lift, one reverse LCA
-    // scan, and one lift for each endpoint. Keep the fixed endpoint/index work explicit too.
+
+
     let edge_projection_per_edge = hierarchy_levels
         .checked_mul(4)
         .and_then(|work| work.checked_add(12))
@@ -299,16 +295,16 @@ fn topology_build_work_units(
     let edge_entries = edges
         .checked_mul(2)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
-    // Each non-root hierarchy element can contribute at most one representative connection to a
-    // scope dummy. The final adjacency sort therefore includes both original and dummy entries.
+
+
     let dummy_entries = non_root_elements
         .checked_mul(2)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
     let final_entries = edge_entries
         .checked_add(dummy_entries)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
-    // Original real adjacency and scope-local adjacency each sort the original edge entries; the
-    // transformed graph then sorts the final original-plus-dummy adjacency once more.
+
+
     let original_ordering_work = checked_n_log_n(edge_entries)?
         .checked_mul(2)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
@@ -476,8 +472,8 @@ fn build_transformed_adjacency(
         .checked_add(1)
         .ok_or(WorkFailure::ArithmeticOverflow)?;
 
-    // Transformed graph starts with all real (childless) nodes, then adds dummy nodes created by
-    // `aux.connectComponents(...)` (top-level first, then for each parent in insertion order).
+
+
     let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); n_real];
 
     for e in edges {
@@ -505,16 +501,16 @@ fn build_transformed_adjacency(
         parent_element[leaf] = match node
             .parent
             .filter(|parent| *parent < compound_count)
-            .map(|parent| n_real + parent) {
+            .map(|parent| n_real.wrapping_add(parent)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => root_element,
         };
     }
 
     for (compound, parent) in compound_parent.iter().copied().enumerate() {
-        parent_element[n_real + compound] = match parent
-            .filter(|parent| *parent < compound_count)
-            .map(|parent| n_real + parent) {
+        parent_element[n_real.wrapping_add(compound)] = match parent
+            .filter(|parent_2| *parent_2 < compound_count)
+            .map(|parent_3| n_real.wrapping_add(parent_3)) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => root_element,
         };
@@ -522,7 +518,7 @@ fn build_transformed_adjacency(
 
     parent_element[root_element] = root_element;
 
-    // Resolve every hierarchy depth once. Graph validation rejects cycles before this allocation.
+
     let mut depth = vec![usize::MAX; element_count];
     depth[root_element] = 0;
     let mut path: Vec<usize> = Vec::new();
@@ -557,7 +553,7 @@ fn build_transformed_adjacency(
 
         let mut current_depth = depth[current];
 
-        while let Some(element) = path.pop() {
+        for element in ::core::iter::from_fn(|| path.pop()) {
             current_depth = current_depth
                 .checked_add(1)
                 .ok_or(WorkFailure::ArithmeticOverflow)?;
@@ -570,7 +566,7 @@ fn build_transformed_adjacency(
     ancestors.push(parent_element.clone());
 
     for level in 1..hierarchy_levels {
-        let previous = &ancestors[level - 1];
+        let previous = &ancestors[level.wrapping_sub(1)];
         let mut current = vec![root_element; element_count];
 
         for element in 0..element_count {
@@ -584,8 +580,8 @@ fn build_transformed_adjacency(
     compounds_deep_first
         .sort_by_key(|compound| std::cmp::Reverse(depth[n_real.saturating_add(*compound)]));
 
-    // Compute the upstream parentChildMap representative in one bottom-up pass. Direct leaves
-    // win; otherwise the first used compound child in insertion order supplies the representative.
+
+
     let mut compound_used = vec![false; compound_count];
     let mut direct_best_leaf: Vec<Option<usize>> = vec![None; compound_count];
     let mut direct_best_degree = vec![usize::MAX; compound_count];
@@ -647,8 +643,8 @@ fn build_transformed_adjacency(
             .or_else(|| first_used_child[compound].and_then(|child| compound_repr_leaf[child]));
     }
 
-    // Stable scope members: compounds first in insertion order, then direct leaves in node order.
-    let mut scope_elements: Vec<Vec<ElemKey>> = vec![Vec::new(); compound_count + 1];
+
+    let mut scope_elements: Vec<Vec<ElemKey>> = vec![Vec::new(); compound_count.wrapping_add(1)];
     let mut element_local_index = vec![usize::MAX; element_count];
 
     for compound in 0..compound_count {
@@ -665,7 +661,7 @@ fn build_transformed_adjacency(
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => root_scope,
         };
-        element_local_index[n_real + compound] = scope_elements[scope].len();
+        element_local_index[n_real.wrapping_add(compound)] = scope_elements[scope].len();
         scope_elements[scope].push(ElemKey::Compound(compound));
     }
 
@@ -678,9 +674,9 @@ fn build_transformed_adjacency(
         scope_elements[scope].push(ElemKey::Leaf(leaf));
     }
 
-    // An original leaf edge connects different direct children in exactly one scope: the LCA of
-    // its endpoints. Assigning it once removes the previous scope-by-edge rescans.
-    let mut scope_edge_pairs: Vec<Vec<(usize, usize)>> = vec![Vec::new(); compound_count + 1];
+
+
+    let mut scope_edge_pairs: Vec<Vec<(usize, usize)>> = vec![Vec::new(); compound_count.wrapping_add(1)];
 
     for edge in edges {
         match {
@@ -703,7 +699,7 @@ fn build_transformed_adjacency(
                 ::core::primitive::bool::then_some(lca >= n_real && lca < root_element, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    lca - n_real
+                    lca.wrapping_sub(n_real)
                 },
                 ::core::option::Option::None => {
                     continue;
@@ -735,7 +731,7 @@ fn build_transformed_adjacency(
         scope_edge_pairs[scope].push((a_index, b_index));
     }
 
-    // Upstream creates the root dummy first, then parent dummies in compound insertion order.
+
     add_dummy_for_scope(
         &mut adjacency,
         &scope_elements[root_scope],
@@ -783,8 +779,8 @@ fn lift_element(mut element: usize, mut steps: usize, ancestors: &[Vec<usize>]) 
             ::core::option::Option::None => {},
         }
 
-        steps >>= 1;
-        level += 1;
+        steps = steps.wrapping_shr(1_u32);
+        level = level.wrapping_add(1);
     }
 
     element
@@ -801,13 +797,13 @@ fn lowest_common_ancestor(
         ::core::primitive::bool::then_some(depth[a] > depth[b], ())
     } {
         ::core::option::Option::Some(()) => {
-            a = lift_element(a, depth[a] - depth[b], ancestors);
+            a = lift_element(a, depth[a].wrapping_sub(depth[b]), ancestors);
         },
         ::core::option::Option::None => match {
             ::core::primitive::bool::then_some(depth[b] > depth[a], ())
         } {
             ::core::option::Option::Some(()) => {
-                b = lift_element(b, depth[b] - depth[a], ancestors);
+                b = lift_element(b, depth[b].wrapping_sub(depth[a]), ancestors);
             },
             ::core::option::Option::None => {},
         },
@@ -898,8 +894,8 @@ fn add_dummy_for_scope(
     transformed_adj.push(Vec::new());
 
     for comp in components {
-        // Mirror `aux.connectComponents(...)` selection: pick the minimum-degree top-most node
-        // in the component, and keep the first one on ties (JS uses `<`, not `<=`).
+
+
         let mut best = top_most[comp[0]];
         let mut best_deg = match best {
             ElemKey::Leaf(leaf) => match leaf_deg.get(leaf).copied() {
@@ -934,13 +930,13 @@ fn add_dummy_for_scope(
             ElemKey::Leaf(leaf) => Some(leaf),
             ElemKey::Compound(compound) => compound_repr_leaf.get(compound).copied().flatten(),
         };
-        let rep_leaf = match rep_leaf {
+        let rep_leaf_2 = match rep_leaf {
             Some(matched_rep_leaf) => matched_rep_leaf,
             ::core::option::Option::None => continue,
         };
 
         match {
-            ::core::primitive::bool::then_some(rep_leaf >= transformed_adj.len(), ())
+            ::core::primitive::bool::then_some(rep_leaf_2 >= transformed_adj.len(), ())
         } {
             ::core::option::Option::Some(()) => {
                 continue;
@@ -948,8 +944,8 @@ fn add_dummy_for_scope(
             ::core::option::Option::None => {},
         }
 
-        transformed_adj[dummy_idx].push(rep_leaf);
-        transformed_adj[rep_leaf].push(dummy_idx);
+        transformed_adj[dummy_idx].push(rep_leaf_2);
+        transformed_adj[rep_leaf_2].push(dummy_idx);
     }
 }
 
@@ -1036,27 +1032,27 @@ fn bfs_fill_column(
                 INFINITY_HOPS
             },
             ::core::option::Option::None => {
-                (dist[i] as f64) * node_separation
+                <f64 as ::core::convert::From<::core::primitive::i32>>::from(dist[i]) * node_separation
             },
         };
         c[i][col] = d;
 
         match min_dist.as_deref_mut() {
-            Some(min_dist) => {
+            Some(min_dist_2) => {
                 match {
-                    ::core::primitive::bool::then_some(d < min_dist[i], ())
+                    ::core::primitive::bool::then_some(d < min_dist_2[i], ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        min_dist[i] = d;
+                        min_dist_2[i] = d;
                     },
                     ::core::option::Option::None => {},
                 }
 
                 match {
-                    ::core::primitive::bool::then_some(min_dist[i] > max_dist, ())
+                    ::core::primitive::bool::then_some(min_dist_2[i] > max_dist, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        max_dist = min_dist[i];
+                        max_dist = min_dist_2[i];
                         max_idx = i;
                     },
                     ::core::option::Option::None => {},
@@ -1079,10 +1075,10 @@ pub(super) struct SvdResult {
     pub(super) s: Vec<f64>,
 }
 
-// Port of layout-base `util/SVD.js` (JamaJS-derived) + `spectral.js` regularized inverse.
-// This avoids relying on external linear algebra implementations whose numeric behavior can
-// diverge enough to change the spectral basis on symmetric graphs (which cascades into different
-// FCoSE results and parity-root viewports).
+
+
+
+
 fn regularized_inverse_from_svd<W: WorkControl + ?Sized>(
     phi: &[Vec<f64>],
     work_control: &mut W,
@@ -1123,16 +1119,16 @@ fn regularized_inverse_from_svd<W: WorkControl + ?Sized>(
         ::core::option::Option::None => {},
     }
 
-    // The regularization and V * Sig * U^T multiply are separate from the SVD kernel. Charge the
-    // complete local tranche before allocating its output so rejection cannot leave partial work.
+
+
     work_control.charge(regularized_inverse_work_units(n)?)?;
 
-    // layout-base spectral.js:
-    // max_s = q[0]^3 where q is sorted descending by the SVD routine.
+
+
     let q0 = svd.s[0];
     let max_s = q0 * q0 * q0;
 
-    // Diagonal regularization values (a_Sig[i][i]).
+
     let mut sig_diag: Vec<f64> = vec![0.0; n];
 
     for i in 0..n {
@@ -1143,7 +1139,7 @@ fn regularized_inverse_from_svd<W: WorkControl + ?Sized>(
         let qi2 = qi * qi;
 
         match {
-            ::core::primitive::bool::then_some(qi2 == 0.0, ())
+            ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(qi2), ::core::num::FpCategory::Zero), ())
         } {
             ::core::option::Option::Some(()) => {
                 sig_diag[i] = 0.0;
@@ -1155,7 +1151,7 @@ fn regularized_inverse_from_svd<W: WorkControl + ?Sized>(
         sig_diag[i] = qi / (qi2 + (max_s / qi2));
     }
 
-    // INV = V * Sig * U^T
+
     let mut inv: Vec<Vec<f64>> = vec![vec![0.0; n]; n];
 
     for i in 0..n {
@@ -1205,18 +1201,18 @@ fn power_iteration<W: WorkControl + ?Sized>(
         ::core::option::Option::None => {},
     }
 
-    // Match upstream `spectral.js` RNG consumption order:
-    //
-    // ```
-    // for(i=0; i<nodeSize; i++){
-    //   Y1[i] = Math.random();
-    //   Y2[i] = Math.random();
-    // }
-    // ```
-    //
-    // Interleaving matters on symmetric graphs: consuming all `Y1` values first and then all
-    // `Y2` values yields a different RNG stream split and can rotate/reflect the spectral basis,
-    // which cascades into different FCoSE results.
+
+
+
+
+
+
+
+
+
+
+
+
     let mut y1: Vec<f64> = vec![0.0; n];
     let mut y2: Vec<f64> = vec![0.0; n];
 
@@ -1228,7 +1224,7 @@ fn power_iteration<W: WorkControl + ?Sized>(
     normalize_in_place(&mut y1);
     normalize_in_place(&mut y2);
 
-    let (v1, theta1) = match dominant_eigenvector(c, inv, y1, pi_tol, work_control)? {
+    let (v1, theta1) = match { let checked_value = dominant_eigenvector(c, inv, y1, pi_tol, work_control)?; checked_value } {
         Some(result) => result,
         None => return Ok(None),
     };
@@ -1259,8 +1255,8 @@ fn dominant_eigenvector<W: WorkControl + ?Sized>(
         work_control.charge(iteration_work)?;
         let v = y.clone();
         let t = mult_gamma(&v);
-        let t = mult_l(&t, c, inv);
-        let mut next = mult_gamma(&t);
+        let t_2 = mult_l(&t, c, inv);
+        let mut next = mult_gamma(&t_2);
         theta = dot(&v, &next);
         normalize_in_place(&mut next);
 
@@ -1315,8 +1311,8 @@ fn second_eigenvector<W: WorkControl + ?Sized>(
         }
 
         let t = mult_gamma(&v);
-        let t = mult_l(&t, c, inv);
-        let mut next = mult_gamma(&t);
+        let t_2 = mult_l(&t, c, inv);
+        let mut next = mult_gamma(&t_2);
         theta = dot(&v, &next);
         normalize_in_place(&mut next);
 
@@ -1390,8 +1386,8 @@ fn mult_gamma(v: &[f64]) -> Vec<f64> {
 
 #[must_use]
 fn mult_l(v: &[f64], c: &[Vec<f64>], inv: &[Vec<f64>]) -> Vec<f64> {
-    // layout-base `Matrix.multL`:
-    // result = -0.5 * C * INV * C^T * v
+
+
     let node_size = c.len();
 
     match node_size {
@@ -1465,7 +1461,7 @@ fn normalize_in_place(v: &mut [f64]) {
 
 #[must_use]
 fn svd_hypot(a: f64, b: f64) -> f64 {
-    // layout-base `SVD.hypot`.
+
     match {
         ::core::primitive::bool::then_some(a.abs() > b.abs(), ())
     } {
@@ -1474,7 +1470,7 @@ fn svd_hypot(a: f64, b: f64) -> f64 {
             a.abs() * (1.0 + r * r).sqrt()
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(b != 0.0, ())
+            ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(b), ::core::num::FpCategory::Zero), ())
         } {
             ::core::option::Option::Some(()) => {
                 let r = a / b;
@@ -1517,15 +1513,15 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
         ::core::option::Option::None => {},
     }
 
-    // The bidiagonalization and U/V construction loops have fixed bounds derived from the input
-    // shape. Charge them before cloning the matrix; the convergence-dependent QR phase below is
-    // charged once per actual outer iteration.
+
+
+
     work_control.charge(svd_setup_work_units(m, n)?)?;
 
     let mut a: Vec<Vec<f64>> = a_in.to_vec();
 
     let nu = m.min(n);
-    let mut s: Vec<f64> = vec![0.0; (m + 1).min(n)];
+    let mut s: Vec<f64> = vec![0.0; m.wrapping_add(1).min(n)];
     let mut u: Vec<Vec<f64>> = vec![vec![0.0; nu]; m];
     let mut v: Vec<Vec<f64>> = vec![vec![0.0; n]; n];
     let mut e: Vec<f64> = vec![0.0; n];
@@ -1551,7 +1547,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 }
 
                 match {
-                    ::core::primitive::bool::then_some(s[k] != 0.0, ())
+                    ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(s[k]), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         match {
@@ -1577,9 +1573,9 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
             ::core::option::Option::None => {},
         }
 
-        for j in (k + 1)..n {
+        for j in ::core::primitive::usize::wrapping_add(k, 1)..n {
             match {
-                ::core::primitive::bool::then_some(k < nct && s[k] != 0.0, ())
+                ::core::primitive::bool::then_some(k < nct && !::core::matches!(::core::primitive::f64::classify(s[k]), ::core::num::FpCategory::Zero), ())
             } {
                 ::core::option::Option::Some(()) => {
                     let mut t = 0.0;
@@ -1617,16 +1613,16 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
             ::core::option::Option::Some(()) => {
                 e[k] = 0.0;
 
-                for i in (k + 1)..n {
+                for i in ::core::primitive::usize::wrapping_add(k, 1)..n {
                     e[k] = svd_hypot(e[k], e[i]);
                 }
 
                 match {
-                    ::core::primitive::bool::then_some(e[k] != 0.0, ())
+                    ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(e[k]), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         match {
-                            ::core::primitive::bool::then_some(e[k + 1] < 0.0, ())
+                            ::core::primitive::bool::then_some(e[::core::primitive::usize::wrapping_add(k, 1)] < 0.0, ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 e[k] = -e[k];
@@ -1634,11 +1630,11 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                             ::core::option::Option::None => {},
                         }
 
-                        for i in (k + 1)..n {
+                        for i in ::core::primitive::usize::wrapping_add(k, 1)..n {
                             e[i] /= e[k];
                         }
 
-                        e[k + 1] += 1.0;
+                        e[::core::primitive::usize::wrapping_add(k, 1)] += 1.0;
                     },
                     ::core::option::Option::None => {},
                 }
@@ -1646,23 +1642,23 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 e[k] = -e[k];
 
                 match {
-                    ::core::primitive::bool::then_some((k + 1) < m && e[k] != 0.0, ())
+                    ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(k, 1) < m && !::core::matches!(::core::primitive::f64::classify(e[k]), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        for i in (k + 1)..m {
+                        for i in ::core::primitive::usize::wrapping_add(k, 1)..m {
                             work[i] = 0.0;
                         }
 
-                        for j in (k + 1)..n {
-                            for i in (k + 1)..m {
+                        for j in ::core::primitive::usize::wrapping_add(k, 1)..n {
+                            for i in ::core::primitive::usize::wrapping_add(k, 1)..m {
                                 work[i] += e[j] * a[i][j];
                             }
                         }
 
-                        for j in (k + 1)..n {
-                            let t = -e[j] / e[k + 1];
+                        for j in ::core::primitive::usize::wrapping_add(k, 1)..n {
+                            let t = -e[j] / e[::core::primitive::usize::wrapping_add(k, 1)];
 
-                            for i in (k + 1)..m {
+                            for i in ::core::primitive::usize::wrapping_add(k, 1)..m {
                                 a[i][j] += t * work[i];
                             }
                         }
@@ -1672,7 +1668,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
                 match ::core::primitive::bool::then_some(wantv, ()) {
                     ::core::option::Option::Some(()) => {
-                        for i in (k + 1)..n {
+                        for i in ::core::primitive::usize::wrapping_add(k, 1)..n {
                             v[i][k] = e[i];
                         }
                     },
@@ -1683,7 +1679,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
         }
     }
 
-    let p = n.min(m + 1);
+    let p = n.min(m.wrapping_add(1));
 
     match {
         ::core::primitive::bool::then_some(nct < n, ())
@@ -1698,21 +1694,21 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
         ::core::primitive::bool::then_some(m < p, ())
     } {
         ::core::option::Option::Some(()) => {
-            s[p - 1] = 0.0;
+            s[::core::primitive::usize::wrapping_sub(p, 1)] = 0.0;
         },
         ::core::option::Option::None => {},
     }
 
     match {
-        ::core::primitive::bool::then_some((nrt + 1) < p, ())
+        ::core::primitive::bool::then_some(::core::primitive::usize::wrapping_add(nrt, 1) < p, ())
     } {
         ::core::option::Option::Some(()) => {
-            e[nrt] = a[nrt][p - 1];
+            e[nrt] = a[nrt][::core::primitive::usize::wrapping_sub(p, 1)];
         },
         ::core::option::Option::None => {},
     }
 
-    e[p - 1] = 0.0;
+    e[::core::primitive::usize::wrapping_sub(p, 1)] = 0.0;
 
     match ::core::primitive::bool::then_some(wantu, ()) {
         ::core::option::Option::Some(()) => {
@@ -1724,16 +1720,16 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 u[j][j] = 1.0;
             }
 
-            let mut k = nct as i32 - 1;
+            let mut k = ::core::primitive::i32::wrapping_sub(nct as i32, 1);
 
             while k >= 0 {
                 let kk = k as usize;
 
                 match {
-                    ::core::primitive::bool::then_some(s[kk] != 0.0, ())
+                    ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(s[kk]), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        for j in (kk + 1)..nu {
+                        for j in kk.wrapping_add(1)..nu {
                             let mut t = 0.0;
 
                             for i in kk..m {
@@ -1766,7 +1762,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     },
                 }
 
-                k -= 1;
+                k = ::core::primitive::i32::wrapping_sub(k, 1);
             }
         },
         ::core::option::Option::None => {},
@@ -1774,25 +1770,25 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
     match ::core::primitive::bool::then_some(wantv, ()) {
         ::core::option::Option::Some(()) => {
-            let mut k = n as i32 - 1;
+            let mut k = ::core::primitive::i32::wrapping_sub(n as i32, 1);
 
             while k >= 0 {
                 let kk = k as usize;
 
                 match {
-                    ::core::primitive::bool::then_some(kk < nrt && e[kk] != 0.0, ())
+                    ::core::primitive::bool::then_some(kk < nrt && !::core::matches!(::core::primitive::f64::classify(e[kk]), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        for j in (kk + 1)..nu {
+                        for j in kk.wrapping_add(1)..nu {
                             let mut t = 0.0;
 
-                            for i in (kk + 1)..n {
+                            for i in kk.wrapping_add(1)..n {
                                 t += v[i][kk] * v[i][j];
                             }
 
-                            t = -t / v[kk + 1][kk];
+                            t = -t / v[kk.wrapping_add(1)][kk];
 
-                            for i in (kk + 1)..n {
+                            for i in kk.wrapping_add(1)..n {
                                 v[i][j] += t * v[i][kk];
                             }
                         }
@@ -1805,14 +1801,14 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 }
 
                 v[kk][kk] = 1.0;
-                k -= 1;
+                k = ::core::primitive::i32::wrapping_sub(k, 1);
             }
         },
         ::core::option::Option::None => {},
     }
 
     let mut p_i32 = p as i32;
-    let pp = (p - 1) as i32;
+    let pp = ::core::primitive::usize::wrapping_sub(p, 1) as i32;
     let mut iter = 0i32;
     let max_outer_iterations = p
         .max(1)
@@ -1833,13 +1829,13 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
             ::core::option::Option::None => {},
         }
 
-        outer_iterations += 1;
+        outer_iterations = outer_iterations.wrapping_add(1);
         work_control.charge(svd_qr_iteration_work_units(m, n, p_i32 as usize)?)?;
 
         let mut k: i32;
         let kase: i32;
 
-        k = p_i32 - 2;
+        k = ::core::primitive::i32::wrapping_sub(p_i32, 2);
 
         'inner_while_2: while k >= -1 {
             match {
@@ -1854,7 +1850,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
             let kk = k as usize;
 
             match {
-                ::core::primitive::bool::then_some(e[kk].abs() <= tiny + eps * (s[kk].abs() + s[kk + 1].abs()), ())
+                ::core::primitive::bool::then_some(e[kk].abs() <= tiny + eps * (s[kk].abs() + s[kk.wrapping_add(1)].abs()), ())
             } {
                 ::core::option::Option::Some(()) => {
                     e[kk] = 0.0;
@@ -1863,17 +1859,17 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 ::core::option::Option::None => {},
             }
 
-            k -= 1;
+            k = ::core::primitive::i32::wrapping_sub(k, 1);
         }
 
         match {
-            ::core::primitive::bool::then_some(k == p_i32 - 2, ())
+            ::core::primitive::bool::then_some(k == ::core::primitive::i32::wrapping_sub(p_i32, 2), ())
         } {
             ::core::option::Option::Some(()) => {
                 kase = 4;
             },
             ::core::option::Option::None => {
-                let mut ks = p_i32 - 1;
+                let mut ks = ::core::primitive::i32::wrapping_sub(p_i32, 1);
 
                 'inner_while_2: while ks >= k {
                     match {
@@ -1887,7 +1883,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
                     let ksu = ks as usize;
                     let t = (if ks != p_i32 { e[ksu].abs() } else { 0.0 })
-                        + (if ks != k + 1 { e[ksu - 1].abs() } else { 0.0 });
+                        + (if ks != ::core::primitive::i32::wrapping_add(k, 1) { e[ksu.wrapping_sub(1)].abs() } else { 0.0 });
 
                     match {
                         ::core::primitive::bool::then_some(s[ksu].abs() <= tiny + eps * t, ())
@@ -1899,7 +1895,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                         ::core::option::Option::None => {},
                     }
 
-                    ks -= 1;
+                    ks = ::core::primitive::i32::wrapping_sub(ks, 1);
                 }
 
                 match {
@@ -1909,13 +1905,13 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                         kase = 3;
                     },
                     ::core::option::Option::None => match {
-                        ::core::primitive::bool::then_some(ks == p_i32 - 1, ())
+                        ::core::primitive::bool::then_some(ks == ::core::primitive::i32::wrapping_sub(p_i32, 1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             kase = 1;
                         },
                         ::core::option::Option::None => {
-                            // kase = 2
+
                             k = ks;
                             kase = 2;
                         },
@@ -1924,13 +1920,13 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
             },
         }
 
-        k += 1;
+        k = ::core::primitive::i32::wrapping_add(k, 1);
 
         match kase {
             1 => {
-                let mut f = e[(p_i32 - 2) as usize];
-                e[(p_i32 - 2) as usize] = 0.0;
-                let mut j = p_i32 - 2;
+                let mut f = e[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize];
+                e[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize] = 0.0;
+                let mut j = ::core::primitive::i32::wrapping_sub(p_i32, 2);
 
                 while j >= k {
                     let ju = j as usize;
@@ -1943,8 +1939,8 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                         ::core::primitive::bool::then_some(j != k, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            f = -sn * e[(j - 1) as usize];
-                            e[(j - 1) as usize] *= cs;
+                            f = -sn * e[::core::primitive::i32::wrapping_sub(j, 1) as usize];
+                            e[::core::primitive::i32::wrapping_sub(j, 1) as usize] *= cs;
                         },
                         ::core::option::Option::None => {},
                     }
@@ -1952,24 +1948,24 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     match ::core::primitive::bool::then_some(wantv, ()) {
                         ::core::option::Option::Some(()) => {
                             for i in 0..n {
-                                let t2 = cs * v[i][ju] + sn * v[i][(p_i32 - 1) as usize];
-                                v[i][(p_i32 - 1) as usize] =
-                                    -sn * v[i][ju] + cs * v[i][(p_i32 - 1) as usize];
+                                let t2 = cs * v[i][ju] + sn * v[i][::core::primitive::i32::wrapping_sub(p_i32, 1) as usize];
+                                v[i][::core::primitive::i32::wrapping_sub(p_i32, 1) as usize] =
+                                    -sn * v[i][ju] + cs * v[i][::core::primitive::i32::wrapping_sub(p_i32, 1) as usize];
                                 v[i][ju] = t2;
                             }
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    j -= 1;
+                    j = ::core::primitive::i32::wrapping_sub(j, 1);
                 }
             }
             2 => {
-                let mut f = e[(k - 1) as usize];
-                e[(k - 1) as usize] = 0.0;
+                let mut f = e[::core::primitive::i32::wrapping_sub(k, 1) as usize];
+                e[::core::primitive::i32::wrapping_sub(k, 1) as usize] = 0.0;
                 let mut j = k;
 
-                while j < p_i32 {
+                for _ in (::core::ops::Range { start: j, end: p_i32 }) {
                     let ju = j as usize;
                     let t = svd_hypot(s[ju], f);
                     let cs = s[ju] / t;
@@ -1981,27 +1977,27 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     match ::core::primitive::bool::then_some(wantu, ()) {
                         ::core::option::Option::Some(()) => {
                             for i in 0..m {
-                                let t2 = cs * u[i][ju] + sn * u[i][(k - 1) as usize];
-                                u[i][(k - 1) as usize] = -sn * u[i][ju] + cs * u[i][(k - 1) as usize];
+                                let t2 = cs * u[i][ju] + sn * u[i][::core::primitive::i32::wrapping_sub(k, 1) as usize];
+                                u[i][::core::primitive::i32::wrapping_sub(k, 1) as usize] = -sn * u[i][ju] + cs * u[i][::core::primitive::i32::wrapping_sub(k, 1) as usize];
                                 u[i][ju] = t2;
                             }
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    j += 1;
+                    j = (::core::num::Wrapping(j) + ::core::num::Wrapping(1)).0;
                 }
             }
             3 => {
-                let scale = s[(p_i32 - 1) as usize]
+                let scale = s[::core::primitive::i32::wrapping_sub(p_i32, 1) as usize]
                     .abs()
-                    .max(s[(p_i32 - 2) as usize].abs())
-                    .max(e[(p_i32 - 2) as usize].abs())
+                    .max(s[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize].abs())
+                    .max(e[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize].abs())
                     .max(s[k as usize].abs())
                     .max(e[k as usize].abs());
-                let sp = s[(p_i32 - 1) as usize] / scale;
-                let spm1 = s[(p_i32 - 2) as usize] / scale;
-                let epm1 = e[(p_i32 - 2) as usize] / scale;
+                let sp = s[::core::primitive::i32::wrapping_sub(p_i32, 1) as usize] / scale;
+                let spm1 = s[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize] / scale;
+                let epm1 = e[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize] / scale;
                 let sk = s[k as usize] / scale;
                 let ek = e[k as usize] / scale;
                 let b = ((spm1 + sp) * (spm1 - sp) + epm1 * epm1) / 2.0;
@@ -2009,7 +2005,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                 let mut shift = 0.0;
 
                 match {
-                    ::core::primitive::bool::then_some(b != 0.0 || c_val != 0.0, ())
+                    ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(b), ::core::num::FpCategory::Zero) || !::core::matches!(::core::primitive::f64::classify(c_val), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         shift = (b * b + c_val).sqrt();
@@ -2033,7 +2029,7 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
                 let mut j = k;
 
-                while j < p_i32 - 1 {
+                for _ in (::core::ops::Range { start: j, end: ::core::primitive::i32::wrapping_sub(p_i32, 1) }) {
                     let ju = j as usize;
                     let mut t = svd_hypot(f, g);
                     let mut cs = f / t;
@@ -2041,21 +2037,21 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
 
                     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(j), &::core::convert::identity(k)); _explicit_ordering } {
                         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-                            e[(j - 1) as usize] = t;
+                            e[::core::primitive::i32::wrapping_sub(j, 1) as usize] = t;
                         },
                         ::core::cmp::Ordering::Equal => {},
                     }
 
                     f = cs * s[ju] + sn * e[ju];
                     e[ju] = cs * e[ju] - sn * s[ju];
-                    g = sn * s[ju + 1];
-                    s[ju + 1] *= cs;
+                    g = sn * s[ju.wrapping_add(1)];
+                    s[ju.wrapping_add(1)] *= cs;
 
                     match ::core::primitive::bool::then_some(wantv, ()) {
                         ::core::option::Option::Some(()) => {
                             for i in 0..n {
-                                t = cs * v[i][ju] + sn * v[i][ju + 1];
-                                v[i][ju + 1] = -sn * v[i][ju] + cs * v[i][ju + 1];
+                                t = cs * v[i][ju] + sn * v[i][ju.wrapping_add(1)];
+                                v[i][ju.wrapping_add(1)] = -sn * v[i][ju] + cs * v[i][ju.wrapping_add(1)];
                                 v[i][ju] = t;
                             }
                         },
@@ -2066,29 +2062,29 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     cs = f / t;
                     sn = g / t;
                     s[ju] = t;
-                    f = cs * e[ju] + sn * s[ju + 1];
-                    s[ju + 1] = -sn * e[ju] + cs * s[ju + 1];
-                    g = sn * e[ju + 1];
-                    e[ju + 1] *= cs;
+                    f = cs * e[ju] + sn * s[ju.wrapping_add(1)];
+                    s[ju.wrapping_add(1)] = -sn * e[ju] + cs * s[ju.wrapping_add(1)];
+                    g = sn * e[ju.wrapping_add(1)];
+                    e[ju.wrapping_add(1)] *= cs;
 
                     match {
                         ::core::primitive::bool::then_some(wantu && (j as usize) < m.saturating_sub(1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..m {
-                                t = cs * u[i][ju] + sn * u[i][ju + 1];
-                                u[i][ju + 1] = -sn * u[i][ju] + cs * u[i][ju + 1];
+                                t = cs * u[i][ju] + sn * u[i][ju.wrapping_add(1)];
+                                u[i][ju.wrapping_add(1)] = -sn * u[i][ju] + cs * u[i][ju.wrapping_add(1)];
                                 u[i][ju] = t;
                             }
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    j += 1;
+                    j = (::core::num::Wrapping(j) + ::core::num::Wrapping(1)).0;
                 }
 
-                e[(p_i32 - 2) as usize] = f;
-                iter += 1;
+                e[::core::primitive::i32::wrapping_sub(p_i32, 2) as usize] = f;
+                iter = ::core::primitive::i32::wrapping_add(iter, 1);
             }
             4 => {
                 let ku = k as usize;
@@ -2116,11 +2112,11 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     ::core::option::Option::None => {},
                 }
 
-                'inner_while_2: while k < pp {
-                    let ku = k as usize;
+                'inner_while_2: for _ in (::core::ops::Range { start: k, end: pp }) {
+                    let ku_2 = k as usize;
 
                     match {
-                        ::core::primitive::bool::then_some(s[ku] >= s[ku + 1], ())
+                        ::core::primitive::bool::then_some(s[ku_2] >= s[ku_2.wrapping_add(1)], ())
                     } {
                         ::core::option::Option::Some(()) => {
                             break 'inner_while_2;
@@ -2128,14 +2124,14 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                         ::core::option::Option::None => {},
                     }
 
-                    s.swap(ku, ku + 1);
+                    s.swap(ku_2, ku_2.wrapping_add(1));
 
                     match {
                         ::core::primitive::bool::then_some(wantv && (k as usize) < n.saturating_sub(1), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..n {
-                                v[i].swap(ku + 1, ku);
+                                v[i].swap(ku_2.wrapping_add(1), ku_2);
                             }
                         },
                         ::core::option::Option::None => {},
@@ -2146,22 +2142,22 @@ fn svd_jama_controlled<W: WorkControl + ?Sized>(
                     } {
                         ::core::option::Option::Some(()) => {
                             for i in 0..m {
-                                u[i].swap(ku + 1, ku);
+                                u[i].swap(ku_2.wrapping_add(1), ku_2);
                             }
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    k += 1;
+                    k = (::core::num::Wrapping(k) + ::core::num::Wrapping(1)).0;
                 }
 
                 iter = 0;
-                p_i32 -= 1;
+                p_i32 = ::core::primitive::i32::wrapping_sub(p_i32, 1);
             }
             _ => {}
         }
 
-        // Prevent pathological infinite loops.
+
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(iter), &::core::convert::identity(10_000)); _explicit_ordering } {
             ::core::cmp::Ordering::Greater => {
                 return Ok(None);

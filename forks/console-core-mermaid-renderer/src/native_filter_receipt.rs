@@ -190,7 +190,6 @@ impl NativeSvgFilterApplication {
         &self.stages
     }
 
-    /// Finite paint envelope in top/right/bottom/left order, shared with SVG lowering.
     #[must_use]
     pub fn paint_outsets(&self) -> Option<[f64; 4]> {
         if self.composition == EffectComposition::Independent {
@@ -216,10 +215,6 @@ impl NativeSvgFilterApplication {
     }
 }
 
-/// Opaque equality receipt for exact bounded shadow applications emitted by family writers.
-///
-/// The exporter reconstructs it independently from terminal SVG and its resolved `usvg` tree.
-/// Filter applications are unordered; stages inside an application are ordered.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NativeSvgFilterReceipt {

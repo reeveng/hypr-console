@@ -9,10 +9,6 @@ use super::{
     RenderSemanticModel, ThemeCompatibilityRecipe,
 };
 
-/// Caller-authored configuration and identity for an ordinary model-to-output operation.
-///
-/// All provided values are caller-owned. This route declares no source-derived compatibility
-/// residuals or palette authority, including when values equal a selected theme recipe.
 #[derive(Debug, Clone)]
 pub struct AuthoredPresentationMetadata {
     pub diagram_type: String,
@@ -52,11 +48,6 @@ pub enum PresentationDataError {
     },
 }
 
-/// Immutable full model, metadata, resolved output family, and paired context declarations.
-///
-/// This type validates data relationships. It does not authenticate its producer or certify that
-/// source preprocessing, parsing, or configuration admission ran. Core's closed parsed-result
-/// wrapper retains that distinct guarantee. Output owners still perform their actual admission.
 #[derive(Debug, Clone)]
 pub struct PresentationDiagram {
     metadata: PresentationMetadata,
@@ -66,7 +57,6 @@ pub struct PresentationDiagram {
 }
 
 impl PresentationDiagram {
-    /// Constructs an ordinary caller-authored model with no inferred source ownership.
     pub fn try_new(
         metadata: AuthoredPresentationMetadata,
         model: RenderSemanticModel,
@@ -81,7 +71,7 @@ impl PresentationDiagram {
             control,
         )?; checked_value } {
             Ok(config) => config,
-            Err(error) => return Ok(Err(error.into())),
+            Err(error) => return Ok(Err(<crate::presentation::input::PresentationDataError as ::core::convert::From<crate::presentation::error::PresentationConfigError>>::from(error))),
         };
         let effective_config = match metadata.theme_recipe {
             Some(recipe) => {
@@ -94,8 +84,8 @@ impl PresentationDiagram {
                     construction_policy,
                     control,
                 )?; checked_value_2 } {
-                    Ok(config) => config,
-                    Err(error) => return Ok(Err(error.into())),
+                    Ok(config_2) => config_2,
+                    Err(error) => return Ok(Err(<crate::presentation::input::PresentationDataError as ::core::convert::From<crate::presentation::error::PresentationConfigError>>::from(error))),
                 }
             },
             ::core::option::Option::None => {
@@ -116,11 +106,6 @@ impl PresentationDiagram {
         )
     }
 
-    /// Checks explicitly declared frozen data without reconstructing a producer's history.
-    ///
-    /// Construction budgets bound validation scratch before family indexes are allocated. They
-    /// are independent of later output admission. A source producer with already-admitted data
-    /// may select an unbounded construction policy without granting any source authority here.
     pub fn try_from_frozen(
         metadata: PresentationMetadata,
         model: RenderSemanticModel,
@@ -161,14 +146,16 @@ impl PresentationDiagram {
             }));
         }
 
-        match crate::resources::check_presentation_construction(
+        let check_presentation_construction = crate::resources::check_presentation_construction(
                 &model,
                 &context,
                 construction_policy,
                 control,
-            )? {
+            )?;
+
+        match check_presentation_construction {
             Err(error) => {
-                return Ok(Err(error.into()));
+                return Ok(Err(<_ as ::core::convert::Into<crate::presentation::input::PresentationDataError>>::into(error)));
             },
             ::core::result::Result::Ok(_) => {},
         }
@@ -288,7 +275,9 @@ fn validate_family_context(
         #[cfg(feature = "diagram-class")]
         (RenderSemanticModel::Class(model), PresentationContext::Class(facts)) => {
             {
-                match facts.validate_for_model_controlled(model, control)? {
+                let validate_for_model_controlled = facts.validate_for_model_controlled(model, control)?;
+
+                match validate_for_model_controlled {
                     Err(message) => {
                         return Ok(Err(PresentationDataError::FamilyContext {
                             family: "class",

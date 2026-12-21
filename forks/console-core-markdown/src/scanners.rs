@@ -1,24 +1,21 @@
-// Copyright 2015 Google Inc. All rights reserved.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.
-
 //! Scanners for fragments of CommonMark syntax
+//!
+//! Copyright 2015 Google Inc. All rights reserved.
+//! Permission is hereby granted, free of charge, to any person obtaining a copy
+//! of this software and associated documentation files (the "Software"), to deal
+//! in the Software without restriction, including without limitation the rights
+//! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//! copies of the Software, and to permit persons to whom the Software is
+//! furnished to do so, subject to the following conditions:
+//! The above copyright notice and this permission notice shall be included in
+//! all copies or substantial portions of the Software.
+//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+//! THE SOFTWARE.
 
 use std::char;
 
@@ -96,8 +93,6 @@ const HTML_TAGS: [&str; 62] = [
     "ul",
 ];
 
-/// Analysis of the beginning of a line, including indentation and container
-/// markers.
 #[derive(Clone)]
 pub(crate) struct LineStart<'a> {
     bytes: &'a [u8],
@@ -141,45 +136,42 @@ impl<'a> LineStart<'a> {
         }
     }
 
-    /// Try to scan a number of spaces.
-    ///
-    /// Returns true if all spaces were consumed.
-    ///
-    /// Note: consumes some spaces even if not successful.
     pub(crate) fn scan_space(&mut self, n_space: usize) -> bool {
         self.scan_space_inner(n_space) == 0
     }
 
-    /// Scan a number of spaces up to a maximum.
-    ///
-    /// Returns number of spaces scanned.
     pub(crate) fn scan_space_upto(&mut self, n_space: usize) -> usize {
-        n_space - self.scan_space_inner(n_space)
+        (::core::num::Wrapping(n_space) - ::core::num::Wrapping(self.scan_space_inner(n_space))).0
     }
 
-    /// Returns unused remainder of spaces.
     fn scan_space_inner(&mut self, mut n_space: usize) -> usize {
 
 
         let n_from_remaining = self.spaces_remaining.min(n_space);
-        self.spaces_remaining -= n_from_remaining;
-        n_space -= n_from_remaining;
+
+        match (n_from_remaining, &mut self.spaces_remaining) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (n_from_remaining, &mut n_space) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) - ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         while n_space > 0 && self.ix < self.bytes.len() {
             match self.bytes[self.ix] {
                 b' ' => {
-                    self.ix += 1;
-                    n_space -= 1;
+                    match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    n_space = (::core::num::Wrapping(n_space) - ::core::num::Wrapping(1)).0;
                 }
                 b'\t' => {
-                    let spaces = (::core::num::Wrapping(4) - ::core::num::Wrapping((self.ix - self.tab_start).wrapping_rem(4))).0;
-                    self.ix += 1;
+                    let spaces = (::core::num::Wrapping(4) - ::core::num::Wrapping(self.ix.wrapping_sub(self.tab_start).wrapping_rem(4))).0;
+
+                    match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     self.tab_start = self.ix;
                     let n = spaces.min(n_space);
-                    n_space -= n;
+
+                    match (n, &mut n_space) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) - ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
 
-                    self.spaces_remaining = spaces - n;
+                    self.spaces_remaining = ::core::primitive::usize::wrapping_sub(spaces, n);
                 }
                 _ => break,
             }
@@ -188,16 +180,15 @@ impl<'a> LineStart<'a> {
         n_space
     }
 
-    /// Scan all available ASCII whitespace (not including eol).
     pub(crate) fn scan_all_space(&mut self) {
         self.spaces_remaining = 0;
-        self.ix += self.bytes[self.ix..]
+
+        match (self.bytes[self.ix..]
             .iter()
             .take_while(|&&b| b == b' ' || b == b'\t')
-            .count();
+            .count(), &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
-    /// Determine whether we're at end of line (includes end of file).
     #[must_use]
     pub(crate) fn is_at_eol(&self) -> bool {
         match self.bytes
@@ -214,7 +205,8 @@ impl<'a> LineStart<'a> {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                self.ix += 1;
+                match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 true
             },
             ::core::option::Option::None => {
@@ -233,6 +225,7 @@ impl<'a> LineStart<'a> {
         ];
 
         let rest = self.bytes.get(self.ix..)?;
+
         for &(tag, kind) in TAGS {
             match rest.get(..tag.len()) {
                 Some(prefix) if prefix.eq_ignore_ascii_case(tag) => {
@@ -262,7 +255,8 @@ impl<'a> LineStart<'a> {
                     ::core::option::Option::Some(()) => {
                         match scan_blank_line(&self.bytes[self.ix..]) {
                             Some(nl) => {
-                                self.ix += nl;
+                                match (nl, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                                 tag
                             },
                             ::core::option::Option::None => {
@@ -305,17 +299,6 @@ impl<'a> LineStart<'a> {
         }
     }
 
-    /// Scan a definition marker.
-    ///
-    /// Definition markers are single colons, preceded by at most three spaces
-    /// and followed by at most three spaces. The indentation of following
-    /// lines is equal to the whole size of the marker, including the colon.
-    ///
-    /// If one is found, it will make the preceding paragraph into a definition
-    /// list title.
-    ///
-    /// Return value is the amount of indentation, or `None` if it's not a
-    /// definition list marker.
     pub(crate) fn scan_definition_list_definition_marker_with_indent(
         &mut self,
         indent: usize,
@@ -335,11 +318,11 @@ impl<'a> LineStart<'a> {
                 } {
                     ::core::option::Option::Some(()) => {
                         *self = save_2;
-                        Some(indent + 1 + self.scan_space_upto(1))
+                        Some((::core::num::Wrapping((::core::num::Wrapping(indent) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(self.scan_space_upto(1))).0)
                     },
                     ::core::option::Option::None => {
                         *self = save_2;
-                        Some(indent + 1 + self.scan_space_upto(5))
+                        Some((::core::num::Wrapping((::core::num::Wrapping(indent) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(self.scan_space_upto(5))).0)
                     },
                 }
             },
@@ -350,11 +333,6 @@ impl<'a> LineStart<'a> {
         }
     }
 
-    /// Scan a list marker.
-    ///
-    /// Return value is the character, the start index, and the indent in spaces.
-    /// For ordered list markers, the character will be one of b'.' or b')'. For
-    /// bullet list markers, it will be one of b'-', b'+', or b'*'.
     pub(crate) fn scan_list_marker_with_indent(
         &mut self,
         indent: usize,
@@ -392,14 +370,14 @@ impl<'a> LineStart<'a> {
                             ::core::option::Option::None => {},
                         }
 
-                        self.ix += 1;
+                        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                         match {
                             let _explicit_decision = ::core::primitive::bool::then_some(self.scan_space(1) || self.is_at_eol(), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
-                                return self.finish_list_marker(c, 0, indent + 2);
+                                return self.finish_list_marker(c, 0, (::core::num::Wrapping(indent) + ::core::num::Wrapping(2)).0);
                             },
                             ::core::option::Option::None => {},
                         }
@@ -410,19 +388,19 @@ impl<'a> LineStart<'a> {
                     } {
                         ::core::option::Option::Some(()) => {
                             let start_ix = self.ix;
-                            let mut ix = self.ix + 1;
-                            let mut val = u64::from(c - b'0');
+                            let mut ix = self.ix.wrapping_add(1);
+                            let mut val = u64::from(::core::primitive::u8::wrapping_sub(c, b'0'));
 
-                            while ix < self.bytes.len() && ix - start_ix < 10 {
+                            while ix < self.bytes.len() && ix.wrapping_sub(start_ix) < 10 {
                                 let c_2 = self.bytes[ix];
-                                ix += 1;
+                                ix = ix.wrapping_add(1);
 
                                 match {
                                     let _explicit_decision = ::core::primitive::bool::then_some(c_2.is_ascii_digit(), ());
                                     _explicit_decision
                                 } {
                                     ::core::option::Option::Some(()) => {
-                                        val = val * 10 + u64::from(c_2 - b'0');
+                                        val = ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_mul(val, 10), u64::from(::core::primitive::u8::wrapping_sub(c_2, b'0')));
                                     },
                                     ::core::option::Option::None => match {
                                         let _explicit_decision = ::core::primitive::bool::then_some(c_2 == b')' || c_2 == b'.', ());
@@ -436,7 +414,7 @@ impl<'a> LineStart<'a> {
                                                 _explicit_decision
                                             } {
                                                 ::core::option::Option::Some(()) => {
-                                                    return self.finish_list_marker(c_2, val, indent + 1 + ix - start_ix);
+                                                    return self.finish_list_marker(c_2, val, (::core::num::Wrapping((::core::num::Wrapping(indent) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(ix)).0.wrapping_sub(start_ix));
                                                 },
                                                 ::core::option::Option::None => {
                                                     break;
@@ -487,7 +465,7 @@ impl<'a> LineStart<'a> {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                indent += post_indent;
+                match (post_indent, &mut indent) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
             },
             ::core::option::Option::None => {
                 *self = save;
@@ -497,8 +475,6 @@ impl<'a> LineStart<'a> {
         Some((c, start, indent))
     }
 
-    /// Returns Some(is_checked) when a task list marker was found. Resets itself
-    /// to original state otherwise.
     pub(crate) fn scan_task_list_marker(&mut self) -> Option<bool> {
         let save = self.clone();
         self.scan_space_upto(3);
@@ -516,11 +492,13 @@ impl<'a> LineStart<'a> {
 
         let is_checked = match self.bytes.get(self.ix) {
             Some(&c) if is_ascii_whitespace_no_nl(c) => {
-                self.ix += 1;
+                match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 false
             }
             Some(b'x') | Some(b'X') => {
-                self.ix += 1;
+                match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 true
             }
             _ => {
@@ -672,12 +650,12 @@ pub(crate) fn scan_eol(bytes: &[u8]) -> Option<usize> {
 #[must_use]
 pub(crate) fn scan_blank_line(bytes: &[u8]) -> Option<usize> {
     let i = scan_whitespace_no_nl(bytes);
-    scan_eol(&bytes[i..]).map(|n| i + n)
+    scan_eol(&bytes[i..]).map(|n| i.wrapping_add(n))
 }
 
 #[must_use]
 pub(crate) fn scan_nextline(bytes: &[u8]) -> usize {
-    memchr(b'\n', bytes).map_or(bytes.len(), |x| x + 1)
+    memchr(b'\n', bytes).map_or(bytes.len(), |x| ::core::primitive::usize::wrapping_add(x, 1))
 }
 
 
@@ -711,9 +689,12 @@ pub(crate) fn scan_closing_code_fence(
         ::core::option::Option::None => {},
     }
 
-    i += num_fence_chars_found;
+    match (num_fence_chars_found, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let num_trailing_spaces = scan_ch_repeat(&bytes[i..], b' ');
-    i += num_trailing_spaces;
+
+    match (num_trailing_spaces, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     scan_eol(&bytes[i..]).map(|_| i)
 }
 
@@ -746,9 +727,12 @@ pub(crate) fn scan_closing_metadata_block(bytes: &[u8], fence_char: u8) -> Optio
         },
     }
 
-    i += num_fence_chars_found;
+    match (num_fence_chars_found, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let num_trailing_spaces = scan_ch_repeat(&bytes[i..], b' ');
-    i += num_trailing_spaces;
+
+    match (num_trailing_spaces, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     scan_eol(&bytes[i..]).map(|_| i)
 }
 
@@ -763,7 +747,7 @@ pub(crate) fn calc_indent(text: &[u8], max: usize) -> (usize, usize) {
 
         match b {
             b' ' => {
-                spaces += 1;
+                spaces = ::core::primitive::usize::wrapping_add(spaces, 1);
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(spaces == max, ());
@@ -776,7 +760,7 @@ pub(crate) fn calc_indent(text: &[u8], max: usize) -> (usize, usize) {
                 }
             }
             b'\t' => {
-                let new_spaces = spaces + 4 - (spaces & 3);
+                let new_spaces = ::core::primitive::usize::wrapping_add(spaces, 4).wrapping_sub(spaces & 3);
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(new_spaces > max, ());
@@ -797,13 +781,6 @@ pub(crate) fn calc_indent(text: &[u8], max: usize) -> (usize, usize) {
     (offset, spaces)
 }
 
-/// Scan hrule opening sequence.
-///
-/// Returns Ok(x) when it finds an hrule, where x is the
-/// size of line containing the hrule, including the trailing newline.
-///
-/// Returns Err(x) when it does not find an hrule and x is
-/// the offset in data before no hrule can appear.
 pub(crate) fn scan_hrule(bytes: &[u8]) -> Result<usize, usize> {
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(bytes.len() < 3, ());
@@ -833,20 +810,21 @@ pub(crate) fn scan_hrule(bytes: &[u8]) -> Result<usize, usize> {
     while i < bytes.len() {
         match bytes[i] {
             b'\n' | b'\r' => {
-                i += match scan_eol(&bytes[i..]) {
+                match (match scan_eol(&bytes[i..]) {
                     ::core::option::Option::Some(present) => present,
                     ::core::option::Option::None => 0,
-                };
+                }, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 break;
             }
             c2 if c2 == c => {
-                n += 1;
+                n = ::core::primitive::i32::wrapping_add(n, 1);
             }
             b' ' | b'\t' => (),
             _ => return Err(i),
         }
 
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
     }
 
     match {
@@ -862,9 +840,6 @@ pub(crate) fn scan_hrule(bytes: &[u8]) -> Result<usize, usize> {
     }
 }
 
-/// Scan an ATX heading opening sequence.
-///
-/// Returns number of bytes in prefix and level.
 #[must_use]
 pub(crate) fn scan_atx_heading(data: &[u8]) -> Option<HeadingLevel> {
     let level = scan_ch_repeat(data, b'#');
@@ -882,9 +857,6 @@ pub(crate) fn scan_atx_heading(data: &[u8]) -> Option<HeadingLevel> {
     }
 }
 
-/// Scan a setext heading underline.
-///
-/// Returns number of bytes in line (including trailing newline) and level.
 #[must_use]
 pub(crate) fn scan_setext_heading(data: &[u8]) -> Option<(usize, HeadingLevel)> {
     let c = ::core::option::Option::<&_>::copied(data.first())?;
@@ -901,8 +873,10 @@ pub(crate) fn scan_setext_heading(data: &[u8]) -> Option<(usize, HeadingLevel)> 
             },
         },
     };
-    let mut i = 1 + scan_ch_repeat(&data[1..], c);
-    i += scan_blank_line(&data[i..])?;
+    let mut i = scan_ch_repeat(&data[1..], c).wrapping_add(1);
+
+    match (scan_blank_line(&data[i..])?, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     Some((i, level))
 }
 
@@ -934,7 +908,7 @@ pub(crate) fn scan_table_head(data: &[u8]) -> (usize, Vec<Alignment>) {
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            i += 1;
+            i = i.wrapping_add(1);
             found_pipe = true;
         },
         ::core::option::Option::None => {},
@@ -943,7 +917,8 @@ pub(crate) fn scan_table_head(data: &[u8]) -> (usize, Vec<Alignment>) {
     for c in &data[i..] {
         match scan_eol(&data[i..]) {
             Some(n) => {
-                i += n;
+                match (n, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 break;
             },
             ::core::option::Option::None => {},
@@ -990,7 +965,7 @@ pub(crate) fn scan_table_head(data: &[u8]) -> (usize, Vec<Alignment>) {
             }
         }
 
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     match {
@@ -1018,9 +993,6 @@ pub(crate) fn scan_table_head(data: &[u8]) -> (usize, Vec<Alignment>) {
     (i, cols)
 }
 
-/// Scan code fence.
-///
-/// Returns number of bytes scanned and the char that is repeated to make the code fence.
 #[must_use]
 pub(crate) fn scan_code_fence(data: &[u8]) -> Option<(usize, u8)> {
     let c = ::core::option::Option::<&_>::copied(data.first())?;
@@ -1035,7 +1007,7 @@ pub(crate) fn scan_code_fence(data: &[u8]) -> Option<(usize, u8)> {
         ::core::option::Option::None => {},
     }
 
-    let i = 1 + scan_ch_repeat(&data[1..], c);
+    let i = scan_ch_repeat(&data[1..], c).wrapping_add(1);
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(i >= 3, ());
@@ -1045,10 +1017,10 @@ pub(crate) fn scan_code_fence(data: &[u8]) -> Option<(usize, u8)> {
             match c {
                 b'`' => {
                     let suffix = &data[i..];
-                    let next_line = i + scan_nextline(suffix);
+                    let next_line = i.wrapping_add(scan_nextline(suffix));
 
                     match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(suffix[..(next_line - i)].iter().any(|&b| b == b'`'), ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(suffix[..next_line.wrapping_sub(i)].iter().any(|&b| b == b'`'), ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
@@ -1068,14 +1040,6 @@ pub(crate) fn scan_code_fence(data: &[u8]) -> Option<(usize, u8)> {
     }
 }
 
-/// Scan metadata block, returning the number of delimiter bytes
-/// (always 3 for now) and the delimiter character.
-///
-/// Differently to code blocks, metadata blocks must be closed with the closing
-/// sequence not being a valid terminator the end of the file.
-///
-/// In addition, they cannot be empty (closing sequence in the next line) and
-/// the next line cannot be an empty line.
 #[must_use]
 pub(crate) fn scan_metadata_block(
     data: &[u8],
@@ -1100,11 +1064,11 @@ pub(crate) fn scan_metadata_block(
                 ::core::option::Option::None => {},
             }
 
-            let i = 1 + scan_ch_repeat(&data[1..], c);
+            let i = scan_ch_repeat(&data[1..], c).wrapping_add(1);
 
             let next_line = scan_nextline(&data[i..]);
 
-            for c_2 in &data[i..i + next_line] {
+            for c_2 in &data[i..i.wrapping_add(next_line)] {
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(!c_2.is_ascii_whitespace(), ());
                     _explicit_decision
@@ -1123,7 +1087,8 @@ pub(crate) fn scan_metadata_block(
                     let mut first_line = true;
 
                     while j < data.len() {
-                        j += scan_nextline(&data[j..]);
+                        match (scan_nextline(&data[j..]), &mut j) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         let closed = scan_closing_metadata_block(&data[j..], c).is_some();
 
 
@@ -1183,7 +1148,7 @@ pub(crate) fn scan_blockquote_start(data: &[u8]) -> Option<usize> {
                     0
                 },
             };
-            Some(1 + space)
+            Some(::core::primitive::usize::wrapping_add(1, space))
         },
         ::core::option::Option::None => {
             None
@@ -1191,7 +1156,6 @@ pub(crate) fn scan_blockquote_start(data: &[u8]) -> Option<usize> {
     }
 }
 
-/// return number of bytes scanned, delimiter, start index, and indent
 #[must_use]
 pub(crate) fn scan_listitem(bytes: &[u8]) -> Option<(usize, u8, usize, usize)> {
     let checked_value = bytes.first()?;
@@ -1213,7 +1177,7 @@ pub(crate) fn scan_listitem(bytes: &[u8]) -> Option<(usize, u8, usize, usize)> {
                 ::core::option::Option::None => {},
             }
 
-            (length + 1, start)
+            (length.wrapping_add(1), start)
         }
         _ => {
             return None;
@@ -1225,7 +1189,7 @@ pub(crate) fn scan_listitem(bytes: &[u8]) -> Option<(usize, u8, usize, usize)> {
     match postindent {
         0 => {
             scan_eol(&bytes[w..])?;
-            postindent += 1;
+            postindent = postindent.wrapping_add(1);
         },
         _ => match {
             let _explicit_decision = ::core::primitive::bool::then_some(postindent > 4, ());
@@ -1250,7 +1214,7 @@ pub(crate) fn scan_listitem(bytes: &[u8]) -> Option<(usize, u8, usize, usize)> {
         ::core::option::Option::None => {},
     }
 
-    Some((w + postn, c, start, w + postindent))
+    Some(((::core::num::Wrapping(w) + ::core::num::Wrapping(postn)).0, c, start, (::core::num::Wrapping(w) + ::core::num::Wrapping(postindent)).0))
 }
 
 
@@ -1261,13 +1225,13 @@ fn parse_decimal(bytes: &[u8], limit: usize) -> (usize, usize) {
         .take(limit)
         .take_while(|&&b| is_digit(b))
         .try_fold((0, 0usize), |(count, acc), c| {
-            let digit = usize::from(c - b'0');
+            let digit = usize::from(::core::primitive::u8::wrapping_sub(*(c), b'0'));
 
             match acc
                 .checked_mul(10)
                 .and_then(|ten_acc| ten_acc.checked_add(digit))
             {
-                Some(number) => Ok((count + 1, number)),
+                Some(number) => Ok((::core::primitive::usize::wrapping_add(count, 1), number)),
 
                 None => Err((count, acc)),
             }
@@ -1289,7 +1253,7 @@ fn parse_hex(bytes: &[u8], limit: usize) -> (usize, usize) {
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    usize::from(c_2 - b'0')
+                    usize::from(::core::primitive::u8::wrapping_sub(c_2, b'0'))
                 },
                 ::core::option::Option::None => {
 
@@ -1300,7 +1264,7 @@ fn parse_hex(bytes: &[u8], limit: usize) -> (usize, usize) {
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
-                            usize::from(c_2 - b'a' + 10)
+                            usize::from(::core::primitive::u8::wrapping_add(::core::primitive::u8::wrapping_sub(c_2, b'a'), 10))
                         },
                         ::core::option::Option::None => {
                             return Err((count, acc));
@@ -1313,7 +1277,7 @@ fn parse_hex(bytes: &[u8], limit: usize) -> (usize, usize) {
                 .checked_mul(16)
                 .and_then(|sixteen_acc| sixteen_acc.checked_add(digit))
             {
-                Some(number) => Ok((count + 1, number)),
+                Some(number) => Ok((::core::primitive::usize::wrapping_add(count, 1), number)),
 
                 None => Err((count, acc)),
             }
@@ -1346,20 +1310,22 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> (usize, Option<CowStr<'static>>) {
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
             let (bytecount, codepoint) = match {
                 let _explicit_decision = ::core::primitive::bool::then_some(match <[_]>::get(&*bytes, end) { ::core::option::Option::Some(&checked_element) => checked_element | 0x20 == b'x', ::core::option::Option::None => false }, ());
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    end += 1;
+                    end = ::core::primitive::usize::wrapping_add(end, 1);
                     parse_hex(&bytes[end..], 6)
                 },
                 ::core::option::Option::None => {
                     parse_decimal(&bytes[end..], 7)
                 },
             };
-            end += bytecount;
+
+            match (bytecount, &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return match {
                 let _explicit_decision = ::core::primitive::bool::then_some(bytecount == 0 || bytes.get(end) != Some(&b';'), ());
                 _explicit_decision
@@ -1369,7 +1335,7 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> (usize, Option<CowStr<'static>>) {
                 },
                 ::core::option::Option::None => {
                     (
-                        end + 1,
+                        ::core::primitive::usize::wrapping_add(end, 1),
                         Some(<crate::strings::CowStr<'_> as ::core::convert::From<::core::primitive::char>>::from(match char_from_codepoint(codepoint) {
                             ::core::option::Option::Some(present) => present,
                             ::core::option::Option::None => '\u{FFFD}',
@@ -1381,7 +1347,7 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> (usize, Option<CowStr<'static>>) {
         ::core::option::Option::None => {},
     }
 
-    end += scan_while(&bytes[end..], is_ascii_alphanumeric);
+    match (scan_while(&bytes[end..], is_ascii_alphanumeric), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(end) == Some(&b';'), ());
@@ -1390,7 +1356,7 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> (usize, Option<CowStr<'static>>) {
         ::core::option::Option::Some(()) => {
             match entities::get_entity(&bytes[1..end]) {
                 Some(value) => {
-                    return (end + 1, Some(<crate::strings::CowStr<'_> as ::core::convert::From<&::core::primitive::str>>::from(value)));
+                    return (::core::primitive::usize::wrapping_add(end, 1), Some(<crate::strings::CowStr<'_> as ::core::convert::From<&::core::primitive::str>>::from(value)));
                 },
                 ::core::option::Option::None => {},
             }
@@ -1404,7 +1370,7 @@ pub(crate) fn scan_entity(bytes: &[u8]) -> (usize, Option<CowStr<'static>>) {
 #[must_use]
 pub(crate) fn scan_wikilink_pipe(data: &str, start_ix: usize, len: usize) -> Option<(usize, &str)> {
     let bytes = data.as_bytes();
-    let end_ix = std::cmp::min(start_ix + len, bytes.len());
+    let end_ix = std::cmp::min((::core::num::Wrapping(start_ix) + ::core::num::Wrapping(len)).0, bytes.len());
     let mut i = start_ix;
 
     for _ in (::core::ops::Range { start: i, end: end_ix }) {
@@ -1413,7 +1379,7 @@ pub(crate) fn scan_wikilink_pipe(data: &str, start_ix: usize, len: usize) -> Opt
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                return Some((i + 1, &data[start_ix..i]));
+                return Some((i.wrapping_add(1), &data[start_ix..i]));
             },
             ::core::option::Option::None => {},
         }
@@ -1457,7 +1423,7 @@ pub(crate) fn scan_link_dest(
                             ::core::option::Option::None => {},
                         }
 
-                        nest += 1;
+                        nest = ::core::primitive::usize::wrapping_add(nest, 1);
                     }
                     b')' => {
                         match nest {
@@ -1467,15 +1433,15 @@ pub(crate) fn scan_link_dest(
                             _ => {},
                         }
 
-                        nest -= 1;
+                        nest = ::core::primitive::usize::wrapping_sub(nest, 1);
                     }
-                    b'\\' if match <[_]>::get(&*bytes, i + 1) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false } => {
-                        i += 1;
+                    b'\\' if match <[_]>::get(&*bytes, i.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false } => {
+                        i = i.wrapping_add(1);
                     }
                     _ => {}
                 }
 
-                i += 1;
+                i = i.wrapping_add(1);
             }
 
             match nest {
@@ -1485,21 +1451,21 @@ pub(crate) fn scan_link_dest(
                 },
             }
 
-            Some((i, &data[start_ix..(start_ix + i)]))
+            Some((i, &data[start_ix..(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0]))
         },
         _ => {
 
             while i < bytes.len() {
                 match bytes[i] {
                     b'\n' | b'\r' | b'<' => return None,
-                    b'>' => return Some((i + 1, &data[(start_ix + 1)..(start_ix + i)])),
-                    b'\\' if match <[_]>::get(&*bytes, i + 1) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false } => {
-                        i += 1;
+                    b'>' => return Some((i.wrapping_add(1), &data[(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(1)).0..(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0])),
+                    b'\\' if match <[_]>::get(&*bytes, i.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false } => {
+                        i = i.wrapping_add(1);
                     }
                     _ => {}
                 }
 
-                i += 1;
+                i = i.wrapping_add(1);
             }
 
             None
@@ -1507,7 +1473,6 @@ pub(crate) fn scan_link_dest(
     }
 }
 
-/// Returns bytes scanned
 #[must_use]
 fn scan_attribute_name(data: &[u8]) -> Option<usize> {
     let (&c, tail) = data.split_first()?;
@@ -1518,9 +1483,9 @@ fn scan_attribute_name(data: &[u8]) -> Option<usize> {
     } {
         ::core::option::Option::Some(()) => {
             Some(
-                1 + scan_while(tail, |c_2| {
+                scan_while(tail, |c_2| {
                     is_ascii_alphanumeric(c_2) || c_2 == b'_' || c_2 == b'.' || c_2 == b':' || c_2 == b'-'
-                }),
+                }).wrapping_add(1),
             )
         },
         ::core::option::Option::None => {
@@ -1529,9 +1494,6 @@ fn scan_attribute_name(data: &[u8]) -> Option<usize> {
     }
 }
 
-/// Returns the index immediately following the attribute on success.
-/// The argument `buffer_ix` refers to the index into `data` from which we
-/// should copy into `buffer` when we find bytes to skip.
 fn scan_attribute(
     data: &[u8],
     mut ix: usize,
@@ -1539,7 +1501,8 @@ fn scan_attribute(
     buffer: &mut Vec<u8>,
     buffer_ix: &mut usize,
 ) -> Option<usize> {
-    ix += scan_attribute_name(&data[ix..])?;
+    match (scan_attribute_name(&data[ix..])?, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
     let ix_after_attribute = ix;
     ix = scan_whitespace_with_newline_handler_without_buffer(data, ix, newline_handler)?;
 
@@ -1555,7 +1518,7 @@ fn scan_attribute(
                 buffer,
                 buffer_ix,
             )?;
-            ix += 1;
+            ix = (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0;
             ix = scan_whitespace_with_newline_handler(data, ix, newline_handler, buffer, buffer_ix)?;
             ix = scan_attribute_value(data, ix, newline_handler, buffer, buffer_ix)?;
             Some(ix)
@@ -1567,9 +1530,6 @@ fn scan_attribute(
     }
 }
 
-/// Scans whitespace and possibly newlines according to the
-/// behavior defined by the newline handler. When bytes are skipped,
-/// all preceding non-skipped bytes are pushed to the buffer.
 fn scan_whitespace_with_newline_handler(
     data: &[u8],
     mut i: usize,
@@ -1591,7 +1551,9 @@ fn scan_whitespace_with_newline_handler(
         match scan_eol(&data[i..]) {
             Some(eol_bytes) => {
                 let handler = newline_handler?;
-                i += eol_bytes;
+
+                match (eol_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 let skipped_bytes = handler(&data[i..]);
 
                 match {
@@ -1600,15 +1562,15 @@ fn scan_whitespace_with_newline_handler(
                 } {
                     ::core::option::Option::Some(()) => {
                         buffer.extend(&data[*buffer_ix..i]);
-                        *buffer_ix = i + skipped_bytes;
+                        *buffer_ix = (::core::num::Wrapping(i) + ::core::num::Wrapping(skipped_bytes)).0;
                     },
                     ::core::option::Option::None => {},
                 }
 
-                i += skipped_bytes;
+                match (skipped_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
             },
             ::core::option::Option::None => {
-                i += 1;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
             },
         }
     }
@@ -1616,13 +1578,6 @@ fn scan_whitespace_with_newline_handler(
     Some(i)
 }
 
-/// Scans whitespace and possible newlines according to the behavior defined
-/// by the newline handler.
-///
-/// Unlike [`scan_whitespace_with_newline_handler`], this function doesn't
-/// copy skipped data into a buffer. Typically, if this function
-/// returns `Some`, a call to `scan_whitespace_with_newline_handler` will
-/// soon follow.
 #[must_use]
 fn scan_whitespace_with_newline_handler_without_buffer(
     data: &[u8],
@@ -1643,12 +1598,15 @@ fn scan_whitespace_with_newline_handler_without_buffer(
         match scan_eol(&data[i..]) {
             Some(eol_bytes) => {
                 let handler = newline_handler?;
-                i += eol_bytes;
+
+                match (eol_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 let skipped_bytes = handler(&data[i..]);
-                i += skipped_bytes;
+
+                match (skipped_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
             },
             ::core::option::Option::None => {
-                i += 1;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
             },
         }
     }
@@ -1656,7 +1614,6 @@ fn scan_whitespace_with_newline_handler_without_buffer(
     Some(i)
 }
 
-/// Returns the index immediately following the attribute value on success.
 fn scan_attribute_value(
     data: &[u8],
     mut i: usize,
@@ -1668,7 +1625,7 @@ fn scan_attribute_value(
 
     match *checked_value {
         b @ b'"' | b @ b'\'' => {
-            i += 1;
+            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
 
             while i < data.len() {
                 match {
@@ -1676,7 +1633,7 @@ fn scan_attribute_value(
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        return Some(i + 1);
+                        return Some((::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0);
                     },
                     ::core::option::Option::None => {},
                 }
@@ -1684,7 +1641,9 @@ fn scan_attribute_value(
                 match scan_eol(&data[i..]) {
                     Some(eol_bytes) => {
                         let handler = newline_handler?;
-                        i += eol_bytes;
+
+                        match (eol_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                         let skipped_bytes = handler(&data[i..]);
 
                         match {
@@ -1693,15 +1652,15 @@ fn scan_attribute_value(
                         } {
                             ::core::option::Option::Some(()) => {
                                 buffer.extend(&data[*buffer_ix..i]);
-                                *buffer_ix = i + skipped_bytes;
+                                *buffer_ix = (::core::num::Wrapping(i) + ::core::num::Wrapping(skipped_bytes)).0;
                             },
                             ::core::option::Option::None => {},
                         }
 
-                        i += skipped_bytes;
+                        match (skipped_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
                     },
                     ::core::option::Option::None => {
-                        i += 1;
+                        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
                     },
                 }
             }
@@ -1713,7 +1672,7 @@ fn scan_attribute_value(
         }
         _ => {
 
-            i += scan_attr_value_chars(&data[i..]);
+            match (scan_attr_value_chars(&data[i..]), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
         }
     }
 
@@ -1738,26 +1697,28 @@ pub(crate) fn unescape<'a, I: Into<CowStr<'a>>>(input: I, is_in_table: bool) -> 
 
 
                 result.push_str(&input_2[mark..i]);
-                mark = i + 2;
-                i += 3;
+                mark = ::core::primitive::usize::wrapping_add(i, 2);
+                i = ::core::primitive::usize::wrapping_add(i, 3);
             }
             [b'\\', cx, ..] if is_ascii_punctuation(cx) => {
                 result.push_str(&input_2[mark..i]);
-                mark = i + 1;
-                i += 2;
+                mark = ::core::primitive::usize::wrapping_add(i, 1);
+                i = ::core::primitive::usize::wrapping_add(i, 2);
             }
             [b'&', ..] => match scan_entity(&bytes[i..]) {
                 (n, Some(value)) => {
                     result.push_str(&input_2[mark..i]);
                     result.push_str(&value);
-                    i += n;
+
+                    match (n, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     mark = i;
                 }
                 _ => i += 1,
             },
             [b'\r', ..] => {
                 result.push_str(&input_2[mark..i]);
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
                 mark = i;
             }
             _ => i += 1,
@@ -1775,7 +1736,6 @@ pub(crate) fn unescape<'a, I: Into<CowStr<'a>>>(input: I, is_in_table: bool) -> 
     }
 }
 
-/// Assumes `data` is preceded by `<`.
 #[must_use]
 pub(crate) fn starts_html_block_type_6(data: &[u8]) -> bool {
     let i = scan_ch(data, b'/');
@@ -1820,8 +1780,6 @@ fn is_html_tag(tag: &[u8]) -> bool {
         })) { ::core::result::Result::Ok(_) => true, ::core::result::Result::Err(_insertion_position) => false }
 }
 
-/// Assumes that `data` starts with `<`.
-/// Returns the index into data directly after the html tag on success.
 #[must_use]
 pub(crate) fn scan_html_type_7(data: &[u8]) -> Option<usize> {
 
@@ -1831,13 +1789,6 @@ pub(crate) fn scan_html_type_7(data: &[u8]) -> Option<usize> {
     Some(i)
 }
 
-/// Assumes that `data` starts with `<`.
-/// Returns the number of bytes scanned and the html in case of
-/// success.
-/// When some bytes were skipped, because the html was split over
-/// multiple leafs (e.g. over multiple lines in a blockquote),
-/// the html is returned as a vector of bytes.
-/// If no bytes were skipped, the buffer will be empty.
 #[must_use]
 pub(crate) fn scan_html_block_inner(
     data: &[u8],
@@ -1847,7 +1798,7 @@ pub(crate) fn scan_html_block_inner(
     let mut last_buf_index = 0;
 
     let close_tag_bytes = scan_ch(&data[1..], b'/');
-    let l = scan_while(&data[(1 + close_tag_bytes)..], is_ascii_alpha);
+    let l = scan_while(&data[close_tag_bytes.wrapping_add(1)..], is_ascii_alpha);
 
     match l {
         0 => {
@@ -1856,8 +1807,9 @@ pub(crate) fn scan_html_block_inner(
         _ => {},
     }
 
-    let mut i = 1 + close_tag_bytes + l;
-    i += scan_while(&data[i..], is_ascii_letterdigitdash);
+    let mut i = close_tag_bytes.wrapping_add(1).wrapping_add(l);
+
+    match (scan_while(&data[i..], is_ascii_letterdigitdash), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match close_tag_bytes {
         0 => {
@@ -1865,7 +1817,7 @@ pub(crate) fn scan_html_block_inner(
                 let old_i = i;
 
                 'inner_loop_2: loop {
-                    i += scan_whitespace_no_nl(&data[i..]);
+                    match (scan_whitespace_no_nl(&data[i..]), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                     match scan_eol(&data[i..]) {
                         Some(eol_bytes) => {
@@ -1877,10 +1829,12 @@ pub(crate) fn scan_html_block_inner(
                             }
 
                             let handler = newline_handler?;
-                            i += eol_bytes;
+
+                            match (eol_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                             let skipped_bytes = handler(&data[i..]);
 
-                            let data_len = data.len() - i;
+                            let data_len = data.len().wrapping_sub(i);
 
                             debug_assert!(
                                 skipped_bytes <= data_len,
@@ -1895,7 +1849,9 @@ pub(crate) fn scan_html_block_inner(
                             } {
                                 ::core::option::Option::Some(()) => {
                                     buffer.extend(&data[last_buf_index..i]);
-                                    i += skipped_bytes;
+
+                                    match (skipped_bytes, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                                     last_buf_index = i;
                                 },
                                 ::core::option::Option::None => {},
@@ -1928,11 +1884,11 @@ pub(crate) fn scan_html_block_inner(
         _ => {},
     }
 
-    i += scan_whitespace_no_nl(&data[i..]);
+    match (scan_whitespace_no_nl(&data[i..]), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
     match close_tag_bytes {
         0 => {
-            i += scan_ch(&data[i..], b'/');
+            match (scan_ch(&data[i..], b'/'), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         },
         _ => {},
     }
@@ -1945,7 +1901,7 @@ pub(crate) fn scan_html_block_inner(
             None
         },
         ::core::option::Option::None => {
-            i += 1;
+            i = i.wrapping_add(1);
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(!buffer.is_empty(), ());
@@ -1962,7 +1918,6 @@ pub(crate) fn scan_html_block_inner(
     }
 }
 
-/// Returns (next_byte_offset, uri, type)
 #[must_use]
 pub(crate) fn scan_autolink(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>, LinkType)> {
     scan_uri(text, start_ix)
@@ -1970,7 +1925,6 @@ pub(crate) fn scan_autolink(text: &str, start_ix: usize) -> Option<(usize, CowSt
         .or_else(|| scan_email(text, start_ix).map(|(bytes, uri)| (bytes, uri, LinkType::Email)))
 }
 
-/// Returns (next_byte_offset, uri)
 #[must_use]
 fn scan_uri(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
     let bytes = &text.as_bytes()[start_ix..];
@@ -1990,7 +1944,7 @@ fn scan_uri(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
 
     while i < bytes.len() {
         let c = bytes[i];
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
 
         match c {
             c_2 if is_ascii_alphanumeric(c_2) => (),
@@ -2014,7 +1968,7 @@ fn scan_uri(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
 
     for _ in (::core::ops::Range { start: i, end: bytes.len() }) {
         match bytes[i] {
-            b'>' => return Some((start_ix + i + 1, text[start_ix..(start_ix + i)].into())),
+            b'>' => return Some((::core::primitive::usize::wrapping_add((::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0, 1), text[start_ix..(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0].into())),
             b'\0'..=b' ' | b'<' => return None,
             _ => (),
         }
@@ -2025,7 +1979,6 @@ fn scan_uri(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
     None
 }
 
-/// Returns (next_byte_offset, email)
 #[must_use]
 fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
 
@@ -2034,7 +1987,7 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
 
     while i < bytes.len() {
         let c = bytes[i];
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
 
         match c {
             c_2 if is_ascii_alphanumeric(c_2) => (),
@@ -2064,7 +2017,7 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(i == label_start_ix || i - label_start_ix > 63 || bytes[i - 1] == b'-', ());
+            let _explicit_decision = ::core::primitive::bool::then_some(i == label_start_ix || ::core::primitive::usize::wrapping_sub(i, label_start_ix) > 63 || bytes[::core::primitive::usize::wrapping_sub(i, 1)] == b'-', ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -2083,7 +2036,7 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
             ::core::option::Option::None => {},
         }
 
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
     }
 
     match {
@@ -2096,18 +2049,16 @@ fn scan_email(text: &str, start_ix: usize) -> Option<(usize, CowStr<'_>)> {
         ::core::option::Option::None => {},
     }
 
-    Some((start_ix + i + 1, text[start_ix..(start_ix + i)].into()))
+    Some((::core::primitive::usize::wrapping_add((::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0, 1), text[start_ix..(::core::num::Wrapping(start_ix) + ::core::num::Wrapping(i)).0].into()))
 }
 
-/// Scan comment, declaration, or CDATA section, with initial "<!" already consumed.
-/// Returns byte offset on match.
 pub(crate) fn scan_inline_html_comment(
     bytes: &[u8],
     mut ix: usize,
     scan_guard: &mut HtmlScanGuard,
 ) -> Option<usize> {
     let c = ::core::option::Option::<&_>::copied(bytes.get(ix))?;
-    ix += 1;
+    ix = (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0;
 
     match c {
 
@@ -2132,18 +2083,19 @@ pub(crate) fn scan_inline_html_comment(
 
 
 
-            ix -= 1;
+            ix = (::core::num::Wrapping(ix) - ::core::num::Wrapping(1)).0;
 
             while let Some(x) = memchr(b'-', &bytes[ix..]) {
-                ix += x + 1;
+                match (::core::primitive::usize::wrapping_add(x, 1), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 scan_guard.comment = ix;
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(ix) == Some(&b'-') && bytes.get(ix + 1) == Some(&b'>'), ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(ix) == Some(&b'-') && bytes.get((::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0) == Some(&b'>'), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        return Some(ix + 2);
+                        return Some((::core::num::Wrapping(ix) + ::core::num::Wrapping(2)).0);
                     },
                     ::core::option::Option::None => {},
                 }
@@ -2154,10 +2106,11 @@ pub(crate) fn scan_inline_html_comment(
 
 
         b'[' if bytes[ix..].starts_with(b"CDATA[") && ix > scan_guard.cdata => {
-            ix += b"CDATA[".len();
-            ix = memchr(b']', &bytes[ix..]).map_or(bytes.len(), |x| ix + x);
+            match (b"CDATA[".len(), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
+            ix = memchr(b']', &bytes[ix..]).map_or(bytes.len(), |x| (::core::num::Wrapping(ix) + ::core::num::Wrapping(x)).0);
             let close_brackets = scan_ch_repeat(&bytes[ix..], b']');
-            ix += close_brackets;
+            match (close_brackets, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(close_brackets == 0 || bytes.get(ix) != Some(&b'>'), ());
@@ -2168,14 +2121,14 @@ pub(crate) fn scan_inline_html_comment(
                     None
                 },
                 ::core::option::Option::None => {
-                    Some(ix + 1)
+                    Some((::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0)
                 },
             }
         }
 
 
         _ if c.is_ascii_alphabetic() && ix > scan_guard.declaration => {
-            ix = memchr(b'>', &bytes[ix..]).map_or(bytes.len(), |x| ix + x);
+            ix = memchr(b'>', &bytes[ix..]).map_or(bytes.len(), |x| (::core::num::Wrapping(ix) + ::core::num::Wrapping(x)).0);
 
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(ix) != Some(&b'>'), ());
@@ -2186,7 +2139,7 @@ pub(crate) fn scan_inline_html_comment(
                     None
                 },
                 ::core::option::Option::None => {
-                    Some(ix + 1)
+                    Some((::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0)
                 },
             }
         }
@@ -2194,8 +2147,6 @@ pub(crate) fn scan_inline_html_comment(
     }
 }
 
-/// Scan processing directive, with initial "<?" already consumed.
-/// Returns the next byte offset on success.
 pub(crate) fn scan_inline_html_processing(
     bytes: &[u8],
     mut ix: usize,
@@ -2212,14 +2163,14 @@ pub(crate) fn scan_inline_html_processing(
     }
 
     while let Some(offset) = memchr(b'?', &bytes[ix..]) {
-        ix += offset + 1;
+        match (::core::primitive::usize::wrapping_add(offset, 1), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(bytes.get(ix) == Some(&b'>'), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                return Some(ix + 1);
+                return Some((::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0);
             },
             ::core::option::Option::None => {},
         }

@@ -84,7 +84,7 @@ pub enum Scale {
   DotsPerInch(u32),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn opened<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
   at: &Path,
 ) -> impl console_core_atomic_writes::Effect<Document, DocumentError, Dependency> {

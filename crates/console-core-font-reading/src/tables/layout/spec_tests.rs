@@ -10,7 +10,7 @@ fn example_1_scripts() -> ::core::result::Result<(), crate::read::ReadError> {
 
   let Ok(script_records) = table.script_records();
   assert_eq!(
-    (*match <[_]>::get(&*script_records, 0) {
+    (*match <[_]>::get(script_records, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None =>
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
@@ -22,7 +22,7 @@ fn example_1_scripts() -> ::core::result::Result<(), crate::read::ReadError> {
 
   let Ok(table_script_records) = table.script_records();
   assert_eq!(
-    (*match <[_]>::get(&*table_script_records, 1) {
+    (*match <[_]>::get(table_script_records, 1) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None =>
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
@@ -42,7 +42,9 @@ fn example_1_scripts() -> ::core::result::Result<(), crate::read::ReadError> {
 fn example_2_scripts_and_langs() -> ::core::result::Result<(), crate::test_support::Failure> {
   let table = Script::read(<crate::font_data::FontData<'_> as ::core::convert::From<
     &[::core::primitive::u8],
-  >>::from(console_core_font_fixtures::layout::SCRIPTS_AND_LANGUAGES))?;
+  >>::from(
+    console_core_font_fixtures::layout::SCRIPTS_AND_LANGUAGES
+  ))?;
   let def_sys = crate::test_support::fixture_value(
     match table.default_lang_sys() {
       ::core::result::Result::Ok(read_value) => read_value,
@@ -57,7 +59,7 @@ fn example_2_scripts_and_langs() -> ::core::result::Result<(), crate::test_suppo
   assert_eq!(table.lang_sys_count(), Ok(1));
 
   let Ok(lang_sys_records) = table.lang_sys_records();
-  let urdu_record = &*match <[_]>::get(&*lang_sys_records, 0) {
+  let urdu_record = match <[_]>::get(lang_sys_records, 0) {
     ::core::option::Option::Some(indexed_value) => indexed_value,
     ::core::option::Option::None => {
       return ::core::result::Result::Err(crate::test_support::Failure::from(
@@ -81,10 +83,12 @@ fn example_2_scripts_and_langs() -> ::core::result::Result<(), crate::test_suppo
 fn example_3_featurelist_and_feature() -> ::core::result::Result<(), crate::read::ReadError> {
   let table = FeatureList::read(<crate::font_data::FontData<'_> as ::core::convert::From<
     &[::core::primitive::u8],
-  >>::from(console_core_font_fixtures::layout::FEATURELIST_AND_FEATURE))?;
+  >>::from(
+    console_core_font_fixtures::layout::FEATURELIST_AND_FEATURE,
+  ))?;
   assert_eq!(table.feature_count(), Ok(3));
   let Ok(feature_records) = table.feature_records();
-  let turkish_liga_record = &*match <[_]>::get(&*feature_records, 0) {
+  let turkish_liga_record = match <[_]>::get(feature_records, 0) {
     ::core::option::Option::Some(indexed_value) => indexed_value,
     ::core::option::Option::None => {
       return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);

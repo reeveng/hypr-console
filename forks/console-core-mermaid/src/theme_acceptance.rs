@@ -1,7 +1,3 @@
-/// Borrowed output bytes and the actual target result observed by qualification.
-///
-/// Qualification owns any XML observations and content identities it needs. The production facade
-/// supplies only completed bytes and the target-local outcome from the same output object.
 #[derive(Debug, Clone)]
 pub struct TargetArtifactView<'a> {
     bytes: &'a [u8],

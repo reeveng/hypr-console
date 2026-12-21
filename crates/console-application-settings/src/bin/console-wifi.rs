@@ -29,6 +29,12 @@ use console_notifications::LocalNotifications;
 use console_notifications::saying::{Delivery, journal};
 use console_program_contract::EventGroup;
 
+#[path = "console-wifi/roaming.rs"]
+#[doc = "Uses no services."]
+mod roaming;
+use console_core_state_machine::SingleEffectMachine;
+use roaming::{Request, Roaming, Scan, Work};
+
 fn main() -> ExitCode {
   let Ok(code) = serve().run(&mut (
     LocalSubscriptions,
@@ -39,13 +45,14 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<Events: CallbackService, Commands: Programs, Journal: Delivery>()
 -> impl Effect<ExitCode, Never, (Events, Commands, Journal)> {
   |(events, programs, delivery): &mut (Events, Commands, Journal)| {
     let (say, heard) = sync_channel(1);
     let Ok(_subscription) = subscribe(&EventGroup::Wifi, scanned, say).run(events);
-    let mut left = Left::new();
+    let Ok(initial) = Roaming::initialize(&(), None);
+    let mut state = initial.state;
 
     #[cfg_attr(
       dylint_lib = "explicit055_no_unbounded_loop",
@@ -55,10 +62,33 @@ fn serve<Events: CallbackService, Commands: Programs, Journal: Delivery>()
       )
     )]
     for () in heard.iter() {
-      match look(&mut left, programs, delivery) {
-        Ok(()) => {}
-        Err(fault) => eprintln!("{fault}"),
-      }
+      let Ok(start) = Roaming::handle(state, Request::Scanned);
+      let driven = Roaming::run_effects(
+        start,
+        2,
+        &mut (&mut *programs, &mut *delivery),
+        |(commands, journal), work| {
+          let reply = match work {
+            Work::Inspect => look(*commands).map(Request::Observed),
+            Work::Join(chosen) => join(chosen, *commands, *journal).map(|()| Request::Joined),
+          };
+
+          match reply {
+            Ok(request) => request,
+            Err(fault) => {
+              eprintln!("{fault}");
+              Request::Failed
+            }
+          }
+        },
+      );
+      state = match driven {
+        Ok(next) => next,
+        Err(pending) => {
+          let Ok(reset) = Roaming::handle(pending.state, Request::Failed);
+          reset.state
+        }
+      };
     }
 
     eprintln!("the event pool stopped saying anything, so there is nothing left to wake for");
@@ -94,11 +124,7 @@ impl std::fmt::Display for Unasked {
 
 impl std::error::Error for Unasked {}
 
-fn look(
-  left: &mut Left,
-  programs: &mut impl Programs,
-  delivery: &mut impl Delivery,
-) -> Result<(), Unasked> {
+fn look(programs: &mut impl Programs) -> Result<Scan, Unasked> {
   let in_range = run_output(Program::Nmcli, &IN_RANGE).run(programs)?;
   let known = run_output(Program::Nmcli, &KNOWN).run(programs)?;
   let devices = run_output(Program::Nmcli, &DEVICES).run(programs)?;
@@ -117,13 +143,18 @@ fn look(
     None => Receiving::Unknown,
   };
 
-  let Ok(better) = wifi::better(&networks, &saved, link, left);
+  Ok(Scan {
+    networks,
+    saved,
+    link,
+  })
+}
 
-  let chosen = match better {
-    Some(chosen) => chosen,
-    None => return Ok(()),
-  };
-
+fn join(
+  chosen: wifi::Move,
+  programs: &mut impl Programs,
+  delivery: &mut impl Delivery,
+) -> Result<(), Unasked> {
   let why = match chosen.why {
     Why::Weak => "it is weak",
     Why::Slow => "it is receiving at the slowest rate",
@@ -136,20 +167,13 @@ fn look(
   ))
   .run(delivery);
 
-  match chosen.why {
-    Why::Slow => {
-      let _ = left.insert(chosen.from.name.clone(), chosen.from.signal);
-    }
-    Why::Weak | Why::Near => {}
-  }
-
   let _ =
     run_output(Program::Nmcli, &["connection", "up", "id", &chosen.to.name]).run(programs)?;
 
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run_output<Dependency: Programs>(
   program: Program,
   words: &[&str],

@@ -95,7 +95,7 @@ impl Layer {
     Ok(directory.join(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn listen<Places: Locations, Files: FileSystem, Sockets: Datagrams>(
     self,
   ) -> impl Effect<UnixDatagram, io::Error, Services<Places, Files, Sockets>> {
@@ -120,14 +120,14 @@ impl Layer {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn take<Places: Locations, Files, Sockets: Datagrams>(
     self,
   ) -> impl Effect<(), io::Error, Services<Places, Files, Sockets>> {
     move |services: &mut Services<Places, Files, Sockets>| self.send(Request::Take, services)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn release_peer<Places: Locations, Files, Sockets: Datagrams>(
     self,
   ) -> impl Effect<(), io::Error, Services<Places, Files, Sockets>> {
@@ -186,7 +186,7 @@ fn bind_after_stale_socket(
   unix_datagram::bind(at).run(sockets)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn heard<'socket>() -> impl Effect<Option<Request>, io::Error, &'socket UnixDatagram> {
   |socket: &mut &'socket UnixDatagram| read_requests(socket)
 }

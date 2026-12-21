@@ -231,9 +231,6 @@ impl ThemeRecipeReport {
 pub struct DiagramTheme(pub(crate) Arc<CompiledDiagramTheme>);
 
 impl DiagramTheme {
-    /// Returns the content identity of the canonical recipe and its retained resources.
-    ///
-    /// This identity does not prove host admission, family evaluation, or output portability.
     #[must_use]
     pub fn recipe_fingerprint(&self) -> ThemeRecipeFingerprint {
         self.0.recipe_fingerprint
@@ -259,10 +256,6 @@ impl DiagramTheme {
         &self.0.resource_restriction
     }
 
-    /// Revalidates compiled, retained theme resources under one session's effective policy.
-    ///
-    /// Input decoding limits have already served their purpose; output-dependent effect regions
-    /// remain subject to family-local materialization checks.
     pub(crate) fn validate_retained_resources(
         &self,
         resources: &ThemeResourcePolicy,
@@ -293,7 +286,6 @@ impl DiagramTheme {
         self.0.family_programs.get_or_compile(family)
     }
 
-    /// Borrows the complete normalized Mermaid compatibility recipe for source installation.
     #[must_use]
     pub fn compatibility_recipe(&self) -> &merman_model::presentation::ThemeCompatibilityRecipe {
         &self.0.compatibility_recipe

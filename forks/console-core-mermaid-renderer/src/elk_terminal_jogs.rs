@@ -5,7 +5,6 @@
 
 use crate::model::{LayoutLabel, LayoutPoint};
 
-/// Paint routes may retain coordinates relative to separate parent groups.
 pub(crate) trait TerminalRoute {
     fn points(&self) -> &[LayoutPoint];
 
@@ -19,7 +18,6 @@ pub(crate) trait TerminalRoute {
         None
     }
 
-    /// Main labels share the route's coordinate system and move with an accepted candidate.
     fn reproject_main_label(&mut self, _runs: &[StraightenedRun]) {}
 
     fn replace_terminal_points(
@@ -63,7 +61,6 @@ impl TerminalRoute for crate::model::LayoutEdge {
     }
 }
 
-/// Borrow separate paint-route and main-label caches for the shared graph pass.
 pub(crate) struct LabeledTerminalRoute<'a> {
     pub(crate) points: &'a mut Vec<LayoutPoint>,
     pub(crate) label: Option<&'a mut LayoutLabel>,
@@ -92,7 +89,6 @@ impl TerminalRoute for LabeledTerminalRoute<'_> {
     }
 }
 
-/// A displaced run in its original route coordinate system, including for a reversed end pass.
 #[derive(Debug, Clone)]
 pub(crate) struct StraightenedRun {
     pub(crate) old: StraightenedSegment,
@@ -112,8 +108,6 @@ struct StraightenedCandidate {
     runs: Vec<StraightenedRun>,
 }
 
-/// Follow the nearest ORIGINAL moved run at the same clamped segment parameter. An unchanged
-/// return leg may now lie closer, but it never owns the label whose original run moved.
 #[must_use]
 pub(crate) fn project_label_onto_straightened_run(
     label: &LayoutPoint,
@@ -170,8 +164,6 @@ pub(crate) fn reproject_label(label: &mut crate::model::LayoutLabel, runs: &[Str
     }
 }
 
-/// Source's two-label pair correction. Supply None for absent/empty semantic label text.
-/// This runs after terminal straightening even when that optional pass is disabled.
 pub(crate) fn separate_opposite_edge_labels<'a>(
     edges: impl Iterator<Item = (&'a str, &'a str, Option<&'a mut crate::model::LayoutLabel>)>,
     mut charge: impl FnMut(usize) -> crate::Result<()>,
@@ -294,11 +286,11 @@ fn straighten_front(points: &mut Vec<LayoutPoint>) -> Option<StraightenedRun> {
 
     let mut last = 3;
 
-    while last + 1 < points.len() && axis(&points[last], &points[last + 1]) == Some(direction) {
-        last += 1;
+    while ::core::primitive::usize::wrapping_add(last, 1) < points.len() && axis(&points[last], &points[::core::primitive::usize::wrapping_add(last, 1)]) == Some(direction) {
+        last = ::core::primitive::usize::wrapping_add(last, 1);
     }
 
-    if last == points.len() - 1 {
+    if last == points.len().wrapping_sub(1) {
         return None;
     }
 
@@ -379,7 +371,7 @@ fn crossing_count(
         };
 
         for [segment_0, segment_1] in <[_]>::array_windows::<2>(a) {
-            count += usize::from(crosses(&*segment_0, &*segment_1, &b1, &b2));
+            match (usize::from(crosses(&*segment_0, &*segment_1, &b1, &b2)), &mut count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -393,7 +385,6 @@ struct BoxBounds {
     y2: f64,
 }
 
-/// Source's Liang-Barsky clip: a corner or endpoint-only contact does not cover a box.
 #[must_use]
 fn segment_hits_box(a: &LayoutPoint, b: &LayoutPoint, bounds: &BoxBounds) -> bool {
     let mut t0 = 0.0_f64;
@@ -453,8 +444,6 @@ fn covers_label(
         .any(|segment| segment_hits_box(&segment[0], &segment[1], &bounds))
 }
 
-/// Accept each candidate against the current routes, in source edge order. Ports never move.
-/// Origin offsets put routes in the same coordinate frame without rewriting their stored points.
 pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
     routes: &mut [R],
     mut charge: impl FnMut(usize) -> crate::Result<()>,
@@ -503,7 +492,7 @@ pub(crate) fn straighten_edge_terminals<R: TerminalRoute>(
                     .len()
                     .saturating_sub(1)
                     .saturating_add(candidate.len().saturating_sub(1))
-                    .saturating_mul(other.points().len() - 1),
+                    .saturating_mul(other.points().len().wrapping_sub(1)),
             )?;
             before =
                 before.saturating_add(crossing_count(original.points(), other, origin.0, origin.1));
@@ -847,7 +836,6 @@ mod tests {
         }
     }
 
-    /// Independent overlap oracle for the orthogonal source fixture.
     fn other_edge_under_label(edges: &[crate::model::LayoutEdge], labelled: usize) -> bool {
         let label = edges[labelled].label.as_ref().unwrap();
         let (x1, x2) = (label.x - label.width / 2.0, label.x + label.width / 2.0);

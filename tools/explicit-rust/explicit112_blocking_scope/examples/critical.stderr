@@ -1,0 +1,262 @@
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:18:16
+   |
+LL |   let second = a.lock().unwrap();
+   |                ^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:17:7
+   |
+LL |   let first = b.write().unwrap();
+   |       ^^^^^
+   = note: `#[deny(explicit112_blocking_scope)]` on by default
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:28:3
+   |
+LL |   wait();
+   |   ^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:27:7
+   |
+LL |   let guard = ready.wait(guard).unwrap();
+   |       ^^^^^
+note: blocking operation reached here
+  --> $DIR/critical.rs:22:3
+   |
+LL |   std::thread::park();
+   |   ^^^^^^^^^^^^^^^^^^^
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:35:5
+   |
+LL |     wait();
+   |     ^^^^^^
+   |
+note: blocking operation reached here
+  --> $DIR/critical.rs:22:3
+   |
+LL |   std::thread::park();
+   |   ^^^^^^^^^^^^^^^^^^^
+   = help: finish work explicitly before the owner leaves scope
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:36:13
+   |
+LL |     let _ = std::fs::read("file");
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: finish work explicitly before the owner leaves scope
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:48:5
+   |
+LL |     wait();
+   |     ^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:43:7
+   |
+LL |   let guard = a.lock().unwrap();
+   |       ^^^^^
+note: blocking operation reached here
+  --> $DIR/critical.rs:22:3
+   |
+LL |   std::thread::park();
+   |   ^^^^^^^^^^^^^^^^^^^
+
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:54:14
+   |
+LL |   let same = b.lock().unwrap();
+   |              ^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:53:7
+   |
+LL |   let guard = a.lock().unwrap();
+   |       ^^^^^
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:60:16
+   |
+LL |   let second = ready.wait(second).unwrap();
+   |                ^^^^^^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:58:7
+   |
+LL |   let first = a.lock().unwrap();
+   |       ^^^^^
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:73:3
+   |
+LL |   wait_for_signal(passed, ready);
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:71:7
+   |
+LL |   let retained = a.lock().unwrap();
+   |       ^^^^^^^^
+note: blocking operation reached here
+  --> $DIR/critical.rs:64:8
+   |
+LL |   drop(ready.wait(guard).unwrap());
+   |        ^^^^^^^^^^^^^^^^^
+
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:95:3
+   |
+LL |   multiple(q);
+   |   ^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:93:7
+   |
+LL |   let first = q.low.lock().unwrap();
+   |       ^^^^^
+note: blocking operation reached here
+  --> $DIR/critical.rs:89:8
+   |
+LL |   drop(q.low.lock().unwrap());
+   |        ^^^^^^^^^^^^
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:116:13
+   |
+LL |     let _ = run_on_drop(Self::release, self, " ");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: call run_on_drop directly with self and a nonempty literal explaining the lifetime guarantee
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:117:5
+   |
+LL |     self.indirect();
+   |     ^^^^^^^^^^^^^^^
+   |
+note: blocking operation reached here
+  --> $DIR/critical.rs:109:13
+   |
+LL |     let _ = run_on_drop(Self::release, self, "hidden in a helper");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: call run_on_drop directly with self and a nonempty literal explaining the lifetime guarantee
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:118:5
+   |
+LL |     wait();
+   |     ^^^^^^
+   |
+note: blocking operation reached here
+  --> $DIR/critical.rs:22:3
+   |
+LL |   std::thread::park();
+   |   ^^^^^^^^^^^^^^^^^^^
+   = help: finish work explicitly before the owner leaves scope
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:120:16
+   |
+LL |     let held = lock.lock().unwrap();
+   |                ^^^^^^^^^^^
+   |
+   = help: finish work explicitly before the owner leaves scope
+
+error: destructor can block or perform I/O
+  --> $DIR/critical.rs:123:13
+   |
+LL |     let _ = run_on_drop(|_: &mut ()| Ok::<_, ()>(()), &mut (), "unrelated service");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: call run_on_drop directly with self and a nonempty literal explaining the lifetime guarantee
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:121:13
+   |
+LL |     let _ = run_on_drop(Self::release, self, "cannot wait under a lock");
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:120:9
+   |
+LL |     let held = lock.lock().unwrap();
+   |         ^^^^
+
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:139:8
+   |
+LL |   drop(other.read());
+   |        ^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:140:8
+   |
+LL |   drop(other.write());
+   |        ^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: nested lock requires strictly increasing lock ranks
+  --> $DIR/critical.rs:141:8
+   |
+LL |   drop(lock.lock());
+   |        ^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:142:11
+   |
+LL |   let _ = worker.join();
+   |           ^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:143:11
+   |
+LL |   let _ = workers.join(another);
+   |           ^^^^^^^^^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: blocking operation while holding a lock
+  --> $DIR/critical.rs:144:11
+   |
+LL |   let _ = LocalFiles::run(|_: &mut LocalFiles| Ok::<(), ()>(()));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: guard may still be held here
+  --> $DIR/critical.rs:138:7
+   |
+LL |   let guard = lock.lock();
+   |       ^^^^^
+
+error: aborting due to 21 previous errors
+

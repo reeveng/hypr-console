@@ -4,95 +4,122 @@ use core::ops::{Add, AddAssign, Sub, SubAssign};
 pub struct MachineCursor<'a, T, F> {
   data: &'a [T],
   pred: F,
-  pos: usize,
+  pos: u64,
 }
 
 impl<'a, T, F> MachineCursor<'a, T, F>
 where
-  F: Fn(&[T], usize) -> bool,
+  F: Fn(&[T], u64) -> bool,
 {
-  pub fn new(data: &'a [T], pred: F) -> Self {
-    let pos = (0..data.len())
-      .find(|i| pred(data, *i))
-      .unwrap_or(data.len());
-    Self { data, pred, pos }
+  #[must_use]
+  pub fn new(data: &'a [T], pred: F) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(data.len());
+    let pos = match (0..fixed_index).find(|i| pred(data, *i)) {
+      Some(found_value) => found_value,
+      None => {
+        let Ok(length) = console_core_number_conversion::fixed_index(data.len());
+        length
+      }
+    };
+
+    Ok(Self { data, pred, pos })
   }
 
-  fn advance1(&mut self) {
-    self.pos = (self.pos + 1..self.data.len())
+  fn advance1(&mut self) -> core::result::Result<(), console_core_never::Never> {
+    self.pos = match (self.pos.wrapping_add(1)..{
+      let Ok(length) = console_core_number_conversion::fixed_index(self.data.len());
+      length
+    })
       .find(|q| (self.pred)(self.data, *q))
-      .unwrap_or(self.data.len());
+    {
+      Some(found_value) => found_value,
+      None => {
+        let Ok(length) = console_core_number_conversion::fixed_index(self.data.len());
+        length
+      }
+    };
+
+    Ok(())
   }
 
-  fn recede1(&mut self) {
-    self.pos = (0..self.pos)
-      .rev()
-      .find(|q| (self.pred)(self.data, *q))
-      .unwrap_or(0);
+  fn recede1(&mut self) -> core::result::Result<(), console_core_never::Never> {
+    self.pos = match (0..self.pos).rev().find(|q| (self.pred)(self.data, *q)) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => 0,
+    };
+
+    Ok(())
   }
 
-  pub fn index(&self) -> usize {
-    self.pos
+  #[must_use]
+  pub fn index(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.pos)
   }
 
-  pub fn end(&self) -> Self
+  #[must_use]
+  pub fn end(&self) -> core::result::Result<Self, console_core_never::Never>
   where
     F: Clone,
   {
-    Self {
+    Ok(Self {
       data: self.data,
       pred: self.pred.clone(),
-      pos: self.data.len(),
-    }
+      pos: {
+        let Ok(length) = console_core_number_conversion::fixed_index(self.data.len());
+        length
+      },
+    })
   }
 }
 
-impl<T, F> Add<usize> for MachineCursor<'_, T, F>
+impl<T, F> Add<u64> for MachineCursor<'_, T, F>
 where
-  F: Fn(&[T], usize) -> bool,
+  F: Fn(&[T], u64) -> bool,
 {
   type Output = Self;
 
-  fn add(mut self, rhs: usize) -> Self::Output {
+  fn add(mut self, rhs: u64) -> Self::Output {
     for _ in 0..rhs {
-      self.advance1();
+      let Ok(()) = self.advance1();
     }
+
     self
   }
 }
 
-impl<T, F> Sub<usize> for MachineCursor<'_, T, F>
+impl<T, F> Sub<u64> for MachineCursor<'_, T, F>
 where
-  F: Fn(&[T], usize) -> bool,
+  F: Fn(&[T], u64) -> bool,
 {
   type Output = Self;
 
-  fn sub(mut self, rhs: usize) -> Self::Output {
+  fn sub(mut self, rhs: u64) -> Self::Output {
     for _ in 0..rhs {
-      self.recede1();
+      let Ok(()) = self.recede1();
     }
+
     self
   }
 }
 
-impl<T, F> AddAssign<usize> for MachineCursor<'_, T, F>
+impl<T, F> AddAssign<u64> for MachineCursor<'_, T, F>
 where
-  F: Fn(&[T], usize) -> bool,
+  F: Fn(&[T], u64) -> bool,
 {
-  fn add_assign(&mut self, rhs: usize) {
+  fn add_assign(&mut self, rhs: u64) {
     for _ in 0..rhs {
-      self.advance1();
+      let Ok(()) = self.advance1();
     }
   }
 }
 
-impl<T, F> SubAssign<usize> for MachineCursor<'_, T, F>
+impl<T, F> SubAssign<u64> for MachineCursor<'_, T, F>
 where
-  F: Fn(&[T], usize) -> bool,
+  F: Fn(&[T], u64) -> bool,
 {
-  fn sub_assign(&mut self, rhs: usize) {
+  fn sub_assign(&mut self, rhs: u64) {
     for _ in 0..rhs {
-      self.recede1();
+      let Ok(()) = self.recede1();
     }
   }
 }

@@ -221,7 +221,7 @@ fn touch(at: &Path) -> io::Result<()> {
 
 fn try_speaking_for_the_machine(at: &Path) -> Result<UnixStream, Failure> {
   let mut telling = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at),
   )?;
   let lying = Change {
     event_group: EventGroup::Units,

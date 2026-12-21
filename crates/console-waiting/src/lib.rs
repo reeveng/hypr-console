@@ -92,7 +92,7 @@ impl Ready {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn until<TimeSource: Clock>(
   patience: Schedule,
   mut ask: impl FnMut() -> Result<Ready, Never>,
@@ -100,7 +100,7 @@ pub fn until<TimeSource: Clock>(
   move |clock: &mut TimeSource| until_handed(patience, &mut ask, |question| question()).run(clock)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn until_some<TimeSource: Clock, Value>(
   patience: Schedule,
   mut look: impl FnMut() -> Result<Option<Value>, Never>,
@@ -149,6 +149,24 @@ pub fn until_some_handed_result<TimeSource: Clock, Subject, Value, Failure>(
   move |clock: &mut TimeSource| polling::wait(clock, patience, handed, look)
 }
 
+#[doc = "Confirm a change already submitted to the device. Only observations repeat. Return the confirming sample, None at timeout, or the first observation or comparison error (for example a disconnected target)."]
+pub fn confirm<TimeSource: Clock, Subject, Target, Sample, Failure>(
+  patience: Schedule,
+  handed: &mut Subject,
+  desired: Target,
+  observe: impl Fn(&mut Subject) -> Result<Sample, Failure>,
+  agrees: impl Fn(&Target, &Sample) -> Result<Ready, Failure>,
+) -> impl Effect<Option<Sample>, Failure, TimeSource> {
+  until_some_handed_result(patience, handed, move |subject| {
+    let sample = observe(subject)?;
+    let agreement = agrees(&desired, &sample)?;
+    Ok(match agreement {
+      Ready::Yes => Some(sample),
+      Ready::NotYet => None,
+    })
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -156,6 +174,32 @@ mod tests {
   use clock::TestClock;
   use console_core_time::Duration;
   use core::cell::Cell;
+
+  #[test]
+  fn confirmation_returns_the_actual_sample_and_stops_on_faults() {
+    let Ok(schedule) = Schedule::asking_every(Duration::from_secs(2), Duration::from_secs(1));
+
+    for (target, outcome, expected_reads) in
+      [(2, Ok(Some(2)), 2), (4, Ok(None), 3), (0, Err("gone"), 1)]
+    {
+      let mut reads = 0_u32;
+      let effect = confirm(
+        schedule,
+        &mut reads,
+        target,
+        |count| {
+          *count = count.saturating_add(1);
+          Ok(*count)
+        },
+        |wanted, sample| match wanted {
+          0 => Err("gone"),
+          _ => Ok(Ready::from(sample == wanted)),
+        },
+      );
+      assert_eq!(effect.run(&mut TestClock::default()), outcome);
+      assert_eq!(reads, expected_reads);
+    }
+  }
 
   #[cfg(feature = "std")]
   #[test]

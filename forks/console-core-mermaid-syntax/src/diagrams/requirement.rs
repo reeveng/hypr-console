@@ -461,14 +461,14 @@ struct SpannedValue<'a> {
 
 #[must_use]
 fn requirement_statement_start(line: &str, line_start: usize) -> usize {
-    line_start + leading_whitespace_len(line)
+    (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading_whitespace_len(line))).0
 }
 
 #[must_use]
 fn trim_spanned_value(raw: &str, raw_start: usize) -> Option<SpannedValue<'_>> {
-    let leading = raw.len() - raw.trim_start().len();
+    let leading = raw.len().wrapping_sub(raw.trim_start().len());
     let without_leading = &raw[leading..];
-    let trailing = without_leading.len() - without_leading.trim_end().len();
+    let trailing = without_leading.len().wrapping_sub(without_leading.trim_end().len());
     let end = raw.len().saturating_sub(trailing);
 
     if leading >= end {
@@ -477,13 +477,13 @@ fn trim_spanned_value(raw: &str, raw_start: usize) -> Option<SpannedValue<'_>> {
 
     Some(SpannedValue {
         text: &raw[leading..end],
-        start: raw_start + leading,
+        start: (::core::num::Wrapping(raw_start) + ::core::num::Wrapping(leading)).0,
     })
 }
 
 #[must_use]
 fn parse_keyword_rest_ci<'a>(line: &'a str, key: &str) -> Option<(&'a str, usize)> {
-    let leading = line.len() - line.trim_start().len();
+    let leading = line.len().wrapping_sub(line.trim_start().len());
     let t = &line[leading..];
 
     if !t
@@ -493,10 +493,10 @@ fn parse_keyword_rest_ci<'a>(line: &'a str, key: &str) -> Option<(&'a str, usize
         return None;
     }
 
-    let rest_start = leading + key.len();
+    let rest_start = leading.wrapping_add(key.len());
     let rest = &line[rest_start..];
-    let rest_leading = rest.len() - rest.trim_start().len();
-    let rest_start_2 = rest_start + rest_leading;
+    let rest_leading = rest.len().wrapping_sub(rest.trim_start().len());
+    let rest_start_2 = rest_start.wrapping_add(rest_leading);
     let rest_2 = &line[rest_start_2..];
 
     if rest_2.starts_with(':') || rest_2.starts_with('{') {
@@ -658,7 +658,7 @@ fn parse_requirement_semantic_source_once(
         if let Some((rest, rest_start)) = parse_keyword_rest_ci(stripped, "accTitle")
             && let Some(raw_value) = rest.strip_prefix(':')
         {
-            let value = trim_spanned_value(raw_value, rest_start + 1);
+            let value = trim_spanned_value(raw_value, ::core::primitive::usize::wrapping_add(rest_start, 1));
             #[cfg(feature = "editor-facts")]
             if editor_demand == EditorFactsDemand::Capture {
                 editor_facts.push_directive_prefix("accTitle");
@@ -686,7 +686,9 @@ fn parse_requirement_semantic_source_once(
             continue;
         }
 
-        match parse_requirement_acc_descr(stripped, raw, line_start, &mut lines, control)? {
+        let requirement_acc_descr = parse_requirement_acc_descr(stripped, raw, line_start, &mut lines, control)?;
+
+        match requirement_acc_descr {
             Some(parsed) => {
                 #[cfg(feature = "editor-facts")]
                 if editor_demand == EditorFactsDemand::Capture {
@@ -1078,7 +1080,7 @@ fn requirement_exact_error(error: Error, diagram_type: &str, span: SourceSpan) -
 fn requirement_statement_span(line: &str, line_start: usize) -> SourceSpan {
     let leading = leading_whitespace_len(line);
     let end = line.trim_end().len();
-    SourceSpan::new(line_start + leading, line_start + end.max(leading))
+    SourceSpan::new((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(end.max(leading))).0)
 }
 
 struct RequirementAccDescr {
@@ -1131,7 +1133,7 @@ fn parse_requirement_acc_descr(
 
     match rest.strip_prefix(':') {
         Some(raw_value) => {
-            let value = trim_spanned_value(raw_value, rest_start + 1);
+            let value = trim_spanned_value(raw_value, ::core::primitive::usize::wrapping_add(rest_start, 1));
             return Ok(Some(RequirementAccDescr {
                 value: match value
                     .map(|value| value.text) {
@@ -1165,10 +1167,10 @@ fn parse_requirement_acc_descr(
     let mut value_lines = Vec::new();
     let mut first_content_start = None;
     let mut last_content_end = None;
-    let mut statement_end = line_start + raw_line.len();
+    let mut statement_end = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(raw_line.len())).0;
     let mut complete = false;
 
-    let first_start = line_start + rest_start + 1;
+    let first_start = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(line_start) + ::core::num::Wrapping(rest_start)).0, 1);
 
     if let Some(close) = after_brace.find('}') {
         append_requirement_acc_descr_line(
@@ -1178,7 +1180,7 @@ fn parse_requirement_acc_descr(
             &mut first_content_start,
             &mut last_content_end,
         );
-        statement_end = first_start + close + 1;
+        statement_end = first_start.wrapping_add(close).wrapping_add(1);
         complete = true;
         cursor.resume_same_line_at(statement_end);
     } else {
@@ -1192,7 +1194,7 @@ fn parse_requirement_acc_descr(
 
         while let Some((next, next_start)) = cursor.next_line() {
             control.checkpoint()?;
-            statement_end = next_start + next.len();
+            statement_end = (::core::num::Wrapping(next_start) + ::core::num::Wrapping(next.len())).0;
 
             match next.find('}') {
                 Some(close) => {
@@ -1203,7 +1205,7 @@ fn parse_requirement_acc_descr(
                         &mut first_content_start,
                         &mut last_content_end,
                     );
-                    statement_end = next_start + close + 1;
+                    statement_end = ::core::primitive::usize::wrapping_add(next_start, close).wrapping_add(1);
                     complete = true;
                     cursor.resume_same_line_at(statement_end);
                     break;
@@ -1251,8 +1253,8 @@ fn append_requirement_acc_descr_line(
         return;
     }
 
-    *first_content_start = Some(first_content_start.unwrap_or(start + leading));
-    *last_content_end = Some(start + raw.trim_end().len());
+    *first_content_start = Some(first_content_start.unwrap_or((::core::num::Wrapping(start) + ::core::num::Wrapping(leading)).0));
+    *last_content_end = Some((::core::num::Wrapping(start) + ::core::num::Wrapping(raw.trim_end().len())).0);
     lines.push(trimmed.to_string());
 }
 
@@ -1431,7 +1433,7 @@ fn split_requirement_line(line: &str) -> &str {
         match b {
             b'"' => {
                 in_quotes = !in_quotes;
-                idx += 1;
+                idx = idx.wrapping_add(1);
                 continue;
             },
             _ => {},
@@ -1445,12 +1447,12 @@ fn split_requirement_line(line: &str) -> &str {
                 _ => {},
             }
 
-            if b == b'%' && match <[_]>::get(&*bytes, idx + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'%', ::core::option::Option::None => false } {
+            if b == b'%' && match <[_]>::get(&*bytes, idx.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'%', ::core::option::Option::None => false } {
                 return &line[..idx];
             }
         }
 
-        idx += 1;
+        idx = idx.wrapping_add(1);
     }
 
     line
@@ -1488,8 +1490,8 @@ fn parse_direction(t: &str, statement_start: usize) -> Option<ParsedRequirementD
         return None;
     }
 
-    let rest_start = t.len() - rest.len();
-    let value_start = statement_start + rest_start + leading_whitespace_len(rest);
+    let rest_start = t.len().wrapping_sub(rest.len());
+    let value_start = (::core::num::Wrapping((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0) + ::core::num::Wrapping(leading_whitespace_len(rest))).0;
     let dir = split_first_word(rest).map_or("", |(dir, _)| dir);
     let value = match dir.to_ascii_uppercase().as_str() {
         "TB" => Some("TB"),
@@ -1500,7 +1502,7 @@ fn parse_direction(t: &str, statement_start: usize) -> Option<ParsedRequirementD
     };
     Some(ParsedRequirementDirection {
         value,
-        selection: SourceSpan::new(value_start, value_start + dir.len()),
+        selection: SourceSpan::new(value_start, value_start.wrapping_add(dir.len())),
     })
 }
 
@@ -1514,7 +1516,7 @@ fn parse_requirement_def_open(
         return Ok(None);
     }
 
-    let without_brace = t_2[..t_2.len() - 1].trim_end();
+    let without_brace = t_2[..t_2.len().wrapping_sub(1)].trim_end();
     let (ty_raw, rest) = split_first_word(without_brace).ok_or_else(|| {
         Error::diagram_parse_fallback(
             "requirement".to_string(),
@@ -1533,8 +1535,8 @@ fn parse_requirement_def_open(
     }
     .to_string();
 
-    let rest_start = without_brace.len() - rest.len();
-    let name_and_classes = split_name_and_classes(rest, statement_start + rest_start)?;
+    let rest_start = without_brace.len().wrapping_sub(rest.len());
+    let name_and_classes = split_name_and_classes(rest, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0)?;
 
     if name_and_classes.name.value.is_empty() {
         return Err(Error::diagram_parse_fallback(
@@ -1563,7 +1565,7 @@ fn parse_element_def_open(t: &str, statement_start: usize) -> Result<Option<Elem
         return Ok(None);
     }
 
-    let without_brace = t_2[..t_2.len() - 1].trim_end();
+    let without_brace = t_2[..t_2.len().wrapping_sub(1)].trim_end();
     let (kw, rest) = split_first_word(without_brace).ok_or_else(|| {
         Error::diagram_parse_fallback(
             "requirement".to_string(),
@@ -1575,8 +1577,8 @@ fn parse_element_def_open(t: &str, statement_start: usize) -> Result<Option<Elem
         return Ok(None);
     }
 
-    let rest_start = without_brace.len() - rest.len();
-    let name_and_classes = split_name_and_classes(rest, statement_start + rest_start)?;
+    let rest_start = without_brace.len().wrapping_sub(rest.len());
+    let name_and_classes = split_name_and_classes(rest, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0)?;
 
     if name_and_classes.name.value.is_empty() {
         return Err(Error::diagram_parse_fallback(
@@ -1628,9 +1630,9 @@ fn split_name_and_classes(input: &str, input_start: usize) -> Result<DefinitionN
     match input.find(":::") {
         Some(pos) => {
             let name_raw = input[..pos].trim_end();
-            let classes_raw = &input[pos + 3..];
-            let name = parse_requirement_id_spanned(name_raw, input_start + leading)?;
-            let classes_start = input_start + leading + pos + 3;
+            let classes_raw = &input[::core::primitive::usize::wrapping_add(pos, 3)..];
+            let name = parse_requirement_id_spanned(name_raw, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0)?;
+            let classes_start = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0, pos).wrapping_add(3);
             let class_tokens = parse_id_list_all_spanned(classes_raw, classes_start)?;
             return Ok(DefinitionName {
                 name,
@@ -1640,7 +1642,7 @@ fn split_name_and_classes(input: &str, input_start: usize) -> Result<DefinitionN
         ::core::option::Option::None => {},
     }
 
-    let name = parse_requirement_id_spanned(input, input_start + leading)?;
+    let name = parse_requirement_id_spanned(input, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0)?;
     Ok(DefinitionName {
         name,
         class_tokens: None,
@@ -1688,7 +1690,7 @@ fn parse_quoted_prefix(input: &str) -> Option<(String, &str)> {
     let mut idx = 1usize;
 
     for c in chars {
-        idx += c.len_utf8();
+        match (c.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         match c {
             '"' => {
@@ -1754,8 +1756,8 @@ fn parse_requirement_body(
         };
 
         let value_span = SourceSpan::new(
-            line_start + value.start,
-            line_start + value.start + value.text.len(),
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(value.start)).0,
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(value.start)).0.wrapping_add(value.text.len()),
         );
 
         if !matches!(key.as_str(), "id" | "text" | "risk" | "verifymethod") {
@@ -1878,8 +1880,8 @@ fn parse_element_body(
         };
 
         let value_span = SourceSpan::new(
-            line_start + value.start,
-            line_start + value.start + value.text.len(),
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(value.start)).0,
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(value.start)).0.wrapping_add(value.text.len()),
         );
 
         if !matches!(key.as_str(), "type" | "docref") {
@@ -1943,7 +1945,7 @@ struct SpannedKeyValue<'a> {
 fn split_key_value_spanned(input: &str) -> Option<SpannedKeyValue<'_>> {
     let idx = input.find(':')?;
     let key = trim_spanned_value(&input[..idx], 0)?;
-    let value = trim_spanned_value(&input[idx + 1..], idx + 1);
+    let value = trim_spanned_value(&input[::core::primitive::usize::wrapping_add(idx, 1)..], idx.wrapping_add(1));
     Some(SpannedKeyValue { key, value })
 }
 
@@ -2075,7 +2077,7 @@ fn parse_requirement_styles(input: &str, _input_start: usize) -> ParsedRequireme
             });
         }
 
-        _cursor += part.len();
+        match (part.len(), &mut _cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     ParsedRequirementStyles { items }
@@ -2124,7 +2126,7 @@ fn parse_shorthand_class_stmt(
     };
 
     let left = t_2[..pos].trim_end();
-    let right_raw = &t_2[pos + 3..];
+    let right_raw = &t_2[::core::primitive::usize::wrapping_add(pos, 3)..];
     let right_leading = leading_whitespace_len(right_raw);
     let right = right_raw.trim_start();
 
@@ -2136,7 +2138,7 @@ fn parse_shorthand_class_stmt(
     }
 
     let target = parse_requirement_id_spanned(left, statement_start)?;
-    let classes = parse_id_list_all_spanned(right, statement_start + pos + 3 + right_leading)?;
+    let classes = parse_id_list_all_spanned(right, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(pos)).0, 3).wrapping_add(right_leading))?;
     Ok(Some(ParsedRequirementClassShorthand { target, classes }))
 }
 
@@ -2160,10 +2162,10 @@ fn parse_style_stmt(
     }
 
     let rest_leading = leading_whitespace_len(rest);
-    let rest_start = t_2.len() - rest.len() + rest_leading;
+    let rest_start = t_2.len().wrapping_sub(rest.len()).wrapping_add(rest_leading);
     let rest_2 = rest.trim_start();
     let (id_tokens, styles_str, styles_start) =
-        split_list_and_rest_spanned(rest_2, statement_start + rest_start)?;
+        split_list_and_rest_spanned(rest_2, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0)?;
     let styles = parse_requirement_styles(styles_str, styles_start);
 
     if id_tokens.items.is_empty() || styles.items.is_empty() {
@@ -2199,10 +2201,10 @@ fn parse_classdef_stmt(
     }
 
     let rest_leading = leading_whitespace_len(rest);
-    let rest_start = t_2.len() - rest.len() + rest_leading;
+    let rest_start = t_2.len().wrapping_sub(rest.len()).wrapping_add(rest_leading);
     let rest_2 = rest.trim_start();
     let (id_tokens, styles_str, styles_start) =
-        split_list_and_rest_spanned(rest_2, statement_start + rest_start)?;
+        split_list_and_rest_spanned(rest_2, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0)?;
     let styles = parse_requirement_styles(styles_str, styles_start);
 
     if id_tokens.items.is_empty() || styles.items.is_empty() {
@@ -2238,10 +2240,10 @@ fn parse_class_stmt(
     }
 
     let rest_leading = leading_whitespace_len(rest);
-    let rest_start = t_2.len() - rest.len() + rest_leading;
+    let rest_start = t_2.len().wrapping_sub(rest.len()).wrapping_add(rest_leading);
     let rest_2 = rest.trim_start();
     let (id_tokens, classes_str, classes_start) =
-        split_list_and_rest_spanned(rest_2, statement_start + rest_start)?;
+        split_list_and_rest_spanned(rest_2, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(rest_start)).0)?;
     let class_tokens = parse_id_list_all_spanned(classes_str, classes_start)?;
 
     if id_tokens.items.is_empty() || class_tokens.items.is_empty() {
@@ -2270,9 +2272,9 @@ fn parse_relationship_stmt(
     match t.find("<-") {
         Some(pos) => {
             let left = t[..pos].trim_end();
-            let after_arrow = &t[pos + 2..];
+            let after_arrow = &t[::core::primitive::usize::wrapping_add(pos, 2)..];
             let rest_leading = leading_whitespace_len(after_arrow);
-            let rest_start = pos + 2 + rest_leading;
+            let rest_start = ::core::primitive::usize::wrapping_add(pos, 2).wrapping_add(rest_leading);
             let rest = after_arrow.trim_start();
 
             let Some(dash) = rest.find('-') else {
@@ -2283,17 +2285,17 @@ fn parse_relationship_stmt(
             };
 
             let rel = rest[..dash].trim();
-            let right_raw = &rest[dash + 1..];
+            let right_raw = &rest[dash.wrapping_add(1)..];
             let right_leading = leading_whitespace_len(right_raw);
             let right = right_raw.trim();
             #[cfg(feature = "editor-facts")]
             let rel_leading = leading_whitespace_len(&rest[..dash]);
             #[cfg(feature = "editor-facts")]
             let rel_start = rest_start + rel_leading;
-            let right_start = rest_start + dash + 1 + right_leading;
+            let right_start = rest_start.wrapping_add(dash).wrapping_add(1).wrapping_add(right_leading);
             let relationship = normalize_relationship(rel)?;
             let mut left_token = parse_requirement_id_spanned(left, statement_start)?;
-            let mut right_token = parse_requirement_id_spanned(right, statement_start + right_start)?;
+            let mut right_token = parse_requirement_id_spanned(right, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(right_start)).0)?;
             left_token.value = left_token.value.trim().to_string();
             right_token.value = right_token.value.trim().to_string();
 
@@ -2317,9 +2319,9 @@ fn parse_relationship_stmt(
 
     match t.find("->") {
         Some(pos) => {
-            let right_raw = &t[pos + 2..];
+            let right_raw = &t[::core::primitive::usize::wrapping_add(pos, 2)..];
             let right_leading = leading_whitespace_len(right_raw);
-            let right_start = pos + 2 + right_leading;
+            let right_start = ::core::primitive::usize::wrapping_add(pos, 2).wrapping_add(right_leading);
             let right = right_raw.trim();
             let left_part = t[..pos].trim_end();
 
@@ -2331,7 +2333,7 @@ fn parse_relationship_stmt(
             };
 
             let src_raw = left_part[..dash].trim_end();
-            let rel_raw = &left_part[dash + 1..];
+            let rel_raw = &left_part[dash.wrapping_add(1)..];
             #[cfg(feature = "editor-facts")]
             let rel_leading = leading_whitespace_len(rel_raw);
             let rel = rel_raw.trim();
@@ -2339,7 +2341,7 @@ fn parse_relationship_stmt(
             let rel_start = dash + 1 + rel_leading;
             let relationship = normalize_relationship(rel)?;
             let mut src_token = parse_requirement_id_spanned(src_raw, statement_start)?;
-            let mut dst_token = parse_requirement_id_spanned(right, statement_start + right_start)?;
+            let mut dst_token = parse_requirement_id_spanned(right, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(right_start)).0)?;
             src_token.value = src_token.value.trim().to_string();
             dst_token.value = dst_token.value.trim().to_string();
 
@@ -2385,7 +2387,9 @@ fn split_list_and_rest_spanned(
 
     loop {
         let leading = leading_whitespace_len(cur);
-        cursor += leading;
+
+        match (leading, &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = cur.trim_start();
 
         if cur.is_empty() {
@@ -2420,7 +2424,7 @@ fn split_list_and_rest_spanned(
                     break 'inner_for_2;
                 }
 
-                end = i + c.len_utf8();
+                end = (::core::num::Wrapping(i) + ::core::num::Wrapping(c.len_utf8())).0;
             }
 
             match end {
@@ -2444,14 +2448,18 @@ fn split_list_and_rest_spanned(
         };
 
         items.push(item);
-        cursor += cur.len() - rest.len();
+
+        match (cur.len().wrapping_sub(rest.len()), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = rest;
         let separator_leading = leading_whitespace_len(cur);
-        cursor += separator_leading;
+
+        match (separator_leading, &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = cur.trim_start();
 
         if cur.starts_with(',') {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
             cur = &cur[1..];
             continue;
         }
@@ -2460,12 +2468,14 @@ fn split_list_and_rest_spanned(
     }
 
     let rest_leading = leading_whitespace_len(cur);
-    cursor += rest_leading;
+
+    match (rest_leading, &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let rest = cur.trim_start();
     Ok((
         ParsedRequirementIdList { items },
         rest,
-        input_start + cursor,
+        (::core::num::Wrapping(input_start) + ::core::num::Wrapping(cursor)).0,
     ))
 }
 
@@ -2491,11 +2501,13 @@ impl ParsedRequirementIdList {
 fn parse_id_list_all_spanned(input: &str, input_start: usize) -> Result<ParsedRequirementIdList> {
     let mut out = Vec::new();
     let mut cur = input.trim_start();
-    let mut cursor = input.len() - cur.len();
+    let mut cursor = input.len().wrapping_sub(cur.len());
 
     while !cur.is_empty() {
-        let leading = cur.len() - cur.trim_start().len();
-        cursor += leading;
+        let leading = cur.len().wrapping_sub(cur.trim_start().len());
+
+        match (leading, &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = cur.trim_start();
         let (item, rest, _selection) = if cur.starts_with('"') {
             let (item, rest) = parse_quoted_prefix(cur).ok_or_else(|| {
@@ -2504,13 +2516,13 @@ fn parse_id_list_all_spanned(input: &str, input_start: usize) -> Result<ParsedRe
                     "unterminated string".to_string(),
                 )
             })?;
-            let consumed = cur.len() - rest.len();
+            let consumed = cur.len().wrapping_sub(rest.len());
             (
                 item,
                 rest,
                 SourceSpan::new(
-                    input_start + cursor + 1,
-                    input_start + cursor + consumed - 1,
+                    ::core::primitive::usize::wrapping_add((::core::num::Wrapping(input_start) + ::core::num::Wrapping(cursor)).0, 1),
+                    (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(cursor)).0) + ::core::num::Wrapping(consumed)).0.wrapping_sub(1),
                 ),
             )
         } else {
@@ -2530,8 +2542,8 @@ fn parse_id_list_all_spanned(input: &str, input_start: usize) -> Result<ParsedRe
             let item_leading = leading_whitespace_len(raw);
             let item = raw.trim().to_string();
             let selection = SourceSpan::new(
-                input_start + cursor + item_leading,
-                input_start + cursor + item_leading + item.len(),
+                (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(cursor)).0) + ::core::num::Wrapping(item_leading)).0,
+                (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(cursor)).0) + ::core::num::Wrapping(item_leading)).0.wrapping_add(item.len()),
             );
             (item, &cur[end..], selection)
         };
@@ -2544,14 +2556,17 @@ fn parse_id_list_all_spanned(input: &str, input_start: usize) -> Result<ParsedRe
             });
         }
 
-        cursor += cur.len() - rest.len();
+        match (cur.len().wrapping_sub(rest.len()), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = rest;
-        let separator_leading = cur.len() - cur.trim_start().len();
-        cursor += separator_leading;
+        let separator_leading = cur.len().wrapping_sub(cur.trim_start().len());
+
+        match (separator_leading, &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = cur.trim_start();
 
         if cur.starts_with(',') {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
             cur = &cur[1..];
             continue;
         }

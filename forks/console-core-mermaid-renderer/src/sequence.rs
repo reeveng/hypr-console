@@ -99,11 +99,6 @@ pub(crate) use typography::{
     SequenceTextSurface, SequenceTypographyPlan, SequenceTypographyRole,
 };
 
-/// Phase-aware cancellation projection for Sequence text and math callbacks.
-///
-/// Text measurement traits remain infallible for host compatibility. Sequence-owned orchestration
-/// therefore checks the operation immediately before and after every opaque callback and inside
-/// each label-local loop, returning cancellation through the surrounding fallible render path.
 #[derive(Clone, Copy)]
 pub(crate) struct SequenceTextCheckpoints<'a> {
     work_meter: &'a OperationWorkMeter,
@@ -124,10 +119,6 @@ impl<'a> SequenceTextCheckpoints<'a> {
     }
 }
 
-/// Non-billing cancellation projection shared by Sequence-owned passes.
-///
-/// The phase is explicit so layout and SVG emission use one cancellation protocol without making
-/// domain geometry depend on an SVG-private helper.
 #[derive(Clone, Copy)]
 pub(crate) struct SequenceOperationCheckpoints<'a> {
     work_meter: &'a OperationWorkMeter,
@@ -178,7 +169,6 @@ impl<'a> SequenceOperationCheckpoints<'a> {
 
 type SequenceLayoutCheckpoints<'a> = SequenceOperationCheckpoints<'a>;
 
-/// Source-derived box title and spacing retained from actor layout.
 #[derive(Debug)]
 pub(crate) struct SequenceBoxLayout {
     pub(crate) label: Option<String>,
@@ -187,10 +177,6 @@ pub(crate) struct SequenceBoxLayout {
     pub(crate) width: f64,
 }
 
-/// Private Sequence render artifact that keeps operation-owned measurements attached to layout.
-///
-/// Do not expose or detach this from the paired semantic model: the metric sidecar is valid only
-/// for that immutable model, text style, and built-in measurement route.
 #[derive(Debug)]
 pub(crate) struct SequencePreparedArtifact {
     layout: SequenceDiagramLayout,
@@ -663,7 +649,6 @@ pub(crate) fn sequence_block_widths_for_render(
     Ok(widths_by_id)
 }
 
-/// Prepares a Sequence model under the cumulative work meter owned by the render operation.
 #[allow(
     clippy::too_many_arguments,
     reason = "Prepared rendering keeps theme, text, math, and work inputs explicit"
@@ -695,11 +680,12 @@ pub(crate) fn prepare_sequence_diagram_typed_with_title_and_work_meter(
         };
     let model_2 = visible_model.as_deref().unwrap_or(model);
 
-    let typography = Arc::new(SequenceTypographyPlan::resolve(
+    let resolve = SequenceTypographyPlan::resolve(
         effective_config,
         resolved_theme,
         work_meter.as_ref(),
-    )?);
+    )?;
+    let typography = Arc::new(resolve);
     checkpoints.checkpoint()?;
     let terminal_theme = SequencePreparedTerminalTheme::resolve(
         model_2,
@@ -977,7 +963,7 @@ fn sequence_visible_model(
                     .actor_order
                     .get(index)
                     .is_some_and(|id| used.contains(id.as_str()));
-                index += 1;
+                index = ::core::primitive::usize::wrapping_add(index, 1);
                 keep
             });
         },

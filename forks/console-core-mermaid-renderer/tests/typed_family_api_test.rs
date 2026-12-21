@@ -1,4 +1,3 @@
-// Parser/editor-only fields remain in the shared core characterization cases.
 #[allow(dead_code)]
 #[path = "../../console-core-mermaid-syntax/src/tests/registry_cases.rs"]
 mod catalog_cases;

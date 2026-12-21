@@ -17,15 +17,9 @@
 //! question opened by touch could only be left by putting the device down and
 //! picking up the controller.
 //!
-//! The slow half is not done here either. Copying a film off a stick takes
-//! seconds and the panel would be deaf for all of them, so anything that writes
-//! is handed to the panel as a task, which runs it on a thread and draws the
-//! folder again when it is done. An archive being unpacked and a picture being
-//! made the wallpaper say so on their own rows for as long as that takes, and
-//! so does the row that converts a folder, because each of those is a minute
-//! in which the row looked like it had not been pressed. They are the commands rather than the library calls for the
-//! same reason the settings ask `pactl` about the volume: the panel is a thing
-//! that draws, and `mv` already knows what moving across two disks means.
+//! Copying, moving, extraction, wallpaper rendering and folder conversion go
+//! through Background Jobs so closing the panel leaves the work recoverable.
+//! The panel still uses short tasks to keep disk access off the drawing thread.
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_external_programs::LocalPrograms;
@@ -35,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
 
 use crate::doing::{self, Carrying, FileAction, Holding, ProgramUse};
-use crate::listing::{self, Entry, Room, Still, Worth};
+use crate::listing::{self, Entry, Room, Worth};
 use crate::looking::{self, Found};
 use crate::mount_watch;
 use crate::paths::{self, ChildName, InvalidName, NonTextPath};
@@ -45,7 +39,9 @@ use crate::standing::{
   WAYS_START, closes, first_thing,
 };
 use crate::thumbnails;
-use crate::unzipping::Packed;
+use console_panel_user_interface::background_job::{self, schedule};
+use console_program_contract::background_job::{FileOperation, Work};
+const FILES_APP: console_notifications::Application = console_notifications::Application("Files");
 use console_actor::Actor;
 use console_concurrency::{LatestValue, Unsubmitted};
 use console_core_internal_programs::InternalProgram;
@@ -335,48 +331,47 @@ fn wanting_pictures(showing: &dyn Showing, here: &Path) -> Result<(), Never> {
   Ok(())
 }
 
-fn unzipping(path: &str) -> Result<Command, Never> {
-  Command::internal(InternalProgram::FilesUnzip, &[path])
-}
+fn extraction(path: &Path) -> Result<Option<Work>, Never> {
+  let (folder, name, source) = match (
+    path.parent(),
+    path.file_name().and_then(std::ffi::OsStr::to_str),
+    path.to_str(),
+  ) {
+    (Some(folder), Some(name), Some(source)) => (folder, name, source),
+    _ => return Ok(None),
+  };
+  let Ok(stem) = crate::unzipping::named_for(name);
+  let Ok(names) = crate::unzipping::candidates(&stem);
 
-fn converting(here: &str) -> Result<Command, Never> {
-  Command::internal(InternalProgram::DownloadsFormat, &[here])
-}
+  for proposed in names {
+    let child = match ChildName::new(&proposed) {
+      Ok(child) => child,
+      Err(InvalidName) => continue,
+    };
+    let destination = folder.join(child);
 
-fn made_the_wallpaper(path: &str) -> Result<Command, Never> {
-  Command::internal(
-    InternalProgram::WallpaperRender,
-    &[
-      console_core_internal_programs::WALLPAPER_TAKE.spelling,
-      path,
-    ],
-  )
-}
-
-fn in_progress_as(thing: &Entry, path: &str) -> Result<Option<(Command, String)>, Never> {
-  let packed = thing.an_archive()?;
-  let still = thing.a_picture()?;
-
-  Ok(match (packed, still) {
-    (Packed::AnArchive, Still::APicture | Still::NotOne) => {
-      let Ok(unpacking) = unzipping(path);
-
-      Some((unpacking, format!("{UNZIPPING} {}", thing.name)))
+    match LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(
+      &destination,
+    )) {
+      Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
+        std::cmp::Ordering::Equal => {
+          return Ok(destination.to_str().map(|into| Work::File {
+            path: source.to_owned(),
+            operation: FileOperation::Extract {
+              folder: into.to_owned(),
+            },
+          }));
+        }
+        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
+          console_core_logging::warn!("choosing extraction destination: {fault}");
+          return Ok(None);
+        }
+      },
+      Ok(_) => {}
     }
-    (Packed::NotOne, Still::APicture) => {
-      let Ok(setting) = made_the_wallpaper(path);
-
-      Some((setting, format!("{SETTING} {} {AS_WALLPAPER}", thing.name)))
-    }
-    (Packed::NotOne, Still::NotOne) => None,
-  })
-}
-
-fn lit_while(row: Row, running: Option<(Command, String)>) -> Result<Row, Never> {
-  match running {
-    Some((command, says)) => row.while_running(&command, &says),
-    None => Ok(row),
   }
+
+  Ok(None)
 }
 
 enum FolderRows {
@@ -432,6 +427,36 @@ fn folder_rows(held: &ActorAddress, tab: u32, here: &Path) -> Result<Vec<Row>, N
       rows.push(row);
     }
     None => {}
+  }
+
+  let Ok(jobs) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
+
+  for job in &jobs {
+    match &job.work {
+      Work::File { path, operation } => {
+        let source = Path::new(path);
+        let visible = match operation {
+          FileOperation::ConvertFolder => source == here,
+          FileOperation::Copy { into } | FileOperation::Move { into } => Path::new(into) == here,
+          FileOperation::RenderWallpaper | FileOperation::Extract { .. } => {
+            source.parent() == Some(here)
+          }
+        };
+        rows.extend(visible.then(|| {
+          let Ok(row) = background_job::job_row(job);
+          row
+        }));
+      }
+      Work::Download { .. }
+      | Work::Install { .. }
+      | Work::AnalyzeMusic
+      | Work::Artwork { .. }
+      | Work::ConvertMusic
+      | Work::DictationModel
+      | Work::DictationEngine
+      | Work::BrowserDownload { .. } => {}
+    }
   }
 
   let Ok(things) = LocalFiles::run(listing::read(here, None));
@@ -757,10 +782,7 @@ fn thing_row(
     places::Is::AFile => {
       let Ok(opens) = console_default_applications::opening::arguments(key);
       let Ok(row) = Row::new(&thing.name, Aside(&aside), Handler::Run(opens));
-      let Ok(running) = in_progress_as(thing, key);
-      let Ok(lit) = lit_while(row, running);
-
-      lit
+      row
     }
   };
 
@@ -781,28 +803,31 @@ fn thing_row(
   })
 }
 
-fn paste_command<'a>(holding: &'a Holding, here: &'a Path) -> Result<Command, NonTextPath<'a>> {
-  let (program, mut arguments) = match holding.moving {
-    Carrying::ToMove => (Program::Mv, vec!["--".to_string()]),
-    Carrying::ToCopy => (Program::Cp, vec!["-r".to_string(), "--".to_string()]),
-  };
-
-  for path in &holding.paths {
-    let native = paths::text(path)?;
-    arguments.push(native.to_owned());
-  }
-
+fn paste_jobs<'a>(holding: &'a Holding, here: &'a Path) -> Result<Vec<Work>, NonTextPath<'a>> {
   let into = paths::text(here)?;
-  arguments.push(into.to_owned());
-
-  Ok(Command {
-    program: console_program_contract::Executable::External(program),
-    arguments,
-  })
+  holding
+    .paths
+    .iter()
+    .map(|source| {
+      let path = paths::text(source)?;
+      let operation = match holding.moving {
+        Carrying::ToMove => FileOperation::Move {
+          into: into.to_owned(),
+        },
+        Carrying::ToCopy => FileOperation::Copy {
+          into: into.to_owned(),
+        },
+      };
+      Ok(Work::File {
+        path: path.to_owned(),
+        operation,
+      })
+    })
+    .collect()
 }
 
 fn put_down_row(held: &ActorAddress, holding: &Holding, here: &Path) -> Result<Row, Never> {
-  let putting = match paste_command(holding, here) {
+  let putting = match paste_jobs(holding, here) {
     Ok(putting) => putting,
     Err(_unavailable) => return Row::placeholder("These paths cannot be pasted"),
   };
@@ -811,9 +836,7 @@ fn put_down_row(held: &ActorAddress, holding: &Holding, here: &Path) -> Result<R
 
   let Ok(puts) = Handler::and_stay(move |showing| {
     let Ok(()) = press(&held_2, FilesEvent::Paste, showing);
-    let Ok(task) = Task::of(putting.clone());
-
-    showing.run(task);
+    let Ok(()) = background_job::batch(showing, FILES_APP, putting.clone());
   });
 
   Row::new(&says, Aside(""), puts)
@@ -909,7 +932,6 @@ fn here_rows(held: &ActorAddress, tab: u32, here: &Path, from: Line) -> Result<V
 }
 
 const ONE_FORMAT: &str = "Convert All Media";
-const ONE_FORMAT_RUNNING: &str = "Converting All Media";
 const UNZIPPING: &str = "Unzipping";
 const SETTING: &str = "Setting";
 const AS_WALLPAPER: &str = "as Wallpaper";
@@ -921,8 +943,10 @@ fn one_format_row(held: &ActorAddress, tab: u32, here: &Path, from: Line) -> Res
     Ok(path) => path,
     Err(_unavailable) => return Row::placeholder("This path cannot be converted"),
   };
-  let Ok(changing) = converting(path);
-  let waiting = changing.clone();
+  let waiting = Work::File {
+    path: path.to_owned(),
+    operation: FileOperation::ConvertFolder,
+  };
   let Ok(folder) = paths::display_name(here);
   let held_2 = held.clone();
 
@@ -940,15 +964,12 @@ fn one_format_row(held: &ActorAddress, tab: u32, here: &Path, from: Line) -> Res
         None,
       ));
 
-      let Ok(task) = Task::of(changing_now);
-      showing_2.run(task);
+      let Ok(()) = schedule(showing_2, FILES_APP, changing_now);
     });
 
     showing.sure(ONE_FORMAT_ASKS, Subject(&folder), &[ONE_FORMAT_DOES], then);
   });
-  let Ok(row) = Row::new(ONE_FORMAT, Aside(""), asks);
-
-  row.while_running(&changing, ONE_FORMAT_RUNNING)
+  Row::new(ONE_FORMAT, Aside(""), asks)
 }
 
 fn way_rows(
@@ -1000,9 +1021,7 @@ fn way_rows(
         let says = deed.says()?;
         let launch = launch_with(editor, &path)?;
 
-        let edit = Row::new(says, Aside(&editor.says), launch)?;
-
-        edit
+        Row::new(says, Aside(&editor.says), launch)?
       }
       (FileAction::EditWith, []) => continue,
       _ => deed_row(held, tab, thing, from, &path, deed)?,
@@ -1243,10 +1262,19 @@ fn perform(
         None,
       ));
 
-      let unpacking = unzipping(target)?;
-      let task = Task::of(unpacking)?;
+      let Ok(work) = extraction(path);
 
-      showing.run(task);
+      match work {
+        Some(work_2) => schedule(showing, FILES_APP, work_2)?,
+        None => {
+          let Ok(()) =
+            console_notifications::LocalNotifications::run(console_notifications::notify(
+              FILES_APP,
+              "No available folder for this archive",
+              None,
+            ));
+        }
+      }
     }
     FileAction::Wallpaper => {
       back_to_the_folder(held, tab, showing, from)?;
@@ -1257,10 +1285,14 @@ fn perform(
         None,
       ));
 
-      let setting = made_the_wallpaper(target)?;
-      let task = Task::of(setting)?;
-
-      showing.run(task);
+      schedule(
+        showing,
+        FILES_APP,
+        Work::File {
+          path: target.to_owned(),
+          operation: FileOperation::RenderWallpaper,
+        },
+      )?;
     }
     FileAction::Rename => {
       let held_3 = held.clone();
@@ -1391,7 +1423,7 @@ fn update_mount_tabs(
 ) -> Result<Option<TabUpdate>, Never> {
   match MountChange::from(*previous != mounted) {
     MountChange::Unchanged => return Ok(None),
-    MountChange::Changed => {}
+    MountChange::Modified => {}
   }
 
   let indices: std::collections::BTreeMap<_, _> = previous
@@ -1464,7 +1496,9 @@ fn page(
   });
 
   let Ok(page) = Page::new(title, asking);
-  let Ok(page_2) = page.on_arriving(move |showing| {
+  let Ok(page_7) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::watch(page));
+  let Ok(page_2) = page_7.on_arriving(move |showing| {
     let Ok(here) = here_of(&arriving, tab);
 
     let Ok(()) = wanting_pictures(showing, &here);
@@ -1647,6 +1681,16 @@ fn restore(
   Ok(opened_at)
 }
 
+fn current_mounts() -> Result<Vec<Mount>, Never> {
+  Ok(match LocalFiles::run(mount_watch::read()) {
+    Ok(mounts) => mounts,
+    Err(fault) => {
+      console_core_logging::warn!("Files: reading removable mounts: {fault}");
+      Vec::new()
+    }
+  })
+}
+
 pub const WHO: &str = "files";
 
 #[cfg_attr(
@@ -1669,13 +1713,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
     operands.first().cloned()
   });
   let Ok(home) = home();
-  let mounted = match mount_watch::read() {
-    Ok(mounted) => mounted,
-    Err(fault) => {
-      console_core_logging::warn!("Files: reading removable mounts: {fault}");
-      Vec::new()
-    }
-  };
+  let Ok(mounted) = current_mounts();
   let mut places = home.clone();
   places.extend(mounted.iter().map(|mount| mount.place.clone()));
 
@@ -1696,7 +1734,14 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
   let Ok(position_writer) = PositionWriter::start();
   let writer = Arc::new(position_writer);
   let saving = Arc::downgrade(&writer);
-  let (updates, watch) = match mount_watch::start() {
+  let (updates, watch) = match console_operating_system_linux::Effect::run(
+    mount_watch::start(),
+    &mut (
+      LocalFiles,
+      console_operating_system_linux::latch::LocalWakeups,
+      console_program_lifetime::threads::LocalThreads,
+    ),
+  ) {
     Ok((updates, watch)) => (Some(updates), Some(watch)),
     Err(fault) => {
       console_core_logging::warn!("Files: watching removable mounts: {fault}");
@@ -1710,19 +1755,40 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
       _ => return Ok(initial),
     };
     let actor = held.clone();
-    let known_mounts = Mutex::new(mounted);
+    let known_mounts = Mutex::new(Some(mounted));
     let Ok(first_2) = first.clone().updating_tabs(move || {
-      let mut previous = match known_mounts.try_lock() {
-        Ok(current) => current,
-        Err(TryLockError::WouldBlock) => return Ok(None),
-        Err(TryLockError::Poisoned(fault)) => fault.into_inner(),
+      let mut previous = {
+        let mut slot = match known_mounts.try_lock() {
+          Ok(current) => current,
+          Err(TryLockError::WouldBlock) => return Ok(None),
+          Err(TryLockError::Poisoned(fault)) => fault.into_inner(),
+        };
+
+        match slot.take() {
+          Some(snapshot) => snapshot,
+          None => return Ok(None),
+        }
       };
       let Ok(pending) = notices.take();
-      let next = match pending {
-        Some(next) => next,
-        None => return Ok(None),
+      let update = match pending {
+        Some(next) => update_mount_tabs(&actor, &saving, &home, &mut previous, next),
+        None => Ok(None),
       };
-      update_mount_tabs(&actor, &saving, &home, &mut previous, next)
+
+      #[cfg_attr(
+        dylint_lib = "explicit057_no_unbounded_wait",
+        expect(
+          explicit057_no_unbounded_wait,
+          reason = "only the snapshot handoff takes this mutex and a concurrent refresh immediately returns while the slot is empty"
+        )
+      )]
+      let mut slot = match known_mounts.lock() {
+        Ok(current) => current,
+        Err(poisoned) => poisoned.into_inner(),
+      };
+      *slot = Some(previous);
+
+      update
     });
     *first = first_2;
 
@@ -1742,7 +1808,6 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_program_contract::Executable;
   use std::cell::RefCell;
   use std::error::Error;
   use std::ffi::OsStr;
@@ -1751,7 +1816,7 @@ mod tests {
   #[derive(Default)]
   struct Tasks {
     pending: RefCell<Option<Confirmation>>,
-    commands: RefCell<Vec<Command>>,
+    commands: RefCell<Vec<Work>>,
   }
 
   impl Showing for Tasks {
@@ -1793,11 +1858,24 @@ mod tests {
       }
     }
 
-    fn run(&self, task: Task) {
-      match self.commands.try_borrow_mut() {
-        Ok(mut commands) => commands.push(task.command),
-        Err(fault) => console_core_logging::warn!("capturing the command: {fault}"),
+    fn run(&self, _task: Task) {}
+
+    fn submit_background_job(&self, submission: background_job::Submission) -> Result<(), Never> {
+      use console_program_contract::background_job::{Action, Pausable};
+
+      match submission.action {
+        Action::Pausable(Pausable::Schedule(work)) => match self.commands.try_borrow_mut() {
+          Ok(mut items) => items.push(work),
+          Err(fault) => console_core_logging::warn!("capturing work: {fault}"),
+        },
+        Action::Batch(_)
+        | Action::Pausable(Pausable::Manage { .. } | Pausable::Recover)
+        | Action::Start { .. }
+        | Action::Stop(_)
+        | Action::StopRun { .. } => {}
       }
+
+      Ok(())
     }
   }
 
@@ -1817,9 +1895,6 @@ mod tests {
     let console_actor::Booted { actor, scope, .. } =
       console_actor::HostWorkers::run(console_actor::boot::<Files, _>(standing))?;
     let Ok(row) = one_format_row(&actor, 0, folder, Line(LINE));
-    let operation = row
-      .while_running
-      .ok_or("the row should follow the conversion")?;
     let activate = match row.does {
       Some(Handler::Call(activate)) => activate,
       Some(Handler::Run(_) | Handler::AfterClose(_)) | None => {
@@ -1839,31 +1914,28 @@ mod tests {
     let accepted = confirmation(&jobs)?;
     accepted(&jobs, 0);
     let queued = jobs.commands.try_borrow()?;
-    assert_eq!(queued.as_slice(), [operation.command]);
+    assert_eq!(
+      queued.as_slice(),
+      [Work::File {
+        path: "/media/fixture files".to_owned(),
+        operation: FileOperation::ConvertFolder
+      }]
+    );
     let Ok(()) = console_actor::HostWorkers::run(scope.close());
 
     Ok(())
   }
 
   fn pasted(holding: &Holding, destination: &Path) -> Result<(), Box<dyn Error>> {
-    let command = paste_command(holding, destination).map_err(|fault| fault.to_string())?;
-    let program = match command.program {
-      Executable::External(program) => program,
-      Executable::Internal(_other) => {
-        return Err(Box::<dyn Error>::from(
-          "pasting should run a system file command",
-        ));
-      }
-    };
-    let Ok(mut process) = program.command();
-    let status = console_program_lifetime::Effect::run(
-      console_program_lifetime::wait_for_exit(),
-      process.args(command.arguments),
-    )?;
-    assert!(
-      status.success(),
-      "the fixture file command returned {status}"
-    );
+    let jobs = paste_jobs(holding, destination).map_err(|fault| fault.to_string())?;
+
+    for work in jobs {
+      let entry =
+        console_operating_system_linux::program_runtime::background_job::queue::Entry::capture(
+          work,
+        )?;
+      crate::transfer::perform(&entry)?;
+    }
 
     Ok(())
   }
@@ -1924,12 +1996,54 @@ mod tests {
   }
 
   #[test]
-  fn a_path_that_is_not_text_never_becomes_a_paste_command() {
+  fn transfers_reject_replaced_inputs_and_never_overwrite_a_collision()
+  -> Result<(), Box<dyn Error>> {
+    use console_core_atomic_writes::{filesystem, whole};
+    use console_operating_system_linux::program_runtime::background_job::queue::Entry;
+    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
+      console_core_temporary_directories::private("transfer-check"),
+    )?;
+    let Ok(owner) = filesystem::TemporaryPath::directory(path, |_, fault| {
+      console_core_logging::warn!("cleaning up transfer test: {fault}")
+    });
+    let output = owner.join("output");
+    LocalFiles::run(filesystem::create_directory(&output))?;
+    let source = owner.join("source");
+    let target = output.join("source");
+    LocalFiles::run(whole(&source, b"first"))?;
+    let from = source.to_str().ok_or("source")?;
+    let into = output.to_str().ok_or("output")?;
+    let work = Work::File {
+      path: from.to_owned(),
+      operation: FileOperation::Move {
+        into: into.to_owned(),
+      },
+    };
+    let original = Entry::capture(work.clone())?;
+    LocalFiles::run(whole(&source, b"replacement"))?;
+    assert!(
+      matches!(crate::transfer::perform(&original),Err(fault) if fault.kind() == std::io::ErrorKind::Other)
+    );
+    let next = Entry::capture(work)?;
+    LocalFiles::run(whole(&target, b"unrelated"))?;
+    assert!(
+      matches!(crate::transfer::perform(&next),Err(fault) if fault.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    let unchanged = LocalFiles::run(filesystem::read(&source))?;
+    let preserved = LocalFiles::run(filesystem::read(&target))?;
+    assert_eq!(unchanged, b"replacement");
+    assert_eq!(preserved, b"unrelated");
+    owner.remove()?;
+    Ok(())
+  }
+
+  #[test]
+  fn a_path_that_is_not_text_never_becomes_a_paste_jobs() {
     let source = PathBuf::from(OsStr::from_bytes(b"/fixture/name\xff"));
     let Ok(holding) = Holding::many(vec![source], Carrying::ToMove);
 
     assert!(matches!(
-      paste_command(&holding, Path::new("/fixture/into")),
+      paste_jobs(&holding, Path::new("/fixture/into")),
       Err(_not_text)
     ));
   }

@@ -4,8 +4,6 @@ use serde::{Serialize, Serializer};
 use super::{PLACEMENT_LEFT_OF, PLACEMENT_OVER, PLACEMENT_RIGHT_OF, SequenceDiagramModel};
 
 impl SequenceDiagramModel {
-    /// Borrows the stable Mermaid compatibility JSON projection without constructing a `Value`
-    /// tree first.
     #[doc(hidden)]
     #[must_use]
     pub fn compatibility_projection<'a>(
@@ -19,10 +17,6 @@ impl SequenceDiagramModel {
     }
 }
 
-/// Borrowed serializer for Mermaid's public Sequence compatibility JSON shape.
-///
-/// This remains family-owned so streaming consumers do not duplicate field mappings or clone
-/// arbitrary actor property trees before applying their own output budgets.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub struct SequenceCompatibilityProjection<'a> {
@@ -73,7 +67,6 @@ const SEQUENCE_CONSTANTS: SequenceConstants = SequenceConstants {
     },
 };
 
-/// Projects the existing borrowed compatibility serializer into JSON values.
 #[cfg(feature = "compat-json")]
 pub fn project(
     model: &SequenceDiagramModel,

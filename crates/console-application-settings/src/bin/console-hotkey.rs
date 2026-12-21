@@ -78,7 +78,7 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn called<Dependency: Programs>(
   program: Program,
   arguments: &[&str],

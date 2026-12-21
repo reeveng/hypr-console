@@ -176,7 +176,7 @@ fn index_entry(root: &Path, path: &Path) -> Result<Option<(String, Best)>, Never
   Ok(Some((stem.to_owned(), (score_3, written.to_owned()))))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn built<Dependency: DesktopFiles>(
   roots: &[PathBuf],
 ) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {

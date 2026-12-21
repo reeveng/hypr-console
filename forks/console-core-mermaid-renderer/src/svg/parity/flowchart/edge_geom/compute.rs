@@ -155,12 +155,12 @@ pub(in crate::svg::parity::flowchart) fn prepare_edge_route(
             boundary_for_node(ctx, layout_from, origin_x, origin_y),
             boundary_for_node(ctx, layout_to, origin_x, origin_y),
         ) {
-            let interior = &base_points[1..base_points.len() - 1];
+            let interior = &base_points[1..base_points.len().wrapping_sub(1)];
 
             match interior {
                 [_, ..] => {
                     let mut start = base_points[0].clone();
-                    let mut end = base_points[base_points.len() - 1].clone();
+                    let mut end = base_points[base_points.len().wrapping_sub(1)].clone();
 
                     let eps = 1e-4;
                     let start_is_center =
@@ -195,7 +195,7 @@ pub(in crate::svg::parity::flowchart) fn prepare_edge_route(
                             layout_to,
                             &head,
                             head_shape,
-                            &interior[interior.len() - 1],
+                            &interior[interior.len().wrapping_sub(1)],
                         );
 
                         if is_rounded_intersect_shift_shape(head_shape) {
@@ -205,7 +205,7 @@ pub(in crate::svg::parity::flowchart) fn prepare_edge_route(
                     }
 
                     points_after_intersect.clear();
-                    points_after_intersect.reserve(interior.len() + 2);
+                    points_after_intersect.reserve(interior.len().wrapping_add(2));
                     points_after_intersect.push(start);
                     points_after_intersect.extend(interior.iter().cloned());
                     points_after_intersect.push(end);
@@ -391,7 +391,7 @@ pub(in crate::svg::parity::flowchart) fn finish_edge_route(
         }
 
         if elk_endpoint_adapters.target && le.to_cluster.is_none() && !collapsed_terminal_stub {
-            let target_anchor = line_data.len() - 2;
+            let target_anchor = line_data.len().wrapping_sub(2);
             rounded_corner_mask[target_anchor] = false;
         }
     }

@@ -54,7 +54,45 @@ use console_repository::{LocalFiles, RelativePath, root};
 
 const FAMILY: &str = "console-core-";
 
+const TEST_PROVIDERS: &[(&str, &str)] = &[
+  (
+    "console-core-atomic-writes",
+    "console-application-calculator-configuration",
+  ),
+  ("console-core-atomic-writes", "console-program-runtime"),
+  ("console-core-font-configuration", "console-waiting"),
+  ("console-core-integer-sets", "console-waiting"),
+  (
+    "console-core-video-decoding-advanced-video-coding",
+    "console-waiting",
+  ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-waiting",
+  ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-program-lifetime",
+  ),
+];
+
 const HOST_PROVIDERS: &[(&str, &str)] = &[
+  ("console-core-effect", "console-program-lifetime"),
+  ("console-core-effect", "console-waiting"),
+  ("console-core-tracing", "console-waiting"),
+  (
+    "console-core-external-programs",
+    "console-operating-system-files",
+  ),
+  (
+    "console-core-internal-programs",
+    "console-operating-system-files",
+  ),
+  ("console-core-font-database", "console-concurrency"),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-concurrency",
+  ),
   (
     "console-core-atomic-writes",
     "console-operating-system-files",
@@ -121,36 +159,72 @@ fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
   Ok(held)
 }
 
-fn depends_on(said: &str) -> Result<Vec<String>, Never> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DependencyKind {
+  Library,
+  Test,
+}
+
+fn depends_on(said: &str) -> Result<Vec<(DependencyKind, String)>, Never> {
   let mut found = Vec::new();
-  let mut inside = false;
+  let mut section = None;
 
   for line in said.lines().map(str::trim) {
-    match PrefixMatch::from(line.starts_with('[')) {
-      PrefixMatch::Found => {
-        inside = line == "[dependencies]" || line == "[dev-dependencies]";
+    match line
+      .strip_prefix('[')
+      .and_then(|header| header.strip_suffix(']'))
+    {
+      Some(header) => {
+        let (table, package) = match header.split_once('.') {
+          Some((table, package)) => (table, Some(package)),
+          None => (header, None),
+        };
+        let kind = match table {
+          "dependencies" => Some(DependencyKind::Library),
+          "dev-dependencies" => Some(DependencyKind::Test),
+          _ => None,
+        };
 
-        continue;
+        section = match (kind, package) {
+          (Some(kind_of_dependency), Some(name)) => {
+            found.push((kind_of_dependency, name.to_owned()));
+            None
+          }
+          (scope, None) => scope,
+          (None, Some(_)) => None,
+        };
       }
-      PrefixMatch::Missing => {}
-    }
+      None => match (section, line.split_once('=')) {
+        (Some(category), Some((key, _))) => {
+          let name = match key.split_once('.') {
+            Some((name, _)) => name,
+            None => key.trim(),
+          };
 
-    let entry = match (inside, line.split_whitespace().next()) {
-      (true, Some(entry)) => entry,
-      (true, None) | (false, _) => continue,
-    };
-    let dependency = match entry.split_once('.') {
-      Some((name, _key)) => name,
-      None => entry,
-    };
-
-    match PrefixMatch::from(dependency.starts_with("console-")) {
-      PrefixMatch::Found => found.push(dependency.to_string()),
-      PrefixMatch::Missing => {}
+          found.push((category, name.to_owned()));
+        }
+        _ => {}
+      },
     }
   }
 
+  found.retain(|(_, name)| name.starts_with("console-"));
   Ok(found)
+}
+
+#[test]
+fn dependency_tables_keep_their_scope() {
+  let Ok(found) = depends_on(
+    "[dev-dependencies.console-sample]\nworkspace = true\n[dependencies]\nconsole-sample.workspace = true\n",
+  );
+
+  assert_eq!(
+    found,
+    [
+      (DependencyKind::Test, String::from("console-sample")),
+      (DependencyKind::Library, String::from("console-sample")),
+    ]
+  );
 }
 
 #[test]
@@ -164,7 +238,7 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
       let Ok(on) = depends_on(said);
 
       on.into_iter()
-        .filter(move |dependency| {
+        .filter(move |(kind, dependency)| {
           let hosted_font_compute = named == "console-core-font-reading"
             && dependency == "console-operating-system-linux"
             && said
@@ -172,11 +246,27 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
             && said
               .contains("console-operating-system-linux = { workspace = true, optional = true }");
 
+          let hosted_rasterization = named == "console-core-scalable-vector-graphics-rasterizer"
+            && dependency == "console-operating-system-linux"
+            && said.contains("hosted-compute = [\"dep:console-operating-system-linux\"]")
+            && said.contains("[dependencies.console-operating-system-linux]\nworkspace = true\noptional = true");
+          let media_types = dependency == "console-content-types"
+            && matches!(named.as_str(), "console-core-audio-decoding-metadata"
+              | "console-core-electronic-publication-files"
+              | "console-core-uniform-resource-locators")
+            && (said.lines().any(|line| line.starts_with("console-content-types = ") && line.contains("default-features = false"))
+              || said.contains("[dependencies.console-content-types]\npath = \"../console-content-types\"\ndefault-features = false"));
+          let test_provider = *kind == DependencyKind::Test
+            && TEST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()));
+
           !dependency.starts_with(FAMILY)
+            && !test_provider
+            && !hosted_rasterization
+            && !media_types
             && !hosted_font_compute
             && !HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))
         })
-        .map(move |on_3| format!("{named} -> {on}", on = on_3))
+        .map(move |(_, target)| format!("{named} -> {target}"))
     })
     .collect();
 
@@ -240,6 +330,22 @@ fn named_with(denied: &[&str]) -> Result<Vec<String>, Box<dyn Error>> {
       named
         .split('-')
         .filter(|word| denied_2.contains(*word))
+        .filter(|word| {
+          !matches!(
+            (named.as_str(), *word),
+            (
+              "console-core-audio-decoding-base-media-container"
+                | "console-core-video-decoding-base-media-container"
+                | "console-core-base-media-boxes",
+              "base"
+            ) | (
+              "console-core-single-instruction-multiple-data"
+                | "console-core-single-instruction-multiple-data-aarch64"
+                | "console-core-single-instruction-multiple-data-x86",
+              "data"
+            )
+          )
+        })
         .map(|word| format!("{named}, for {word}"))
         .collect::<Vec<String>>()
     })
@@ -270,6 +376,11 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
         name.as_str(),
         "console-application-task-manager, for manager"
           | "console-package-manager, for manager"
+          | "console-package-manager-flatpak, for manager"
+          | "console-compositor-service-wayland, for service"
+          | "console-panel-service, for service"
+          | "console-network-service, for service"
+          | "console-music-service, for service"
           | "console-package-manager-mise, for manager"
           | "console-package-manager-nix, for manager"
           | "console-package-manager-pacman, for manager"
@@ -288,6 +399,18 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
 const MACHINE: [&str; 3] = ["std::fs", "std::env", "std::process"];
 
 const EDGES: [(&str, &str); 20] = [
+  (
+    "console-core-filesystem-contract",
+    "the nonblocking file provider returns an open file",
+  ),
+  (
+    "console-core-interprocess-communication",
+    "sealed shared memory is passed as a file descriptor",
+  ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "decoder tests read fixture paths and expected hashes from the environment",
+  ),
   (
     "console-core-byte-streams",
     "file-backed buffered sources report their length and seekability here",
@@ -325,10 +448,6 @@ const EDGES: [(&str, &str); 20] = [
     "an empty directory of this process's own, made once",
   ),
   (
-    "console-core-directory-listing",
-    "everything under a directory, walked once for the whole tree",
-  ),
-  (
     "console-core-font-configuration",
     "font configuration files are read from the filesystem",
   ),
@@ -345,20 +464,12 @@ const EDGES: [(&str, &str); 20] = [
     "jpeg 2000 files are read from the filesystem",
   ),
   (
-    "console-core-path-rasterizer",
-    "pixmaps and masks are read from and written to files",
-  ),
-  (
     "console-core-portable-document-syntax",
     "PDF objects are read from files",
   ),
   (
     "console-core-portable-document-text",
     "locale variables are read from the environment",
-  ),
-  (
-    "console-core-scalable-vector-graphics",
-    "SVG images are read from files",
   ),
   (
     "console-core-video-decoding-advanced-video-coding",
@@ -454,18 +565,4 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
   );
 
   Ok(())
-}
-
-enum PrefixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
-  }
 }

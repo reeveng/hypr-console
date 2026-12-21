@@ -1,31 +1,17 @@
-// Copyright 2025 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
+//! Copyright 2025 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::{PathEl, Point};
 
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A collect of moment integrals for a path, used for computing
-/// shape properties like area, centroid, and inertia.
-///
-/// The moments are computed using Green's theorem, which relates the
-/// integrals of a function over a closed curve to the integrals of its
-/// partial derivatives over the region enclosed by the curve.
 #[derive(Debug, Default, Copy, Clone)]
 pub struct Moments {
-    /// The first moment of area about the x-axis.
     pub moment_x: f64,
-    /// The first moment of area about the y-axis.
     pub moment_y: f64,
-    /// The second moment of area about the x-axis (also known as the
-    /// area moment of inertia about the x-axis).
     pub moment_xx: f64,
-    /// The second moment of area about the xy-axis (also known as the
-    /// product of inertia).
     pub moment_xy: f64,
-    /// The second moment of area about the y-axis (also known as the
-    /// area moment of inertia about the y-axis).
     pub moment_yy: f64,
 }
 
@@ -44,8 +30,8 @@ impl core::ops::Add<Self> for Moments {
 }
 
 impl Moments {
-    // The code below is derived from fontTools's fontTools.pens.momentsPen, which is in turn generated
-    // by running sympy on the Green's theorem integral expressions.
+
+
     fn handle_line(&mut self, p0: Point, p1: Point) {
         let (x0, y0) = (p0.x, p0.y);
         let (x1, y1) = (p1.x, p1.y);
@@ -519,9 +505,7 @@ impl Moments {
     }
 }
 
-/// A trait for types that can provide moment integrals for a path using Green's theorem.
 pub trait ParamCurveMoments<'a> {
-    /// Returns the moment integrals for the path using Green's theorem.
     fn moments(&'a self) -> Moments;
 }
 
@@ -533,6 +517,7 @@ where
         let mut moments = Moments::default();
         let mut start_pt: Point = Point::ZERO;
         let mut cur: Point = Point::ZERO;
+
         for el in self {
             match el {
                 PathEl::MoveTo(p) => {
@@ -559,6 +544,7 @@ where
                 }
             }
         }
+
         moments
     }
 }

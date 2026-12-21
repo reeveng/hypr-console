@@ -18,6 +18,7 @@ name = "home-square"
 path = "src/bin/home-square.rs"
 
 [dependencies]
+console-core-state-machine.workspace = true
 console-core-pointer.workspace = true
 console-core-time.workspace = true
 console-waiting.workspace = true

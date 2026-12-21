@@ -494,8 +494,8 @@ impl<'a> TileDecoder<'a> {
     position: u64,
   ) -> Result<u8, Never> {
     let Ok(neighbors) = neighbours(transform, position);
-    let Ok(above) = read(&self.token_cache, u64::from(neighbors.above));
-    let Ok(left) = read(&self.token_cache, u64::from(neighbors.left));
+    let Ok(above) = read(&self.token_cache, neighbors.above);
+    let Ok(left) = read(&self.token_cache, neighbors.left);
     Ok(1u8.wrapping_add(above).wrapping_add(left).wrapping_shr(1))
   }
 

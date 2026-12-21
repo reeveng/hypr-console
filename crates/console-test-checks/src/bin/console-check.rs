@@ -380,7 +380,7 @@ fn on_the_device(
     RunMode::Apply => DryRun::Really,
   };
   let host = device::host()?;
-  let watch;
+
   let mut stage = Device::new(&host, touching)?;
   let Ok(_kept_up) = kept_up(&host, touching);
   let tier = Tier::from(asked.all || !asked.only.is_empty());
@@ -444,7 +444,7 @@ fn on_the_device(
   let Ok(card) = watching::notify(&mut stage, &starting);
   let Ok(began) = SystemMonotonicClock::run(monotonic_time());
   let Ok(watch_state) = watching::Watching::of(many, began);
-  watch = Mutex::new(watch_state);
+  let watch = Mutex::new(watch_state);
   let Ok(()) = stage.set_watching(&watch);
   let Ok((passed, failed)) = check_with_progress(
     &mut stage,
@@ -630,6 +630,20 @@ fn run(asked: Arguments, ink: &Ansi) -> Result<std::process::ExitCode, Unchecked
   })
 }
 
+enum RunMode {
+  DryRun,
+  Apply,
+}
+
+impl ::core::convert::From<bool> for RunMode {
+  fn from(dry_run: bool) -> Self {
+    match dry_run {
+      true => Self::DryRun,
+      false => Self::Apply,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -669,19 +683,5 @@ mod tests {
     assert_eq!(asked.stage, HERE);
 
     Ok(())
-  }
-}
-
-enum RunMode {
-  DryRun,
-  Apply,
-}
-
-impl ::core::convert::From<bool> for RunMode {
-  fn from(dry_run: bool) -> Self {
-    match dry_run {
-      true => Self::DryRun,
-      false => Self::Apply,
-    }
   }
 }

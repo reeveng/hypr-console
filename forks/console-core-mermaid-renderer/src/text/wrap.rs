@@ -73,9 +73,6 @@ pub(super) struct GraphemeLineVisit<'a> {
     pub(super) stats: GraphemeSplitStats,
 }
 
-/// Visits every grapheme once, measuring complete candidates within the current line.
-/// Returning false from `emit_line` stops at the first completed line without probing its tail.
-/// The width callback receives true when its accumulation must start a new line.
 pub(super) fn visit_grapheme_lines_to_width<'a, E>(
     token: &'a str,
     max_width_px: f64,
@@ -95,7 +92,7 @@ pub(super) fn visit_grapheme_lines_to_width<'a, E>(
         {
             stats.grapheme_visits = stats.grapheme_visits.saturating_add(1);
         }
-        let candidate_end = index + grapheme.len();
+        let candidate_end = (::core::num::Wrapping(index) + ::core::num::Wrapping(grapheme.len())).0;
         let candidate_width_px = measure_candidate(
             &token[line_start..candidate_end],
             grapheme,
@@ -142,7 +139,6 @@ pub(super) fn visit_grapheme_lines_to_width<'a, E>(
     })
 }
 
-/// Splits at a grapheme boundary using complete candidates and their newly appended graphemes.
 #[cfg(test)]
 fn split_graphemes_to_width<E>(
     token: &str,
@@ -165,11 +161,6 @@ fn split_graphemes_to_width<E>(
     })
 }
 
-/// Wraps SVG-like text into lines using the provided [`TextMeasurer`] for width decisions.
-///
-/// This mirrors Mermaid's `wrapLabel(...)` behavior at a high level (greedy word wrapping), but
-/// delegates width measurements to the active measurer so the operation-selected font backend and
-/// SVG measurement phase determine wrapping breakpoints.
 #[must_use]
 pub fn wrap_text_lines_measurer(
     text: &str,
@@ -280,11 +271,6 @@ pub fn wrap_text_lines_measurer(
     }
 }
 
-/// Splits a Mermaid label into lines using Mermaid's `<br>`-style line breaks.
-///
-/// Mirrors Mermaid's `lineBreakRegex = /<br\\s*\\/?>/gi` behavior:
-/// - allows ASCII whitespace between `br` and the optional `/` or `>`
-/// - does not accept extra characters (e.g. `<br \\t/>` with a literal backslash)
 #[must_use]
 pub fn split_html_br_lines(text: &str) -> Vec<&str> {
     let b = text.as_bytes();
@@ -292,38 +278,38 @@ pub fn split_html_br_lines(text: &str) -> Vec<&str> {
     let mut start = 0usize;
     let mut i = 0usize;
 
-    while i + 3 < b.len() {
+    while i.wrapping_add(3) < b.len() {
         if b[i] != b'<' {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let b1 = b[i + 1];
-        let b2 = b[i + 2];
+        let b1 = b[i.wrapping_add(1)];
+        let b2 = b[i.wrapping_add(2)];
 
         if !matches!(b1, b'b' | b'B') || !matches!(b2, b'r' | b'R') {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let mut j = i + 3;
+        let mut j = i.wrapping_add(3);
 
         while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\r' | b'\n') {
-            j += 1;
+            j = j.wrapping_add(1);
         }
 
         if match <[_]>::get(&*b, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'/', ::core::option::Option::None => false } {
-            j += 1;
+            j = j.wrapping_add(1);
         }
 
         if match <[_]>::get(&*b, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'>', ::core::option::Option::None => false } {
             parts.push(&text[start..i]);
-            start = j + 1;
+            start = j.wrapping_add(1);
             i = start;
             continue;
         }
 
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     parts.push(&text[start..]);
@@ -394,7 +380,7 @@ fn try_wrap_label_like_mermaid_lines<E>(
             let line_w = w_px(measurer, style, &next_line, checkpoint)?;
 
             if line_w >= max_width_px {
-                let is_last = idx + 1 == chars.len();
+                let is_last = idx.wrapping_add(1) == chars.len();
 
                 if is_last {
                     lines.push(next_line);
@@ -442,7 +428,7 @@ fn try_wrap_label_like_mermaid_lines<E>(
             next_line.push_str(word);
         }
 
-        let is_last = idx + 1 == words.len();
+        let is_last = idx.wrapping_add(1) == words.len();
 
         if is_last {
             completed.push(next_line.clone());
@@ -453,10 +439,6 @@ fn try_wrap_label_like_mermaid_lines<E>(
     Ok(completed.into_iter().filter(|l| !l.is_empty()).collect())
 }
 
-/// Wraps a label using Mermaid's `wrapLabel(...)` logic, producing wrapped *lines*.
-///
-/// This is used by Sequence diagrams (Mermaid@11.x) when `wrap: true` is enabled and when actor
-/// descriptions are marked `wrap: true` by the DB layer.
 #[must_use]
 pub fn wrap_label_like_mermaid_lines(
     label: &str,

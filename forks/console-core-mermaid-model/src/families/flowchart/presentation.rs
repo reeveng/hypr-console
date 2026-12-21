@@ -4,7 +4,6 @@ use super::{FlowEdge, FlowNode, FlowSubgraph, FlowchartModel, FlowchartSubgraphS
 use crate::{OperationControl, OperationControlResult};
 use console_core_perfect_hash::collections::{FixedMap, FixedSet};
 
-/// Source-faithful labels indexed by canonical model identity and encounter ordinal.
 #[derive(Debug, Clone, Default)]
 pub struct FlowchartRenderLabelSources {
     nodes: FixedMap<String, String>,
@@ -87,18 +86,18 @@ impl FlowchartRenderLabelSources {
         source: Option<String>,
     ) {
         match source {
-            Some(source) => {
+            Some(source_2) => {
                 match {
                     ::core::primitive::bool::then_some(self.subgraphs.len() <= declaration_ordinal, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        self.subgraphs.resize_with(declaration_ordinal + 1, || None);
+                        self.subgraphs.resize_with((::core::num::Wrapping(declaration_ordinal) + ::core::num::Wrapping(1)).0, || None);
                     },
                     ::core::option::Option::None => {},
                 }
 
                 self.subgraphs[declaration_ordinal] =
-                    Some(FlowSubgraphRenderLabelSource { id, source });
+                    Some(FlowSubgraphRenderLabelSource { id, source: source_2 });
             },
             ::core::option::Option::None => {},
         }
@@ -130,7 +129,6 @@ impl FlowchartRenderLabelSources {
     }
 }
 
-/// Frozen render facts and a shared view of canonical authored subgraph CSS.
 #[doc(hidden)]
 #[derive(Debug, Clone, Default)]
 pub struct FlowchartRenderContext {
@@ -143,8 +141,6 @@ pub struct FlowchartRenderContext {
 }
 
 impl FlowchartRenderContext {
-    /// Inherits canonical CSS without adding labels, collapse facts, or source-assigned IDs.
-    /// The canonical model already accounts for the shared CSS allocation.
     #[must_use]
     pub fn from_model(model: &FlowchartModel) -> Self {
         Self {
@@ -153,11 +149,6 @@ impl FlowchartRenderContext {
         }
     }
 
-    /// Checks the relationships represented by these completed output facts.
-    ///
-    /// The caller admits model complexity and retained context before allocating these linear
-    /// indexes. Registration history and hidden-container ancestry cannot be recovered from the
-    /// projected graph; this method does not authenticate that history or impose a DOM upper bound.
     pub fn validate_for_model_controlled(
         &self,
         model: &FlowchartModel,
@@ -235,8 +226,8 @@ impl FlowchartRenderContext {
         for (ordinal, source) in self.labels.subgraphs.iter().enumerate() {
             control.checkpoint()?;
 
-            if let Some(source) = source
-                && model.subgraphs[ordinal].id != source.id
+            if let Some(source_2) = source
+                && model.subgraphs[ordinal].id != source_2.id
             {
                 return Ok(Err(
                     "flowchart subgraph label ID does not match its declaration ordinal",
@@ -244,16 +235,20 @@ impl FlowchartRenderContext {
             }
         }
 
-        match model
+        let validate_for_model_controlled = model
             .subgraph_vertex_styles
-            .validate_for_model_controlled(model, control)? {
+            .validate_for_model_controlled(model, control)?;
+
+        match validate_for_model_controlled {
             Err(message) => {
                 return Ok(Err(message));
             },
             ::core::result::Result::Ok(_) => {},
         }
 
-        match self.styles.validate_for_model_controlled(model, control)? {
+        let own_validate_for_model_controlled = self.styles.validate_for_model_controlled(model, control)?;
+
+        match own_validate_for_model_controlled {
             Err(message) => {
                 return Ok(Err(message));
             },
@@ -278,7 +273,7 @@ impl FlowchartRenderContext {
         for (id, replacement) in &self.collapsed_replacements {
             control.checkpoint()?;
 
-            // All canonical nodes remain in the identity domain even when collapse hides them.
+
             match {
                 ::core::primitive::bool::then_some(!node_ids.contains(id.as_str()) && !subgraph_ids.contains(id.as_str()), ())
             } {
@@ -376,7 +371,6 @@ impl FlowchartRenderContext {
         Ok(Ok(()))
     }
 
-    /// Freezes label, CSS, and collapse facts for the supplied canonical subgraph order.
     #[must_use]
     pub fn new(
         labels: FlowchartRenderLabelSources,
@@ -395,19 +389,16 @@ impl FlowchartRenderContext {
         }
     }
 
-    /// Replaces the family-assigned DOM ordinals as one complete indexed data set.
     pub fn set_node_dom_indices(&mut self, indices: impl IntoIterator<Item = (String, usize)>) {
         self.node_dom_indices = indices.into_iter().collect();
     }
 
-    /// Returns a parser-assigned DOM ordinal when the family owns node registration.
     #[doc(hidden)]
     #[must_use]
     pub fn node_dom_index(&self, id: &str) -> Option<usize> {
         self.node_dom_indices.get(id).copied()
     }
 
-    /// Replaces the visible-container mapping with the family's complete frozen result.
     pub fn set_collapsed_replacements(
         &mut self,
         replacements: impl IntoIterator<Item = (String, String)>,
@@ -415,7 +406,6 @@ impl FlowchartRenderContext {
         self.collapsed_replacements = replacements.into_iter().collect();
     }
 
-    /// Replaces the palette ordinals with the family's complete frozen result.
     pub fn set_subgraph_color_ordinals(
         &mut self,
         ordinals: impl IntoIterator<Item = (String, usize)>,
@@ -423,7 +413,6 @@ impl FlowchartRenderContext {
         self.subgraph_color_ordinals = ordinals.into_iter().collect();
     }
 
-    /// Returns the container's palette ordinal, independent of model storage order.
     #[doc(hidden)]
     #[must_use]
     pub fn subgraph_color_ordinal(&self, id: &str) -> Option<usize> {
@@ -437,9 +426,6 @@ impl FlowchartRenderContext {
     }
 
     #[doc(hidden)]
-    /// Returns the source-faithful label for one edge at its semantic model ordinal.
-    ///
-    /// The ordinal is required because Mermaid permits duplicate edge ids.
     #[must_use]
     pub fn edge_label_for_render<'a>(
         &'a self,
@@ -477,15 +463,12 @@ impl FlowchartRenderContext {
         self.styles.contains_subgraph_vertex(id)
     }
 
-    /// Returns whether the parser attached Mermaid's collapsed view to this subgraph.
     #[doc(hidden)]
     #[must_use]
     pub fn is_subgraph_collapsed(&self, id: &str) -> bool {
         self.collapsed_subgraphs.contains(id)
     }
 
-    /// Returns the visible collapsed subgraph that replaces this node, when the node is hidden
-    /// beneath a collapsed subgraph. The visible collapsed subgraph itself is not replaced.
     #[doc(hidden)]
     #[must_use]
     pub fn collapsed_replacement(&self, id: &str) -> Option<&str> {
@@ -554,8 +537,8 @@ fn build_subgraph_color_ordinals(subgraphs: &[FlowSubgraph]) -> FixedMap<String,
         }
     }
 
-    // Jison stores containers when they close. A containment preorder restores declaration
-    // order and keeps each slot stable when the same container is rendered collapsed.
+
+
     let mut pending: Vec<_> = subgraphs
         .iter()
         .rev()
@@ -578,8 +561,8 @@ fn build_subgraph_color_ordinals(subgraphs: &[FlowSubgraph]) -> FixedMap<String,
 
         {
             match children.get(id) {
-                Some(children) => {
-                    pending.extend(children.iter().rev().copied());
+                Some(children_2) => {
+                    pending.extend(children_2.iter().rev().copied());
                 },
                 ::core::option::Option::None => {},
             };
@@ -648,10 +631,13 @@ fn build_collapsed_replacements(
     let mut replacements = FixedMap::default();
 
     for subgraph in subgraphs {
-        let Some(ancestor) =
-            outermost_collapsed(subgraph.id.as_str(), collapsed_subgraphs, &parent_by_id)
-        else {
-            continue;
+        let ancestor = {
+            let optional_ancestor = outermost_collapsed(subgraph.id.as_str(), collapsed_subgraphs, &parent_by_id);
+
+            match optional_ancestor {
+                Some(matched_ancestor) => matched_ancestor,
+                ::core::option::Option::None => continue,
+            }
         };
 
         match {

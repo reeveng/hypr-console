@@ -1,6 +1,5 @@
 //! The process and filesystem effects of running the archived tests in a guest.
 
-use console_core_computer_concepts::Equality;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +10,6 @@ use console_development_tasks::task::Suite;
 use console_operating_system_process_supervision_local::alongside;
 
 const GUEST: &str = "/etc/console-test-vm";
-const WORKSPACE: &str = "/var/lib/console-test/workspace";
 const UNIT: &str = "(kind(lib) | kind(bin) | kind(proc-macro))";
 const DESKTOP: &str = "(package(=console-test-desktop) & binary(=what_a_run_leaves))";
 const LIVE: &str = "(package(=console-input-controller) & binary(=really_running))";
@@ -30,40 +28,6 @@ const MEDIA: &str = concat!(
   "(package(=console-wallpaper) & test(=render::tests::a_fixture_frame_finishes_after_the_encoder_input_closes)) | ",
   "(package(=console-operating-system-linux) & test(a_monochrome_stream_can_be_previewed_and_encoded))"
 );
-
-pub(super) fn link(arguments: &[String]) -> io::Result<()> {
-  let _ = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(GUEST),
-  )?;
-  let archive = match arguments {
-    [archive] => Path::new(archive),
-    _ => {
-      return Err(io::Error::other(
-        "guest-workspace requires the test archive path",
-      ));
-    }
-  };
-  let reported = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(archive.join("workspace-path")),
-  )?;
-  let original = Path::new(reported.trim_end());
-  let workspace = Path::new(WORKSPACE);
-
-  match Equality::from(original == workspace) {
-    Equality::Equal => Ok(()),
-    Equality::Unequal => {
-      let parent = original
-        .parent()
-        .ok_or_else(|| io::Error::other("the build workspace has no parent"))?;
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_folders(parent),
-      )?;
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::symbolic_link(workspace, original),
-      )
-    }
-  }
-}
 
 pub(super) fn run(arguments: &[String]) -> io::Result<()> {
   let guest = console_core_atomic_writes::LocalFiles::run(
@@ -87,7 +51,14 @@ pub(super) fn run(arguments: &[String]) -> io::Result<()> {
   let suite = selected
     .filter(|_| name == guest.trim_end())
     .ok_or_else(|| io::Error::other("the requested suite is not configured in this VM"))?;
-  let workspace = Path::new(WORKSPACE);
+  let reported = console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::filesystem::read_text(archive.join("workspace-path")),
+  )?;
+  let workspace = Path::new(reported.trim_end());
+  let _ = workspace
+    .strip_prefix("/build")
+    .map_err(|_| io::Error::other("the archived workspace must be under /build"))?;
+
   prepare(GuestFiles {
     workspace,
     archive,

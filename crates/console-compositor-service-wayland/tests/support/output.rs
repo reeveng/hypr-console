@@ -124,16 +124,7 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
   use console_compositor::native::{self, Error};
   use console_compositor::setup::{OutputFocus, OutputScale, Outputs};
 
-  let directory = LocalTemporaryDirectories::run(private("display-settings"))?;
-  write_configuration(
-    &directory.join("console/compositor.json"),
-    &json!({
-      "version": 1,
-      "outputs": {"CONSOLE-1": {"position": {"x": 0, "y": 0}}},
-      "virtual_outputs": [{"width": 320, "height": 200}]
-    }),
-  )?;
-  let mut server = Server::launch_at(directory, None, None)?;
+  let mut server = display_settings_server()?;
   let Ok(control) = native::control_path(&server.display);
   let (outputs, _) = Outputs::console(&control)?;
   let second = outputs
@@ -150,7 +141,9 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
     transform: 1,
     ..previous
   };
-  let actual_scale = native::configure_output(&control, second.id, changed)?;
+  let actual_scale = console_compositor::native::LocalDatagrams::run(native::configure_output(
+    &control, second.id, changed,
+  ))?;
   assert_eq!(actual_scale, OutputScale(1.25));
   let (applied_outputs, _) = Outputs::console(&control)?;
   let observed = applied_outputs
@@ -167,7 +160,9 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
     ..changed
   };
   assert!(matches!(
-    native::configure_output(&control, second.id, overlap),
+    console_compositor::native::LocalDatagrams::run(native::configure_output(
+      &control, second.id, overlap
+    )),
     Err(Error::OutputConfigurationRejected(_)),
   ));
   let unavailable = console_compositor::setup::OutputRule {
@@ -175,11 +170,17 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
     ..changed
   };
   assert!(matches!(
-    native::configure_output(&control, second.id, unavailable),
+    console_compositor::native::LocalDatagrams::run(native::configure_output(
+      &control,
+      second.id,
+      unavailable
+    )),
     Err(Error::OutputConfigurationRejected(_)),
   ));
   assert!(matches!(
-    native::configure_output(&control, 1, changed),
+    console_compositor::native::LocalDatagrams::run(native::configure_output(
+      &control, 1, changed
+    )),
     Err(Error::Rejected("unknown display")),
   ));
   let (kept, _) = Outputs::console(&control)?;
@@ -190,6 +191,19 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
   assert_eq!(unlocked, applied_outputs);
 
   server.stop()
+}
+
+fn display_settings_server() -> Result<Server> {
+  let directory = LocalTemporaryDirectories::run(private("display-settings"))?;
+  write_configuration(
+    &directory.join("console/compositor.json"),
+    &json!({
+      "version": 1,
+      "outputs": {"CONSOLE-1": {"position": {"x": 0, "y": 0}}},
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
+  )?;
+  Server::launch_at(directory, None, None)
 }
 
 fn expect_locked_configuration(
@@ -209,12 +223,15 @@ fn expect_locked_configuration(
   lock_client.roundtrip()?;
   super::until(
     || {
-      let protection = native::session_protection(control)?;
+      let protection =
+        console_compositor::native::LocalDatagrams::run(native::session_protection(control))?;
       Ok(protection == native::Protection::Locked)
     },
     "the display did not lock",
   )?;
-  let rejected = native::configure_output(control, output, original);
+  let rejected = console_compositor::native::LocalDatagrams::run(native::configure_output(
+    control, output, original,
+  ));
   lock.unlock_and_destroy();
   lock_client.roundtrip()?;
 
@@ -349,6 +366,7 @@ fn placed_outputs_keep_window_offsets_and_clients_across_position_and_mode_chang
   let layout = |x, y, width, height| {
     json!({
       "version": 1,
+      "tiling": super::BORDERLESS_TILES,
       "outputs": {"CONSOLE-2": {"position": {"x": x, "y": y}}},
       "virtual_outputs": [{"width": width, "height": height}]
     })
@@ -401,6 +419,7 @@ fn a_rotated_output_reports_panel_mode_and_captures_the_upright_picture() -> Res
   let layout = |transform, scale_percent| {
     json!({
       "version": 1,
+      "tiling": super::BORDERLESS_TILES,
       "virtual_outputs": [{"width": 320, "height": 200}],
       "outputs": {"CONSOLE-2": {"transform": transform, "scale_percent": scale_percent}}
     })
@@ -472,7 +491,11 @@ fn virtual_outputs_show_independent_workspaces_and_capture_the_named_output() ->
   let config = directory.join("console/compositor.json");
   write_configuration(
     &config,
-    &json!({"version": 1, "virtual_outputs": [{"width": 320, "height": 200}]}),
+    &json!({
+      "version": 1,
+      "tiling": super::BORDERLESS_TILES,
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
   )?;
   let mut server = Server::launch_at(directory, None, None)?;
   let mut left = Client::connect(&server)?;
@@ -619,7 +642,10 @@ fn expect_output_reconnection(
   client.roundtrip()?;
 
   expect_image_session(client, desktop_shell::ImageSessionState::Active)?;
-  write_configuration(config, &json!({"version": 1, "virtual_outputs": []}))?;
+  write_configuration(
+    config,
+    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "virtual_outputs": []}),
+  )?;
   applied(server, json!({"action": "reload_configuration"}))?;
   let remaining = server.outputs()?;
 
@@ -651,7 +677,11 @@ fn expect_output_reconnection(
 
   write_configuration(
     config,
-    &json!({"version": 1, "virtual_outputs": [{"width": 320, "height": 200}]}),
+    &json!({
+      "version": 1,
+      "tiling": super::BORDERLESS_TILES,
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
   )?;
   applied(server, json!({"action": "reload_configuration"}))?;
   client.roundtrip()?;
@@ -861,6 +891,7 @@ fn configured_fractional_scale_reflows_tiles_and_maps_capture_pixels_and_host_in
     &config,
     &json!({
       "version": 1,
+      "tiling": super::BORDERLESS_TILES,
       "output_scale_percent": 125,
       "outputs": {"CONSOLE-1": {"position": {"x": 100, "y": -20}}}
     }),
@@ -990,7 +1021,10 @@ fn expect_scale_reload(server: &Server, client: &mut Client, config: &Path) -> R
     }
   }
 
-  write_configuration(config, &json!({"version": 1, "output_scale_percent": 200}))?;
+  write_configuration(
+    config,
+    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "output_scale_percent": 200}),
+  )?;
   applied(server, json!({"action": "reload_configuration"}))?;
   until_handed(
     client,

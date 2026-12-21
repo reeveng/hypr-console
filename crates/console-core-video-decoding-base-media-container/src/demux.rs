@@ -1492,7 +1492,7 @@ impl<'r> Runs<'r> {
       left = left.saturating_sub(taken);
       self.used = self.used.saturating_add(narrow);
 
-      match ::core::cmp::PartialOrd::partial_cmp(&(self.used), &(*count)) {
+      match ::core::cmp::PartialOrd::partial_cmp(&(self.used), count) {
         Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
           self.run = self.run.saturating_add(1);
           self.used = 0;

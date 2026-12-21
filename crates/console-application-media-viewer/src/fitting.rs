@@ -250,6 +250,15 @@ pub fn megapixels(of: Size<u32>) -> Result<f64, Never> {
   Ok(many / 1_000_000.0)
 }
 
+impl From<bool> for Hangs {
+  fn from(extends_past_room: bool) -> Self {
+    match extends_past_room {
+      true => Self::Over,
+      false => Self::Inside,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use console_core_number_conversion::fitted;
@@ -527,14 +536,5 @@ mod tests {
     assert_eq!(format_size(PHOTOGRAPH), Ok(String::from("4000 x 3000")));
     assert_eq!(pixels(PHOTOGRAPH), Ok(12_000_000));
     assert!((many - 12.0).abs() < 0.01);
-  }
-}
-
-impl From<bool> for Hangs {
-  fn from(extends_past_room: bool) -> Self {
-    match extends_past_room {
-      true => Self::Over,
-      false => Self::Inside,
-    }
   }
 }

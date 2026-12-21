@@ -1,7 +1,7 @@
 //! End-to-end stateful UI input-to-pixel benchmark against the nested compositor.
 
-use super::report;
 use super::super::{Failure, LocalTemporaryDirectories, Result, host, private};
+use super::report;
 use console_core_color::Oklch;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
@@ -248,7 +248,9 @@ fn row_area(row: u32, device: Size<u32>) -> std::result::Result<Area, Never> {
 
 fn host_indicator_points() -> std::result::Result<Vec<Point<u32>>, Never> {
   let mut points = Vec::new();
-  let logical_x = INDICATOR_X.unsigned_abs().saturating_add(INDICATOR_WIDTH.div_euclid(2));
+  let logical_x = INDICATOR_X
+    .unsigned_abs()
+    .saturating_add(INDICATOR_WIDTH.div_euclid(2));
 
   for row in 0..ROWS {
     let logical_y = row
@@ -288,11 +290,7 @@ fn paint_full(surface: &mut Surface, state: &ListState) -> Result<()> {
   }
 }
 
-fn paint_dirty_rows(
-  surface: &mut Surface,
-  state: &ListState,
-  changed: [u32; 2],
-) -> Result<()> {
+fn paint_dirty_rows(surface: &mut Surface, state: &ListState, changed: [u32; 2]) -> Result<()> {
   let [first, second] = changed;
   let Ok(mut shapes) = state.row_shapes(first);
 
@@ -356,7 +354,9 @@ fn wait_for_surface_click(surface: &mut Surface) -> Result<()> {
     surface.perform(Surface::wait(&[], Some(remaining)))?;
   }
 
-  Err(Failure::from("timed out waiting for UI surface pointer click"))
+  Err(Failure::from(
+    "timed out waiting for UI surface pointer click",
+  ))
 }
 
 fn measure_click(
@@ -446,10 +446,22 @@ fn run_mode(mode: PaintMode) -> Result<()> {
   println!(
     "stateful_ui[{mode_name}]: end_to_end_over_1ms={over_1ms}/{SAMPLES} client_over_1ms={client_over_1ms}/{SAMPLES}"
   );
-  report(&format!("stateful_ui[{mode_name}] input->dispatch"), &mut deliveries)?;
-  report(&format!("stateful_ui[{mode_name}] dispatch->commit (state+paint)"), &mut clients)?;
-  report(&format!("stateful_ui[{mode_name}] commit->host pixel"), &mut compositings)?;
-  report(&format!("stateful_ui[{mode_name}] END-TO-END input->host pixel"), &mut totals)?;
+  report(
+    &format!("stateful_ui[{mode_name}] input->dispatch"),
+    &mut deliveries,
+  )?;
+  report(
+    &format!("stateful_ui[{mode_name}] dispatch->commit (state+paint)"),
+    &mut clients,
+  )?;
+  report(
+    &format!("stateful_ui[{mode_name}] commit->host pixel"),
+    &mut compositings,
+  )?;
+  report(
+    &format!("stateful_ui[{mode_name}] END-TO-END input->host pixel"),
+    &mut totals,
+  )?;
 
   drop(surface);
   server.stop()?;

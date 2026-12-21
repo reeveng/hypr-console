@@ -1,0 +1,26 @@
+[package]
+name = "explicit111_undeclared_service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clippy_utils = { workspace = true }
+dylint_linting = { workspace = true }
+
+[dev-dependencies]
+console-core-atomic-writes = { path = "../../../crates/console-core-atomic-writes" }
+console-core-state-machine = { path = "../../../crates/console-core-state-machine" }
+dylint_testing = { workspace = true }
+
+[[example]]
+name = "services"
+path = "examples/services.rs"
+
+[package.metadata.rust-analyzer]
+rustc_private = true

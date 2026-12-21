@@ -333,9 +333,9 @@ pub(crate) fn generate_fold_path(
 
     let mut d = format!("M{},{}", fmt_number(points[0].0), fmt_number(points[0].1));
 
-    for i in 0..points.len() - 1 {
+    for i in 0..points.len().wrapping_sub(1) {
         let p0 = points[i];
-        let p1 = points[i + 1];
+        let p1 = points[i.wrapping_add(1)];
         let mid_y = (p0.1 + p1.1) / 2.0;
         let dir = if i.wrapping_rem(2) == 0 { 1.0 } else { -1.0 };
         let offset = amplitude * 1.5 * dir * seeded_random(seed + i as f64 * 31.0 + 7.0);
@@ -373,9 +373,9 @@ pub(crate) fn generate_horizontal_boundary(
 
     let mut d = format!("M{},{}", fmt_number(points[0].0), fmt_number(points[0].1));
 
-    for i in 0..points.len() - 1 {
+    for i in 0..points.len().wrapping_sub(1) {
         let p0 = points[i];
-        let p1 = points[i + 1];
+        let p1 = points[i.wrapping_add(1)];
         let mid_x = (p0.0 + p1.0) / 2.0;
         let dir = if i.wrapping_rem(2) == 0 { 1.0 } else { -1.0 };
         let offset = amplitude * 1.5 * dir * seeded_random(seed + i as f64 * 37.0 + 11.0);
@@ -561,7 +561,7 @@ fn layout_items(
         }
 
         if is_confusion && domain.items.len() > MAX_CONFUSION_ITEMS {
-            let label = format!("+{} more", domain.items.len() - MAX_CONFUSION_ITEMS);
+            let label = format!("+{} more", domain.items.len().wrapping_sub(MAX_CONFUSION_ITEMS));
             push_item_layout(
                 &mut out,
                 layout,
@@ -675,7 +675,7 @@ fn seeded_random(seed: f64) -> f64 {
     let mut t = javascript_to_uint32(seed + f64::from(0x6d2b_79f5_u32));
     t = (t ^ ::core::primitive::u32::wrapping_shr(t, 15_u32)).wrapping_mul(t | 1);
     t ^= t.wrapping_add((t ^ ::core::primitive::u32::wrapping_shr(t, 7_u32)).wrapping_mul(t | 61));
-    <f64 as ::core::convert::From<::core::primitive::u32>>::from((t ^ ::core::primitive::u32::wrapping_shr(t, 14_u32))) / 4_294_967_296.0
+    <f64 as ::core::convert::From<::core::primitive::u32>>::from(t ^ ::core::primitive::u32::wrapping_shr(t, 14_u32) ) / 4_294_967_296.0
 }
 
 #[must_use]

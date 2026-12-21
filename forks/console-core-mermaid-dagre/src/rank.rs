@@ -8,10 +8,6 @@ pub mod network_simplex;
 pub mod tree;
 pub mod util;
 
-/// Discrete Dagre rank assigned to one caller-owned node.
-///
-/// Leaf nodes receive `rank`. Compound nodes instead expose the inclusive rank span derived from
-/// their nesting-border nodes, matching Dagre's `assignRankMinMax` phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RankPlanNode {
     pub id: String,
@@ -20,11 +16,6 @@ pub struct RankPlanNode {
     pub max_rank: Option<i32>,
 }
 
-/// Rank-only result from the canonical Dagre cycle-breaking, nesting, and ranker phases.
-///
-/// `reversed_edges` contains original caller edge keys selected by Dagre's feedback-arc pass. The
-/// temporary rank graph may reverse those edges internally, but their caller-facing identity is
-/// restored here so terminal renderers can retain marker and label ownership.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RankPlan {
     pub nodes: Vec<RankPlanNode>,
@@ -46,7 +37,7 @@ impl From<crate::WorkError> for RankError {
 impl From<RankError> for crate::LayoutError {
     fn from(error: RankError) -> Self {
         match error {
-            RankError::Work(error) => Self::Work(error),
+            RankError::Work(error_2) => Self::Work(error_2),
             RankError::InvalidNetworkSimplexTree => Self::InvalidNetworkSimplexTree,
         }
     }
@@ -59,11 +50,6 @@ pub fn rank(
     rank_controlled(g, &mut work_control).map_err(crate::LayoutError::from)
 }
 
-/// Runs the canonical Dagre rank phases without coordinate assignment.
-///
-/// The caller graph is never mutated. Unlike the complete layout pipeline, this rank-only seam
-/// keeps caller `minlen` values in semantic rank units instead of doubling them for SVG edge-label
-/// proxy placement.
 pub fn plan(
     g: &crate::graphlib::Graph<crate::NodeLabel, crate::EdgeLabel, crate::GraphLabel>,
 ) -> Result<RankPlan, crate::LayoutError> {
@@ -71,7 +57,6 @@ pub fn plan(
     plan_controlled(g, &mut work_control)
 }
 
-/// Runs [`plan`] under caller-owned work control.
 pub fn plan_controlled(
     g: &crate::graphlib::Graph<crate::NodeLabel, crate::EdgeLabel, crate::GraphLabel>,
     work_control: &mut dyn crate::WorkControl,

@@ -4,15 +4,15 @@ use std::sync::Arc;
 use crate::GlyphId;
 use console_core_extensible_markup_writer::XmlWriter;
 use console_core_font_database::{Database, ID};
-use console_core_paths::{NonZeroRect, Size, Transform};
-use console_core_scalable_vector_graphics_values::Color;
 use console_core_font_metrics::MetadataProvider;
 use console_core_font_metrics::Tag;
 use console_core_font_metrics::bitmap::{BitmapData, BitmapFormat};
-use console_core_font_metrics::outline::{DrawSettings, OutlinePen};
-use console_core_font_metrics::prelude::LocationRef;
 use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_font_metrics::console_core_font_reading::types::BoundingBox;
+use console_core_font_metrics::outline::{DrawSettings, OutlinePen};
+use console_core_font_metrics::prelude::LocationRef;
+use console_core_paths::{NonZeroRect, Size, Transform};
+use console_core_scalable_vector_graphics_values::Color;
 
 use crate::text::OPSZ;
 use crate::text::colr::GlyphPainter;
@@ -356,24 +356,38 @@ impl DatabaseExt for Database {
           ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
           ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
         }?;
-        let outline =
-          font
-            .outline_glyphs()
-            .get(<::console_core_font_metrics::GlyphId as ::core::convert::From<
+        let outline = ({
+          let Ok(explicit_value) = font.outline_glyphs().get(
+            <::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
-            >>::from(glyph_id))?;
+            >>::from(glyph_id),
+          );
+          explicit_value
+        })?;
 
         let mut builder = PathBuilder::default();
 
-        let size = console_core_font_metrics::prelude::Size::unscaled();
+        let size = {
+          let Ok(explicit_value) = console_core_font_metrics::prelude::Size::unscaled();
+          explicit_value
+        };
 
-        let location = font.axes().location(variations.iter().map(|v| {
-          let Ok(tag) = Tag::from_be_bytes(v.tag);
+        let location = {
+          let Ok(explicit_value) = font.axes().location(variations.iter().map(|v| {
+            let Ok(tag) = Tag::from_be_bytes(v.tag);
 
-          (tag, v.value)
-        }));
+            (tag, v.value)
+          }));
+          explicit_value
+        };
 
-        match outline.draw(DrawSettings::unhinted(size, &location), &mut builder) {
+        match outline.draw(
+          {
+            let Ok(explicit_value) = DrawSettings::unhinted(size, &location);
+            explicit_value
+          },
+          &mut builder,
+        ) {
           Ok(_) => {}
           Err(problem) => {
             console_core_logging::debug!("Could not draw glyph outline: {problem:?}");
@@ -397,7 +411,11 @@ impl DatabaseExt for Database {
       }?;
 
       Some(crate::Presence::from(
-        font.axes().get_by_tag(OPSZ).is_some(),
+        ({
+          let Ok(explicit_value) = font.axes().get_by_tag(OPSZ);
+          explicit_value
+        })
+        .is_some(),
       ))
     });
 
@@ -415,27 +433,40 @@ impl DatabaseExt for Database {
     )
   )]
   fn raster(&self, id: ID, glyph_id: GlyphId) -> Option<BitmapImage> {
-    let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
-      let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
-      let bitmap_strikes = font.bitmap_strikes();
+    let Ok(with_face_data) =
+      self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
+        let font = match console_core_font_metrics::FontRef::from_index(data, face_index) {
+          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+        }?;
+        let bitmap_strikes = font.bitmap_strikes();
 
-      let size = console_core_font_metrics::prelude::Size::unscaled();
-      let location = LocationRef::default();
-      let image = bitmap_strikes.glyph_for_size(
-        size,
-        <::console_core_font_metrics::GlyphId as ::core::convert::From<crate::text::GlyphId>>::from(glyph_id),
-      )?;
-
-      match image.data {
-        BitmapData::Png(data_2) => {
-          let metrics = font.glyph_metrics(size, location);
-          let bounding_box = metrics
-            .bounds(<::console_core_font_metrics::GlyphId as ::core::convert::From<
+        let size = {
+          let Ok(explicit_value) = console_core_font_metrics::prelude::Size::unscaled();
+          explicit_value
+        };
+        let location = LocationRef::default();
+        let image = ({
+          let Ok(explicit_value) = bitmap_strikes.glyph_for_size(
+            size,
+            <::console_core_font_metrics::GlyphId as ::core::convert::From<
               crate::text::GlyphId,
-            >>::from(glyph_id))
+            >>::from(glyph_id),
+          );
+          explicit_value
+        })?;
+
+        match image.data {
+          BitmapData::Png(data_2) => {
+            let metrics = font.glyph_metrics(size, location);
+            let bounding_box = ({
+              let Ok(explicit_value) = metrics.bounds(
+                <::console_core_font_metrics::GlyphId as ::core::convert::From<
+                  crate::text::GlyphId,
+                >>::from(glyph_id),
+              );
+              explicit_value
+            })
             .map(|bbox| BoundingBox {
               x_min: match ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
@@ -467,13 +498,12 @@ impl DatabaseExt for Database {
               },
             });
 
-          let bitmap_image =
-            BitmapImage {
+            let bitmap_image = BitmapImage {
               image: Image {
                 id: String::new(),
                 visible: crate::Visibility::Visible,
                 size: {
-                  let checked_value = ({
+                  ({
                     let Ok(value) = Size::from_wh(
                       match ::console_core_number_conversion::nearest_f32_from_u64(
                         <::core::primitive::u64 as ::core::convert::From<
@@ -491,14 +521,13 @@ impl DatabaseExt for Database {
                       },
                     );
                     value
-                  })?;
-                  checked_value
+                  })?
                 },
                 rendering_mode: ImageRendering::OptimizeQuality,
                 kind: ImageKind::PNG(Arc::new(data_2.to_vec())),
                 abs_transform: Transform::default(),
                 abs_bounding_box: {
-                  let checked_value_2 = ({
+                  ({
                     let Ok(value) = NonZeroRect::from_xywh(
                       0.0,
                       0.0,
@@ -518,45 +547,48 @@ impl DatabaseExt for Database {
                       },
                     );
                     value
-                  })?;
-                  checked_value_2
+                  })?
                 },
               },
               x: match ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
-                  image.inner_bearing_x,
+                  image.inner_bearing_x.0,
                 ),
               ) {
                 ::core::result::Result::Ok(_converted_number) => _converted_number,
               },
               y: match ::console_core_number_conversion::toward_zero_i16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
-                  image.inner_bearing_y,
+                  image.inner_bearing_y.0,
                 ),
               ) {
                 ::core::result::Result::Ok(_converted_number) => _converted_number,
               },
               pixels_per_em: match ::console_core_number_conversion::toward_zero_u16(
                 <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
-                  image.ppem_x,
+                  image.ppem_x.0,
                 ),
               ) {
                 ::core::result::Result::Ok(_converted_number) => _converted_number,
               },
-              placement: match bitmap_strikes.format() {
-                Some(BitmapFormat::Sbix) => BitmapPlacement::Sbix(bounding_box),
-                Some(BitmapFormat::Cbdt | BitmapFormat::Ebdt) | None => {
-                  BitmapPlacement::BitmapStrike
+              placement: {
+                let Ok(explicit_value) = bitmap_strikes.format();
+
+                match explicit_value {
+                  Some(BitmapFormat::Sbix) => BitmapPlacement::Sbix(bounding_box),
+                  Some(BitmapFormat::Cbdt | BitmapFormat::Ebdt) | None => {
+                    BitmapPlacement::BitmapStrike
+                  }
                 }
               },
             };
 
-          Some(bitmap_image)
-        }
+            Some(bitmap_image)
+          }
 
-        BitmapData::Bgra(_) | BitmapData::Mask(_) => None,
-      }
-    });
+          BitmapData::Bgra(_) | BitmapData::Mask(_) => None,
+        }
+      });
 
     with_face_data?
   }
@@ -578,13 +610,15 @@ impl DatabaseExt for Database {
         ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
-      let glyph_data = match svg_table.glyph_data(<::console_core_font_metrics::GlyphId as ::core::convert::From<
-        crate::text::GlyphId,
-      >>::from(glyph_id))
-      {
-        ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
-        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-      }?;
+      let glyph_data =
+          match svg_table.glyph_data(
+            <::console_core_font_metrics::GlyphId as ::core::convert::From<
+              crate::text::GlyphId,
+            >>::from(glyph_id),
+          ) {
+            ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+            ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+          }?;
       let image_data = glyph_data?;
       let tree = match Tree::from_data(image_data, &Options::default()) {
         Ok(tree) => tree,
@@ -648,11 +682,14 @@ impl DatabaseExt for Database {
         ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
       }?;
 
-      let location = font.axes().location(variations.iter().map(|v| {
-        let Ok(tag) = Tag::from_be_bytes(v.tag);
+      let location = {
+        let Ok(explicit_value) = font.axes().location(variations.iter().map(|v| {
+          let Ok(tag) = Tag::from_be_bytes(v.tag);
 
-        (tag, v.value)
-      }));
+          (tag, v.value)
+        }));
+        explicit_value
+      };
 
       let Ok(mut svg) = XmlWriter::new(console_core_extensible_markup_writer::Options::default());
 
@@ -692,12 +729,15 @@ impl DatabaseExt for Database {
         clip_stack: Vec::new(),
       };
 
-      let color_glyph =
-        font
-          .color_glyphs()
-          .get(<::console_core_font_metrics::GlyphId as ::core::convert::From<
-            crate::text::GlyphId,
-          >>::from(glyph_id))?;
+      let color_glyph = ({
+        let Ok(explicit_value) =
+          font.color_glyphs().get(
+            <::console_core_font_metrics::GlyphId as ::core::convert::From<
+              crate::text::GlyphId,
+            >>::from(glyph_id),
+          );
+        explicit_value
+      })?;
 
       match color_glyph.paint(&location, &mut glyph_painter) {
         Ok(()) => {}

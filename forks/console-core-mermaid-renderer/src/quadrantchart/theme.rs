@@ -23,7 +23,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 mod css_binding;
 use css_binding::QuadrantChartCssBinding;
 
-/// Typed geometry and paint for Quadrant Chart point marks and their terminal evidence.
 #[derive(Debug)]
 pub(crate) struct QuadrantChartPointThemePlan {
     css: QuadrantChartCssBinding,
@@ -201,7 +200,7 @@ impl QuadrantChartPointThemePlan {
                 let style = theme_2.style_with_work_meter(
                     ThemeTarget::ChartSeries,
                     ThemeVariant::Default,
-                    Some(point_index + 1),
+                    Some(point_index.wrapping_add(1)),
                     work_meter,
                 )?;
                 let winners = winner_properties(&style);
@@ -758,7 +757,6 @@ fn point_fill_expectation(
     })
 }
 
-/// Writer-owned proof that themed point circles and inherited typography reached the terminal SVG.
 #[derive(Debug)]
 pub(crate) struct QuadrantChartPointThemeReceipt {
     expectations: Box<[QuadrantChartPointThemeExpectation]>,

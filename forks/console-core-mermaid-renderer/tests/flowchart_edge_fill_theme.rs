@@ -424,7 +424,6 @@ fn ordinal_stroke_blocks_static_fill_only_on_its_matching_edge() {
                 ThemePortabilityRequirement::BestEffort,
             )
             .unwrap();
-            // The unchanged writer can emit a static fallback, but cannot certify an ordinal winner.
             assert_evidence(rendered, applied, absent, residual);
             assert_eq!(
                 render(

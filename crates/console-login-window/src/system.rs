@@ -150,7 +150,7 @@ impl LoginResources for LocalLoginResources {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn person<Dependency: LoginResources>(
   name: &str,
 ) -> impl Effect<Option<Person>, io::Error, Dependency> {
@@ -294,7 +294,7 @@ fn supplementary_groups(name: &CStr, primary: u32) -> io::Result<Vec<rustix::pro
   Err(io::Error::from(io::ErrorKind::InvalidData))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn started_as<'command, Dependency: LoginResources>(
   command: &'command mut Command,
   person: &'command Person,
@@ -349,14 +349,14 @@ fn configure_command(
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn console<Dependency: LoginResources>(
   at: &Path,
 ) -> impl Effect<File, io::Error, Dependency> {
   move |system: &mut Dependency| system.open_console(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn null_input<Dependency: LoginResources>()
 -> impl Effect<OwnedFd, io::Error, Dependency> {
   Dependency::null_input
@@ -392,7 +392,7 @@ fn open_device(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn shown<Dependency: LoginResources>(
   console: &File,
   number: u32,
@@ -436,6 +436,20 @@ fn terminal_request(console: &File, request: TerminalRequest) -> io::Result<()> 
   checked(result)
 }
 
+enum PointerState {
+  Null,
+  NonNull,
+}
+
+impl ::core::convert::From<bool> for PointerState {
+  fn from(null: bool) -> Self {
+    match null {
+      true => Self::Null,
+      false => Self::NonNull,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -448,19 +462,5 @@ mod tests {
     assert_eq!(path.as_os_str().as_bytes(), b"/home/name\xff");
 
     Ok(())
-  }
-}
-
-enum PointerState {
-  Null,
-  NonNull,
-}
-
-impl ::core::convert::From<bool> for PointerState {
-  fn from(null: bool) -> Self {
-    match null {
-      true => Self::Null,
-      false => Self::NonNull,
-    }
   }
 }

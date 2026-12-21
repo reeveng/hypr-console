@@ -106,20 +106,12 @@ pub(crate) fn mindmap_model_look<'a>(
     }
 }
 
-/// The Mermaid token that owns the final Mindmap node fill at the SVG writer seam.
-///
-/// The terminal renderer chooses this from its existing look/theme logic. Keeping that decision
-/// out of the plan avoids maintaining a second Mindmap theme interpreter here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MindmapNodeFillSource {
     ColorScale,
     MainBackground,
 }
 
-/// Fixed-size ownership view for the Mermaid tokens that can win Mindmap node fill.
-///
-/// The renderer computes this once per document so the node loop does not repeatedly scan the
-/// same configuration provenance sets.
 #[derive(Debug)]
 pub(crate) struct MindmapNodeFillOwnership {
     color_scale: [bool; MINDMAP_SECTION_COUNT],
@@ -146,10 +138,6 @@ impl MindmapNodeFillOwnership {
     }
 }
 
-/// Converts Mermaid's zero-based branch section into the typed Node palette's one-based ordinal.
-///
-/// The root has no section and is intentionally outside this mapping. Mermaid assigns branch
-/// sections in an eleven-slot ring, so defensive inputs above ten retain the renderer's wrap.
 #[must_use]
 const fn node_palette_ordinal_for_section(section: i32) -> Option<usize> {
     if section < 0 {
@@ -161,7 +149,7 @@ const fn node_palette_ordinal_for_section(section: i32) -> Option<usize> {
 
 #[must_use]
 fn normalized_section(section: i32) -> Option<usize> {
-    node_palette_ordinal_for_section(section).map(|ordinal| ordinal - 1)
+    node_palette_ordinal_for_section(section).map(|ordinal| ::core::primitive::usize::wrapping_sub(ordinal, 1))
 }
 
 #[must_use]
@@ -180,7 +168,7 @@ fn mindmap_edge_stroke_source(
 ) -> Option<MindmapEdgeStrokeSource> {
     let section = edge.section.and_then(normalized_section)?;
 
-    if section + 1 >= mindmap_theme_color_limit(config) {
+    if ::core::primitive::usize::wrapping_add(section, 1) >= mindmap_theme_color_limit(config) {
         return None;
     }
 
@@ -197,10 +185,6 @@ fn mindmap_edge_stroke_source(
     }
 }
 
-/// Family-local projection of direct Mindmap theme routes.
-///
-/// The plan stores the bounded Node palette, requested Edge stroke selections, and the outcomes
-/// of the actual node and edge writers. Inherited edge paint stays in the stylesheet.
 #[derive(Debug)]
 pub(crate) struct MindmapNodePalettePlan {
     fills_by_section: [Option<MindmapNodePaletteFill>; MINDMAP_SECTION_COUNT],
@@ -250,11 +234,6 @@ struct MindmapNodePaintRuleObservation {
     capabilities: BTreeMap<ResolvedStyleProperty, ThemeCapability>,
 }
 
-/// The two Mermaid tokens historically supplied by the Mindmap compatibility bridge.
-///
-/// This is intentionally a writer-local view rather than a cloned `PresentationConfig`: source
-/// ownership remains tied to the original effective config, while the SVG writer owns the small
-/// legacy-compatible fanout into node, root, edge, and label CSS.
 #[derive(Debug)]
 pub(crate) struct MindmapWriterThemeTokens {
     main_background_css: Box<str>,
@@ -323,13 +302,14 @@ impl MindmapNodePalettePlan {
         plan.resolve_node_palette(theme_2, visited, work_meter)?;
         plan.resolve_edge_stroke(theme_2, config, model, work_meter)?;
         plan.prepare_css_binding(config, work_meter)?;
-        plan.label_paint = super::label_paint::MindmapLabelPaintPlan::resolve(
+        let resolve = super::label_paint::MindmapLabelPaintPlan::resolve(
             theme_2,
             config,
             model,
             plan.css_binding(),
             work_meter,
         )?;
+        plan.label_paint = resolve;
         let absent = TerminalVariantDomain::uniform(0, ThemeVariant::Default);
         reconcile_unsupported_terminal_domains(
             theme_2,
@@ -565,7 +545,7 @@ impl MindmapNodePalettePlan {
                         continue;
                     }
 
-                    let ordinal = section + 1;
+                    let ordinal = section.wrapping_add(1);
                     let style = theme.style_with_work_meter(
                         ThemeTarget::Node,
                         ThemeVariant::Default,
@@ -656,7 +636,7 @@ impl MindmapNodePalettePlan {
                     let style = theme.style_with_work_meter(
                         ThemeTarget::Edge,
                         ThemeVariant::Default,
-                        Some(edge_index + 1),
+                        Some(edge_index.wrapping_add(1)),
                         work_meter,
                     )?;
                     winner_properties.extend(
@@ -866,7 +846,7 @@ impl MindmapNodePalettePlan {
             }
         };
 
-        if section_2 + 1 >= generated_color_rule_limit {
+        if ::core::primitive::usize::wrapping_add(section_2, 1) >= generated_color_rule_limit {
             return MindmapNodePaletteTerminalDecision::Unsupported;
         }
 
@@ -886,7 +866,7 @@ impl MindmapNodePalettePlan {
         section: usize,
         generated_color_rule_limit: usize,
     ) -> Option<&str> {
-        if section >= MINDMAP_SECTION_COUNT || section + 1 >= generated_color_rule_limit {
+        if section >= MINDMAP_SECTION_COUNT || (::core::num::Wrapping(section) + ::core::num::Wrapping(1)).0 >= generated_color_rule_limit {
             return None;
         }
 
@@ -1138,7 +1118,6 @@ fn typed_static_edge_stroke(
     }
 }
 
-/// Actual direct edge paint outcomes, without copied semantic identities or CSS readback.
 #[derive(Debug, Default)]
 pub(crate) struct MindmapEdgeStrokeReceipt {
     applied: bool,
@@ -1160,7 +1139,6 @@ pub(crate) enum MindmapNodePaletteTerminalDecision {
     Unsupported,
 }
 
-/// Compact outcomes reported by the existing node shape writers.
 #[derive(Debug, Default)]
 pub(crate) struct MindmapNodePaletteReceipt {
     label_paint: super::label_paint::MindmapLabelPaintReceipt,

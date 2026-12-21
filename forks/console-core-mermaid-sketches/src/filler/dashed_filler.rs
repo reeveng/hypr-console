@@ -41,20 +41,29 @@ impl<F: Float + Trig + FromPrimitive> DashedFiller<F> {
     }
 
     fn dashed_line(lines: Vec<Line<F>>, o: &mut Options) -> Vec<crate::core::Op<F>> {
-        let dash_offset: F = o.dash_offset.map(_c).unwrap_or_else(|| _c(-1.0));
+        let dash_offset: F = match o.dash_offset.map(_c) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c(-1.0),
+        };
         let offset = match {
             let _explicit_decision = ::core::primitive::bool::then_some(dash_offset < _c(0.0), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let hachure_gap: F = o.hachure_gap.map(_c).unwrap_or_else(|| _c(-1.0));
+                let hachure_gap: F = match o.hachure_gap.map(_c) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c(-1.0),
+                };
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(hachure_gap < _c(0.0), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c(1.0)) * _c(4.0)
+                        (match o.stroke_width.map(_c::<F>) {
+                            ::core::option::Option::Some(present) => present,
+                            ::core::option::Option::None => _c(1.0),
+                        }) * _c(4.0)
                     },
                     ::core::option::Option::None => {
                         hachure_gap
@@ -65,20 +74,29 @@ impl<F: Float + Trig + FromPrimitive> DashedFiller<F> {
                 dash_offset
             },
         };
-        let dash_gap = o.dash_gap.map(_c).unwrap_or_else(|| _c(-1.0));
+        let dash_gap = match o.dash_gap.map(_c) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c(-1.0),
+        };
         let gap: F = match {
             let _explicit_decision = ::core::primitive::bool::then_some(dash_gap < _c(0.0), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let hachure_gap = o.hachure_gap.map(_c).unwrap_or_else(|| _c(-1.0));
+                let hachure_gap = match o.hachure_gap.map(_c) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c(-1.0),
+                };
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(hachure_gap < _c(0.0), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
-                        o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c(1.0)) * _c(4.0)
+                        (match o.stroke_width.map(_c::<F>) {
+                            ::core::option::Option::Some(present) => present,
+                            ::core::option::Option::None => _c(1.0),
+                        }) * _c(4.0)
                     },
                     ::core::option::Option::None => {
                         hachure_gap

@@ -3,7 +3,7 @@
 use super::instance::ResolvedPaint;
 use console_core_font_reading::{ReadError, types::Matrix};
 
-/// A transformation matrix.
+#[doc = " A transformation matrix."]
 pub type Transform = Matrix<f32>;
 
 impl TryFrom<&ResolvedPaint<'_>> for Transform {
@@ -30,17 +30,46 @@ impl TryFrom<&ResolvedPaint<'_>> for Transform {
           ..Default::default()
         };
 
-        fn scalar_dot_product(a: f32, b: f32, c: f32, d: f32) -> f32 {
-          a * b + c * d
+        #[must_use]
+        fn scalar_dot_product(
+          console_core_font_reading::types::Point { x: a, y: c }: console_core_font_reading::types::Point<f32>,
+          console_core_font_reading::types::Point { x: b, y: d }: console_core_font_reading::types::Point<f32>,
+        ) -> core::result::Result<f32, console_core_never::Never> {
+          Ok(a * b + c * d)
         }
 
         match around_center {
           Some(center) => {
-            out_transform.dx = scalar_dot_product(sin_v, center.y, 1.0 - cos_v, center.x);
-            out_transform.dy = scalar_dot_product(-sin_v, center.x, 1.0 - cos_v, center.y);
+            out_transform.dx = {
+              let Ok(explicit_value) = scalar_dot_product(
+                console_core_font_reading::types::Point {
+                  x: sin_v,
+                  y: 1.0 - cos_v,
+                },
+                console_core_font_reading::types::Point {
+                  x: center.y,
+                  y: center.x,
+                },
+              );
+              explicit_value
+            };
+            out_transform.dy = {
+              let Ok(explicit_value) = scalar_dot_product(
+                console_core_font_reading::types::Point {
+                  x: -sin_v,
+                  y: 1.0 - cos_v,
+                },
+                console_core_font_reading::types::Point {
+                  x: center.x,
+                  y: center.y,
+                },
+              );
+              explicit_value
+            };
           }
           None => {}
         }
+
         Ok(out_transform)
       }
       ResolvedPaint::Scale {
@@ -62,6 +91,7 @@ impl TryFrom<&ResolvedPaint<'_>> for Transform {
           }
           None => {}
         }
+
         Ok(out_transform)
       }
       ResolvedPaint::Skew {
@@ -90,6 +120,7 @@ impl TryFrom<&ResolvedPaint<'_>> for Transform {
           }
           None => {}
         }
+
         Ok(out_transform)
       }
       ResolvedPaint::Transform {
@@ -113,7 +144,14 @@ impl TryFrom<&ResolvedPaint<'_>> for Transform {
         dy: *dy,
         ..Default::default()
       }),
-      _ => Err(ReadError::MalformedData(
+      ResolvedPaint::ColrLayers { .. }
+      | ResolvedPaint::Solid { .. }
+      | ResolvedPaint::LinearGradient { .. }
+      | ResolvedPaint::RadialGradient { .. }
+      | ResolvedPaint::SweepGradient { .. }
+      | ResolvedPaint::Glyph { .. }
+      | ResolvedPaint::ColrGlyph { .. }
+      | ResolvedPaint::Composite { .. } => Err(ReadError::MalformedData(
         "ResolvedPaint cannot be converted into a transform.",
       )),
     }

@@ -539,8 +539,6 @@ fn filtered_html_fallback_reaches_native_glow_pixels_and_receipts() {
         let (bytes, report) =
             merman::svg::export::svg_to_png_with_report(&sealed, &Default::default()).unwrap();
         let receipt = report.native_filter_receipt();
-        // A clipped source viewport cannot prove the exporter's unclipped-glyph receipt.
-        // Explicit visible overflow keeps the original glow and its stronger evidence.
         assert_eq!(receipt.is_some(), expected_receipt, "overflow={overflow}");
         if let Some(receipt) = receipt {
             assert_eq!(receipt.filter_count(), 1);

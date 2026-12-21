@@ -841,7 +841,6 @@ where
     }
 }
 
-/// Font-family values recorded at the successful writer events for the three inherited rules.
 #[derive(Debug)]
 pub(super) struct InheritedFontStackCssWrite<'a> {
     root_font_family_css: &'a str,
@@ -866,10 +865,6 @@ impl InheritedFontStackCssWrite<'_> {
     }
 }
 
-/// Writes the Info-like stylesheet with a family-resolved inherited font stack.
-///
-/// The receipt values come from successful output writes. They deliberately do not inspect or
-/// reparse the emitted stylesheet.
 pub(super) fn write_prepared_info_css<'a, I>(
     out: &mut impl SvgOutput,
     diagram_id: I,
@@ -974,11 +969,12 @@ where
         r#"#{} .marker{{fill:none!important;stroke:{}!important;stroke-width:1;}}"#,
         id, line_color
     );
+    let neo_label_background = values.neo_label_background.clone()?;
     let _ = write!(
         &mut out,
         r#"#{} [data-look=neo].labelBkg{{background-color:{};}}"#,
         id,
-        values.neo_label_background.clone()?
+        neo_label_background
     );
     let _ = write!(
         &mut out,
@@ -989,7 +985,6 @@ where
     Ok(out)
 }
 
-/// Structured values emitted for Pie routes whose terminal evidence requires stylesheet proof.
 #[cfg(feature = "diagram-pie")]
 #[derive(Debug)]
 pub(super) struct PieCssEmission<'a> {

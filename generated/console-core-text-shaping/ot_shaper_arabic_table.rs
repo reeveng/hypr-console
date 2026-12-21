@@ -1,14 +1,7 @@
-
-
-
-#![allow(unused_parens)]
-#![allow(clippy::unnecessary_cast, clippy::unreadable_literal, clippy::double_parens)]
-
-use crate::hb::unicode::Codepoint;
+#![allow(clippy::unreadable_literal, reason = "the Unicode table generator emits uniform scalar expressions and the complete property set for every script")]
 
 use super::ot_shaper_arabic::hb_arabic_joining_type_t::{self, D, GroupAlaph, GroupDalathRish, L, R, T, U, X};
 
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
 pub(crate) static _hb_arabic_joining_u8: [u8; 737]=
 [
     0, 16,  2,  0,  0,  0,  3,  0,  4,  0,  0,  0,  0,  0,  0,  0,
@@ -60,35 +53,31 @@ pub(crate) static _hb_arabic_joining_u8: [u8; 737]=
   119,
 ];
 
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix)]
-#[inline(always)]
-fn _hb_arabic_joining_b4 (a: &[u8], i: usize) -> u8
-{
-  (a[i>>1]>>((i&1)<<2))&15
-}
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix, missing_docs)]
-#[inline]
-pub(crate) fn _hb_arabic_joining_joining_type_u8 (u: usize) -> u8
-{
-
-  match u<125260usize { true => { ({ let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>((_hb_arabic_joining_b4(&_hb_arabic_joining_u8[441usize..],({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_arabic_joining_u8[209usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_arabic_joining_u8[123usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_hb_arabic_joining_b4(&_hb_arabic_joining_u8,({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((u)>>3))>>3))>>3)); migrated_value })); migrated_value })))); migrated_value })<<3)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((u)>>3))>>3))&7)); migrated_value }))); migrated_value })])); migrated_value })); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((u)>>3))&7)); migrated_value }))); migrated_value })])); migrated_value })<<3)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((u)&7)); migrated_value })))); migrated_value }) }, false => { 7 } }
-}
+use crate::hb::unicode_table::{entry, nibble, MissingProperty};
+use crate::explicit_answers::LowerBound;
 
 #[inline]
-pub(crate) fn joining_type (u: Codepoint) -> hb_arabic_joining_type_t
-{
-  match _hb_arabic_joining_joining_type_u8 (({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u); migrated_value })) {
-    0 => U,
-    1 => L,
-    2 => R,
-    3 => D,
-    4 => GroupAlaph,
-    5 => GroupDalathRish,
-    6 => T,
-    7 => X,
-    _ => unreachable! (),
+pub(crate) fn _hb_arabic_joining_joining_type_u8(u: u32) -> Result<u8, MissingProperty> {
+  match LowerBound::from(u < 125260) {
+    LowerBound::NotBelow => return Ok(7),
+    LowerBound::Below => {}
   }
+
+  let level_1 = nibble(&_hb_arabic_joining_u8, u.wrapping_shr(9))?;
+  let level_2 = entry(&_hb_arabic_joining_u8, 123_u32.wrapping_add(u32::from(level_1).wrapping_shl(3).wrapping_add(u.wrapping_shr(6) & 7)))?;
+  let level_3 = entry(&_hb_arabic_joining_u8, 209_u32.wrapping_add(u32::from(level_2).wrapping_add(u.wrapping_shr(3) & 7)))?;
+  nibble(&_hb_arabic_joining_u8, 882_u32.wrapping_add(u32::from(level_3).wrapping_shl(3).wrapping_add(u & 7)))
 }
 
-
-
+pub(crate) fn joining_type(u: u32) -> Result<hb_arabic_joining_type_t, console_core_never::Never> {
+  Ok(match _hb_arabic_joining_joining_type_u8(u) {
+    Ok(0) => U,
+    Ok(1) => L,
+    Ok(2) => R,
+    Ok(3) => D,
+    Ok(4) => GroupAlaph,
+    Ok(5) => GroupDalathRish,
+    Ok(6) => T,
+    Ok(7..) | Err(MissingProperty) => X,
+  })
+}

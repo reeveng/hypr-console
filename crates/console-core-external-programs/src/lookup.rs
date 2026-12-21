@@ -48,7 +48,7 @@ impl AsRef<Path> for ProgramName<'_> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed<ProgramService: Programs>(
   program: impl AsRef<OsStr>,
 ) -> impl Effect<Installed, Never, ProgramService> {
@@ -60,7 +60,7 @@ pub fn installed<ProgramService: Programs>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn provide<ProgramService: Programs>(
   program: impl AsRef<OsStr>,
 ) -> impl Effect<PathBuf, io::Error, ProgramService> {
@@ -68,7 +68,7 @@ pub fn provide<ProgramService: Programs>(
 }
 
 #[doc = "Check platform access per candidate and return the absolute path with symlinks intact."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn provide_with<ProgramService: Programs>(
   program: impl AsRef<OsStr>,
   access: impl Fn(&Path) -> io::Result<()>,

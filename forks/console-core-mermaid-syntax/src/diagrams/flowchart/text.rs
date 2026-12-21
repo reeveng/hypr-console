@@ -69,7 +69,7 @@ impl LabelScanner {
     }
 
     fn checkpoint(&mut self) -> OperationControlResult<()> {
-        self.steps_since_checkpoint += 1;
+        match (1, &mut self.steps_since_checkpoint) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         match self.steps_since_checkpoint {
             4096 => {
@@ -107,7 +107,7 @@ impl LabelScanner {
         let mut pos = start;
         let mut plain_ranges = Vec::new();
         let (found, final_range) = 'search: loop {
-            if pos + delim.len() > input.len() {
+            if pos.wrapping_add(delim.len()) > input.len() {
                 break (None, None);
             }
 
@@ -125,18 +125,18 @@ impl LabelScanner {
                 .map_or(input.len(), |(start_2, _)| *start_2);
             let range_start = pos;
 
-            while pos < boundary && pos + delim.len() <= input.len() {
+            while pos < boundary && pos.wrapping_add(delim.len()) <= input.len() {
                 self.scanned()?;
                 let rest = &input[pos..];
 
                 if rest.starts_with(delim) {
-                    break 'search (Some(pos), Some((range_start, pos + 1)));
+                    break 'search (Some(pos), Some((range_start, pos.wrapping_add(1))));
                 }
 
                 if rest.starts_with('"') {
 
 
-                    plain_ranges.push((range_start, pos + 1));
+                    plain_ranges.push((range_start, pos.wrapping_add(1)));
 
                     let end = {
                         let optional_end = self.quoted_end(input, pos)?;
@@ -151,16 +151,16 @@ impl LabelScanner {
                     continue 'search;
                 }
 
-                pos += rest
+                match (rest
                     .chars()
                     .next()
                     .expect("label scan character")
-                    .len_utf8();
+                    .len_utf8(), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             let range = (range_start < pos).then_some((range_start, pos));
 
-            if pos + delim.len() > input.len() {
+            if pos.wrapping_add(delim.len()) > input.len() {
                 break (None, range);
             }
 
@@ -211,20 +211,20 @@ impl LabelScanner {
                     }
                 } else {
                     let opener = frames.pop().expect("closing label string frame");
-                    self.quote_ends.insert(opener, Some(pos + consumed));
+                    self.quote_ends.insert(opener, Some(pos.wrapping_add(consumed)));
 
                     if state.is_plain() {
-                        return Ok(Some(pos + consumed));
+                        return Ok(Some(pos.wrapping_add(consumed)));
                     }
                 }
 
-                pos += consumed;
+                match (consumed, &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else {
-                pos += rest
+                match (rest
                     .chars()
                     .next()
                     .expect("quoted label character")
-                    .len_utf8();
+                    .len_utf8(), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -239,9 +239,9 @@ impl LabelScanner {
 
 #[must_use]
 pub(super) fn borrowed_span(source: &str, slice: &str) -> SourceSpan {
-    let start = slice.as_ptr() as usize - source.as_ptr() as usize;
-    debug_assert!(start <= source.len() && slice.len() <= source.len() - start);
-    SourceSpan::new(start, start + slice.len())
+    let start = (::core::num::Wrapping(slice.as_ptr() as usize) - ::core::num::Wrapping(source.as_ptr() as usize)).0;
+    debug_assert!(start <= source.len() && slice.len() <= source.len().wrapping_sub(start));
+    SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(slice.len())).0)
 }
 
 pub(super) fn parse_quoted_label(raw: &str) -> Result<(&str, TitleKind), LexError> {
@@ -255,7 +255,8 @@ pub(super) fn parse_quoted_label(raw: &str) -> Result<(&str, TitleKind), LexErro
 
         match state.consume_delimiter(rest) {
             Some(consumed) => {
-                pos += consumed;
+                match (consumed, &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -273,7 +274,8 @@ pub(super) fn parse_quoted_label(raw: &str) -> Result<(&str, TitleKind), LexErro
         }
 
         token = Some((&rest[..len], kind.clone()));
-        pos += len;
+
+        match (len, &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if !state.is_plain() {
@@ -306,8 +308,8 @@ pub(super) fn unquote(s: &str) -> String {
 
     let bytes = s.as_bytes();
 
-    if (match <[_]>::first_chunk::<2>(&*bytes) { ::core::option::Option::Some(&[checked_element_0, _]) => checked_element_0 == b'"', ::core::option::Option::None => false }) && bytes[bytes.len() - 1] == b'"' {
-        return s[1..s.len() - 1].to_string();
+    if (match <[_]>::first_chunk::<2>(&*bytes) { ::core::option::Option::Some(&[checked_element_0, _]) => checked_element_0 == b'"', ::core::option::Option::None => false }) && bytes[bytes.len().wrapping_sub(1)] == b'"' {
+        return s[1..s.len().wrapping_sub(1)].to_string();
     }
 
     s.to_string()
@@ -391,7 +393,7 @@ pub(super) fn parse_edge_label_text(raw: &str) -> (String, TitleKind) {
 #[must_use]
 pub(super) fn strip_wrapping_backticks(s: &str) -> (String, bool) {
     if s.len() >= 2 && s.starts_with('`') && s.ends_with('`') {
-        return (s[1..s.len() - 1].to_string(), true);
+        return (s[1..s.len().wrapping_sub(1)].to_string(), true);
     }
 
     (s.to_string(), false)

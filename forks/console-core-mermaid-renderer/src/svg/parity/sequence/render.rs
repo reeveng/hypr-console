@@ -51,7 +51,7 @@ fn write_scoped_sequence_defs_fragment(
             .filter_map(|&(needle, local_id)| {
                 fragment[cursor..]
                     .find(needle)
-                    .map(|offset| (cursor + offset, needle, local_id))
+                    .map(|offset| (cursor.wrapping_add(offset), needle, local_id))
             })
             .min_by_key(|&(offset, _, _)| offset);
 
@@ -68,7 +68,7 @@ fn write_scoped_sequence_defs_fragment(
             local_id
         );
         out.checkpoint()?;
-        cursor = offset + needle.len();
+        cursor = (::core::num::Wrapping(offset) + ::core::num::Wrapping(needle.len())).0;
     }
 
     Ok(())
@@ -217,7 +217,7 @@ pub(in crate::svg::parity) fn render_sequence_diagram_svg_model_with_config(
     )?;
     prepared
         .expected_effect_applications()
-        .set(actor_shadows.len() + message_paint.len() + note_paint.len());
+        .set(actor_shadows.len().wrapping_add(message_paint.len()).wrapping_add(note_paint.len()));
     let mut activation_plan = SequenceActivationPlan::new(prepared.activation_geometry());
     let activation_count = prepared.activation_geometry().rect_count();
     let mut activation_receipt = activation_theme.fresh_receipt();
@@ -675,15 +675,7 @@ pub(in crate::svg::parity) fn render_sequence_diagram_svg_model_with_config(
         root_document
     };
     prepared.expected_effect_applications().set(
-        actor_shadows.len()
-            + message_paint.len()
-            + note_paint.len()
-            + activation_plan.effect_count()
-            + lifeline_paint.emitted_count()
-            + frame_paint.len()
-            + keyword_paint.len()
-            + note_text_shadow.len()
-            + loop_text_shadow.len()
+        ::core::primitive::usize::wrapping_add(actor_shadows.len().wrapping_add(message_paint.len()).wrapping_add(note_paint.len()).wrapping_add(activation_plan.effect_count()).wrapping_add(lifeline_paint.emitted_count()).wrapping_add(frame_paint.len()).wrapping_add(keyword_paint.len()).wrapping_add(note_text_shadow.len()), loop_text_shadow.len())
             + actor_text_shadow.len(),
     );
 

@@ -80,10 +80,6 @@ impl RawPreparedMathLabel {
     }
 }
 
-/// Native geometry owned by preparation, never recovered from browser XHTML.
-///
-/// The fragment retains the producer's nested SVG viewports, clipping and paint. Dimensions use
-/// the same serialized precision as the fragment so placement does not reinterpret its markup.
 #[derive(Debug)]
 pub(crate) struct PreparedMathNativeProjection {
     svg: String,
@@ -294,7 +290,6 @@ impl PreparedMathLabel {
         })
     }
 
-    /// Exact bytes owned by this artifact under the prepared-math accounting contract.
     #[must_use]
     pub(crate) fn retained_bytes(&self) -> usize {
         match std::mem::size_of::<Self>()
@@ -372,19 +367,11 @@ impl ConfiguredMathBackend {
         Self::External(renderer)
     }
 
-    /// Reports whether this monolithic backend is admissible under the operation resource profile.
-    ///
-    /// Every currently supported backend returns a complete allocated `String`. That contract is
-    /// compatible with the cooperative and trusted profiles, but it cannot enforce Merman's
-    /// in-process memory ceiling for hostile input. The constrained profile therefore rejects math
-    /// during capability planning, before a backend or child process is invoked. A future bounded
-    /// sink backend can make this decision backend-specific without weakening that boundary.
     #[must_use]
     pub(crate) const fn supports_resource_policy(&self, policy: RenderResourcePolicy) -> bool {
         !matches!(policy.profile(), RenderResourceProfile::Constrained)
     }
 
-    /// Compatibility view used only by legacy, non-prepared projection paths.
     #[must_use]
     pub(crate) fn renderer(&self) -> &(dyn MathRenderer + Send + Sync) {
         match *self {
@@ -818,7 +805,7 @@ fn browser_payload(
     }
 
     let body_sink = HtmlSanitizeSink::new(
-        max_browser_bytes - fixed_bytes,
+        ::core::primitive::usize::wrapping_sub(max_browser_bytes, fixed_bytes),
         work_meter,
         &parse_work,
         OperationPhase::Layout,

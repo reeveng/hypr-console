@@ -612,9 +612,6 @@ fn repeated_maximum_icon_uses_one_svg_budget_across_svg_and_export_paths() {
         .expect("unbounded safe render")
         .expect("flowchart detected");
     let mut low = 1usize;
-    // The safe pipeline projects each of the two maximum icon bodies before
-    // the final serialized SVG is returned, so the plain serialized length
-    // is not itself a valid admission upper bound.
     let mut high = baseline.len().saturating_add(maximum.saturating_mul(2));
     assert!(
         renderer(Some(high))

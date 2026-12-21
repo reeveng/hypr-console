@@ -674,8 +674,6 @@ fn flowchart_html_unwrapped_measurement_scales_with_font_size() {
 
 #[test]
 fn flowchart_html_fontawesome_icon_width_uses_nominal_boundary() {
-    // Model standard FontAwesome icons using Mermaid 11.15's inline FA box width instead of
-    // the browser's per-icon glyph advance.
     let measurer = DeterministicTextMeasurer::default();
     let style = TextStyle {
         font_family: Some("\"trebuchet ms\", verdana, arial, sans-serif".to_string()),
@@ -702,7 +700,6 @@ fn flowchart_html_fontawesome_icon_width_uses_nominal_boundary() {
 
 #[test]
 fn flowchart_html_fontawesome_custom_pack_icon_width_uses_nominal_boundary() {
-    // Mermaid 11.15 keeps the inline icon box width even for the documented custom-pack example.
     let measurer = DeterministicTextMeasurer::default();
     let style = TextStyle {
         font_family: Some("\"trebuchet ms\", verdana, arial, sans-serif".to_string()),
@@ -755,8 +752,6 @@ fn fontawesome_icon_substitution_matches_mermaid_source_boundaries() {
 
 #[test]
 fn flowchart_label_metrics_for_layout_fontawesome_uses_nominal_boundary() {
-    // Non-markdown Flowchart icon labels should use the same HTML fragment measurement path as
-    // emitted `<foreignObject>` content, with the same Mermaid 11.15 icon width boundary.
     let measurer = DeterministicTextMeasurer::default();
     let style = TextStyle {
         font_family: Some("\"trebuchet ms\", verdana, arial, sans-serif".to_string()),
@@ -856,8 +851,6 @@ fn flowchart_label_metrics_for_layout_fontawesome_icon_only_lines_preserve_break
 
 #[test]
 fn flowchart_label_metrics_for_layout_fontawesome_keeps_icon_runs_bounded() {
-    // Mermaid upstream fixture:
-    // fixtures/upstream-svgs/flowchart/upstream_cypress_flowchart_handdrawn_spec_fhd7_should_render_a_flowchart_full_of_icons_007.svg
     let measurer = DeterministicTextMeasurer::default();
     let style = TextStyle {
         font_family: Some("\"trebuchet ms\", verdana, arial, sans-serif".to_string()),
@@ -1148,7 +1141,6 @@ fn flowchart_svg_layout_metrics_follow_the_shared_text_operation() {
     };
     let text = "synthetic node alpha";
 
-    // createText measures the emitted literal row, whose ink height is independent of line spacing.
     let direct = TextMetrics {
         width: measurer.measure_svg_tspan_text_bbox_width_px(text, &style),
         height: measurer.measure_svg_tspan_text_bbox_height_px(text, &style),
@@ -1272,8 +1264,6 @@ fn svg_single_run_keeps_literal_br_with_backslash_t_on_one_line() {
         font_style: None,
     };
 
-    // Mermaid `lineBreakRegex` should not treat this as a `<br>` break because `\\t` is a
-    // literal backslash + `t`, not whitespace.
     let text = "multiline<br \\t/>text";
     assert_eq!(split_html_br_lines(text), vec![text]);
 

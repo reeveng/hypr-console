@@ -75,7 +75,7 @@ pub enum Activity {
   Running,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn directory<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(root) = Base::Cache.ours().run(places);
@@ -83,7 +83,7 @@ pub fn directory<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never,
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn claim<Dependency: ScanServices>() -> impl Effect<Claim, io::Error, Dependency> {
   |services: &mut Dependency| {
     let Ok(directory) = directory().run(services.places());
@@ -106,7 +106,7 @@ fn acquire(at: &Path, files: &mut impl Writer) -> io::Result<Claim> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn activity<Dependency: ScanServices>() -> impl Effect<Activity, Never, Dependency> {
   |services: &mut Dependency| observe_scan(services)
 }

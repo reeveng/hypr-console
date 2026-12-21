@@ -23,7 +23,6 @@ pub(crate) enum CynefinTextRole {
     Title,
 }
 
-/// Text visibility is observed during emission, without a separate layout coverage pass.
 #[derive(Debug, Default)]
 pub(crate) struct CynefinSurfaceReceipt {
     requested: bool,
@@ -40,14 +39,15 @@ impl CynefinSurfaceReceipt {
         }
 
         self.visible_text = true;
-        self.visible_text_fill += usize::from(matches!(
+
+        match (usize::from(matches!(
             role,
             CynefinTextRole::Subtitle | CynefinTextRole::Item | CynefinTextRole::TransitionLabel
-        ));
+        )), &mut self.visible_text_fill) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_text_fill_override(&mut self) {
-        self.overridden_text_fill += 1;
+        match (1, &mut self.overridden_text_fill) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[must_use]
@@ -61,7 +61,6 @@ impl CynefinSurfaceReceipt {
     }
 }
 
-/// Final inherited Cynefin font shared by layout measurement, terminal CSS, and evidence.
 #[derive(Debug)]
 pub(crate) struct CynefinTypographyThemePlan {
     common_css: crate::svg::PreparedCommonCss,

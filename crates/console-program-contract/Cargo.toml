@@ -18,6 +18,7 @@ std = [
 ]
 
 [dependencies]
+console-core-effect.workspace = true
 console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-external-programs = { path = "../console-core-external-programs", default-features = false }

@@ -19,6 +19,8 @@ console-application-books.workspace = true
 console-core-arguments.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-color.workspace = true
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-excalidraw = { path = "../console-core-excalidraw", features = ["mermaid"] }
 console-core-file-names.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
@@ -28,11 +30,10 @@ console-core-mermaid.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-path-rasterizer.workspace = true
-console-core-places.workspace = true
 console-core-time.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-scalable-vector-graphics = { workspace = true, features = ["text", "system-fonts"] }
-console-core-scalable-vector-graphics-rasterizer.workspace = true
+console-core-scalable-vector-graphics-rasterizer = { workspace = true, features = ["raster-images"] }
 console-applications.workspace = true
 console-operating-system-linux.workspace = true
 console-input-keyboard = { path = "../console-input-keyboard", default-features = false }

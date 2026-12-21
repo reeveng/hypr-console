@@ -16,13 +16,13 @@ pub fn project(
         Some(relations) => {
             for relation in relations {
                 match relation.as_object_mut() {
-                    Some(relation) => {
+                    Some(relation_2) => {
                         for field in ["relationTitle1", "relationTitle2"] {
                             match {
-                                ::core::primitive::bool::then_some(relation.get(field).is_some_and(serde_json::Value::is_null), ())
+                                ::core::primitive::bool::then_some(relation_2.get(field).is_some_and(serde_json::Value::is_null), ())
                             } {
                                 ::core::option::Option::Some(()) => {
-                                    relation.insert(
+                                    relation_2.insert(
                                         field.to_string(),
                                         serde_json::Value::String("none".to_string()),
                                     );

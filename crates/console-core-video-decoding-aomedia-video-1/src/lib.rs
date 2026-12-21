@@ -350,7 +350,7 @@ fn start_decoder_workers(
         match started {
           Ok(worker) => handles.push(worker),
           Err(_unstarted) => {
-            let Ok(()) = context.stop_workers(handles);
+            let Ok(()) = context.stop_workers(handles, |worker| workers.join(worker));
 
             return Err(EGeneric);
           }
@@ -389,7 +389,6 @@ impl Rav1dFilmGrainData {
 }
 
 impl Rav1dPicture {
-  #[must_use]
   fn grain(&self) -> Rav1dResult<GrainPresence> {
     let header = self.frame_hdr.as_ref().ok_or(EINVAL)?;
     let Ok(grain) = header.film_grain.data.grain();
@@ -952,7 +951,7 @@ pub(crate) fn rav1d_close(
     let workers = mem::take(&mut *c_2.c_workers.lock());
     #[cfg(not(feature = "c-ffi"))]
     let workers = Vec::new();
-    let Ok(()) = c_2.stop_workers(workers);
+    let Ok(()) = c_2.stop_workers(workers, Worker::join);
   };
 
   Ok(())
@@ -962,11 +961,12 @@ impl Rav1dContext {
   pub(crate) fn stop_workers(
     &self,
     workers: Vec<Worker>,
+    join: impl Fn(Worker) -> Result<(), console_core_parallel_execution::Failed>,
   ) -> Result<(), console_core_never::Never> {
     let Ok(()) = self.tell_worker_threads_to_die();
 
     for worker in workers {
-      match worker.join() {
+      match join(worker) {
         Ok(()) => {}
         Err(join_failure) => {
           console_core_logging::error!("AV1 worker failed to join: {join_failure:?}")

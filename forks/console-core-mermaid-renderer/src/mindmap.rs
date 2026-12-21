@@ -87,7 +87,6 @@ pub(crate) fn required_layout_capability(
     }
 }
 
-/// The Dagre renderer clips circular nodes along the endpoint-to-center ray.
 #[must_use]
 pub(crate) fn dagre_shape_points(
     mut points: Vec<LayoutPoint>,
@@ -121,8 +120,8 @@ pub(crate) fn dagre_shape_points(
     }
 
     if end_circle {
-        let last = points.len() - 1;
-        points[last] = intersect(end, &points[last - 1]);
+        let last = points.len().wrapping_sub(1);
+        points[last] = intersect(end, &points[last.wrapping_sub(1)]);
     }
 
     points
@@ -132,11 +131,6 @@ type MindmapModel = merman_model::families::mindmap::MindmapDiagramRenderModel;
 type MindmapNodeModel = merman_model::families::mindmap::MindmapDiagramRenderNode;
 type MindmapEdgeModel = merman_model::families::mindmap::MindmapDiagramRenderEdge;
 
-/// HTML label fragments prepared once during Mindmap layout and reused by SVG emission.
-///
-/// Keeping this sidecar private to the family artifact prevents the public layout projection
-/// from carrying operation-owned XHTML while making layout and emission observe the same
-/// sanitized DOM structure.
 #[derive(Debug, Default)]
 pub(crate) struct MindmapPreparedLabels {
     labels: BTreeMap<String, MindmapPreparedLabel>,
@@ -251,7 +245,7 @@ pub(crate) fn single_image_paragraph_inner(fragment: &str) -> Option<&str> {
         match (quote, ch) {
             (Some(active), candidate) if active == candidate => quote = None,
             (None, '\'' | '"') => quote = Some(ch),
-            (None, '>') => return inner[index + 1..].trim().is_empty().then_some(inner),
+            (None, '>') => return inner[::core::primitive::usize::wrapping_add(index, 1)..].trim().is_empty().then_some(inner),
             _ => {}
         }
     }
@@ -414,7 +408,6 @@ fn mindmap_label_bbox_px_with_math(
     Ok((metrics.width.max(0.0), metrics.height.max(0.0)))
 }
 
-/// Total label padding after Mindmap's rect preprocessing and shared squareRect/drawRect sizing.
 #[must_use]
 pub(crate) fn mindmap_rect_label_padding_px(look: crate::config::DiagramLook<'_>) -> (f64, f64) {
     if look.is_neo() {
@@ -642,12 +635,14 @@ fn layout_mindmap_diagram_model(
         let prepared = if crate::config::config_effective_html_labels(effective_config)
             && !crate::math::contains_delimited_math(&n.label)
         {
-            Some(MindmapPreparedLabel::prepare(
+            let prepare = MindmapPreparedLabel::prepare(
                 &n.id,
                 &n.label,
                 config,
                 &work_meter,
-            )?)
+            )?;
+
+            Some(prepare)
         } else {
             None
         };
@@ -747,13 +742,15 @@ fn layout_mindmap_diagram_model(
 
     let use_tidy_tree = backend == MindmapLayoutBackend::TidyTree;
     let tidy_tree_edges = if use_tidy_tree {
-        Some(tidy_tree::layout(
+        let layout = tidy_tree::layout(
             &mut nodes,
             &model.nodes,
             &model.edges,
             &edge_indices,
             work_meter.as_ref(),
-        )?)
+        )?;
+
+        Some(layout)
     } else {
         #[cfg(feature = "layout-cytoscape")]
         {

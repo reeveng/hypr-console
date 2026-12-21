@@ -5,10 +5,6 @@ use merman_model::families as diagrams;
 use merman_model::family::DiagramFamilyId;
 use merman_model::presentation::{PresentationDiagram, RenderSemanticModel};
 
-/// Capabilities required by one parsed typed render operation before layout starts.
-///
-/// Requirements come from the canonically paired semantic model and effective Mermaid config;
-/// availability comes from the compiled layout backends and the operation's render session.
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderCapabilityPlan {
@@ -19,49 +15,41 @@ pub struct RenderCapabilityPlan {
 }
 
 impl RenderCapabilityPlan {
-    /// Returns the detected Mermaid diagram type used by render dispatch.
     #[must_use]
     pub fn diagram_type(&self) -> &str {
         &self.diagram_type
     }
 
-    /// Returns the authoritative typed render family selected before layout starts.
     #[must_use]
     pub const fn family_id(&self) -> DiagramFamilyId {
         self.family_id
     }
 
-    /// Placement modes supported by this actual typed render family.
     #[must_use]
     pub fn supported_layout_adaptations(&self) -> &'static [LayoutAdaptation] {
         supported_layout_adaptations(self.family_id)
     }
 
-    /// Returns every optional capability this operation requires.
     #[must_use]
     pub fn required_capabilities(&self) -> &[RenderCapability] {
         &self.required
     }
 
-    /// Returns the required capabilities unavailable in the planned render session.
     #[must_use]
     pub fn missing_capabilities(&self) -> &[RenderCapability] {
         &self.missing
     }
 
-    /// Iterates over stable semantic IDs for every required capability.
     #[must_use]
     pub fn required_capability_ids(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.required.iter().copied().map(RenderCapability::id)
     }
 
-    /// Iterates over stable semantic IDs for every missing capability.
     #[must_use]
     pub fn missing_capability_ids(&self) -> impl ExactSizeIterator<Item = &'static str> + '_ {
         self.missing.iter().copied().map(RenderCapability::id)
     }
 
-    /// Reports whether the planned render session satisfies every requirement.
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.missing.is_empty()
@@ -265,8 +253,6 @@ fn required_capabilities(parsed: &PresentationDiagram) -> Vec<RenderCapability> 
     required
 }
 
-/// Reports whether this renderer contains the logical family handler for a known diagram type.
-/// Optional layout and math capabilities are admitted separately during planning.
 #[allow(
     clippy::match_like_matches_macro,
     reason = "Each arm has a distinct feature condition that only coincides in all-family builds."
@@ -358,7 +344,6 @@ fn supported_layout_adaptations(family: DiagramFamilyId) -> &'static [LayoutAdap
     }
 }
 
-/// Admits explicit placement requests without starting layout or installing render services.
 #[doc(hidden)]
 pub fn validate_layout_options(
     parsed: &PresentationDiagram,
@@ -384,7 +369,6 @@ pub fn validate_layout_options(
     Ok(())
 }
 
-/// Identifies the existing edge-geometry projection after closed typed model admission.
 #[doc(hidden)]
 pub fn has_edge_geometry(parsed: &PresentationDiagram) -> Result<bool> {
     let family = validate_paired_render_model(parsed)?;
@@ -415,7 +399,6 @@ fn validate_render_input(
     Ok(family)
 }
 
-/// Plans capability admission for a canonically paired typed render model without running layout.
 pub fn plan_render(
     parsed: &PresentationDiagram,
     session: &RenderSession,

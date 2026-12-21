@@ -374,7 +374,7 @@ fn destroying_the_touch_target_cannot_route_its_contact_to_the_window_under_it()
   let directory = LocalTemporaryDirectories::run(private("touch-destroyed-target"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut left = Client::connect(&server)?;
   let first = left.window("left")?;
   let _left_touch = subscribe(&mut left)?;
@@ -449,7 +449,7 @@ fn cancel_only_reaches_touch_resources_that_saw_the_cancelled_contact() -> Resul
   let directory = LocalTemporaryDirectories::run(private("touch-resource-cancel"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&server)?;
   let first = client.window("left")?;
   let _second = client.window("right")?;

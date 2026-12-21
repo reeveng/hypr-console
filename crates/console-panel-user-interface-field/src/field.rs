@@ -89,34 +89,66 @@ impl Editor<'_> {
     }
   }
 
-  pub fn clipboard(
+  pub fn perform(
     self,
-    shortcut: clipboard::Shortcut,
+    effect: menu::Effect,
     clipboard: &mut clipboard::Clipboard,
-  ) -> Result<(), Never> {
-    use clipboard::Shortcut;
+  ) -> Result<Typed, Never> {
+    use menu::Effect;
 
-    match shortcut {
-      Shortcut::Paste => clipboard.paste(),
-      Shortcut::Copy | Shortcut::Cut => self.copy(shortcut, clipboard),
-      Shortcut::Repeat | Shortcut::Other => Ok(()),
+    match effect {
+      Effect::Redraw => Ok(Typed::None),
+      Effect::CopyAll => {
+        let Ok(text) = self.copyable_text();
+
+        match text {
+          Some(contents) => {
+            let Ok(()) = clipboard.copy(contents);
+          }
+          None => {}
+        }
+
+        Ok(Typed::None)
+      }
+      Effect::Copy | Effect::Cut => {
+        let Ok(()) = self.copy(effect, clipboard);
+        Ok(Typed::None)
+      }
+      Effect::Paste => {
+        let Ok(()) = clipboard.paste();
+        Ok(Typed::None)
+      }
+      Effect::Edit(edit) => {
+        let Ok(()) = clipboard.cancel();
+        let Ok(press) = edit.press();
+
+        match self {
+          Self::Field(field) | Self::Password(field) => field.typed_press(press),
+          Self::Area(area) => area.typed_press(press, &[]),
+        }
+      }
     }
   }
 
-  fn copy(
-    self,
-    shortcut: clipboard::Shortcut,
-    clipboard: &mut clipboard::Clipboard,
-  ) -> Result<(), Never> {
+  fn copyable_text(&self) -> Result<Option<&str>, Never> {
+    let Ok(text) = match self {
+      Self::Field(field) => field.text(),
+      Self::Area(area) => area.text(),
+      Self::Password(_) => return Ok(None),
+    };
+    Ok((!text.is_empty()).then_some(text))
+  }
+
+  fn copy(self, effect: menu::Effect, clipboard: &mut clipboard::Clipboard) -> Result<(), Never> {
     let Ok(selected) = match &self {
       Self::Field(field) => field.selected_text(),
       Self::Area(area) => area.selected_text(),
       Self::Password(_) => Ok(None),
     };
 
-    match (selected, shortcut) {
-      (Some(text), clipboard::Shortcut::Copy) => clipboard.copy(text),
-      (Some(text), clipboard::Shortcut::Cut) => clipboard.cut(text),
+    match (selected, effect) {
+      (Some(text), menu::Effect::Copy) => clipboard.copy(text),
+      (Some(text), menu::Effect::Cut) => clipboard.cut(text),
       _ => Ok(()),
     }
   }
@@ -145,6 +177,40 @@ pub struct Draft {
 }
 
 impl Draft {
+  pub fn from_field(field: &TextField, preedit: Option<&Composition>) -> Result<Self, Never> {
+    let Ok(text) = field.text();
+    let Ok(before) = field.before_caret();
+    let after = match text.get(before.len()..) {
+      Some(after) => after,
+      None => "",
+    };
+    let Ok(mut draft) = Self::new(TextParts { before, after }, preedit);
+    let Ok(selection) = field.selection();
+
+    match (preedit, selection, draft.editing) {
+      (
+        None,
+        Some(range),
+        Editing::Active {
+          caret: Some(caret), ..
+        },
+      ) => {
+        let Ok(start) = console_input_text::between(text, 0..range.start);
+        let Ok(end) = console_input_text::between(text, 0..range.end);
+        let Ok(from) = measure(start);
+        let Ok(through) = measure(end);
+        draft.editing = Editing::Range {
+          caret,
+          start: from.width,
+          end: through.width,
+        };
+      }
+      _ => {}
+    }
+
+    Ok(draft)
+  }
+
   #[must_use]
   pub fn new(parts: TextParts<'_>, preedit: Option<&Composition>) -> Result<Self, Never> {
     let TextParts { before, after } = parts;
@@ -472,5 +538,28 @@ impl Field<'_> {
       ink: colors.soft,
     }));
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod copy_tests {
+  use super::*;
+
+  #[test]
+  fn copy_all_preserves_the_selection_and_excludes_passwords() {
+    let Ok(mut field) = TextField::holding("a👋b");
+    let Ok(_) = field.extended_to(1);
+    assert_eq!(Editor::Field(&mut field).copyable_text(), Ok(Some("a👋b")));
+    assert_eq!(field.selected_text(), Ok(Some("👋b")));
+    assert_eq!(Editor::Password(&mut field).copyable_text(), Ok(None));
+    let Ok(mut area) = TextArea::holding("one\ntwo");
+    assert_eq!(
+      Editor::Area(&mut area).copyable_text(),
+      Ok(Some("one\ntwo"))
+    );
+    assert_eq!(
+      Editor::Field(&mut TextField::default()).copyable_text(),
+      Ok(None)
+    );
   }
 }

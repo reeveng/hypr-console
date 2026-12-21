@@ -47,12 +47,13 @@ pub mod events;
 
 pub mod file_changes {
   pub use console_operating_system_file_watching_linux::{
-    Directories, Listening, LocalWatches, NoticeBuffer, TreeWatch, WatchRound,
+    Directories, LocalWatches, NoticeBuffer, TreeWatch, WatchControl, WatchRound,
   };
 }
 
 pub mod files;
 pub mod gio;
+pub mod hypertext_transfer;
 #[cfg(feature = "kms")]
 pub use console_operating_system_linux_display::kms;
 #[cfg(feature = "vulkan-display")]

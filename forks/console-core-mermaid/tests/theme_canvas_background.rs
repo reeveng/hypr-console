@@ -114,7 +114,6 @@ fn check_background_ownership(
             .find(|node| node.attribute("class") == Some(background_class))
             .expect("family keeps its background terminal");
         if name == "configured root background" {
-            // Preserve the existing family resolution of an explicit root override.
             let baseline = render(None);
             let baseline = roxmltree::Document::parse(baseline.svg()).unwrap();
             let baseline = baseline

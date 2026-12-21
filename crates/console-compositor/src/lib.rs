@@ -329,14 +329,14 @@ questions! {
     Binds => Vec<BoundKey>, parse_binds, binds;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
   question: RequestedQuestion,
 ) -> impl Effect<RequestedQuestion::Reply, HyprctlError, CompositorConnection> {
   ask_recorded(question, |_answer| {})
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask_recorded<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
   question: RequestedQuestion,
   record: impl FnOnce(&str),
@@ -366,7 +366,7 @@ pub fn ask_recorded<RequestedQuestion: Question, CompositorConnection: socket::C
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask_at<RequestedQuestion: Question, CompositorConnection: socket::Connection>(
   at: &std::path::Path,
   question: RequestedQuestion,
@@ -396,7 +396,7 @@ fn ask_recorded_at<Q: Question>(
   Ok(reply)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ask_with<RequestedQuestion: Question, ProgramService: Programs>(
   command: Command,
   _question: RequestedQuestion,
@@ -411,7 +411,7 @@ pub fn ask_with<RequestedQuestion: Question, ProgramService: Programs>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn query_live_text<ProgramService: Programs>(
   query: Query,
 ) -> impl Effect<String, HyprctlError, ProgramService> {
@@ -420,7 +420,7 @@ pub fn query_live_text<ProgramService: Programs>(
   query_text(command, query)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn query_text<ProgramService: Programs>(
   command: Command,
   query: Query,
@@ -883,7 +883,7 @@ pub struct BoundKey {
   pub about: String,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn switch_layout<CompositorConnection: socket::Connection>(
   name: &str,
   which: u32,
@@ -902,7 +902,7 @@ pub fn switch_layout<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn switch_layout_with<ProgramService: Programs>(
   mut command: Command,
   name: &str,
@@ -966,7 +966,7 @@ fn dispatch(
   dispatch_at(&at, line).run(connection)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn dispatch_at<CompositorConnection: socket::Connection>(
   at: &std::path::Path,
   line: &str,
@@ -987,7 +987,7 @@ pub fn dispatch_at<CompositorConnection: socket::Connection>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layouts<'a>(pub &'a str);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_default_layout<CompositorConnection: socket::Connection>(
   layout: &str,
   overrides: &[&str],
@@ -1024,7 +1024,7 @@ pub fn set_default_layout<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_layouts<CompositorConnection: socket::Connection>(
   name: &str,
   layouts: Layouts<'_>,
@@ -1048,7 +1048,7 @@ pub fn set_layouts<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_layouts_with<ProgramService: Programs>(
   command: Command,
   name: &str,
@@ -1079,7 +1079,7 @@ pub enum DisplayPower {
 }
 
 impl DisplayPower {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn set<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -1095,10 +1095,12 @@ impl DisplayPower {
             Self::Off => Power::Off,
           };
 
-          Ok(match native::set_display_power(&at, power) {
-            Ok(()) => DispatchResult::Success,
-            Err(fault) => DispatchResult::Failure(fault.to_string()),
-          })
+          Ok(
+            match crate::native::LocalDatagrams::run(native::set_display_power(&at, power)) {
+              Ok(()) => DispatchResult::Success,
+              Err(fault) => DispatchResult::Failure(fault.to_string()),
+            },
+          )
         }
         None => {
           let dispatcher = match self {
@@ -1113,14 +1115,14 @@ impl DisplayPower {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn exit<CompositorConnection: socket::Connection>()
 -> impl Effect<DispatchResult, Never, CompositorConnection> {
   move |connection: &mut CompositorConnection| {
     let Ok(native) = connection.native_control();
 
     match native {
-      Some(at) => match native::stop_when_unlocked(&at) {
+      Some(at) => match crate::native::LocalDatagrams::run(native::stop_when_unlocked(&at)) {
         Ok(native::Protection::Unlocked) => Ok(DispatchResult::Success),
         Ok(native::Protection::Securing | native::Protection::Locked) => Ok(
           DispatchResult::Failure("unlock before logging out".to_owned()),
@@ -1140,7 +1142,7 @@ pub enum WindowAction {
 }
 
 impl WindowAction {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn dispatch<CompositorConnection: socket::Connection>(
     self,
     address: &str,
@@ -1176,7 +1178,7 @@ impl WindowAction {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reveal_window<CompositorConnection: socket::Connection>(
   address: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -1225,7 +1227,7 @@ fn focus_window(app_id: &str) -> Result<String, Never> {
   Ok(format!("hl.dsp.focus({{ window = {target} }})"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn focus_application<CompositorConnection: socket::Connection>(
   app_id: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -1248,7 +1250,7 @@ pub fn focus_application<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn paste_into<CompositorConnection: socket::Connection>(
   address: &str,
 ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -1350,7 +1352,7 @@ pub enum Action {
 }
 
 impl Action {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn dispatch<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -1424,7 +1426,7 @@ pub fn onto(where_: &str, carrying: Carrying) -> Result<String, Never> {
   Ok(format!("{dispatcher}({{workspace = {target}}})"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn request<CompositorConnection: socket::Connection>(
   request: Request,
   lua: &str,
@@ -1436,7 +1438,7 @@ pub fn request<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reload_configuration<CompositorConnection: socket::Connection>()
 -> impl Effect<DispatchResult, Never, CompositorConnection> {
   |connection: &mut CompositorConnection| {
@@ -1457,7 +1459,7 @@ impl Request {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn request_with<ProgramService: Programs>(
   mut command: Command,
   request: Request,
@@ -1737,7 +1739,7 @@ pub fn windows_open(clients: &serde_json::Value) -> Result<Vec<Window>, Never> {
   Ok(open)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn instance<LocationService: Locations>()
 -> impl Effect<Option<String>, Never, LocationService> {
   |locations: &mut LocationService| {

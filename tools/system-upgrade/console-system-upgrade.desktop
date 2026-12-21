@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=System Updates
+Comment=Use your Console pattern to upgrade all system repository packages
+Exec=/usr/local/bin/console-system-upgrade-pattern --system-upgrade
+Icon=system-software-update
+Terminal=false
+Categories=System;
+Keywords=Console;Upgrade;Pacman;CachyOS;

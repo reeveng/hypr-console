@@ -32,7 +32,7 @@ pub fn command(
   Ok(asking)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture<ProgramService: Programs>(
   words: &[&str],
 ) -> impl Effect<String, std::io::Error, ProgramService> {

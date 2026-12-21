@@ -271,7 +271,7 @@ pub fn command_for(selected: impl AsRef<std::ffi::OsStr>) -> Result<Command, Nev
 impl Program {
   #[doc = "Resolve a local executable before constructing its fallible launch command."]
   #[cfg(feature = "std")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn provide<ProgramService: Programs>(
     self,
   ) -> impl Effect<Command, std::io::Error, ProgramService> {
@@ -346,7 +346,57 @@ impl std::fmt::Display for Unprinted {
 impl std::error::Error for Unprinted {}
 
 #[cfg(feature = "std")]
-#[must_use]
+pub fn checked_bytes(response: std::process::Output) -> std::io::Result<Vec<u8>> {
+  match response.status.code() {
+    Some(0) => {
+      return Ok(response.stdout);
+    }
+    Some(_) | None => {}
+  }
+
+  let stderr = std::str::from_utf8(&response.stderr).map_err(|fault| {
+    std::io::Error::new(
+      std::io::ErrorKind::InvalidData,
+      format!(
+        "The command exited with {} and printed unreadable diagnostics: {fault}",
+        response.status
+      ),
+    )
+  })?;
+  let mut lines: Vec<_> = stderr.trim().lines().rev().take(10).collect();
+
+  match lines.as_slice() {
+    [] => Err(std::io::Error::other(format!(
+      "The command exited with {}.",
+      response.status
+    ))),
+    _diagnostic => {
+      lines.reverse();
+      Err(std::io::Error::other(lines.join("\n")))
+    }
+  }
+}
+
+#[cfg(feature = "std")]
+pub fn checked_text(program: &str, output: std::process::Output) -> std::io::Result<String> {
+  match output.status.code() {
+    Some(0) => String::from_utf8(output.stdout).map_err(std::io::Error::other),
+    Some(_) | None => {
+      let detail = match std::str::from_utf8(&output.stderr) {
+        Ok(message) => message.trim().to_owned(),
+        Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
+      };
+
+      Err(std::io::Error::other(format!(
+        "{program} exited with {}. {detail}",
+        output.status
+      )))
+    }
+  }
+}
+
+#[cfg(feature = "std")]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_output<Word: AsRef<str>, ProgramService: Programs>(
   arguments: &[Word],
 ) -> impl Effect<String, Unprinted, ProgramService> {
@@ -354,7 +404,7 @@ pub fn capture_output<Word: AsRef<str>, ProgramService: Programs>(
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_text<Dependency: Programs>(
   mut command: Command,
 ) -> impl Effect<String, std::io::Error, Dependency> {
@@ -406,7 +456,7 @@ fn capture<Word: AsRef<str>, P: Programs>(
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn path<ProgramService: Programs>() -> impl Effect<Option<String>, Never, ProgramService> {
   |programs: &mut ProgramService| {
     let Ok(configured) = programs.path_setting();
@@ -417,7 +467,7 @@ pub fn path<ProgramService: Programs>() -> impl Effect<Option<String>, Never, Pr
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn path_entries<ProgramService: Programs>()
 -> impl Effect<Option<Vec<std::path::PathBuf>>, Never, ProgramService> {
   |programs: &mut ProgramService| {

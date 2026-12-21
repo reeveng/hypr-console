@@ -3,12 +3,10 @@ use super::{
     RootBackgroundPostprocessor, ScopedCssPostprocessor, SvgPipeline, SvgPipelinePreset,
 };
 
-/// Canonical consumer-facing SVG output policy shared by presentation, bindings, and CLI exports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgOutputPolicy {
     pub preset: SvgPipelinePreset,
     pub css_override_policy: CssOverridePolicy,
-    /// Explicit host canvas color. `None` preserves Mermaid's unpainted root.
     pub root_background_color: Option<String>,
     pub drop_native_duplicate_fallbacks: bool,
     pub scoped_css: Option<String>,

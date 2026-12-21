@@ -259,7 +259,7 @@ fn path_argument(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<Dependency: Services>(
   options: Options,
 ) -> core::result::Result<impl Effect<(), Failure, Dependency>, console_core_never::Never> {
@@ -320,7 +320,11 @@ fn run(options: Options, host: &mut impl Services) -> Result<(), Failure> {
   let Ok(()) = desktop.register_outputs(&display.handle());
   let xwayland = match options.xwayland {
     Compatibility::Xwayland => {
-      match xwayland::Server::start(&options.socket, &mut display, &mut desktop) {
+      let Ok(mut startup_clock) = host.clock();
+
+      match xwayland::Server::start(&options.socket, &mut display, &mut desktop)
+        .run(&mut startup_clock)
+      {
         Ok(server) => Some(server),
         Err(fault) => {
           console_core_logging::warn!(
@@ -957,11 +961,7 @@ mod tests {
           "opened an occupied control path",
         )));
       }
-      Err(fault) => {
-        let reported = fault.downcast::<io::Error>()?;
-
-        reported
-      }
+      Err(fault) => fault.downcast::<io::Error>()?,
     };
     assert_eq!(failure.kind(), io::ErrorKind::AddrInUse);
     assert!(matches!(wayland_entry, Err(fault) if fault.kind() == io::ErrorKind::NotFound));

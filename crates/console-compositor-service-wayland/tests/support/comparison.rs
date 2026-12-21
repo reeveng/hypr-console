@@ -57,8 +57,14 @@ pub(super) fn prepare(client: &mut Client, mode: &ActiveMode) -> Result<Vec<Tile
 enum Work<'wire> {
   Batch(u32),
   Tiles(&'wire [Tile]),
-  Capture { area: [i32; 4], damage: [i32; 2] },
-  Motion { wire: &'wire ZwlrVirtualPointerV1, backlog: u32 },
+  Capture {
+    area: [i32; 4],
+    damage: [i32; 2],
+  },
+  Motion {
+    wire: &'wire ZwlrVirtualPointerV1,
+    backlog: u32,
+  },
 }
 
 impl WindowBenchmark<'_> {
@@ -88,19 +94,31 @@ impl WindowBenchmark<'_> {
       Suite::Capture => {
         let area = capture_area()?;
         let [_, _, width, height] = area;
-        let small = Work::Capture { area, damage: [64, 64] };
+        let small = Work::Capture {
+          area,
+          damage: [64, 64],
+        };
         self.trial(&mut runner, "scaled_capture", small)?;
         self.prepare_partial_damage()?;
-        let patch = Work::Capture { area, damage: [64, 64] };
+        let patch = Work::Capture {
+          area,
+          damage: [64, 64],
+        };
         self.trial(&mut runner, "partial_capture", patch)?;
-        let full = Work::Capture { area, damage: [width, height] };
+        let full = Work::Capture {
+          area,
+          damage: [width, height],
+        };
         self.trial(&mut runner, "full_damage_capture", full)?;
       }
       Suite::Pointer => {
         let wire = self.virtual_pointer()?;
 
         for backlog in [0, 32] {
-          let work = Work::Motion { wire: &wire, backlog };
+          let work = Work::Motion {
+            wire: &wire,
+            backlog,
+          };
           self.trial(&mut runner, &format!("pointer_{backlog}"), work)?;
         }
       }
@@ -129,22 +147,19 @@ impl WindowBenchmark<'_> {
     let mut group = runner.benchmark_group("wayland");
     let _sampling = group.sampling_mode(SamplingMode::Flat);
     let _result = group.bench_function(name, |bench| {
-      bench.iter_custom(|count| match self.measure_work(&work, &mut ordinal, count) {
-        Ok(elapsed) => elapsed,
-        Err(fault) => panic!("measuring {name}: {fault}"),
-      });
+      bench.iter_custom(
+        |count| match self.measure_work(&work, &mut ordinal, count) {
+          Ok(elapsed) => elapsed,
+          Err(fault) => panic!("measuring {name}: {fault}"),
+        },
+      );
     });
     group.finish();
 
     Ok(())
   }
 
-  fn measure_work(
-    &mut self,
-    work: &Work<'_>,
-    ordinal: &mut u32,
-    count: u64,
-  ) -> Result<Duration> {
+  fn measure_work(&mut self, work: &Work<'_>, ordinal: &mut u32, count: u64) -> Result<Duration> {
     let Ok(started) = SystemMonotonicClock::observe();
     let mut motion_time = Duration::ZERO;
 
@@ -161,7 +176,10 @@ impl WindowBenchmark<'_> {
           let Ok(()) = commit(&self.window, buffer);
           self.client.roundtrip()?;
         }
-        Work::Capture { area, damage: [width, height] } => {
+        Work::Capture {
+          area,
+          damage: [width, height],
+        } => {
           let Ok(buffer) = alternating_buffer(*ordinal, [&self.dark, &self.light]);
           let surface = &self.window.surface;
           surface.attach(Some(buffer), 0, 0);
@@ -170,7 +188,10 @@ impl WindowBenchmark<'_> {
           let _image = desktop_shell::capture_region(self.client, area)?;
         }
         Work::Motion { wire, backlog } => {
-          let motion = interaction::Motion { backlog, ordinal: *ordinal };
+          let motion = interaction::Motion {
+            backlog,
+            ordinal: *ordinal,
+          };
           let elapsed = self.motion(wire, motion)?;
           motion_time = motion_time.saturating_add(elapsed);
         }

@@ -26,8 +26,7 @@ pub struct Search<'a, A> {
   pub edit: A,
   pub clear: A,
   pub placeholder: &'a str,
-  pub before_caret: &'a str,
-  pub after_caret: &'a str,
+  pub field: &'a field::TextField,
   pub preedit: Option<&'a Composition>,
 }
 
@@ -146,14 +145,9 @@ impl<A: Copy + PartialEq> Components<A> {
 
   fn search(&mut self, area: Area, search: &Search<'_, A>) -> Result<Option<Part>, Never> {
     let focused = self.canvas.interaction.focus == Some(search.edit);
-    let empty = search.before_caret.is_empty() && search.after_caret.is_empty();
-    let Ok(draft) = field::Draft::new(
-      field::TextParts {
-        before: search.before_caret,
-        after: search.after_caret,
-      },
-      search.preedit,
-    );
+    let Ok(text) = search.field.text();
+    let empty = text.is_empty();
+    let Ok(draft) = field::Draft::from_field(search.field, search.preedit);
     let content = match draft.text.as_str() {
       "" => field::Content::Placeholder(search.placeholder),
       written => field::Content::Value(written),

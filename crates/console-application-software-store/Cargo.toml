@@ -10,6 +10,7 @@ name = "console-application-software-store"
 path = "src/main.rs"
 
 [dependencies]
+console-program-contract.workspace = true
 console-core-computer-concepts.workspace = true
 console-concurrency.workspace = true
 console-core-time.workspace = true

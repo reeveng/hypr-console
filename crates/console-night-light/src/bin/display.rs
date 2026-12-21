@@ -49,27 +49,25 @@ pub enum Look {
 
 pub struct GammaPercent(pub u32);
 
-#[derive(Default)]
+#[path = "display/transforms.rs"]
+mod transforms;
+use console_core_state_machine::SingleEffectMachine;
+use transforms::{Request, State, Transforms, Work};
+
 struct Outputs {
   active: BTreeMap<u32, wl_output::WlOutput>,
-  control: Control,
-}
-
-#[derive(Default)]
-enum Control {
-  Blocked,
-  #[default]
-  NeedsCommit,
-  Current,
+  state: State,
 }
 
 impl Outputs {
-  fn changed(&mut self) -> Result<(), Never> {
-    self.control = match self.control {
-      Control::Blocked => Control::Blocked,
-      Control::NeedsCommit | Control::Current => Control::NeedsCommit,
-    };
+  fn update(&mut self, request: Request) -> Result<Option<Work>, Never> {
+    let Ok(turn) = Transforms::handle(self.state, request);
+    self.state = turn.state;
+    Ok(turn.effect)
+  }
 
+  fn changed(&mut self) -> Result<(), Never> {
+    let Ok(_) = self.update(Request::OutputsChanged);
     Ok(())
   }
 
@@ -99,7 +97,10 @@ impl Outputs {
   fn apply(&mut self, manager: &Manager, matrix: [f64; 3]) -> io::Result<()> {
     match manager {
       Manager::Console(at) => {
-        console_compositor::native::set_color_gains(at, matrix).map_err(io::Error::other)?;
+        console_compositor::native::LocalDatagrams::run(
+          console_compositor::native::set_color_gains(at, matrix),
+        )
+        .map_err(io::Error::other)?;
       }
       Manager::Hyprland(control) => {
         let [red, green, blue] = matrix;
@@ -112,7 +113,7 @@ impl Outputs {
       }
     }
 
-    self.control = Control::Current;
+    let Ok(_) = self.update(Request::Committed);
 
     Ok(())
   }
@@ -183,7 +184,9 @@ impl Dispatch<HyprlandCtmControlManagerV1, ()> for Outputs {
     _hand: &QueueHandle<Self>,
   ) {
     match event {
-      hyprland_ctm_control_manager_v1::Event::Blocked => state.control = Control::Blocked,
+      hyprland_ctm_control_manager_v1::Event::Blocked => {
+        let Ok(_) = state.update(Request::Blocked);
+      }
       _ => {}
     }
   }
@@ -268,7 +271,6 @@ fn run_with(
       Manager::Hyprland(bound)
     }
   };
-  let mut outputs = Outputs::default();
   let Ok(fallback) = curve();
   let (temperature, clock) = match look {
     Look::Fixed(temperature) => (temperature, None),
@@ -279,6 +281,12 @@ fn run_with(
 
       (temperature, Some(clock))
     }
+  };
+
+  let Ok(initial) = Transforms::initialize(&temperature, None);
+  let mut outputs = Outputs {
+    active: BTreeMap::new(),
+    state: initial.state,
   };
 
   for global in globals.contents().clone_list() {
@@ -293,7 +301,6 @@ fn run_with(
     outputs,
     manager,
     fallback,
-    temperature,
     gamma,
     clock,
   };
@@ -320,7 +327,6 @@ struct Display {
   outputs: Outputs,
   manager: Manager,
   fallback: Vec<Step>,
-  temperature: Temperature,
   gamma: GammaPercent,
   clock: Option<MinuteTimer>,
 }
@@ -332,46 +338,34 @@ impl Display {
     location: &mut (impl Store, impl FileSystem + Reader),
   ) -> io::Result<()> {
     let tick = match self.clock.as_ref() {
-      Some(timer) => {
-        let tick = timer.tick().run(timers)?;
-
-        tick
-      }
+      Some(timer) => timer.tick().run(timers)?,
       None => None,
     };
 
-    let read = match tick {
-      Some(now) => {
-        let Ok(next) = schedule::temperature(&self.fallback, now).run(location);
-
-        Some(next)
-      }
-      None => None,
+    let request = match tick {
+      Some(now) => Request::Tick(now),
+      None => Request::Refresh,
     };
-    let update = read.filter(|next| self.temperature != *next);
-
-    match update {
-      Some(next) => {
-        self.temperature = next;
-        let Ok(()) = self.outputs.changed();
+    let Ok(work) = self.outputs.update(request);
+    let next = match work {
+      Some(Work::Resolve(now)) => {
+        let Ok(temperature) = schedule::temperature(&self.fallback, now).run(location);
+        let Ok(commit) = self.outputs.update(Request::Resolved(temperature));
+        commit
       }
-      None => {}
+      other @ (None | Some(Work::Commit(_) | Work::Stop)) => other,
+    };
+
+    match next {
+      Some(Work::Commit(temperature)) => {
+        let Ok(gains) = matrix(temperature, &self.gamma);
+        self.outputs.apply(&self.manager, gains)
+      }
+      Some(Work::Stop) => Err(io::Error::other(
+        "another client controls Hyprland's color transforms",
+      )),
+      None | Some(Work::Resolve(_)) => Ok(()),
     }
-
-    match self.outputs.control {
-      Control::NeedsCommit => {
-        let Ok(gains) = matrix(self.temperature, &self.gamma);
-        self.outputs.apply(&self.manager, gains)?;
-      }
-      Control::Current => {}
-      Control::Blocked => {
-        return Err(io::Error::other(
-          "another client controls Hyprland's color transforms",
-        ));
-      }
-    }
-
-    Ok(())
   }
 
   fn next(

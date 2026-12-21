@@ -22,8 +22,6 @@ fn every_builtin_preset_accounts_for_core_paint_in_every_selectable_family() {
             if name == "error_basic" {
                 continue;
             }
-            // Use a bounded theme scene rather than the 45-node font/benchmark workload.
-            // Effect filter-region ceilings are verified by their resource-policy tests.
             let (name, source) = if name == "flowchart_medium" {
                 (
                     "flowchart_theme_scene",
@@ -61,8 +59,6 @@ fn every_builtin_preset_accounts_for_core_paint_in_every_selectable_family() {
             assert!(!output.evidence().theme_evidence().output_mutated());
         }
     }
-    // Look/shape-specific effects and host-dependent compatibility have separate contracts.
-    // This gate requires complete family accounting and real consumers for preset core paint.
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -504,8 +500,6 @@ fn er_authored_redux_palettes_override_only_their_typed_paint_channel() {
             }
             let config = serde_json::json!({"themeVariables": variables});
             let source = if source_owned {
-                // Init directives omit these palette keys from Mermaid's admitted config shape.
-                // Frontmatter is the source configuration path that accepts them.
                 format!("---\nconfig: {config}\n---\n{diagram}")
             } else {
                 diagram.to_owned()
@@ -522,8 +516,6 @@ fn er_authored_redux_palettes_override_only_their_typed_paint_channel() {
                 .with_diagram_id("er-palette-owner");
             renderer.renderer = Renderer::new().with_presentation_engine(engine);
             let baseline = if source_owned {
-                // Source arrays append to the calculated palette. Preserve that merge contract
-                // instead of assuming an authored color occupies the first entity's slot.
                 let mut baseline = renderer.clone();
                 baseline.theme = None;
                 Some(baseline.render_svg(&source).unwrap().unwrap())

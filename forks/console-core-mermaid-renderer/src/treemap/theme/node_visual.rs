@@ -93,10 +93,10 @@ fn replace_first(haystack: &str, needle: &str, replacement: &str) -> String {
         }
     };
 
-    let mut out = String::with_capacity(haystack.len() - needle.len() + replacement.len());
+    let mut out = String::with_capacity(haystack.len().wrapping_sub(needle.len()).wrapping_add(replacement.len()));
     out.push_str(&haystack[..idx]);
     out.push_str(replacement);
-    out.push_str(&haystack[idx + needle.len()..]);
+    out.push_str(&haystack[(::core::num::Wrapping(idx) + ::core::num::Wrapping(needle.len())).0..]);
     out
 }
 
@@ -437,7 +437,7 @@ impl TreemapTypographyThemePlan {
             match section.depth {
                 0 => {},
                 _ => {
-                    node_ordinal += 1;
+                    node_ordinal = ::core::primitive::usize::wrapping_add(node_ordinal, 1);
                     visual.ordinal = node_ordinal;
 
                     if let Some(theme_3) = theme {
@@ -449,7 +449,7 @@ impl TreemapTypographyThemePlan {
                             ::core::option::Option::Some(explicit_present) => explicit_present,
                             ::core::option::Option::None => 0,
                         };
-                        let next = series.len() + 1;
+                        let next = series.len().wrapping_add(1);
                         let series_ordinal = *series.entry(section.name.clone()).or_insert(next);
                         let fill_owner =
                             palette_source_owner(config, slot, "cScale", source.fill_ownership);
@@ -479,11 +479,12 @@ impl TreemapTypographyThemePlan {
                 },
             }
 
+            let retained_bytes = visual
+                .retained_bytes()
+                .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?;
             retained = retained
                 .checked_add(
-                    visual
-                        .retained_bytes()
-                        .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?,
+                    retained_bytes,
                 )
                 .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?;
             section_visuals.push(visual);
@@ -539,12 +540,12 @@ impl TreemapTypographyThemePlan {
                 label_palette_owned,
                 ..Default::default()
             };
-            node_ordinal += 1;
+            node_ordinal = ::core::primitive::usize::wrapping_add(node_ordinal, 1);
             visual.ordinal = node_ordinal;
 
             if let Some(theme_4) = theme {
                 let category = leaf.parent_name.as_deref().unwrap_or(&leaf.name);
-                let next = series.len() + 1;
+                let next = series.len().wrapping_add(1);
                 let series_ordinal = *series.entry(category.to_owned()).or_insert(next);
                 let slot = match colors.domain.get(category).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
@@ -572,11 +573,12 @@ impl TreemapTypographyThemePlan {
                 self.lower_node_label(theme_4, &mut visual, work)?;
             }
 
+            let retained_bytes = visual
+                .retained_bytes()
+                .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?;
             retained = retained
                 .checked_add(
-                    visual
-                        .retained_bytes()
-                        .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?,
+                    retained_bytes,
                 )
                 .ok_or_else(|| crate::Error::from(work.arithmetic_overflow()))?;
             leaf_visuals.push(visual);
@@ -767,7 +769,7 @@ fn palette_source_owner(
     if custom
         && slot_2 != 0
         && config
-            .config_paint_overrides_typed_default(&format!("themeVariables.{prefix}{}", slot_2 - 1))
+            .config_paint_overrides_typed_default(&format!("themeVariables.{prefix}{}", slot_2.wrapping_sub(1)))
     {
         TreemapTextFillOwnership::SourceOwned
     } else {
@@ -864,7 +866,7 @@ fn lower_node_paint(
     }
 
     if style.fill_resolution().specified().is_unspecified()
-        && owners[0] == TreemapTextFillOwnership::Generated
+        && *match &owners { [element, ..] => element } == TreemapTextFillOwnership::Generated
         && theme.ordinal_palette_disposition(ThemeTarget::Node)
             == Some(FamilyThemeDisposition::TypedAdapter)
         && let Some(color) = theme.series_color(ThemeTarget::Node, series_ordinal)
@@ -878,7 +880,7 @@ fn lower_node_paint(
     }
 
     Ok(style.fill_resolution().specified().is_unspecified()
-        && owners[0] == TreemapTextFillOwnership::Unverified)
+        && *match &owners { [element, ..] => element } == TreemapTextFillOwnership::Unverified)
 }
 
 #[derive(Debug)]

@@ -21,7 +21,7 @@ pub struct Inventory {
   pub terminal: Installed,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn inventory<Dependency: PackageServices>(
   profile: &Profile,
 ) -> impl Effect<Inventory, Infallible, Dependency> {

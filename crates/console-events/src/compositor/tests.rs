@@ -38,7 +38,7 @@ fn relay(
       let ended = serving::scoped(
         &socket,
         sources,
-        Trace::Quiet,
+        Trace::Disabled,
         &console_core_effect::TestClock::default(),
         Some(stopped.waiting.as_fd()),
         Some((
@@ -68,7 +68,7 @@ fn subscribe(socket: &std::path::Path) -> Result<UnixStream, Failure> {
   let connected = console_waiting::Effect::run(
     until_some_handed_result(schedule, &mut (), |_| {
       match console_operating_system_linux::unix_stream::LocalSocket::run(
-        console_operating_system_linux::unix_stream::connect((socket).as_ref()),
+        console_operating_system_linux::unix_stream::connect(socket),
       ) {
         Ok(stream) => Ok(Some(stream)),
         Err(fault) => {
@@ -192,10 +192,10 @@ fn stopping_the_relay_wakes_a_disconnected_compositor_in_backoff() -> Result<(),
 )]
 fn start_test(
   clock: &TestClock,
-  open: Effect<UnixStream, Fault>,
+  open: Effect<UnixStream, CompositorError>,
   say: Publisher,
   readiness: &Arc<Readiness>,
-  observe: impl Fn(WorkerEvent<'_, Fault>) -> Result<(), Never> + Send + Sync + 'static,
+  observe: impl Fn(WorkerEvent<'_, CompositorError>) -> Result<(), Never> + Send + Sync + 'static,
 ) -> io::Result<Workers> {
   let worker = start_with(
     Runtime::with_test_clock(clock.clone()),
@@ -222,11 +222,11 @@ fn shared_readiness() -> io::Result<Arc<Readiness>> {
   Ok(Arc::new(readiness))
 }
 
-fn single_connection(socket: UnixStream) -> io::Result<Effect<UnixStream, Fault>> {
+fn single_connection(socket: UnixStream) -> io::Result<Effect<UnixStream, CompositorError>> {
   socket.set_nonblocking(true)?;
   let pending = Mutex::new(Some(socket));
   Ok(Effect::from_async(move |_| {
-    let available = pending.lock().take().ok_or(Fault::Closed);
+    let available = pending.lock().take().ok_or(CompositorError::Closed);
     ready(available)
   }))
 }
@@ -299,7 +299,7 @@ fn stopping_the_relay_interrupts_connection_setup() -> Result<(), Failure> {
       let _opening = Released(abandoned);
       opened
         .try_send(())
-        .map_err(|fault| Fault::Locating(io::Error::other(fault)))?;
+        .map_err(|fault| CompositorError::Locating(io::Error::other(fault)))?;
       pending().await
     }
   });
@@ -319,7 +319,7 @@ fn stopping_during_backoff_prevents_another_compositor_attempt() -> Result<(), F
   let (announce, attempts) = sync_channel(4);
   let open = Effect::from_async(move |_| {
     let _announced = announce.try_send(());
-    ready(Err(Fault::Opening(
+    ready(Err(CompositorError::Opening(
       PathBuf::from("compositor"),
       io::Error::from(io::ErrorKind::ConnectionRefused),
     )))
@@ -376,7 +376,7 @@ fn the_compositor_disconnects_retries_recovers_and_stops() -> Result<(), Failure
 
   let script = Mutex::new(VecDeque::from([
     Ok(first),
-    Err(Fault::Opening(
+    Err(CompositorError::Opening(
       PathBuf::from("compositor"),
       io::Error::from(io::ErrorKind::ConnectionRefused),
     )),
@@ -386,7 +386,7 @@ fn the_compositor_disconnects_retries_recovers_and_stops() -> Result<(), Failure
     let step = script.lock().pop_front();
     ready(match step {
       Some(action) => action,
-      None => Err(Fault::Locating(io::Error::from(
+      None => Err(CompositorError::Locating(io::Error::from(
         io::ErrorKind::InvalidInput,
       ))),
     })

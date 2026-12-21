@@ -1,7 +1,7 @@
 //! Error types associated with outlines.
 
-use core::fmt;
 use console_core_font_reading::types::GlyphId;
+use core::fmt;
 
 pub use console_core_font_reading::ReadError;
 use console_core_font_reading::ps;
@@ -9,30 +9,30 @@ use console_core_font_reading::ps;
 pub use super::glyf::HintError;
 pub use super::path::ToPathError;
 
-/// Errors that may occur when drawing glyphs.
+#[doc = " Errors that may occur when drawing glyphs."]
 #[derive(Clone, Debug)]
 pub enum DrawError {
-  /// No viable sources were available.
+  #[doc = " No viable sources were available."]
   NoSources,
-  /// The requested glyph was not present in the font.
+  #[doc = " The requested glyph was not present in the font."]
   GlyphNotFound(GlyphId),
-  /// Exceeded memory limits when loading a glyph.
+  #[doc = " Exceeded memory limits when loading a glyph."]
   InsufficientMemory,
-  /// Exceeded a recursion limit when loading a glyph.
+  #[doc = " Exceeded a recursion limit when loading a glyph."]
   RecursionLimitExceeded(GlyphId),
-  /// Glyph outline contains too many points.
+  #[doc = " Glyph outline contains too many points."]
   TooManyPoints(GlyphId),
-  /// Error occurred during hinting.
+  #[doc = " Error occurred during hinting."]
   HintingFailed(HintError),
-  /// An anchor point had invalid indices.
+  #[doc = " An anchor point had invalid indices."]
   InvalidAnchorPoint(GlyphId, u16),
-  /// Error occurred while loading a PostScript (CFF/CFF2) glyph.
+  #[doc = " Error occurred while loading a PostScript (CFF/CFF2) glyph."]
   PostScript(ps::error::Error),
-  /// Conversion from outline to path failed.
+  #[doc = " Conversion from outline to path failed."]
   ToPath(ToPathError),
-  /// Error occurred when reading font data.
+  #[doc = " Error occurred when reading font data."]
   Read(ReadError),
-  /// HarfBuzz style drawing with hints is not supported
+  #[doc = " HarfBuzz style drawing with hints is not supported"]
   HarfBuzzHintingUnsupported,
 }
 

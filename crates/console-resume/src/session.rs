@@ -232,8 +232,30 @@ pub trait SnapshotServices: DisplayServices {
   ) -> Result<Vec<Result<String, Unresumed>>, Unresumed>;
 }
 
+#[must_use = "this effect does nothing until it is run"]
+pub fn resume_jobs<Provider: WatchServices>(
+  really: Really,
+  restoring: Restoring,
+) -> impl Effect<(), Never, Provider> {
+  move |services: &mut Provider| match (really, restoring) {
+    (Really::Simulated, _) | (Really::Truly, Restoring::MovingWhatIsOpen) => Ok(()),
+    (Really::Truly, Restoring::StartingItAgain) => {
+      match services.recover_jobs() {
+        Ok(()) => {}
+        Err(fault) => {
+          console_core_logging::warn!("console-resume: restoring background jobs: {fault}")
+        }
+      }
+
+      Ok(())
+    }
+  }
+}
+
 pub trait WatchServices: SnapshotServices + MonotonicClock<Instant = Instant> {
   type Subscription;
+
+  fn recover_jobs(&mut self) -> std::io::Result<()>;
 
   fn subscribe(&mut self) -> Result<Self::Subscription, Never>;
 
@@ -350,6 +372,13 @@ impl DisplayServices for LocalWatch {
 impl WatchServices for LocalWatch {
   type Subscription = Subscriber;
 
+  fn recover_jobs(&mut self) -> std::io::Result<()> {
+    use console_operating_system_linux::program_runtime::background_job::BackgroundJobs;
+    use console_program_contract::background_job::{Pausable, Work};
+
+    Pausable::<Work>::Recover.run(&mut BackgroundJobs)
+  }
+
   fn subscribe(&mut self) -> Result<Self::Subscription, Never> {
     LocalSubscriptions::run(console_events::subscription::connect(&[
       EventGroup::Compositor,
@@ -394,6 +423,7 @@ struct CheckpointWatch<'a> {
 
 struct CheckpointCursor<Subscription> {
   saved_when: Instant,
+  jobs_checked: Instant,
   watcher: setup::Watcher,
   subscriber: Subscription,
   previous: Option<u64>,
@@ -450,7 +480,7 @@ impl<Services: WatchServices> CheckpointPoll<'_, Services> {
     let Ok(outputs) = console_compositor::events::outputs_changed(text);
 
     match outputs {
-      OutputChange::Changed => {
+      OutputChange::Modified => {
         self.counts.output_events = self.counts.output_events.saturating_add(1);
         let Ok(()) = self.cursor.watcher.changed();
       }
@@ -1339,7 +1369,7 @@ impl Sessions {
     LocalWatch::run(self.saving(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn saving<'snapshot, Dependency: SnapshotServices>(
     &'snapshot self,
     name: &'snapshot str,
@@ -1512,7 +1542,7 @@ impl Sessions {
     LocalWatch::run(self.clearing())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn clearing<Dependency: DisplayServices>(&self) -> impl Effect<(), Unresumed, Dependency> {
     move |services: &mut Dependency| self.clear_with(services)
   }
@@ -1619,7 +1649,7 @@ impl Sessions {
     LocalWatch::run(self.loading(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn loading<'restore, Dependency: RestoreServices>(
     &'restore self,
     name: &'restore str,
@@ -1636,7 +1666,7 @@ impl Sessions {
     LocalWatch::run(self.loading_at_login(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn loading_at_login<'restore, Dependency: RestoreServices>(
     &'restore self,
     name: &'restore str,
@@ -1803,7 +1833,7 @@ impl Sessions {
     LocalWatch::run(self.recalling(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn recalling<'restore, Dependency: DisplayServices>(
     &'restore self,
     name: &'restore str,
@@ -1839,6 +1869,7 @@ impl Sessions {
     };
     let state = CheckpointCursor {
       saved_when: started,
+      jobs_checked: started,
       watcher: setup::Watcher::default(),
       subscriber,
       previous: None,
@@ -1909,11 +1940,20 @@ impl Sessions {
     let Ok(now) = provider.now();
     observed.saved_when = now;
     observed.previous = signature;
+    let elapsed = now.saturating_duration_since(observed.jobs_checked);
+
+    match (rule.recall, elapsed.cmp(&rule.interval)) {
+      (setup::RecallMode::Recall, Ordering::Equal | Ordering::Greater) => {
+        let Ok(()) = resume_jobs(self.really, self.restoring).run(provider);
+        observed.jobs_checked = now;
+      }
+      (setup::RecallMode::Remember, _) | (setup::RecallMode::Recall, Ordering::Less) => {}
+    }
 
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn watch<'watch, Dependency: WatchServices>(
     &'watch self,
     name: &'watch str,
@@ -1924,7 +1964,7 @@ impl Sessions {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn watch_and_recall<'watch, Dependency: WatchServices>(
     &'watch self,
     name: &'watch str,
@@ -1939,7 +1979,7 @@ impl Sessions {
     LocalFiles::run(self.listing())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn listing<Files: FileSystem>(&self) -> impl Effect<Vec<String>, Never, Files> {
     move |files: &mut Files| self.list_with(files)
   }
@@ -1970,7 +2010,7 @@ impl Sessions {
     LocalFiles::run(self.deleting(name))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn deleting<'session, Files: FileSystem>(
     &'session self,
     name: &'session str,

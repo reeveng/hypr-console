@@ -167,7 +167,7 @@ struct Frame {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Attached {
-  Held,
+  Pressed,
   Released,
 }
 
@@ -179,12 +179,12 @@ struct Frames {
 }
 
 #[derive(Clone, Copy)]
-pub enum Keep {
+pub enum Retention {
   Resting,
   Transient,
 }
 
-pub enum Drawn {
+pub enum Visibility {
   Yes,
   NotYet,
 }
@@ -227,7 +227,7 @@ impl Screen {
     effect.run(self)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn connect<Dependency: Connections>() -> impl Effect<Screen, SurfaceError, Dependency> {
     |wayland: &mut Dependency| Self::connect_with(wayland)
   }
@@ -295,7 +295,7 @@ impl Screen {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn show(tall: u32) -> impl Effect<(), SurfaceError, Self> {
     move |screen: &mut Self| screen.show_layer(tall)
   }
@@ -362,7 +362,7 @@ impl Screen {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn hide() -> impl Effect<(), Never, Self> {
     Self::hide_layer
   }
@@ -415,30 +415,30 @@ impl Screen {
     Ok(self.board.closed)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn draw(
-    keep: Keep,
+    keep: Retention,
     paint: impl FnOnce(&mut [u8], u32, u32),
-  ) -> impl Effect<Drawn, SurfaceError, Self> {
+  ) -> impl Effect<Visibility, SurfaceError, Self> {
     move |screen: &mut Self| screen.draw_frame(keep, paint)
   }
 
   fn draw_frame(
     &mut self,
-    keep: Keep,
+    keep: Retention,
     paint: impl FnOnce(&mut [u8], u32, u32),
-  ) -> Result<Drawn, SurfaceError> {
+  ) -> Result<Visibility, SurfaceError> {
     let Ok(available_target) = self.board.target();
     let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
-      None => return Ok(Drawn::NotYet),
+      None => return Ok(Visibility::NotYet),
     };
     let size = target.device;
     let hand = self.queue.handle();
     let mut frame = match self.board.frames.spare.take() {
       Some(spare) => match (spare.size == size, spare.use_) {
         (true, Attached::Released) => spare,
-        (false, _) | (true, Attached::Held) => Frame::new(&self.board.shm, &hand, size)?,
+        (false, _) | (true, Attached::Pressed) => Frame::new(&self.board.shm, &hand, size)?,
       },
       None => Frame::new(&self.board.shm, &hand, size)?,
     };
@@ -455,61 +455,61 @@ impl Screen {
       )
       .map_err(SurfaceError::Memory)?;
     let Ok(()) = up.commit(buffer, target);
-    frame.use_ = Attached::Held;
+    frame.use_ = Attached::Pressed;
 
     match keep {
-      Keep::Resting => self.board.frames.kept = Some((target, frame)),
-      Keep::Transient => self.board.frames.spare = Some(frame),
+      Retention::Resting => self.board.frames.kept = Some((target, frame)),
+      Retention::Transient => self.board.frames.spare = Some(frame),
     }
 
     let _flushed = self.flush()?;
 
-    Ok(Drawn::Yes)
+    Ok(Visibility::Yes)
   }
 
-  #[must_use]
-  pub fn draw_kept() -> impl Effect<Drawn, SurfaceError, Self> {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn draw_kept() -> impl Effect<Visibility, SurfaceError, Self> {
     Self::redraw_frame
   }
 
-  fn redraw_frame(&mut self) -> Result<Drawn, SurfaceError> {
+  fn redraw_frame(&mut self) -> Result<Visibility, SurfaceError> {
     let Ok(available_target) = self.board.target();
     let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
-      None => return Ok(Drawn::NotYet),
+      None => return Ok(Visibility::NotYet),
     };
     let frame = match self.board.frames.kept.as_mut() {
       Some((kept, frame)) => match Equality::from(*kept == target) {
         Equality::Equal => frame,
-        Equality::Unequal => return Ok(Drawn::NotYet),
+        Equality::Unequal => return Ok(Visibility::NotYet),
       },
-      None => return Ok(Drawn::NotYet),
+      None => return Ok(Visibility::NotYet),
     };
     let Ok(buffer) = frame.storage.buffer();
     let Ok(()) = up.commit(buffer, target);
-    frame.use_ = Attached::Held;
+    frame.use_ = Attached::Pressed;
     let _flushed = self.flush()?;
 
-    Ok(Drawn::Yes)
+    Ok(Visibility::Yes)
   }
 
-  #[must_use]
-  pub fn draw_prepared(prepared: PreparedFrame) -> impl Effect<Drawn, SurfaceError, Self> {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn draw_prepared(prepared: PreparedFrame) -> impl Effect<Visibility, SurfaceError, Self> {
     move |screen: &mut Self| screen.present_prepared(prepared)
   }
 
-  fn present_prepared(&mut self, prepared: PreparedFrame) -> Result<Drawn, SurfaceError> {
+  fn present_prepared(&mut self, prepared: PreparedFrame) -> Result<Visibility, SurfaceError> {
     let Ok(available_target) = self.board.target();
     let (up, target) = match self.board.up.as_ref().zip(available_target) {
       Some(configured) => configured,
-      None => return Ok(Drawn::NotYet),
+      None => return Ok(Visibility::NotYet),
     };
     let size = target.device;
     let Ok(prepared_size) = prepared.size();
 
     match Equality::from(size == prepared_size) {
       Equality::Equal => {}
-      Equality::Unequal => return Ok(Drawn::NotYet),
+      Equality::Unequal => return Ok(Visibility::NotYet),
     }
 
     let storage = ShmBuffer::import_prepared(&self.board.shm, &self.queue.handle(), prepared)
@@ -521,12 +521,12 @@ impl Screen {
       Frame {
         storage,
         size,
-        use_: Attached::Held,
+        use_: Attached::Pressed,
       },
     ));
     let _flushed = self.flush()?;
 
-    Ok(Drawn::Yes)
+    Ok(Visibility::Yes)
   }
 
   pub fn forget_kept(&mut self) -> Result<(), Never> {
@@ -535,7 +535,7 @@ impl Screen {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn send_keys() -> impl Effect<(), SurfaceError, Self> {
     |screen: &mut Self| screen.flush().map(|_pending_output_is_retried_in_wait| ())
   }
@@ -547,7 +547,7 @@ impl Screen {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_with(
     also: &[BorrowedFd<'_>],
     until: Option<console_core_time::Duration>,
@@ -641,7 +641,7 @@ impl Screen {
       .revents()
       .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)))
     .then_some(())
-    .ok_or_else(|| SurfaceError::Hung)?;
+    .ok_or(SurfaceError::Hung)?;
 
     let mut spoke = 0u32;
 
@@ -659,7 +659,7 @@ impl Screen {
     Ok(spoke)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait() -> impl Effect<(), SurfaceError, Self> {
     |screen: &mut Self| {
       screen
@@ -670,7 +670,7 @@ impl Screen {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn catch_up() -> impl Effect<(), SurfaceError, Self> {
     |screen: &mut Self| {
       screen
@@ -1077,6 +1077,34 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Board {
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
+enum PointerButton {
+  Pressed,
+  Released,
+}
+
+impl ::core::convert::From<bool> for PointerButton {
+  fn from(pressed: bool) -> Self {
+    match pressed {
+      true => Self::Pressed,
+      false => Self::Released,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1111,33 +1139,5 @@ mod tests {
       .ok_or("KEYBOARD in what is on the screen")?;
 
     Ok(name)
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
-  }
-}
-
-enum PointerButton {
-  Pressed,
-  Released,
-}
-
-impl ::core::convert::From<bool> for PointerButton {
-  fn from(pressed: bool) -> Self {
-    match pressed {
-      true => Self::Pressed,
-      false => Self::Released,
-    }
   }
 }

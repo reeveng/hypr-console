@@ -189,6 +189,10 @@ pub struct Receiver {
 }
 
 #[derive(Debug, PartialEq)]
+#[allow(
+  clippy::large_enum_variant,
+  reason = "the normal receive path moves the message directly to the caller without allocating per frame"
+)]
 pub enum Incoming {
   Message(Message),
   Wake,
@@ -229,6 +233,10 @@ struct Waiting<Tag> {
 }
 
 #[derive(Debug, PartialEq)]
+#[allow(
+  clippy::large_enum_variant,
+  reason = "deliver the received message inline without a heap allocation for every bus reply"
+)]
 pub enum Dispatched<Tag> {
   Message(Received<Tag>),
   TimedOut(Tag),
@@ -250,7 +258,7 @@ pub trait Connector {
 
 pub struct LocalBus;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn session_address<ConnectorService: Connector>()
 -> impl Effect<Option<String>, Never, ConnectorService> {
   ConnectorService::session_address
@@ -310,20 +318,20 @@ impl Connector for LocalBus {
 }
 
 impl Bus {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn session<ConnectorService: Connector>()
   -> impl Effect<Bus, ConnectionError, ConnectorService> {
     ConnectorService::session
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn system<ConnectorService: Connector>()
   -> impl Effect<Bus, ConnectionError, ConnectorService> {
     |connector: &mut ConnectorService| connector.system(None)
   }
 
   #[doc = "Open a system-bus connection whose authentication and I/O can be stopped."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn system_until<ConnectorService: Connector>(
     stop: &OwnedFd,
   ) -> impl Effect<Bus, ConnectionError, ConnectorService> {
@@ -377,7 +385,7 @@ impl Bus {
     Ok(&self.named)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn request_name(name: &str) -> impl Effect<NameRequestResult, ConnectionError, Self> {
     move |bus: &mut Self| bus.claim_name(name)
   }
@@ -428,12 +436,12 @@ impl Bus {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn say(message: &Message) -> impl Effect<u32, ConnectionError, Self> {
     move |bus: &mut Self| bus.saying.transmit(message)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive() -> impl Effect<Message, ConnectionError, Self> {
     |bus: &mut Self| bus.hearing.receive_until(None)
   }
@@ -452,12 +460,12 @@ impl Bus {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn call(message: &Message) -> impl Effect<Message, ConnectionError, Self> {
     Self::call_within(message, OPERATION_TIMEOUT)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn call_within(
     message: &Message,
     budget: Duration,
@@ -475,7 +483,7 @@ impl Bus {
     self.call_until(message, deadline)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn call_before(
     message: &Message,
     deadline: Instant,
@@ -526,7 +534,7 @@ impl Bus {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn subscribe(rule: &str) -> impl Effect<(), ConnectionError, Self> {
     move |bus: &mut Self| bus.add_match(rule)
   }
@@ -575,7 +583,7 @@ impl Bus {
 
     (answer.starts_with("OK"))
       .then_some(())
-      .ok_or_else(|| ConnectionError::Rejected(answer))?;
+      .ok_or(ConnectionError::Rejected(answer))?;
 
     self.saying.plainly(b"BEGIN\r\n", deadline)
   }
@@ -605,7 +613,7 @@ impl Bus {
 }
 
 impl<Tag> Dispatcher<Tag> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn call(
     tag: Tag,
     message: &Message,
@@ -643,7 +651,7 @@ impl<Tag> Dispatcher<Tag> {
     Ok(serial)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn say<'bus>(message: &Message) -> impl Effect<u32, ConnectionError, &'bus Self> {
     move |dispatcher: &mut &'bus Self| match &dispatcher.closed {
       Some(why) => Err(why.clone()),
@@ -651,7 +659,7 @@ impl<Tag> Dispatcher<Tag> {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive() -> impl Effect<Dispatched<Tag>, Disconnected<Tag>, Self> {
     Self::next
   }
@@ -747,13 +755,13 @@ impl Receiver {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive() -> impl Effect<Message, ConnectionError, Self> {
     |receiver: &mut Self| receiver.receive_until(None)
   }
 
   #[doc = "Duplicate the connection socket so its owner can shut down a receiver handed to a worker."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn shutdown_handle<'receiver>() -> impl Effect<UnixStream, io::Error, &'receiver Self> {
     |receiver: &mut &'receiver Self| {
       console_operating_system_linux::run_shared(
@@ -771,7 +779,7 @@ impl Receiver {
   }
 
   #[doc = "Read a deferred message or start reading a frame from a readable socket. Once a frame starts, the usual frame deadline applies."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive_if_ready() -> impl Effect<Option<Message>, ConnectionError, Self> {
     |receiver: &mut Self| receiver.ready_message()
   }
@@ -793,7 +801,7 @@ impl Receiver {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn receive_with(wakeup: BorrowedFd<'_>) -> impl Effect<Incoming, ConnectionError, Self> {
     move |receiver: &mut Self| receiver.await_message_or_wake(wakeup)
   }
@@ -1077,7 +1085,7 @@ fn poll_timeout(deadline: Option<Deadline>) -> Result<Option<Timespec>, Connecti
   let remaining = deadline.map(Deadline::remaining).transpose()?;
 
   remaining
-    .map(|delay| Timespec::try_from(delay))
+    .map(Timespec::try_from)
     .transpose()
     .map_err(|_outside_timespec| ConnectionError::TimedOut)
 }
@@ -1119,7 +1127,7 @@ impl Sender {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn say<'sender>(message: &Message) -> impl Effect<u32, ConnectionError, &'sender Self> {
     move |sender: &mut &'sender Self| sender.transmit(message)
   }
@@ -1276,6 +1284,20 @@ fn opened(value: &str) -> Result<UnixStream, ConnectionError> {
   opened.map_err(|fault| ConnectionError::Machine(fault.to_string()))
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1291,7 +1313,7 @@ mod tests {
       now
     });
     let stop = run_shared(Receiver::shutdown_handle(), &receiver)?;
-    run_shared(unix_stream::shutdown(Shutdown::Both), &stop)?;
+    run_shared(unix_stream::close_direction(Shutdown::Both), &stop)?;
 
     assert_eq!(
       Receiver::receive_if_ready().run(&mut receiver),
@@ -1601,19 +1623,5 @@ mod tests {
     }
 
     Err(ConnectionError::TimedOut)
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

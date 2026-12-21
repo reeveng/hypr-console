@@ -1,0 +1,3 @@
+# The helper accepts only the enrolled pattern on stdin and a fixed system upgrade.
+# Keep pattern input out of sudo's I/O logs.
+#1000 ALL=(root) NOPASSWD: NOSETENV: NOLOG_INPUT: /usr/local/lib/console-system-upgrade/console-update --system-upgrade-with-pattern

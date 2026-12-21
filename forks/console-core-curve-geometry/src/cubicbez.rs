@@ -1,7 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Cubic Bézier segments.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -25,11 +25,9 @@ use crate::common::FloatFuncs;
 
 const MAX_SPLINE_SPLIT: usize = 100;
 
-/// A single cubic Bézier segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[allow(missing_docs)]
 pub struct CubicBez {
     pub p0: Point,
     pub p1: Point,
@@ -37,56 +35,44 @@ pub struct CubicBez {
     pub p3: Point,
 }
 
-/// An iterator which produces quadratic Bézier segments.
 struct ToQuads {
     c: CubicBez,
     i: usize,
     n: usize,
 }
 
-/// Classification result for cusp detection.
 #[derive(Debug)]
 pub enum CuspType {
-    /// Cusp is a loop.
     Loop,
-    /// Cusp has two closely spaced inflection points.
     DoubleInflection,
 }
 
 impl CubicBez {
-    /// Create a new cubic Bézier segment.
     #[inline(always)]
+    #[must_use]
     pub fn new<P: Into<Point>>(p0: P, p1: P, p2: P, p3: P) -> CubicBez {
         CubicBez {
-            p0: p0.into(),
-            p1: p1.into(),
-            p2: p2.into(),
-            p3: p3.into(),
+            p0: <_ as ::core::convert::Into<crate::point::Point>>::into(p0),
+            p1: <_ as ::core::convert::Into<crate::point::Point>>::into(p1),
+            p2: <_ as ::core::convert::Into<crate::point::Point>>::into(p2),
+            p3: <_ as ::core::convert::Into<crate::point::Point>>::into(p3),
         }
     }
 
-    /// Convert to quadratic Béziers.
-    ///
-    /// The iterator returns the start and end parameter in the cubic of each quadratic
-    /// segment, along with the quadratic.
-    ///
-    /// Note that the resulting quadratic Béziers are not in general G1 continuous;
-    /// they are optimized for minimizing distance error.
-    ///
-    /// This iterator will always produce at least one `QuadBez`.
     #[inline]
+    #[must_use]
     pub fn to_quads(&self, accuracy: f64) -> impl Iterator<Item = (f64, f64, QuadBez)> {
-        // The maximum error, as a vector from the cubic to the best approximating
-        // quadratic, is proportional to the third derivative, which is constant
-        // across the segment. Thus, the error scales down as the third power of
-        // the number of subdivisions. Our strategy then is to subdivide `t` evenly.
-        //
-        // This is an overestimate of the error because only the component
-        // perpendicular to the first derivative is important. But the simplicity is
-        // appealing.
 
-        // This magic number is the square of 36 / sqrt(3).
-        // See: http://caffeineowl.com/graphics/2d/vectorial/cubic2quad01.html
+
+
+
+
+
+
+
+
+
+
         let max_hypot2 = 432.0 * accuracy * accuracy;
         let p1x2 = 3.0 * self.p1.to_vec2() - self.p0.to_vec2();
         let p2x2 = 3.0 * self.p2.to_vec2() - self.p3.to_vec2();
@@ -96,37 +82,40 @@ impl CubicBez {
         ToQuads { c: *self, n, i: 0 }
     }
 
-    /// Return a [`QuadSpline`] approximating this cubic Bézier.
-    ///
-    /// Returns `None` if no suitable approximation is found within the given
-    /// tolerance.
+    #[must_use]
     pub fn approx_spline(&self, accuracy: f64) -> Option<QuadSpline> {
         (1..=MAX_SPLINE_SPLIT).find_map(|n| self.approx_spline_n(n, accuracy))
     }
 
-    // Approximate a cubic curve with a quadratic spline of `n` curves
+
+    #[must_use]
     fn approx_spline_n(&self, n: usize, accuracy: f64) -> Option<QuadSpline> {
-        if n == 1 {
-            return self
-                .try_approx_quadratic(accuracy)
-                .map(|quad| QuadSpline::new(vec![quad.p0, quad.p1, quad.p2]));
+        match n {
+            1 => {
+                return self
+                    .try_approx_quadratic(accuracy)
+                    .map(|quad| QuadSpline::new(vec![quad.p0, quad.p1, quad.p2]));
+            },
+            _ => {},
         }
+
         let mut cubics = self.split_into_n(n);
 
-        // The above function guarantees that the iterator returns n items,
-        // which is why we're unwrapping things with wild abandon.
+
+
         let mut next_cubic = cubics.next().unwrap();
         let mut next_q1: Point = next_cubic.approx_quad_control(0.0);
         let mut q2 = self.p0;
         let mut d1 = Vec2::ZERO;
         let mut spline = vec![self.p0, next_q1];
+
         for i in 1..=n {
             let current_cubic: CubicBez = next_cubic;
             let q0 = q2;
             let q1 = next_q1;
             q2 = if i < n {
                 next_cubic = cubics.next().unwrap();
-                next_q1 = next_cubic.approx_quad_control(i as f64 / (n - 1) as f64);
+                next_q1 = next_cubic.approx_quad_control(i as f64 / (::core::num::Wrapping(n) - ::core::num::Wrapping(1)).0 as f64);
 
                 spline.push(next_q1);
                 q1.midpoint(next_q1)
@@ -148,51 +137,56 @@ impl CubicBez {
                 return None;
             }
         }
+
         spline.push(self.p3);
         Some(QuadSpline::new(spline))
     }
 
+    #[must_use]
     fn approx_quad_control(&self, t: f64) -> Point {
         let p1 = self.p0 + (self.p1 - self.p0) * 1.5;
         let p2 = self.p3 + (self.p2 - self.p3) * 1.5;
         p1.lerp(p2, t)
     }
 
-    /// Approximate a cubic with a single quadratic
-    ///
-    /// Returns a quadratic approximating the given cubic that maintains
-    /// endpoint tangents if that is within tolerance, or `None` otherwise.
+    #[must_use]
     fn try_approx_quadratic(&self, accuracy: f64) -> Option<QuadBez> {
-        if let Some(q1) = Line::new(self.p0, self.p1)
+        match Line::new(self.p0, self.p1)
             .crossing_point(Line::new(self.p2, self.p3))
             .or_else(|| {
-                // with 3 to 4 consecutive equal points (with no valid crossing_point),
-                // we can try to use the common point as the quadratic control point.
-                // This matches fonttools' cu2qu: https://github.com/fonttools/fonttools/pull/3904
+
+
+
                 (self.p1 == self.p2 && (self.p0 == self.p1 || self.p2 == self.p3))
                     .then_some(self.p1)
-            })
-        {
-            let c1 = self.p0.lerp(q1, 2.0 / 3.0);
-            let c2 = self.p3.lerp(q1, 2.0 / 3.0);
-            if !CubicBez::new(
-                Point::ZERO,
-                c1 - self.p1.to_vec2(),
-                c2 - self.p2.to_vec2(),
-                Point::ZERO,
-            )
-            .fit_inside(accuracy)
-            {
-                return None;
-            }
-            return Some(QuadBez::new(self.p0, q1, self.p3));
+            }) {
+            Some(q1) => {
+                let c1 = self.p0.lerp(q1, 2.0 / 3.0);
+                let c2 = self.p3.lerp(q1, 2.0 / 3.0);
+
+                if !CubicBez::new(
+                    Point::ZERO,
+                    c1 - self.p1.to_vec2(),
+                    c2 - self.p2.to_vec2(),
+                    Point::ZERO,
+                )
+                .fit_inside(accuracy)
+                {
+                    return None;
+                }
+
+                return Some(QuadBez::new(self.p0, q1, self.p3));
+            },
+            ::core::option::Option::None => {},
         }
+
         None
     }
 
+    #[must_use]
     fn split_into_n(&self, n: usize) -> impl Iterator<Item = CubicBez> {
-        // for certain small values of `n` we precompute all our values.
-        // if we have six or fewer items we precompute them.
+
+
         let mut storage = FixedVec::<_, 6>::new();
 
         match n {
@@ -220,21 +214,21 @@ impl CubicBez {
             _ => (),
         }
 
-        // a limitation of returning 'impl Trait' is that the implementation
-        // can only return a single concrete type; that is you cannot return
-        // Vec::into_iter() from one branch, and then HashSet::into_iter from
-        // another branch.
-        //
-        // This means we have to get a bit fancy, and have a single concrete
-        // type that represents both of our possible cases.
 
-        let mut storage = if storage.is_empty() {
+
+
+
+
+
+
+
+        let mut storage_2 = if storage.is_empty() {
             None
         } else {
             Some(storage)
         };
 
-        // used in the fallback case
+
         let mut i = 0;
         let (a, b, c, d) = self.parameters();
         let dt = 1.0 / n as f64;
@@ -242,14 +236,20 @@ impl CubicBez {
         let delta_3 = dt * delta_2;
 
         core::iter::from_fn(move || {
-            // if storage exists, we use it exclusively
-            if let Some(storage) = storage.as_mut() {
-                return storage.pop();
+
+            match storage_2.as_mut() {
+                Some(storage_3) => {
+                    return storage_3.pop();
+                },
+                ::core::option::Option::None => {},
             }
 
-            // if storage does not exist, we are exclusively working down here.
-            if i >= n {
-                return None;
+
+            match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(n)); _explicit_ordering } {
+                ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+                    return None;
+                },
+                ::core::cmp::Ordering::Less => {},
             }
 
             let t1 = i as f64 * dt;
@@ -259,11 +259,12 @@ impl CubicBez {
             let c1 = (2.0 * b * t1 + c + 3.0 * a * t1_2) * dt;
             let d1 = a * t1 * t1_2 + b * t1_2 + c * t1 + d;
             let result = CubicBez::from_parameters(a1, b1, c1, d1);
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
             Some(result)
         })
     }
 
+    #[must_use]
     fn parameters(&self) -> (Vec2, Vec2, Vec2, Vec2) {
         let c = (self.p1 - self.p0) * 3.0;
         let b = (self.p2 - self.p1) * 3.0 - c;
@@ -272,7 +273,7 @@ impl CubicBez {
         (a, b, c, d)
     }
 
-    /// Rust port of cu2qu [calc_cubic_points](https://github.com/fonttools/fonttools/blob/3b9a73ff8379ab49d3ce35aaaaf04b3a7d9d1655/Lib/fontTools/cu2qu/cu2qu.py#L63-L68)
+    #[must_use]
     fn from_parameters(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Self {
         let p0 = d.to_point();
         let p1 = c.div_exact(3.0).to_point() + d;
@@ -281,6 +282,7 @@ impl CubicBez {
         CubicBez::new(p0, p1, p2, p3)
     }
 
+    #[must_use]
     fn subdivide_3(&self) -> (CubicBez, CubicBez, CubicBez) {
         let (p0, p1, p2, p3) = (
             self.p0.to_vec2(),
@@ -288,13 +290,13 @@ impl CubicBez {
             self.p2.to_vec2(),
             self.p3.to_vec2(),
         );
-        // The original Python cu2qu code here does not use division operator to divide by 27 but
-        // instead uses multiplication by the reciprocal 1 / 27. We want to match it exactly
-        // to avoid any floating point differences, hence in this particular case we do not use div_exact.
-        // I could directly use the Vec2 Div trait (also implemented as multiplication by reciprocal)
-        // but I prefer to be explicit here.
-        // Source: https://github.com/fonttools/fonttools/blob/85c80be/Lib/fontTools/cu2qu/cu2qu.py#L215-L218
-        // See also: https://github.com/linebender/kurbo/issues/272
+
+
+
+
+
+
+
         let one_27th = 27.0_f64.recip();
         let mid1 = ((8.0 * p0 + 12.0 * p1 + 6.0 * p2 + p3) * one_27th).to_point();
         let deriv1 = (p3 + 3.0 * p2 - 4.0 * p0) * one_27th;
@@ -317,43 +319,38 @@ impl CubicBez {
         (left, mid, right)
     }
 
-    /// Does this curve fit inside the given distance from the origin?
-    ///
-    /// Rust port of cu2qu [cubic_farthest_fit_inside](https://github.com/fonttools/fonttools/blob/3b9a73ff8379ab49d3ce35aaaaf04b3a7d9d1655/Lib/fontTools/cu2qu/cu2qu.py#L281)
+    #[must_use]
     fn fit_inside(&self, distance: f64) -> bool {
         if self.p2.to_vec2().hypot() <= distance && self.p1.to_vec2().hypot() <= distance {
             return true;
         }
+
         let mid =
             (self.p0.to_vec2() + 3.0 * (self.p1.to_vec2() + self.p2.to_vec2()) + self.p3.to_vec2())
+
                 * 0.125;
         if mid.hypot() > distance {
             return false;
         }
-        // Split in two. Note that cu2qu here uses a 3/8 subdivision. I don't know why.
+
+
         let (left, right) = self.subdivide();
         left.fit_inside(distance) && right.fit_inside(distance)
     }
 
-    /// Is this cubic Bezier curve finite?
     #[inline]
+    #[must_use]
     pub const fn is_finite(&self) -> bool {
         self.p0.is_finite() && self.p1.is_finite() && self.p2.is_finite() && self.p3.is_finite()
     }
 
-    /// Is this cubic Bezier curve NaN?
     #[inline]
+    #[must_use]
     pub const fn is_nan(&self) -> bool {
         self.p0.is_nan() || self.p1.is_nan() || self.p2.is_nan() || self.p3.is_nan()
     }
 
-    /// Determine the inflection points.
-    ///
-    /// Return value is t parameter for the inflection points of the curve segment.
-    /// There are a maximum of two for a cubic Bézier.
-    ///
-    /// See <https://www.caffeineowl.com/graphics/2d/vectorial/cubic-inflexion.html>
-    /// for the theory.
+    #[must_use]
     pub fn inflections(&self) -> FixedVec<f64, 2> {
         let a = self.p1 - self.p0;
         let b = (self.p2 - self.p1) - a;
@@ -365,15 +362,11 @@ impl CubicBez {
             .collect()
     }
 
-    /// Find points on the curve where the tangent line passes through the
-    /// given point.
-    ///
-    /// Result is array of t values such that the tangent line from the curve
-    /// evaluated at that point goes through the argument point.
+    #[must_use]
     pub fn tangents_to_point(&self, p: Point) -> FixedVec<f64, 4> {
         let (a, b, c, d_orig) = self.parameters();
         let d = d_orig - p.to_vec2();
-        // coefficients of x(t) \cross x'(t)
+
         let c4 = b.cross(a);
         let c3 = 2.0 * c.cross(a);
         let c2 = c.cross(b) + 3.0 * d.cross(a);
@@ -386,43 +379,42 @@ impl CubicBez {
             .collect()
     }
 
-    /// Preprocess a cubic Bézier to ease numerical robustness.
-    ///
-    /// If the cubic Bézier segment has zero or near-zero derivatives as an interior
-    /// cusp, perturb the control points to make curvature finite, avoiding
-    /// numerical robustness problems in offset and stroke.
+    #[must_use]
     pub(crate) fn regularize_cusp(&self, dimension: f64) -> CubicBez {
         let mut c = *self;
-        // First step: if control point is too near the endpoint, nudge it away
-        // along the tangent.
-        if let Some(cusp_type) = self.detect_cusp(dimension) {
-            let d01 = c.p1 - c.p0;
-            let d01h = d01.hypot();
-            let d23 = c.p3 - c.p2;
-            let d23h = d23.hypot();
-            match cusp_type {
-                CuspType::Loop => {
-                    c.p1 += (dimension / d01h) * d01;
-                    c.p2 -= (dimension / d23h) * d23;
-                }
-                CuspType::DoubleInflection => {
-                    // Avoid making control distance smaller than dimension
-                    if d01h > 2.0 * dimension {
-                        c.p1 -= (dimension / d01h) * d01;
+
+
+        match self.detect_cusp(dimension) {
+            Some(cusp_type) => {
+                let d01 = c.p1 - c.p0;
+                let d01h = d01.hypot();
+                let d23 = c.p3 - c.p2;
+                let d23h = d23.hypot();
+
+                match cusp_type {
+                    CuspType::Loop => {
+                        c.p1 += (dimension / d01h) * d01;
+                        c.p2 -= (dimension / d23h) * d23;
                     }
-                    if d23h > 2.0 * dimension {
-                        c.p2 += (dimension / d23h) * d23;
+                    CuspType::DoubleInflection => {
+
+                        if d01h > 2.0 * dimension {
+                            c.p1 -= (dimension / d01h) * d01;
+                        }
+
+                        if d23h > 2.0 * dimension {
+                            c.p2 += (dimension / d23h) * d23;
+                        }
                     }
                 }
-            }
+            },
+            ::core::option::Option::None => {},
         }
+
         c
     }
 
-    /// Detect whether there is a cusp.
-    ///
-    /// Return a cusp classification if there is a cusp with curvature greater than
-    /// the reciprocal of the given dimension.
+    #[must_use]
     fn detect_cusp(&self, dimension: f64) -> Option<CuspType> {
         let d01 = self.p1 - self.p0;
         let d02 = self.p2 - self.p0;
@@ -433,34 +425,35 @@ impl CubicBez {
         let det_123 = d12.cross(d23);
         let det_013 = d01.cross(d03);
         let det_023 = d02.cross(d03);
+
         if det_012 * det_123 > 0.0 && det_012 * det_013 < 0.0 && det_012 * det_023 < 0.0 {
             let q = self.deriv();
-            // accuracy isn't used for quadratic nearest
+
             let nearest = q.nearest(Point::ORIGIN, 1e-9);
-            // detect whether curvature at minimum derivative exceeds 1/dimension,
-            // without division.
+
+
             let d = q.eval(nearest.t);
             let d2 = q.deriv().eval(nearest.t);
             let cross = d.to_vec2().cross(d2.to_vec2());
+
             if nearest.distance_sq.powi(3) <= (cross * dimension).powi(2) {
                 let a = 3. * det_012 + det_023 - 2. * det_013;
                 let b = -3. * det_012 + det_013;
                 let c = det_012;
-                let d = b * b - 4. * a * c;
-                if d > 0.0 {
+                let d_2 = b * b - 4. * a * c;
+
+                if d_2 > 0.0 {
                     return Some(CuspType::DoubleInflection);
                 } else {
                     return Some(CuspType::Loop);
                 }
             }
         }
+
         None
     }
 
-    /// Finds the value of `t` for which `self.eval(t)` is about `y`.
-    ///
-    /// Assumes that this segment is monotonic in `y` and that it crosses
-    /// the height `y`. (Under these assumptions, there is a unique answer.)
+    #[must_use]
     pub(crate) fn solve_monotonic_for_y(&self, y: f64) -> f64 {
         let start = self.start();
         let end = self.end();
@@ -473,17 +466,18 @@ impl CubicBez {
         let b = 3.0 * (p2.y - 2.0 * p1.y + start.y);
         let c = 3.0 * (p1.y - start.y);
         let d = start.y - y;
+
         for t in solve_cubic(d, c, b, a) {
             if (0.0..=1.0).contains(&t) {
                 return t;
             }
         }
 
-        // Even though we asserted that our y range contains `y`, it's possible
-        // that we failed to find a solution numerically. (For example, rounding
-        // of a, b, or c might have pushed the root outside of [0.0, 1.0].)
-        // If we failed to find a solution, the real solution should be close
-        // to one of the endpoints. So just find whichever endpoint was closer.
+
+
+
+
+
         if (start.y - y).abs() <= (end.y - y).abs() {
             0.0
         } else {
@@ -492,7 +486,6 @@ impl CubicBez {
     }
 }
 
-/// An iterator for cubic beziers.
 pub struct CubicBezIter {
     cubic: CubicBez,
     ix: usize,
@@ -534,7 +527,8 @@ impl Iterator for CubicBezIter {
     type Item = PathEl;
 
     fn next(&mut self) -> Option<PathEl> {
-        self.ix += 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         match self.ix {
             1 => Some(PathEl::MoveTo(self.cubic.p0)),
             2 => Some(PathEl::CurveTo(self.cubic.p1, self.cubic.p2, self.cubic.p3)),
@@ -565,7 +559,6 @@ impl ParamCurve for CubicBez {
         CubicBez { p0, p1, p2, p3 }
     }
 
-    /// Subdivide into halves, using de Casteljau.
     #[inline]
     fn subdivide(&self) -> (CubicBez, CubicBez) {
         let pm = self.eval(0.5);
@@ -611,6 +604,7 @@ impl ParamCurveDeriv for CubicBez {
     }
 }
 
+#[must_use]
 fn arclen_quadrature_core(coeffs: &[(f64, f64)], dm: Vec2, dm1: Vec2, dm2: Vec2) -> f64 {
     coeffs
         .iter()
@@ -623,6 +617,7 @@ fn arclen_quadrature_core(coeffs: &[(f64, f64)], dm: Vec2, dm1: Vec2, dm2: Vec2)
         .sum::<f64>()
 }
 
+#[must_use]
 fn arclen_rec(c: &CubicBez, accuracy: f64, depth: usize) -> f64 {
     let d03 = c.p3 - c.p0;
     let d01 = c.p1 - c.p0;
@@ -631,11 +626,11 @@ fn arclen_rec(c: &CubicBez, accuracy: f64, depth: usize) -> f64 {
     let lp_lc = d01.hypot() + d12.hypot() + d23.hypot() - d03.hypot();
     let dd1 = d12 - d01;
     let dd2 = d23 - d12;
-    // It might be faster to do direct multiplies, the data dependencies would be shorter.
-    // The following values don't have the factor of 3 for first deriv
-    let dm = 0.25 * (d01 + d23) + 0.5 * d12; // first derivative at midpoint
-    let dm1 = 0.5 * (dd2 + dd1); // second derivative at midpoint
-    let dm2 = 0.25 * (dd2 - dd1); // 0.5 * (third derivative at midpoint)
+
+
+    let dm = 0.25 * (d01 + d23) + 0.5 * d12;
+    let dm1 = 0.5 * (dd2 + dd1);
+    let dm2 = 0.25 * (dd2 - dd1);
 
     let est = GAUSS_LEGENDRE_COEFFS_8
         .iter()
@@ -648,26 +643,28 @@ fn arclen_rec(c: &CubicBez, accuracy: f64, depth: usize) -> f64 {
         })
         .sum::<f64>();
     let est_gauss8_error = (est.powi(3) * 2.5e-6).min(3e-2) * lp_lc;
+
     if est_gauss8_error < accuracy {
         return arclen_quadrature_core(GAUSS_LEGENDRE_COEFFS_8_HALF, dm, dm1, dm2);
     }
+
     let est_gauss16_error = (est.powi(6) * 1.5e-11).min(9e-3) * lp_lc;
+
     if est_gauss16_error < accuracy {
         return arclen_quadrature_core(GAUSS_LEGENDRE_COEFFS_16_HALF, dm, dm1, dm2);
     }
+
     let est_gauss24_error = (est.powi(9) * 3.5e-16).min(3.5e-3) * lp_lc;
+
     if est_gauss24_error < accuracy || depth >= 20 {
         return arclen_quadrature_core(GAUSS_LEGENDRE_COEFFS_24_HALF, dm, dm1, dm2);
     }
+
     let (c0, c1) = c.subdivide();
-    arclen_rec(&c0, accuracy * 0.5, depth + 1) + arclen_rec(&c1, accuracy * 0.5, depth + 1)
+    arclen_rec(&c0, accuracy * 0.5, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0) + arclen_rec(&c1, accuracy * 0.5, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0)
 }
 
 impl ParamCurveArclen for CubicBez {
-    /// Arclength of a cubic Bézier segment.
-    ///
-    /// This is an adaptive subdivision approach using Legendre-Gauss quadrature
-    /// in the base case, and an error estimate to decide when to subdivide.
     fn arclen(&self, accuracy: f64) -> f64 {
         arclen_rec(self, accuracy, 0)
     }
@@ -686,14 +683,14 @@ impl ParamCurveArea for CubicBez {
 }
 
 impl ParamCurveNearest for CubicBez {
-    /// Find the nearest point using a quintic solver.
-    ///
-    /// The polynomial `|self - p|^2` has degree 6, so we find its critical
-    /// points and evaluate them all to find the best one.
     fn nearest(&self, p: Point, accuracy: f64) -> Nearest {
         fn eval_t(p: Point, t_best: &mut f64, r_best: &mut Option<f64>, t: f64, p0: Point) {
             let r = (p0 - p).hypot2();
-            if r_best.map(|r_best| r < r_best).unwrap_or(true) {
+
+            if match r_best.map(|r_best| r < r_best) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => true,
+            } {
                 *r_best = Some(r);
                 *t_best = t;
             }
@@ -702,14 +699,14 @@ impl ParamCurveNearest for CubicBez {
         let mut r_best = None;
         let mut t_best = 0.0;
 
-        // Reparameterize `self - p` as q0 + q1 t + q2 t^2 + q3 t^3.
+
         let q0 = self.p0 - p;
         let q1 = 3.0 * (self.p1 - self.p0);
         let q2 = 3.0 * (self.p0.to_vec2() - 2.0 * self.p1.to_vec2() + self.p2.to_vec2());
         let q3 = -self.p0.to_vec2() + 3.0 * self.p1.to_vec2() - 3.0 * self.p2.to_vec2()
             + self.p3.to_vec2();
 
-        // Coefficients of the degree-5 polynomial (self - p) \cdot tangent.
+
         let c0 = q0.dot(q1);
         let c1 = q1.hypot2() + 2.0 * q2.dot(q0);
         let c2 = 3.0 * (q2.dot(q1) + q3.dot(q0));
@@ -723,7 +720,7 @@ impl ParamCurveNearest for CubicBez {
             eval_t(p, &mut t_best, &mut r_best, t, self.eval(t));
         }
 
-        // If we found all 5 critical points, we can skip evaluating the endpoints.
+
         if roots.len() != 5 {
             eval_t(p, &mut t_best, &mut r_best, 0.0, self.p0);
             eval_t(p, &mut t_best, &mut r_best, 1.0, self.p3);
@@ -745,12 +742,14 @@ impl ParamCurveExtrema for CubicBez {
             let b = 2.0 * (d1 - d0);
             let c = d0;
             let roots = solve_quadratic(c, b, a);
+
             for &t in &roots {
                 if t > 0.0 && t < 1.0 {
                     result.push(t);
                 }
             }
         }
+
         let mut result = FixedVec::new();
         let d0 = self.p1 - self.p0;
         let d1 = self.p2 - self.p1;
@@ -784,39 +783,38 @@ impl Iterator for ToQuads {
         if self.i == self.n {
             return None;
         }
+
         let t0 = self.i as f64 / self.n as f64;
-        let t1 = (self.i + 1) as f64 / self.n as f64;
+        let t1 = self.i.wrapping_add(1) as f64 / self.n as f64;
         let seg = self.c.subsegment(t0..t1);
         let p1x2 = 3.0 * seg.p1.to_vec2() - seg.p0.to_vec2();
         let p2x2 = 3.0 * seg.p2.to_vec2() - seg.p3.to_vec2();
         let result = QuadBez::new(seg.p0, ((p1x2 + p2x2) / 4.0).to_point(), seg.p3);
-        self.i += 1;
+
+        match (1, &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some((t0, t1, result))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.n - self.i;
+        let remaining = self.n.wrapping_sub(self.i);
         (remaining, Some(remaining))
     }
 }
 
-/// Convert multiple cubic Bézier curves to quadratic splines.
-///
-/// Ensures that the resulting splines have the same number of control points.
-///
-/// Rust port of cu2qu [cubic_approx_quadratic](https://github.com/fonttools/fonttools/blob/3b9a73ff8379ab49d3ce35aaaaf04b3a7d9d1655/Lib/fontTools/cu2qu/cu2qu.py#L322)
+#[must_use]
 pub fn cubics_to_quadratic_splines(curves: &[CubicBez], accuracy: f64) -> Option<Vec<QuadSpline>> {
     let mut result = Vec::new();
     let mut split_order = 0;
 
     while split_order <= MAX_SPLINE_SPLIT {
-        split_order += 1;
+        split_order = ::core::primitive::usize::wrapping_add(split_order, 1);
         result.clear();
 
-        for curve in curves {
+        'over_curve_2: for curve in curves {
             match curve.approx_spline_n(split_order, accuracy) {
                 Some(spline) => result.push(spline),
-                None => break,
+                None => break 'over_curve_2,
             }
         }
 
@@ -824,8 +822,10 @@ pub fn cubics_to_quadratic_splines(curves: &[CubicBez], accuracy: f64) -> Option
             return Some(result);
         }
     }
+
     None
 }
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn cubicbez_deriv() {
-        // y = x^2
+
         let c = CubicBez::new(
             (0.0, 0.0),
             (1.0 / 3.0, 0.0),
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn cubicbez_arclen() {
-        // y = x^2
+
         let c = CubicBez::new(
             (0.0, 0.0),
             (1.0 / 3.0, 0.0),
@@ -876,7 +876,7 @@ mod tests {
 
     #[test]
     fn cubicbez_inv_arclen() {
-        // y = x^2 / 100
+
         let c = CubicBez::new(
             (0.0, 0.0),
             (100.0 / 3.0, 0.0),
@@ -897,7 +897,7 @@ mod tests {
                 );
             }
         }
-        // corner case: user passes accuracy larger than total arc length
+
         let accuracy = true_arclen * 1.1;
         let arc = true_arclen * 0.5;
         let t = c.inv_arclen(arc, accuracy);
@@ -922,7 +922,7 @@ mod tests {
     #[test]
     #[allow(clippy::float_cmp)]
     fn cubicbez_signed_area_linear() {
-        // y = 1 - x
+
         let c = CubicBez::new(
             (1.0, 0.0),
             (2.0 / 3.0, 1.0 / 3.0),
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn cubicbez_signed_area() {
-        // y = 1 - x^3
+
         let c = CubicBez::new((1.0, 0.0), (2.0 / 3.0, 1.0), (1.0 / 3.0, 1.0), (0.0, 1.0));
         let epsilon = 1e-12;
         assert!((c.signed_area() - 0.75).abs() < epsilon);
@@ -955,7 +955,7 @@ mod tests {
                 "got {result:?} expected {expected}"
             );
         }
-        // y = x^3
+
         let c = CubicBez::new((0.0, 0.0), (1.0 / 3.0, 0.0), (2.0 / 3.0, 0.0), (1.0, 1.0));
         verify(c.nearest((0.1, 0.001).into(), 1e-6), 0.1);
         verify(c.nearest((0.2, 0.008).into(), 1e-6), 0.2);
@@ -972,8 +972,8 @@ mod tests {
         let a = Affine::rotate(0.5);
         verify((a * c).nearest(a * Point::new(0.1, 0.001), 1e-6), 0.1);
 
-        // Here's a case that tripped up the old solver because the start is close to
-        // degenerate and the end is actually degenerate; see #446.
+
+
         let curve = CubicBez::new(
             (461.0, 123.0),
             (460.99999999999994, 123.00000000000004),
@@ -989,7 +989,7 @@ mod tests {
         assert!((q - p).hypot() <= (r - p).hypot() + eps);
     }
 
-    // ensure to_quads returns something given collinear points
+
     #[test]
     fn degenerate_to_quads() {
         let c = CubicBez::new((0., 9.), (6., 6.), (12., 3.0), (18., 0.0));
@@ -999,7 +999,7 @@ mod tests {
 
     #[test]
     fn cubicbez_extrema() {
-        // y = x^2
+
         let q = CubicBez::new((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0));
         let extrema = q.extrema();
         assert_eq!(extrema.len(), 1);
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn cubicbez_toquads() {
-        // y = x^3
+
         let c = CubicBez::new((0.0, 0.0), (1.0 / 3.0, 0.0), (2.0 / 3.0, 0.0), (1.0, 1.0));
         for i in 0..10 {
             let accuracy = 0.1f64.powi(i);
@@ -1123,9 +1123,9 @@ mod tests {
 
     #[test]
     fn cubicbez_approx_spline_div_exact() {
-        // Ensure rounding behavior for division matches fonttools
-        // cu2qu.
-        // See <https://github.com/linebender/kurbo/issues/272>
+
+
+
         let cubic = CubicBez::new(
             Point::new(408.0, 321.0),
             Point::new(408.0, 452.0),
@@ -1137,8 +1137,8 @@ mod tests {
             spline.points(),
             &[
                 Point::new(408.0, 321.0),
-                // Previous behavior produced 386.49999999999994 for the
-                // y coordinate leading to inconsistent rounding.
+
+
                 Point::new(408.0, 386.5),
                 Point::new(368.16666666666663, 495.0833333333333),
                 Point::new(301.0, 560.0),
@@ -1165,7 +1165,7 @@ mod tests {
 
     #[test]
     fn cubic_to_quadratic_matches_python() {
-        // from https://github.com/googlefonts/fontmake-rs/issues/217
+
         let cubic = CubicBez {
             p0: (796.0, 319.0).into(),
             p1: (727.0, 314.0).into(),
@@ -1173,10 +1173,10 @@ mod tests {
             p3: (106.0, 303.0).into(),
         };
 
-        // FontTools can approximate this curve successfully in 7 splits, we can too
+
         assert!(cubic.approx_spline_n(7, 1.0).is_some());
 
-        // FontTools can solve this with accuracy 0.001, we can too
+
         assert!(cubics_to_quadratic_splines(&[cubic], 0.001).is_some());
     }
 
@@ -1194,7 +1194,7 @@ mod tests {
         let p1 = Point::new(5.0, 5.1);
         let cubic = CubicBez::new(p0, p0, p0, p1);
         let quads = cubics_to_quadratic_splines(&[cubic], 0.1).unwrap();
-        // a single quadratic bezier approximates this cubic for the given tolerance
+
         assert_eq!(quads, [QuadSpline::new(vec![p0, p0, p1])]);
     }
 
@@ -1204,8 +1204,8 @@ mod tests {
         let p1 = Point::new(5.0, 5.1);
         let cubic = CubicBez::new(p0, p0, p0, p1);
         let quads = cubics_to_quadratic_splines(&[cubic], 0.01).unwrap();
-        // 2 quadratic off-curves are required to approximate the same cubic
-        // given the smaller tolerance
+
+
         assert_eq!(
             quads,
             [QuadSpline::new(vec![p0, p0, (5.0, 5.025).into(), p1])]
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn cubics_to_quadratic_splines_matches_python() {
-        // https://github.com/linebender/kurbo/pull/273
+
         let light = CubicBez::new((378., 608.), (378., 524.), (355., 455.), (266., 455.));
         let regular = CubicBez::new((367., 607.), (367., 511.), (338., 472.), (243., 472.));
         let bold = CubicBez::new(
@@ -1237,7 +1237,7 @@ mod tests {
                 QuadSpline::new(vec![
                     (367.0, 607.0).into(),
                     (367.0, 559.0).into(),
-                    // Previous behavior produced 496.5 for the y coordinate
+
                     (344.5833333333333, 499.49999999999994).into(),
                     (290.5, 472.0).into(),
                     (243.0, 472.0).into(),

@@ -399,6 +399,7 @@ impl Default for Grain {
 
 #[derive(Default)]
 #[repr(C)]
+#[doc = "Lock rank 2."]
 pub(crate) struct TaskThreadDataDelayedFg {
   pub in_0: Rav1dPicture,
   pub out: Rav1dPicture,
@@ -407,9 +408,14 @@ pub(crate) struct TaskThreadDataDelayedFg {
 }
 
 #[derive(Default)]
+#[doc = "Lock rank 3."]
+#[doc = "The scheduler precedes frame data. Workers release frame views before returning to the scheduler, including on failed submissions."]
+pub(crate) struct Scheduler;
+
+#[derive(Default)]
 #[repr(C)]
 pub(crate) struct TaskThreadData {
-  pub lock: Mutex<()>,
+  pub lock: Mutex<Scheduler>,
   pub cond: Condvar,
   pub first: AtomicU32,
   pub cur: RelaxedAtomic<u32>,
@@ -532,6 +538,7 @@ impl From<bool> for DecoderStopState {
 }
 
 #[derive(Default)]
+#[doc = "Lock rank 1."]
 pub struct Rav1dState {
   pub(crate) tiles: Vec<Rav1dTileGroup>,
   pub(crate) n_tiles: c_int,
@@ -618,6 +625,7 @@ pub struct Rav1dContext {
 
   pub(crate) logger: Option<Rav1dLogger>,
 
+  #[doc = "Lock rank 6."]
   pub(crate) stop: Mutex<Option<DecoderStopToken>>,
 }
 
@@ -724,9 +732,7 @@ impl Rav1dTask {
     &self,
     next: Rav1dTaskIndex,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      self.next.store(next, Ordering::SeqCst)
-    };
+    self.next.store(next, Ordering::SeqCst);
 
     Ok(())
   }
@@ -1150,11 +1156,13 @@ impl From<bool> for FrameStageProgress {
 #[derive(Default)]
 #[repr(C)]
 pub(crate) struct Rav1dFrameContextTaskThread {
+  #[doc = "Lock rank 6."]
   pub lock: Mutex<()>,
   pub cond: Condvar,
   pub tasks: Rav1dTasks,
   pub initialization: Atomic<FrameStageProgress>,
   pub stage_completion: [Atomic<FrameStageProgress>; 2],
+  #[doc = "Lock rank 6."]
   pub retval: Mutex<Option<Rav1dError>>,
   pub slot_phase: Atomic<FrameSlotPhase>,
   pub update_set: RelaxedAtomic<bool>,
@@ -1167,6 +1175,7 @@ pub(crate) struct Rav1dFrameContextFrameThreadProgress {
   pub entropy: AtomicI32,
   pub deblock: AtomicI32,
   pub frame: RwLock<Vec<AtomicU32>>,
+  #[doc = "Lock rank 6."]
   pub copy_lpf: RwLock<Vec<AtomicU32>>,
 }
 
@@ -1199,6 +1208,7 @@ impl Rav1dFrameContext {
 
 #[derive(Default)]
 #[repr(C)]
+#[doc = "Lock rank 4."]
 pub(crate) struct Rav1dFrameData {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
@@ -1590,10 +1600,6 @@ pub type CoefficientScratch<T> = [T; 32 * 32];
 pub struct Cf(CoefficientScratch<i32>);
 
 impl Cf {
-  pub fn select<BD: BitDepth>(&self) -> Rav1dResult<&CoefficientScratch<BD::Coef>> {
-    scratch_prefix(IntoBytes::as_bytes(&self.0))
-  }
-
   pub fn select_mut<BD: BitDepth>(&mut self) -> Rav1dResult<&mut CoefficientScratch<BD::Coef>> {
     scratch_prefix_mut(IntoBytes::as_mut_bytes(&mut self.0))
   }
@@ -1825,6 +1831,7 @@ pub struct Bxy {
 }
 
 #[repr(C)]
+#[doc = "Lock rank 5."]
 pub(crate) struct Rav1dTaskContext {
   pub tile_index: u32,
   pub b: Bxy,

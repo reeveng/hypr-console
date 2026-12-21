@@ -1,30 +1,36 @@
-//! A program with a window of its own rather than a card.
-//!
-//! Books and notes draw on `console-draw-surface` themselves, and each wrote
-//! their own document drawing and input handling. The window driver shares
-//! frame invalidation, waiting, and session reporting.
+//! Document windows share launch, session reporting, frame invalidation and shutdown.
+//! Applications restore their own documents and decide when their position changes.
 
+use console_core_places::LocalPlaces;
 use console_core_places::session::LocalSessions;
 use console_core_time::Duration;
 use std::fmt::Display;
-use std::os::fd::BorrowedFd;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use console_core_arguments::Command;
-use console_core_atomic_writes::Unwritten;
-use console_core_geometry::Size;
+use console_core_arguments::{Command, CommandLine, NoSubcommand, read, run_main};
+use console_core_color::Oklch;
+use console_core_color::palette::{PaletteError, Wearing};
+use console_core_geometry::{Point, Size};
 use console_core_internal_programs::InternalProgram;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
+use console_core_number_conversion::toward_zero_i32;
+use console_core_shapes::{Edge, Panel, Round, Shape};
 use console_core_state_machine::SingleEffectMachine;
 use console_draw_surface::{
-  Closed, KeyPress, Keysym, PhysicalKeyPress, PointerEvent, Surface, SurfaceError,
+  Closed, KeyPress, Keysym, PhysicalKeyPress, PointerEvent, Surface, SurfaceError, Window,
+  WindowCloseRequest,
 };
 
-use crate::card::refusal;
 use crate::frame_target::{Frame, Request, Scene, Target};
 use crate::keys::{Driving, Navigation, NavigationEffect, NavigationInput, NavigationKeys};
+use crate::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
 use crate::picker::{self, Alone};
+use crate::ui::{field, theme};
+
+mod session;
+pub use session::Session;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Update {
@@ -33,16 +39,53 @@ pub enum Update {
   Exit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edits {
+  Saved,
+  Unsaved,
+}
+
+impl Edits {
+  #[doc = "Only an explicit choice to discard may abandon an edit that failed to save."]
+  pub fn confirm_close(self) -> Result<ActionOutcome, Never> {
+    match self {
+      Self::Saved => return Ok(ActionOutcome::Close),
+      Self::Unsaved => {}
+    }
+
+    let (discard, choice) = std::sync::mpsc::sync_channel(1);
+    let build = move || {
+      let Ok(cancel) = Handler::call(|_| ActionOutcome::Close);
+      let Ok(accept) = Handler::call(move |_| {
+        let _once = discard.try_send(ActionOutcome::Close);
+        ActionOutcome::Close
+      });
+      let Ok(keep) = Row::new("Keep editing", Aside(""), cancel);
+      let Ok(lose) = Row::new("Discard changes", Aside(""), accept);
+      let Ok(page) = Page::new("Discard unsaved changes?", Rows::Fixed(vec![keep, lose]));
+      vec![page]
+    };
+    let Ok(()) = crate::surface::show_modal(build);
+
+    Ok(match choice.try_iter().next() {
+      Some(answer) => answer,
+      None => ActionOutcome::Stay,
+    })
+  }
+}
+
 pub trait Responder {
-  fn key_pressed(&mut self, key: Keysym, room: Size<u32>) -> Result<Update, Never>;
+  fn key_pressed(&mut self, key: Keysym, room: Size<u32>) -> Result<Update, Never> {
+    let Ok(press) = KeyPress::unmodified(key);
+
+    self.key_pressed_with_modifiers(press, room)
+  }
 
   fn key_pressed_with_modifiers(
     &mut self,
     press: KeyPress,
     room: Size<u32>,
-  ) -> Result<Update, Never> {
-    self.key_pressed(press.key, room)
-  }
+  ) -> Result<Update, Never>;
 
   fn physical_key_pressed(
     &mut self,
@@ -55,20 +98,65 @@ pub trait Responder {
   fn pointer_event(&mut self, event: PointerEvent, room: Size<u32>) -> Result<Update, Never>;
 }
 
-pub fn open<E: Display>(
-  asked: &[String],
+pub struct Launch {
+  pub home: PathBuf,
+  pub wearing: Wearing,
+  pub line: CommandLine<NoSubcommand>,
+}
+
+pub trait Document: Responder + Sized {
+  const TITLE: &'static str;
+
+  fn start(launch: Launch) -> Result<Self, Never>;
+
+  fn clipboard(&self) -> Result<&field::clipboard::Clipboard, Never>;
+
+  fn drive(&mut self, surface: &mut Surface, session: &mut Session) -> Result<(), SurfaceError>;
+
+  fn edits(&self) -> Result<Edits, Never>;
+
+  fn finish(&mut self) -> Result<(), Never>;
+}
+
+enum WindowError {
+  NoHome(&'static str),
+  Palette(PaletteError),
+  Surface(SurfaceError),
+}
+
+impl Display for WindowError {
+  fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::NoHome(title) => write!(to, "HOME is not set, so there is no {title} folder"),
+      Self::Palette(fault) => write!(to, "{fault}"),
+      Self::Surface(fault) => write!(to, "{fault}"),
+    }
+  }
+}
+
+pub fn open<App: Document>(
+  arguments: &[String],
   program: InternalProgram,
   command: &Command,
-  run: fn(&[String]) -> Result<(), E>,
 ) -> Result<ExitCode, Never> {
-  let Ok(refusing) = refusal(command, asked);
-
-  match refusing {
-    Some(code) => return Ok(code),
-    None => {}
-  }
-
   let Ok(named) = program.name();
+  let Ok(code) = run_main(
+    command,
+    arguments,
+    |asked| read(command, asked),
+    |line| launch::<App>(arguments, named, command, line),
+  );
+  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
+
+  Ok(code)
+}
+
+fn launch<App: Document>(
+  asked: &[String],
+  named: &'static str,
+  command: &Command,
+  line: CommandLine<NoSubcommand>,
+) -> Result<ExitCode, Never> {
   let Ok(alone) = picker::alone_as(named, asked);
 
   match alone {
@@ -76,24 +164,60 @@ pub fn open<E: Display>(
     Alone::No => return Ok(ExitCode::SUCCESS),
   }
 
-  Ok(match run(asked) {
+  let Ok(mut session) = Session::new(command.name);
+
+  Ok(match run::<App>(named, line, &mut session) {
     Ok(()) => ExitCode::SUCCESS,
     Err(fault) => {
       console_core_logging::warn!("{named}: {fault}");
-
       ExitCode::FAILURE
     }
   })
 }
 
+fn run<App: Document>(
+  named: &str,
+  line: CommandLine<NoSubcommand>,
+  session: &mut Session,
+) -> Result<(), WindowError> {
+  let Ok(location) = LocalPlaces::run(console_core_places::home());
+  let home = location.ok_or(WindowError::NoHome(App::TITLE))?;
+  let mut surface = Surface::run(Surface::connect()).map_err(WindowError::Surface)?;
+  let Ok(()) = surface.accept_context_presses();
+  let window = Window {
+    app_id: named.to_owned(),
+    title: App::TITLE.to_owned(),
+  };
+  surface
+    .perform(Surface::request_window(&window))
+    .map_err(WindowError::Surface)?;
+
+  let wearing = theme::LocalPalette::run(theme::current()).map_err(WindowError::Palette)?;
+  let Ok(mut app) = App::start(Launch {
+    home,
+    wearing,
+    line,
+  });
+  surface
+    .perform(Surface::configured())
+    .map_err(WindowError::Surface)?;
+
+  let ended = app.drive(&mut surface, session);
+  let Ok(()) = surface.perform(Surface::hide());
+  let Ok(()) = app.finish();
+
+  ended.map_err(WindowError::Surface)
+}
+
 #[doc = "Drive a window until its event handler or the application closes it."]
 #[doc = "The presentation callback receives the resolved action on every turn, including exit."]
-#[doc = "The event callback returns None when the window closes."]
-pub fn drive<App>(
+#[doc = "The event callback receives physical input after each wakeup while the window is open."]
+pub fn drive<App: Document>(
   app: &mut App,
   surface: &mut Surface,
-  present: impl FnMut(&mut App, &mut Surface, Update) -> Result<(), Never>,
-  events: impl FnMut(&mut App, &mut Surface) -> Result<Option<Update>, SurfaceError>,
+  timeout: Option<Duration>,
+  present: impl FnMut(&mut App, &mut Surface, Update) -> Result<(), SurfaceError>,
+  events: impl FnMut(&mut App, &mut Surface, Size<u32>, Update) -> Result<Update, Never>,
 ) -> Result<(), SurfaceError> {
   let Ok(initial) = Frame::initialize(&None, None);
   let ended = iterate(
@@ -101,32 +225,36 @@ pub fn drive<App>(
     |(state, drawing, mut show, mut receive, update, frame)| {
       let scene = match update {
         Update::Exit => {
-          let Ok(()) = show(state, drawing, Update::Exit);
-          return Ok(Step::Halt(Ok(())));
+          let Ok(edits) = state.edits();
+          let Ok(outcome) = edits.confirm_close();
+
+          match outcome {
+            ActionOutcome::Close => return Ok(Step::Halt(show(state, drawing, Update::Exit))),
+            ActionOutcome::Stay => Scene::Different,
+          }
         }
         Update::Redraw => Scene::Different,
         Update::None => Scene::Same,
       };
       let Ok(room) = logical_size(drawing);
       let Ok(target) = Target::at(drawing, room);
-      let Ok(turn) = Frame::handle(frame, Request::Display(target, scene));
-      let drawn = match turn.effect.is_none().then_some(Update::None) {
-        None => {
-          let context = (&mut *state, &mut *drawing, &mut show);
-          let Ok(submitted) = Frame::submit(turn, context, |(content, canvas, paint), _| {
-            paint(content, canvas, Update::Redraw)
-          });
-          submitted
-        }
-        Some(unchanged) => {
-          let Ok(()) = show(state, drawing, unchanged);
-          turn.state
-        }
-      };
+      let context = (&mut *state, &mut *drawing, &mut show);
+      let Ok(drawn) = present_frame(
+        frame,
+        target,
+        scene,
+        context,
+        |(content, canvas, paint), action| paint(content, canvas, action),
+      );
 
-      Ok(match receive(state, drawing) {
-        Ok(Some(next)) => Step::Again((state, drawing, show, receive, next, drawn)),
-        Ok(None) => Step::Halt(Ok(())),
+      Ok(match wait(state, drawing, timeout) {
+        Ok(Wake::Input(size)) => {
+          let Ok(input) = handle_input(state, drawing, size);
+          let Ok(next) = receive(state, drawing, size, input);
+          Step::Again((state, drawing, show, receive, next, drawn))
+        }
+        Ok(Wake::Close) => Step::Again((state, drawing, show, receive, Update::Exit, drawn)),
+        Ok(Wake::Ended) => Step::Halt(Ok(())),
         Err(fault) => Step::Halt(Err(fault)),
       })
     },
@@ -138,18 +266,55 @@ pub fn drive<App>(
   }
 }
 
-pub fn wait(
+fn present_frame<Context>(
+  frame: Frame,
+  target: Target,
+  scene: Scene,
+  context: Context,
+  show: impl FnOnce(Context, Update) -> Result<(), SurfaceError>,
+) -> Result<Frame, Never> {
+  let Ok(turn) = Frame::handle(frame, Request::Display(target, scene));
+  let shown = match turn.effect.is_none().then_some(Update::None) {
+    Some(unchanged) => show(context, unchanged).map(|()| turn.state),
+    None => Frame::submit(turn, context, |content, _| show(content, Update::Redraw)),
+  };
+
+  Ok(match shown {
+    Ok(submitted) => submitted,
+    Err(fault) => {
+      console_core_logging::warn!("the document frame could not be drawn: {fault}");
+      Frame::Waiting
+    }
+  })
+}
+
+enum Wake {
+  Input(Size<u32>),
+  Close,
+  Ended,
+}
+
+fn wait(
+  app: &impl Document,
   surface: &mut Surface,
-  descriptors: &[BorrowedFd<'_>],
   timeout: Option<Duration>,
-) -> Result<Option<Size<u32>>, SurfaceError> {
-  surface.perform(Surface::wait(descriptors, timeout))?;
+) -> Result<Wake, SurfaceError> {
+  let Ok(clipboard) = app.clipboard();
+  let Ok(descriptor) = clipboard.descriptor();
+  surface.perform(Surface::wait(descriptor.as_slice(), timeout))?;
+
+  let Ok(request) = surface.take_window_close_request();
+
+  match request {
+    WindowCloseRequest::Pending => return Ok(Wake::Close),
+    WindowCloseRequest::Absent => {}
+  }
 
   match surface.closed() {
-    Ok(Closed::Yes) => Ok(None),
+    Ok(Closed::Yes) => Ok(Wake::Ended),
     Ok(Closed::No) => {
       let Ok(size) = logical_size(surface);
-      Ok(Some(size))
+      Ok(Wake::Input(size))
     }
   }
 }
@@ -166,27 +331,45 @@ pub fn logical_size(surface: &Surface) -> Result<Size<u32>, Never> {
   })
 }
 
-pub fn report_session(
-  application: &str,
-  reported: &mut Option<Vec<String>>,
-  arguments: Vec<String>,
-) -> Result<(), Unwritten> {
-  match ::core::cmp::Ord::cmp(
-    &::core::convert::identity(reported.as_ref()),
-    &::core::convert::identity(Some(&arguments)),
-  ) {
-    ::core::cmp::Ordering::Equal => return Ok(()),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
+pub fn session_path(path: &Path) -> Result<Option<String>, Never> {
+  match std::path::absolute(path) {
+    Ok(at) => Ok(at.to_str().map(str::to_owned)),
+    Err(fault) => {
+      console_core_logging::warn!("saving the session path {}: {fault}", path.display());
+      Ok(None)
+    }
   }
-
-  let words: Vec<_> = arguments.iter().map(String::as_str).collect();
-  LocalSessions::run(console_core_places::session::publish(application, &words))?;
-  *reported = Some(arguments);
-
-  Ok(())
 }
 
-pub fn handle_input(
+pub fn point_of(at: (f64, f64)) -> Result<Point<i32>, Never> {
+  let Ok(across) = toward_zero_i32(at.0);
+  let Ok(down) = toward_zero_i32(at.1);
+
+  Ok(Point { x: across, y: down })
+}
+
+pub fn background(room: Size<u32>, fill: Oklch) -> Result<Shape, Never> {
+  Ok(Shape::Panel(Panel {
+    at: Point { x: 0, y: 0 },
+    size: room,
+    round: Round(0),
+    fill,
+    edge: Edge::None,
+  }))
+}
+
+pub fn redraw(
+  surface: &mut Surface,
+  room: Size<u32>,
+  shapes: &[Shape],
+  who: &str,
+) -> Result<(), SurfaceError> {
+  let Ok(painting) = console_draw_painting::painter(room, shapes, who);
+
+  surface.perform(Surface::redraw(painting))
+}
+
+fn handle_input(
   responder: &mut impl Responder,
   surface: &mut Surface,
   room: Size<u32>,
@@ -234,4 +417,30 @@ pub fn merge(was: Update, now: Update) -> Result<Update, Never> {
     (Update::Redraw, _) | (_, Update::Redraw) => Update::Redraw,
     (Update::None, Update::None) => Update::None,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_failed_redraw_retries_even_without_another_change() {
+    let target = Target::EXAMPLE;
+    let Ok(failed) = present_frame(
+      Frame::Submitted(target),
+      target,
+      Scene::Different,
+      (),
+      |(), action| {
+        assert_eq!(action, Update::Redraw);
+        Err(SurfaceError::Hung)
+      },
+    );
+    let Ok(retried) = present_frame(failed, target, Scene::Same, (), |(), action| {
+      assert_eq!(action, Update::Redraw);
+      Ok(())
+    });
+    let Ok(quiet) = Frame::handle(retried, Request::Display(target, Scene::Same));
+    assert!(quiet.effect.is_none());
+  }
 }

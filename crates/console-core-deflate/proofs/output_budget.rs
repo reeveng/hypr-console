@@ -52,3 +52,32 @@ fn exceeding_the_output_budget_leaves_the_buffer_untouched() {
   assert_eq!(output.written, 0);
   assert!(output.bytes.is_empty());
 }
+
+// The last byte must come from the copy itself. Keep spare capacity so
+// verification exercises the decoder without modeling allocator growth.
+#[kani::proof]
+#[kani::unwind(5)]
+fn overlapping_copy_repeats_the_original_suffix() {
+  let [a, b, c]: [u8; 3] = kani::any();
+  let mut bytes = alloc::vec![a, b, c, 0, 0, 0];
+  bytes.truncate(3);
+  let mut output = Output {
+    bytes,
+    written: 3,
+    most: 6,
+  };
+  let result = output.copy_back(BackReference {
+    distance: 2,
+    length: 3,
+  });
+  assert_eq!(result, Ok(()));
+  assert_eq!(output.written, 6);
+  assert_eq!(output.bytes.len(), 6);
+  assert_eq!(output.bytes[0], a);
+  assert_eq!(output.bytes[1], b);
+  assert_eq!(output.bytes[2], c);
+  assert_eq!(output.bytes[3], b);
+  assert_eq!(output.bytes[4], c);
+  assert_eq!(output.bytes[5], b);
+  kani::cover!(b != c);
+}

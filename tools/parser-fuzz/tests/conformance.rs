@@ -1,7 +1,8 @@
 use std::io::{Cursor, Read, Write};
 
-use console_concurrency::{Cores, for_each};
+use console_concurrency::for_each;
 use console_core_extensible_markup::{Document, Dtd, ParsingOptions};
+use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -26,7 +27,7 @@ const PNG_SUITE: &[(&str, &[u8])] = &[
 
 #[test]
 fn pngsuite_pixels_match_the_reference_decoder() -> Result<(), Failure> {
-  let Ok(cores) = Cores::counted();
+  let Ok(cores) = SystemProcessorBudget::run(cores());
   let compared = for_each(cores, PNG_SUITE, |(name, bytes)| {
     let ours =
       console_core_portable_network_graphics_files::decoded_rgba(bytes, console_core_portable_network_graphics_files::Reduction::HighByte)?;

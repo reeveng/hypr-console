@@ -578,19 +578,8 @@ mod tests {
   }
 
   fn texts(shapes: &[Shape]) -> Result<Vec<String>, Never> {
-    Ok(
-      shapes
-        .iter()
-        .filter_map(|shape| match shape {
-          Shape::Text(text) => Some(text.said.clone()),
-          Shape::Panel(_)
-          | Shape::Picture(_)
-          | Shape::Cropped(_)
-          | Shape::Line(_)
-          | Shape::Clip(_) => None,
-        })
-        .collect(),
-    )
+    let Ok(runs) = console_core_shapes::text_runs(shapes);
+    Ok(runs.map(|text| text.said.clone()).collect())
   }
 
   fn lines(shapes: &[Shape]) -> Result<Vec<Line>, Never> {

@@ -3444,14 +3444,14 @@ fn existing_picture(
 
 enum ReferenceHeader {
   Stored,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for ReferenceHeader {
   fn from(stored: bool) -> Self {
     match stored {
       true => Self::Stored,
-      false => Self::Missing,
+      false => Self::Absent,
     }
   }
 }
@@ -3461,7 +3461,7 @@ fn release_reference_picture(
 ) -> Result<(), console_core_never::Never> {
   match ReferenceHeader::from(picture.p.frame_hdr.is_some()) {
     ReferenceHeader::Stored => drop(mem::take(picture)),
-    ReferenceHeader::Missing => {}
+    ReferenceHeader::Absent => {}
   }
 
   Ok(())

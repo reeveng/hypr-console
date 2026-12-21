@@ -23,7 +23,7 @@ impl std::error::Error for Sessionless {}
 
 use crate::Effect;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<LocationService: Locations>() -> impl Effect<PathBuf, Sessionless, LocationService>
 {
   |locations: &mut LocationService| {

@@ -11,7 +11,7 @@ workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 archmage = { version = "0.9.29", features = ["macros", "avx512"] }
-console-core-aomedia-video-1-digital-signal-processing.workspace = true
+console-core-aomedia-video-1-digital-signal-processing-scalar.workspace = true
 console-core-number-conversion.workspace = true
 console-core-never.workspace = true
 console-core-video-interpolation.workspace = true

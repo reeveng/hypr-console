@@ -9,17 +9,14 @@ use crate::error::{Error, Result};
 use crate::ids::*;
 use crate::track::TrackKind;
 
-/// Lacing used for audio tracks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LacingMode {
     None,
     Xiph,
     Ebml,
-    /// Fixed-size lacing when consecutive frames have equal sizes, otherwise EBML lacing.
     FixedOrEbml,
 }
 
-/// Track description for [`MkvWriter`].
 #[derive(Clone, Debug)]
 pub struct TrackSpec {
     pub kind: TrackKind,
@@ -28,9 +25,7 @@ pub struct TrackSpec {
     pub default_duration_ns: Option<u64>,
     pub language: Option<String>,
     pub name: Option<String>,
-    /// Pixel width/height for video tracks.
     pub video_size: Option<(u32, u32)>,
-    /// (sampling frequency, channels, bit depth) for audio tracks.
     pub audio: Option<(f64, u64, Option<u64>)>,
     pub codec_delay_ns: u64,
     pub seek_pre_roll_ns: u64,
@@ -53,17 +48,12 @@ impl TrackSpec {
     }
 }
 
-/// Muxer options.
 #[derive(Clone, Debug)]
 pub struct MuxOptions {
-    /// `webm` or `matroska`.
     pub doc_type: String,
-    /// Nanoseconds per tick (default 1 000 000).
     pub timestamp_scale: u64,
-    /// Start a new cluster at the next video keyframe (or any frame without video) after this long.
     pub cluster_duration_ns: u64,
     pub lacing: LacingMode,
-    /// Maximum frames per laced block.
     pub max_lace_frames: usize,
     pub title: Option<String>,
     pub writing_app: String,
@@ -119,7 +109,6 @@ struct Pending {
 
 const SEEK_HEAD_SPACE: usize = 128;
 
-/// Streaming Matroska/WebM writer.
 pub struct MkvWriter<W: Write + Seek> {
     w: W,
     opts: MuxOptions,
@@ -134,7 +123,7 @@ pub struct MkvWriter<W: Write + Seek> {
     cluster_ts: Option<i64>,
     cluster_start_ns: i64,
     pending: Option<Pending>,
-    cues: Vec<(u64, u64, u64)>, // (time ticks, track number, cluster position)
+    cues: Vec<(u64, u64, u64)>,
     cued_tracks_in_cluster: Vec<bool>,
     end_ns: i64,
     has_video: bool,
@@ -162,7 +151,6 @@ impl<W: Write + Seek> MkvWriter<W> {
         let segment_data_start = base + out.len() as u64;
         let seek_head_pos = segment_data_start;
         void(&mut out, SEEK_HEAD_SPACE);
-        // Info
         let info_pos = base + out.len() as u64;
         let mut info = Vec::new();
         el_uint(&mut info, TIMESTAMP_SCALE, opts.timestamp_scale);
@@ -171,13 +159,12 @@ impl<W: Write + Seek> MkvWriter<W> {
         if let Some(t) = &opts.title {
             el_str(&mut info, TITLE, t);
         }
-        let dur_off_in_info = info.len() + 2 + 1; // ID (2) + size (1)
+        let dur_off_in_info = info.len() + 2 + 1;
         el_float(&mut info, DURATION, 0.0);
         write_id(&mut out, INFO);
         write_size(&mut out, info.len() as u64, 1);
         let duration_pos = base + out.len() as u64 + dur_off_in_info as u64;
         out.extend_from_slice(&info);
-        // Tracks
         let tracks_pos = base + out.len() as u64;
         let mut tr = Vec::new();
         for (i, t) in tracks.iter().enumerate() {
@@ -258,12 +245,8 @@ impl<W: Write + Seek> MkvWriter<W> {
         })
     }
 
-    /// Add one frame. `pts_ns` is the presentation time (codec delay is added back for storage);
-    /// frames must be supplied in the desired file order. `duration_ns` forces a BlockGroup with a
-    /// BlockDuration when it differs from the track's DefaultDuration.
     pub fn write_frame(&mut self, track: usize, pts_ns: i64, keyframe: bool, data: &[u8], duration_ns: Option<u64>) -> Result<()> {
         let spec = self.tracks.get(track).ok_or(Error::NoSuchTrack(track))?;
-        // the Matroska ProRes mapping stores frames without the 8-byte `size`+`icpf` header
         let data = if spec.codec_id == "V_PRORES" && data.get(4..8) == Some(b"icpf") { &data[8..] } else { data };
         let scale = self.opts.timestamp_scale as i64;
         let stored_ns = pts_ns + spec.codec_delay_ns as i64;
@@ -276,7 +259,6 @@ impl<W: Write + Seek> MkvWriter<W> {
         let is_video = spec.kind == TrackKind::Video;
         let lacing = spec.kind == TrackKind::Audio && self.opts.lacing != LacingMode::None;
         let explicit_dur = duration_ns.filter(|&d| Some(d) != spec.default_duration_ns);
-        // new cluster?
         let start_new = match self.cluster_ts {
             None => true,
             Some(cts) => {
@@ -291,7 +273,6 @@ impl<W: Write + Seek> MkvWriter<W> {
             el_uint(&mut self.cluster, TIMESTAMP, ts as u64);
         }
         let cts = self.cluster_ts.unwrap_or(0);
-        // cue: video keyframes, or the first frame of each track per cluster when there is no video
         if (is_video && keyframe) || (!self.has_video && !self.cued_tracks_in_cluster[track]) {
             self.cued_tracks_in_cluster[track] = true;
             let pos = self.w.stream_position()? - self.segment_data_start;
@@ -364,7 +345,6 @@ impl<W: Write + Seek> MkvWriter<W> {
                 write_size(&mut block, p.frames[0].len() as u64, 1);
                 for i in 1..n - 1 {
                     let d = p.frames[i].len() as i64 - p.frames[i - 1].len() as i64;
-                    // signed VINT: smallest length whose range holds d
                     let mut len = 1;
                     while len < 8 && d.unsigned_abs() >= (1u64 << (7 * len - 1)) - 1 {
                         len += 1;
@@ -393,7 +373,6 @@ impl<W: Write + Seek> MkvWriter<W> {
         Ok(())
     }
 
-    /// Write Cues, back-patch SeekHead / Segment size / Duration, and return the writer.
     pub fn finish(mut self) -> Result<W> {
         self.flush_cluster()?;
         let cues_pos = self.w.stream_position()?;
@@ -414,7 +393,6 @@ impl<W: Write + Seek> MkvWriter<W> {
             self.w.write_all(&out)?;
         }
         let end = self.w.stream_position()?;
-        // SeekHead
         let mut sh = Vec::new();
         let mut entries = vec![(INFO, self.info_pos), (TRACKS, self.tracks_pos)];
         if has_cues {
@@ -437,11 +415,9 @@ impl<W: Write + Seek> MkvWriter<W> {
         void(&mut out, rest);
         self.w.seek(SeekFrom::Start(self.seek_head_pos))?;
         self.w.write_all(&out)?;
-        // Duration
         let dur = self.end_ns as f64 / self.opts.timestamp_scale as f64;
         self.w.seek(SeekFrom::Start(self.duration_pos))?;
         self.w.write_all(&dur.to_be_bytes())?;
-        // Segment size
         let mut sz = Vec::new();
         write_size(&mut sz, end - self.segment_data_start, 8);
         self.w.seek(SeekFrom::Start(self.segment_size_pos))?;
@@ -499,7 +475,6 @@ mod tests {
         }
         let sub = got.iter().find(|p| p.track == 2).unwrap();
         assert_eq!(sub.duration, 500);
-        // the index agrees with the packet stream
         let f = d.file();
         for (ti, t) in f.tracks.iter().enumerate() {
             let pk: Vec<_> = got.iter().filter(|p| p.track == ti).collect();
@@ -509,7 +484,6 @@ mod tests {
                 assert_eq!(t.samples[i].pts, p.pts);
             }
         }
-        // seeking
         let sp = d.seek(0, 1_230_000_000).unwrap();
         assert_eq!(sp.pts, 1200);
         let p = d.next_packet().unwrap().unwrap();

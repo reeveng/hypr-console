@@ -63,13 +63,12 @@ fn rough_style_from_node_style(node_style: &str, mut keep: impl FnMut(&str) -> b
     out
 }
 
-#[must_use]
-fn parse_css_px_f32(value: Option<&String>, fallback: f32) -> f32 {
-    match value
+fn parse_css_px_f32(value: Option<&String>, fallback: f32) -> ::core::result::Result<f32, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(match value
         .and_then(|raw| match raw.trim_end_matches("px").trim().parse::<f32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => fallback,
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -85,7 +84,7 @@ fn write_swimlane_rect(
     stroke: &str,
 ) -> FlowchartShapeFacetEmissionReceipt {
     if ctx.compatibility.look.as_str() == "handDrawn" {
-        let stroke_width = parse_css_px_f32(
+        let ::core::result::Result::Ok(stroke_width) = parse_css_px_f32(
             compiled.stroke_width.as_ref(),
             match typed_stroke_width {
                 ::core::option::Option::Some(present) => present,

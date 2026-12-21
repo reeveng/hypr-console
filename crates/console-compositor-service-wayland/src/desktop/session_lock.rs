@@ -11,24 +11,23 @@ use ext_session_lock_manager_v1::ExtSessionLockManagerV1;
 use ext_session_lock_surface_v1::ExtSessionLockSurfaceV1;
 use ext_session_lock_v1::ExtSessionLockV1;
 
+#[derive(Default)]
 pub(super) enum Session<Owner = ActiveLock> {
+  #[default]
   Unlocked,
   Blanking(Owner),
   Locked(Owner),
   Abandoned(Abandoned),
-  Recovering { active: Owner, abandoned: Abandoned },
+  Recovering {
+    active: Owner,
+    abandoned: Abandoned,
+  },
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum Abandoned {
   BeforePresentation,
   AfterPresentation,
-}
-
-impl<Owner> Default for Session<Owner> {
-  fn default() -> Self {
-    Self::Unlocked
-  }
 }
 
 impl<Owner> Session<Owner> {
@@ -636,12 +635,18 @@ impl Desktop {
       None => ViewportCommit::default(),
     };
     let existing = slot.and_then(|entry| entry.frame.as_ref());
-    let Ok(content) = slot_lock.attachment(attachment, settings, area.size, existing, &self.pixel_conversion);
+    let Ok(content) = slot_lock.attachment(
+      attachment,
+      settings,
+      area.size,
+      existing,
+      &self.pixel_conversion,
+    );
 
     let Ok(found) = self.surface_mut(&surface.id());
 
     match (content, found) {
-      (Some(pixels), Some(entry)) => entry.cached = Content::Pixels(pixels),
+      (Some(pixels), Some(entry)) => entry.cached = Content::Pixels(pixels, None),
       (None, _) | (Some(_), None) => {}
     }
 

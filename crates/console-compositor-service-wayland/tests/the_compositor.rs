@@ -1,5 +1,6 @@
 //! Exercise the public Wayland and scripting sockets on a private display.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::{ByteOrder, Equality};
 use console_core_external_programs::{LocalPrograms, Program, command_for, provide};
@@ -282,7 +283,7 @@ struct ControlLayer {
 
 struct Server {
   process: Detached,
-  directory: PathBuf,
+  directory: TemporaryPath,
   display: PathBuf,
   control: UnixDatagram,
 }
@@ -293,6 +294,19 @@ enum Compatibility {
 }
 
 impl Server {
+  fn borderless(host: Option<&Path>) -> Result<Self> {
+    let directory = LocalTemporaryDirectories::run(private("compositor-protocol"))?;
+
+    Self::borderless_at(directory, host)
+  }
+
+  fn borderless_at(directory: PathBuf, host: Option<&Path>) -> Result<Self> {
+    let config = directory.join("console/compositor.json");
+    write_configuration(&config, &json!({"version": 1, "tiling": BORDERLESS_TILES}))?;
+
+    Self::launch_at(directory, host, None)
+  }
+
   fn start() -> Result<Self> {
     Self::launch(None)
   }
@@ -313,7 +327,14 @@ impl Server {
     config: Option<&Path>,
     recovery: Option<&Path>,
   ) -> Result<Self> {
-    Self::launch_protocols(BINARY, directory, host, config, recovery, Compatibility::Wayland)
+    Self::launch_protocols(
+      BINARY,
+      directory,
+      host,
+      config,
+      recovery,
+      Compatibility::Wayland,
+    )
   }
 
   fn launch_protocols(
@@ -324,8 +345,11 @@ impl Server {
     recovery: Option<&Path>,
     compatibility: Compatibility,
   ) -> Result<Self> {
-    let display = directory.join("wayland");
-    let control = LocalDatagrams::run(unix_datagram::bind(&directory.join("query")))?;
+    let Ok(runtime) = TemporaryPath::directory(directory, |_, fault| {
+      eprintln!("removing compositor test directory: {fault}")
+    });
+    let display = runtime.join("wayland");
+    let control = LocalDatagrams::run(unix_datagram::bind(&runtime.join("query")))?;
     run_shared(
       unix_datagram::timeouts(Timeouts {
         receive: CONTROL_PATIENCE,
@@ -334,12 +358,12 @@ impl Server {
       &control,
     )?;
     let Ok(mut command) = command_for(executable);
-    command.env("XDG_CONFIG_HOME", &directory);
+    command.env("XDG_CONFIG_HOME", &runtime);
 
     match compatibility {
       Compatibility::Wayland => {}
       Compatibility::Xwayland => {
-        command.arg("--xwayland").env("XDG_RUNTIME_DIR", &directory);
+        command.arg("--xwayland").env("XDG_RUNTIME_DIR", &runtime);
       }
     }
 
@@ -371,7 +395,7 @@ impl Server {
     let process = Effect::run(let_go(), command.arg(&display))?;
     let mut server = Self {
       process,
-      directory,
+      directory: runtime,
       display,
       control,
     };
@@ -560,10 +584,6 @@ impl Server {
 impl Drop for Server {
   fn drop(&mut self) {
     let Ok(()) = stop_child(&mut self.process);
-
-    let _removed = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.directory),
-    );
   }
 }
 
@@ -1179,7 +1199,7 @@ fn nested_full_upload_returns_to_partial_repair_and_cursor_composition() -> Resu
   let directory = LocalTemporaryDirectories::run(private("nested-packed"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut nested = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&nested)?;
   let window = client.configure_window("packed")?;
   host.watch_pixels(vec![Point::default(), Point { x: 90, y: 80 }])?;
@@ -1270,7 +1290,7 @@ fn partial_damage_uses_the_latest_deferred_repaint_as_its_background() -> Result
   let directory = LocalTemporaryDirectories::run(private("nested-deferred-damage"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut nested = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&nested)?;
   let window = client.window("paced-partial")?;
   host.hold_frames()?;
@@ -1305,7 +1325,7 @@ fn nested_cursor_damage_stays_local_and_waits_for_a_released_buffer() -> Result<
   let directory = LocalTemporaryDirectories::run(private("nested-cursor-damage"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut nested = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&nested)?;
   let _pointer = client.seat.get_pointer(&client.queue.handle(), ());
   let root = client.window("cursor-damage")?;
@@ -1408,7 +1428,7 @@ fn nested_partial_buffer_damage_repaints_every_scaled_sample() -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("nested-buffer-damage"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch_at(directory, Some(&socket), None)?;
+  let mut nested = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&nested)?;
   let window = client.window("partial-buffer-damage")?;
   host.watch_pixels(vec![
@@ -1672,7 +1692,7 @@ fn nested_mode_forwards_host_input_and_dismisses_a_grabbed_menu() -> Result<()> 
   let directory = LocalTemporaryDirectories::run(private("nested-host-input"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch(Some(&socket))?;
+  let mut nested = Server::borderless(Some(&socket))?;
   let mut client = Client::connect(&nested)?;
   let root = client.window("interactive")?;
   let handle = client.queue.handle();
@@ -1729,12 +1749,15 @@ fn a_headless_display_reports_that_physical_power_is_unavailable() -> Result<()>
   let mut server = Server::start()?;
   let Ok(control) = native::control_path(&server.display);
   assert!(matches!(
-    native::set_display_power(&control, Power::Off),
+    console_compositor::native::LocalDatagrams::run(native::set_display_power(
+      &control,
+      Power::Off
+    )),
     Err(Error::Unsupported)
   ));
   let mut client = Client::connect(&server)?;
   let _window = client.window("virtual-display")?;
-  server.tiles(&[("virtual-display", 0, 0, 800, 480)])?;
+  server.tiles(&[("virtual-display", 3, 3, 794, 474)])?;
 
   server.stop()
 }
@@ -1775,6 +1798,30 @@ fn client_cursor_renders_and_completes_frame_callbacks() -> Result<()> {
 
   nested.stop()?;
   host.stop()
+}
+
+#[test]
+fn default_tiles_have_three_pixel_borders_and_fullscreen_has_none() -> Result<()> {
+  let mut server = Server::start()?;
+  let mut client = Client::connect(&server)?;
+  let window = client.window("border")?;
+  server.tiles(&[("border", 3, 3, 794, 474)])?;
+
+  for x in 0..3 {
+    let border = desktop_shell::capture_pixel(&mut client, [x, 20])?;
+    assert_eq!(border, [0xe7, 0xc2, 0xff, 0xff]);
+  }
+
+  let content = desktop_shell::capture_pixel(&mut client, [3, 20])?;
+  assert_eq!(content, [0x33, 0x66, 0xaa, 0xff]);
+
+  window.toplevel.set_fullscreen(None);
+  client.roundtrip()?;
+  server.tiles(&[("border", 0, 0, 800, 480)])?;
+  let edge = desktop_shell::capture_pixel(&mut client, [0, 20])?;
+  assert_eq!(edge, content);
+
+  server.stop()
 }
 
 #[test]
@@ -2038,6 +2085,17 @@ fn script_marker(
   }))
 }
 
+#[derive(serde::Serialize)]
+struct TileSpacing {
+  inset: u8,
+  border_width: u8,
+}
+
+const BORDERLESS_TILES: TileSpacing = TileSpacing {
+  inset: 0,
+  border_width: 0,
+};
+
 fn write_configuration(path: &Path, settings: &Value) -> Result<()> {
   let contents = settings.to_string();
   LocalFiles::run(console_core_atomic_writes::whole_with_folders(
@@ -2127,12 +2185,12 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
     at: at.clone(),
     places: LocalPlaces,
   };
-  let feed = native::subscribe(&at, &mut LocalSocket)?;
+  let feed = console_compositor::native::Effect::run(native::subscribe(&at), &mut LocalSocket)?;
   let next_update = || {
-    let update = native::read_update(&feed)?;
+    let update = console_compositor::native::run_shared(native::read_update(), &feed)?;
 
     match update {
-      WorkspaceUpdate::Changed => Ok(true),
+      WorkspaceUpdate::Modified => Ok(true),
       WorkspaceUpdate::Pending => Ok(false),
       WorkspaceUpdate::Disconnected => Err(Failure::from("the compositor event stream closed")),
     }
@@ -2170,7 +2228,7 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
     assert_eq!(active.map(|current| current.id), Some(expected));
   }
 
-  let state = native::workspace_state(&at)?;
+  let state = console_compositor::native::LocalDatagrams::run(native::workspace_state(&at))?;
   let workspaces = ask(Workspaces).run(&mut bar)?;
   assert_eq!(state.numbered, workspaces);
   assert_eq!(state.active.map(|workspace| workspace.id), Some(3));
@@ -2189,23 +2247,27 @@ fn desktop_clients_dispatch_relative_moves_and_observe_workspace_changes() -> Re
 }
 
 fn expect_bar_window_snapshot(bar: &mut ConsoleClient) -> Result<()> {
-  use console_compositor::{ActiveWindow, ActiveWorkspace, Clients, ask, ask_together};
   use console_compositor::workspace_snapshot::{QueryPlan, capture_with};
+  use console_compositor::{ActiveWindow, ActiveWorkspace, Clients, ask, ask_together};
 
   let (windows, workspace) = ask_together(Clients, ActiveWorkspace).run(bar)?;
   let focused = ask(ActiveWindow).run(bar)?;
   let front = focused.ok_or("missing focused window")?;
 
-  match Equality::from(front.pid == i64::from(std::process::id())
-    && windows.as_slice() == std::slice::from_ref(&front)
-    && front.address.starts_with("console-")) {
+  match Equality::from(
+    front.pid == i64::from(std::process::id())
+      && windows.as_slice() == std::slice::from_ref(&front)
+      && front.address.starts_with("console-"),
+  ) {
     Equality::Equal => {}
     Equality::Unequal => return Err(Failure::from("bar did not report the focused test window")),
   }
 
   let snapshot = capture_with(QueryPlan::Batch).run(bar)?;
 
-  match Equality::from(snapshot.clients == windows && snapshot.front == workspace && snapshot.monitors.len() == 1) {
+  match Equality::from(
+    snapshot.clients == windows && snapshot.front == workspace && snapshot.monitors.len() == 1,
+  ) {
     Equality::Equal => Ok(()),
     Equality::Unequal => Err(Failure::from("bar snapshot disagrees with desktop state")),
   }
@@ -2310,6 +2372,7 @@ fn write_overlay_configuration(config: &Path) -> Result<()> {
     config,
     &json!({
       "version": 1,
+      "tiling": BORDERLESS_TILES,
       "bindings": [{
         "key": "KEY_A",
         "modifiers": [],
@@ -2375,7 +2438,7 @@ fn await_frame(client: &mut Client, tag: u32) -> Result<()> {
 
 #[test]
 fn nested_popups_flip_at_the_output_edge_and_dismiss_with_their_parent() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut client = Client::connect_with_shell_version(&server, 1)?;
   let root = client.window("menus")?;
   let Ok(menu) = client.menu(&root.shell_surface, (780, 460), 1);
@@ -2437,7 +2500,7 @@ fn nested_popups_flip_at_the_output_edge_and_dismiss_with_their_parent() -> Resu
 
 #[test]
 fn reactive_popup_geometry_follows_its_parent_after_ack_and_commit() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut left = Client::connect(&server)?;
   let _left_window = left.window("left")?;
   let mut client = Client::connect(&server)?;
@@ -2567,7 +2630,7 @@ fn await_popup_area(client: &mut Client, tag: u32, area: (i32, i32, i32, i32)) -
 
 #[test]
 fn clients_and_scripts_can_enter_fullscreen_and_restore_the_split() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut left = Client::connect(&server)?;
   let left_window = left.window("left")?;
   let mut right = Client::connect(&server)?;
@@ -2641,7 +2704,7 @@ fn clients_and_scripts_can_enter_fullscreen_and_restore_the_split() -> Result<()
 
 #[test]
 fn nested_dwindle_splits_reflow_when_a_window_leaves() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let invalid: ControlStatus = server.packet(b"{")?;
   assert!(
     matches!(invalid, ControlStatus::InvalidRequest),
@@ -3047,7 +3110,7 @@ fn rejecting_an_invalid_shared_memory_pool_preserves_other_clients() -> Result<(
 
   let mut healthy = Client::connect(&server)?;
   let _window = healthy.window("separate-client")?;
-  server.tiles(&[("separate-client", 0, 0, 800, 480)])?;
+  server.tiles(&[("separate-client", 3, 3, 794, 474)])?;
 
   server.stop()
 }

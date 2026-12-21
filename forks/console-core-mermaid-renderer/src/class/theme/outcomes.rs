@@ -11,7 +11,6 @@ pub(super) struct ClassSelectedPaint {
     pub(super) css: String,
 }
 
-/// Rule origins retained beside the selected paint used by a concrete writer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClassNodePaintOutcomes {
     winners: [Option<usize>; 3],
@@ -42,7 +41,6 @@ impl ClassNodePaintOutcomes {
     }
 }
 
-/// Marker names are drawing inputs: only referenced definitions receive the edge paint.
 #[derive(Debug, Clone)]
 pub(crate) struct ClassMarkerPaintBinding {
     name: &'static str,
@@ -55,7 +53,6 @@ impl ClassMarkerPaintBinding {
     }
 }
 
-/// Actual facts from a successfully emitted relation path.
 pub(crate) struct ClassRelationPaintOutcome<'a> {
     pub(crate) start_marker: Option<&'static str>,
     pub(crate) end_marker: Option<&'static str>,
@@ -63,7 +60,6 @@ pub(crate) struct ClassRelationPaintOutcome<'a> {
     pub(crate) typed_width_emitted: bool,
 }
 
-/// Aggregate only requested theme outcomes, without pre-enumerating semantic completion slots.
 #[derive(Debug)]
 pub(crate) struct ClassThemeOutcomes {
     enabled: bool,
@@ -142,7 +138,7 @@ impl ClassThemeOutcomes {
             return;
         }
 
-        self.summary.node_count += 1;
+        match (1, &mut self.summary.node_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         for (index, rule) in event.winners.into_iter().enumerate() {
             let rule_2 = match rule {
@@ -180,8 +176,8 @@ impl ClassThemeOutcomes {
             return;
         }
 
-        self.summary.marker_count +=
-            ::core::primitive::usize::wrapping_add(usize::from(event.start_marker.is_some()), usize::from(event.end_marker.is_some()));
+        match (::core::primitive::usize::wrapping_add(usize::from(event.start_marker.is_some()), usize::from(event.end_marker.is_some())), &mut self.summary.marker_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.record_stroke(event.emitted_stroke);
         self.summary.typed_width |= event.typed_width_emitted;
         self.summary.unverified_width |= !event.typed_width_emitted;
@@ -217,7 +213,7 @@ impl ClassThemeOutcomes {
             && visible
             && let Some(count) = &mut self.summary.background_count
         {
-            *count += 1;
+            match (1, &mut *count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 

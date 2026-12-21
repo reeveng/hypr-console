@@ -1,20 +1,14 @@
 use merman_model::text::decode_mermaid_entity_placeholders;
 
-/// Identifies the representation layer of an SVG URI attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MermaidSvgUriRepresentation {
-    /// The value has already been parsed into a DOM attribute value.
     DomValue,
-    /// The value still belongs to serialized SVG markup.
     SerializedSvg,
 }
 
-/// Selects Mermaid's final navigation cleanup behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MermaidNavigationSecurity {
-    /// Match Mermaid's trusted `securityLevel: loose` output.
     Loose,
-    /// Match Mermaid's DOMPurify-backed strict-like security levels.
     Sanitized,
 }
 
@@ -25,8 +19,6 @@ impl MermaidNavigationSecurity {
     }
 }
 
-/// A navigation URL serialized exactly once for insertion between SVG attribute quotes.
-/// Immutable terminal storage has no spare capacity beyond its serialized byte length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SerializedMermaidNavigationHref(Box<str>);
 
@@ -37,11 +29,6 @@ impl SerializedMermaidNavigationHref {
     }
 }
 
-/// Applies Mermaid's final renderer-created navigation transition.
-///
-/// Mermaid serializes its renderer DOM, restores `encodeEntities` placeholders, and then applies
-/// DOMPurify for strict-like security levels. The returned value remains serialized markup so
-/// renderers cannot accidentally validate or escape the wrong representation layer.
 #[must_use]
 pub fn prepare_mermaid_navigation_href(
     value: &str,
@@ -65,7 +52,6 @@ pub fn prepare_mermaid_navigation_href(
     ))
 }
 
-/// Normalizes a URI attribute at a declared SVG representation boundary.
 #[must_use]
 pub fn admit_mermaid_svg_uri_attribute(
     value: &str,
@@ -81,7 +67,6 @@ pub fn admit_mermaid_svg_uri_attribute(
     }
 }
 
-/// Applies Mermaid's strict-like normalization to a renderer-created tooltip attribute.
 #[must_use]
 pub fn normalize_mermaid_tooltip_attribute(value: &str) -> &str {
     merman_markup::sanitize::dompurify_normalize_dom_attribute_value("title", value)

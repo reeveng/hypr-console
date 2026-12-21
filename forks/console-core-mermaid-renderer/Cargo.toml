@@ -153,7 +153,7 @@ merman-core = { package = "console-core-mermaid-syntax", path = "../console-core
 regex = "1.13.1"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(merman_internal_theme_acceptance)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(merman_internal_theme_acceptance)', 'cfg(feature, values("layout-elk"))'] }
 
 [lib]
 name = "merman_render"

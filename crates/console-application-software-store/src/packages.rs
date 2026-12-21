@@ -52,12 +52,11 @@ impl ApplicationLauncher for LocalPrograms {
         Ok(()) => {}
         Err(fault) => {
           let summary = format!("{title} could not be opened.");
-          let Ok(()) =
-            console_notifications::LocalNotifications::run(console_notifications::notify(
-              console_notifications::Application("Console Store"),
-              &summary,
-              Some(&fault.to_string()),
-            ));
+          let Ok(()) = crate::notify(
+            &mut crate::StoreNotifications::default(),
+            &summary,
+            Some(&fault.to_string()),
+          );
         }
       }
     })?;
@@ -116,7 +115,7 @@ impl Local {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remove<Dependency: PackageServices>(
     &self,
     profile: &Profile,
@@ -124,7 +123,7 @@ impl Local {
     self.package.source.remove(profile, self.entry.as_ref())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn launch_label<Dependency: ApplicationLauncher>(
     &self,
   ) -> impl Effect<Option<&'static str>, Infallible, Dependency> {
@@ -139,7 +138,7 @@ impl Local {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn launch<Dependency: ApplicationLauncher>(
     &self,
   ) -> impl Effect<(), io::Error, Dependency> {
@@ -221,7 +220,7 @@ impl Local {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn profile<Dependency: Locations>() -> impl Effect<Profile, io::Error, Dependency> {
   |places: &mut Dependency| {
     let Ok(state_home) = Base::State.ours().run(places);
@@ -232,7 +231,7 @@ pub fn profile<Dependency: Locations>() -> impl Effect<Profile, io::Error, Depen
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn list<Dependency: PackageServices>(
   profile: &Profile,
 ) -> impl Effect<Vec<Local>, io::Error, Dependency> {
@@ -273,7 +272,7 @@ fn list_entries(
   Ok(rows)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn has<Dependency: Programs>(
   program: Program,
 ) -> impl Effect<Installed, Infallible, Dependency> {

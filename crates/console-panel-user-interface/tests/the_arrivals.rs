@@ -38,7 +38,7 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
     match serving::LocalRelay::run(serving::serve_until(
       &relay_socket,
       |group, say| sources::LocalSources::run(sources::hold(group, say)),
-      console_events::ipc::Trace::Quiet,
+      console_events::ipc::Trace::Disabled,
       &clock,
       stop.waiting.as_fd(),
     )) {

@@ -163,7 +163,7 @@ struct Merging<'a, Dependency> {
 }
 
 impl FontConfig {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn merge_config<'merge, Dependency: FileSystem>(
     &'merge mut self,
     config_path: &'merge (impl AsRef<Path> + ?Sized),
@@ -215,7 +215,8 @@ impl FontConfig {
       dtd: console_core_extensible_markup::Dtd::Allow,
       ..Default::default()
     };
-    let document = console_core_extensible_markup::Document::parse_with_options(&config, options)?;
+    let document =
+      console_core_extensible_markup::Document::parse_with_options(&config, options)?;
     let parts = parse_config(&document)?;
 
     Ok(Opened::Read(parts.collect()))

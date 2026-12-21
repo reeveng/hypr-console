@@ -1,7 +1,7 @@
-// Copyright 2019 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A transformation that includes both scale and translation.
+//!
+//! Copyright 2019 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
 
@@ -9,98 +9,46 @@ use crate::{
     Affine, Circle, CubicBez, Line, Point, QuadBez, Rect, RoundedRect, RoundedRectRadii, Vec2,
 };
 
-/// A transformation consisting of a uniform scaling followed by a translation.
-///
-/// If the translation is `(x, y)` and the scale is `s`, then this
-/// transformation represents this augmented matrix:
-///
-/// ```text
-/// | s 0 x |
-/// | 0 s y |
-/// | 0 0 1 |
-/// ```
-///
-/// See [`Affine`] for more details about the
-/// equivalence with augmented matrices.
-///
-/// Various multiplication ops are defined, and these are all defined
-/// to be consistent with matrix multiplication. Therefore,
-/// `TranslateScale * Point` is defined but not the other way around.
-///
-/// Also note that multiplication is not commutative. Thus,
-/// `TranslateScale::scale(2.0) * TranslateScale::translate(Vec2::new(1.0, 0.0))`
-/// has a translation of (2, 0), while
-/// `TranslateScale::translate(Vec2::new(1.0, 0.0)) * TranslateScale::scale(2.0)`
-/// has a translation of (1, 0). (Both have a scale of 2; also note that
-/// the first case can be written
-/// `2.0 * TranslateScale::translate(Vec2::new(1.0, 0.0))` as this case
-/// has an implicit conversion).
-///
-/// This transformation is less powerful than [`Affine`], but can be applied
-/// to more primitives, especially including [`Rect`].
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TranslateScale {
-    /// The translation component of this transformation
     pub translation: Vec2,
-    /// The scale component of this transformation
     pub scale: f64,
 }
 
 impl TranslateScale {
-    /// Create a new transformation from translation and scale.
     #[inline(always)]
+    #[must_use]
     pub const fn new(translation: Vec2, scale: f64) -> TranslateScale {
         TranslateScale { translation, scale }
     }
 
-    /// Create a new transformation with scale only.
     #[inline(always)]
+    #[must_use]
     pub const fn scale(s: f64) -> TranslateScale {
         TranslateScale::new(Vec2::ZERO, s)
     }
 
-    /// Create a new transformation with translation only.
     #[inline(always)]
+    #[must_use]
     pub fn translate(translation: impl Into<Vec2>) -> TranslateScale {
-        TranslateScale::new(translation.into(), 1.0)
+        TranslateScale::new(<_ as ::core::convert::Into<crate::vec2::Vec2>>::into(translation), 1.0)
     }
 
-    /// Create a transform that scales about a point other than the origin.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use kurbo::{Point, TranslateScale};
-    /// # fn assert_near(p0: Point, p1: Point) {
-    /// #   assert!((p1 - p0).hypot() < 1e-9, "{p0:?} != {p1:?}");
-    /// # }
-    /// let center = Point::new(1., 1.);
-    /// let ts = TranslateScale::from_scale_about(2., center);
-    /// // Should keep the point (1., 1.) stationary
-    /// assert_near(ts * center, center);
-    /// // (2., 2.) -> (3., 3.)
-    /// assert_near(ts * Point::new(2., 2.), Point::new(3., 3.));
-    /// ```
     #[inline]
+    #[must_use]
     pub fn from_scale_about(scale: f64, focus: impl Into<Point>) -> Self {
-        // We need to create a transform that is equivalent to translating `focus`
-        // to the origin, followed by a normal scale, followed by reversing the translation.
-        // We need to find the (translation ∘ scale) that matches this.
-        let focus = focus.into().to_vec2();
-        let translation = focus - focus * scale;
+
+
+
+        let focus_2 = <_ as ::core::convert::Into<crate::point::Point>>::into(focus).to_vec2();
+        let translation = focus_2 - focus_2 * scale;
         Self::new(translation, scale)
     }
 
-    /// Compute the inverse transform.
-    ///
-    /// Multiplying a transform with its inverse (either on the
-    /// left or right) results in the identity transform
-    /// (modulo floating point rounding errors).
-    ///
-    /// Produces NaN values when scale is zero.
     #[inline]
+    #[must_use]
     pub fn inverse(self) -> TranslateScale {
         let scale_recip = self.scale.recip();
         TranslateScale {
@@ -109,18 +57,14 @@ impl TranslateScale {
         }
     }
 
-    /// Is this translate/scale [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub fn is_finite(&self) -> bool {
         self.translation.is_finite() && self.scale.is_finite()
     }
 
-    /// Is this translate/scale [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub fn is_nan(&self) -> bool {
         self.translation.is_nan() || self.scale.is_nan()
     }
@@ -253,7 +197,7 @@ impl Mul<Rect> for TranslateScale {
     fn mul(self, other: Rect) -> Rect {
         let pt0 = self * Point::new(other.x0, other.y0);
         let pt1 = self * Point::new(other.x1, other.y1);
-        (pt0, pt1).into()
+        <crate::rect::Rect as ::core::convert::From<(crate::point::Point, crate::point::Point)>>::from((pt0, pt1))
     }
 }
 
@@ -326,7 +270,7 @@ mod tests {
         let t = Vec2::new(5.0, 6.0);
         let ts = TranslateScale::new(t, s);
 
-        // Test that conversion to affine is consistent.
+
         let a: Affine = ts.into();
         assert_near(ts * p, a * p);
 

@@ -131,7 +131,7 @@ impl Drop for Running {
   }
 }
 
-struct Wire(UnixStream);
+struct TestConnection(UnixStream);
 
 struct Global {
   name: u32,
@@ -155,7 +155,7 @@ const NEXT_OUTPUT: Global = Global {
   version: 3,
 };
 
-impl Wire {
+impl TestConnection {
   fn send(&mut self, object: u32, opcode: u16, bytes: &[u8]) -> io::Result<()> {
     let length = u16::try_from(bytes.len().saturating_add(8)).map_err(io::Error::other)?;
     let tag = u32::from(length).saturating_mul(65_536) | u32::from(opcode);
@@ -229,7 +229,9 @@ impl Wire {
       .map(u32::from_ne_bytes);
     assert_eq!(args.next(), Some(global.name));
 
-    let object = args.last().ok_or("binding omitted the client object ID")?;
+    let object = args
+      .next_back()
+      .ok_or("binding omitted the client object ID")?;
 
     Ok(object)
   }
@@ -299,7 +301,7 @@ fn exercise(binary_path: &Path, control: Control) -> Result<(), Failure> {
   let (stream, _) = LocalSocket::run(unix_stream::accept(&listener))?;
   stream.set_read_timeout(Some(LIMIT))?;
   stream.set_write_timeout(Some(LIMIT))?;
-  let mut wire = Wire(stream);
+  let mut wire = TestConnection(stream);
   let display_objects = handshake(&mut wire, control)?;
 
   match control {
@@ -320,7 +322,7 @@ struct DisplayObjects {
   first: u32,
 }
 
-fn handshake(wire: &mut Wire, control: Control) -> Result<DisplayObjects, Failure> {
+fn handshake(wire: &mut TestConnection, control: Control) -> Result<DisplayObjects, Failure> {
   let registry = wire.client_id((1, 1))?;
   wire.announce(registry, &MATRIX_MANAGER)?;
   wire.announce(registry, &FIRST_OUTPUT)?;
@@ -344,7 +346,7 @@ fn handshake(wire: &mut Wire, control: Control) -> Result<DisplayObjects, Failur
 
 #[cfg(test)]
 fn hotplug(
-  wire: &mut Wire,
+  wire: &mut TestConnection,
   DisplayObjects {
     registry,
     manager,

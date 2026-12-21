@@ -27,7 +27,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_diamond(
 
 
 
-        let path_data = diamond_path(self::DiamondPathArguments { w, h });
+        let ::core::result::Result::Ok(path_data) = diamond_path(self::DiamondPathArguments { w, h });
         super::super::helpers::timed_node_roughjs(common.timing, details, || {
             roughjs_hachure_paths_for_svg_path(
                 &path_data,
@@ -273,15 +273,14 @@ fn write_rough_circle_paths(
     }
 }
 
-#[must_use]
-fn diamond_path(DiamondPathArguments { w, h }: DiamondPathArguments) -> String {
+fn diamond_path(DiamondPathArguments { w, h }: DiamondPathArguments) -> ::core::result::Result<String, ::core::convert::Infallible> {
     let rough_points = [
         (0.0, -h / 2.0),
         (w / 2.0, 0.0),
         (w, -h / 2.0),
         (w / 2.0, -h),
     ];
-    path_from_points(&rough_points)
+    ::core::result::Result::Ok(path_from_points(&rough_points))
 }
 
 struct DiamondPathArguments {
@@ -307,7 +306,7 @@ pub(super) fn advance_rough_geometry(
 
     match checked_value {
         FlowchartShape::Diamond => {
-            let path = diamond_path(
+            let ::core::result::Result::Ok(path) = diamond_path(
                 self::DiamondPathArguments { w: common.layout_node.width.max(1.0),
                 h: common.layout_node.height.max(1.0) },
             );

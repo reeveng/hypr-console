@@ -35,11 +35,6 @@ use merman_model::presentation::PresentationConfig;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-/// Compare identifiers by their UTF-16 code units.
-///
-/// This matches JavaScript's relational string ordering while remaining independent of host
-/// locale and bundled collation data. Every Swimlane algorithmic tie-break uses this comparator so
-/// hash-map iteration order cannot affect cycle removal, layering, or lane ordering.
 #[must_use]
 pub(crate) fn deterministic_identifier_cmp(left: &str, right: &str) -> Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
@@ -75,7 +70,6 @@ fn output_bounds(layout: &working::WorkingLayout) -> Option<Bounds> {
     Bounds::from_points(points)
 }
 
-/// Lays out a Swimlane model under the resource policy owned by the render operation.
 #[cfg(any(feature = "diagram-flowchart", feature = "diagram-swimlane"))]
 #[allow(
     clippy::too_many_arguments,

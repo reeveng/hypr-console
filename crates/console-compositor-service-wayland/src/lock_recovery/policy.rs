@@ -48,7 +48,7 @@ pub(super) enum Worker<Process> {
     child: Process,
     signal_at: Duration,
   },
-  Backoff {
+  WaitingToRetry {
     retry_at: Duration,
   },
 }
@@ -134,7 +134,7 @@ impl<Process> SingleEffectMachine for Supervisor<Process> {
         None,
       ),
       (Worker::Launching { started }, Request::Launched(Launch::Failed)) => (
-        Worker::Backoff {
+        Worker::WaitingToRetry {
           retry_at: started.saturating_add(RETRY_DELAY),
         },
         None,
@@ -153,7 +153,7 @@ impl<Process> Worker<Process> {
       Self::Waiting { child, .. } | Self::Serving(child) | Self::Stopping { child, .. } => {
         Some(child)
       }
-      Self::Idle | Self::Launching { .. } | Self::Backoff { .. } => None,
+      Self::Idle | Self::Launching { .. } | Self::WaitingToRetry { .. } => None,
     })
   }
 
@@ -162,14 +162,14 @@ impl<Process> Worker<Process> {
       Self::Waiting { child, .. } | Self::Serving(child) | Self::Stopping { child, .. } => {
         Some(child)
       }
-      Self::Idle | Self::Launching { .. } | Self::Backoff { .. } => None,
+      Self::Idle | Self::Launching { .. } | Self::WaitingToRetry { .. } => None,
     })
   }
 
   pub(super) fn wake_after(&self, now: Duration) -> Result<Option<Duration>, Never> {
     Ok(match self {
       Self::Waiting { deadline, .. } => Some(deadline.saturating_sub(now)),
-      Self::Backoff { retry_at } => Some(retry_at.saturating_sub(now)),
+      Self::WaitingToRetry { retry_at } => Some(retry_at.saturating_sub(now)),
       Self::Stopping { signal_at, .. } => Some(signal_at.saturating_sub(now)),
       Self::Idle | Self::Launching { .. } | Self::Serving(_) => None,
     })
@@ -186,7 +186,7 @@ impl<Process> Worker<Process> {
         Self::Waiting { child, .. } | Self::Serving(child) | Self::Stopping { child, .. },
         ChildStatus::Exited,
       ) => (
-        Self::Backoff {
+        Self::WaitingToRetry {
           retry_at: now.saturating_add(RETRY_DELAY),
         },
         Some(Work::Revoke(child)),
@@ -244,8 +244,8 @@ impl<Process> Worker<Process> {
           Some(Work::Signal),
         ),
       },
-      (Self::Backoff { retry_at }, _) => match (need, now.cmp(&retry_at)) {
-        (_, Ordering::Less) => (Self::Backoff { retry_at }, None),
+      (Self::WaitingToRetry { retry_at }, _) => match (need, now.cmp(&retry_at)) {
+        (_, Ordering::Less) => (Self::WaitingToRetry { retry_at }, None),
         (Need::Replacement, Ordering::Equal | Ordering::Greater) => launch,
         (Need::Claimed | Need::Unneeded, Ordering::Equal | Ordering::Greater) => {
           (Self::Idle, None)

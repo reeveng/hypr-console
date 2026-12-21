@@ -78,7 +78,7 @@ const ORDINARY_RATE: f64 = 30.0;
 
 const FASTEST_RATE: f64 = 60.0;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn facts<Dependency: FilmFiles>(
   film: &Path,
 ) -> impl Effect<Option<Facts>, Never, Dependency> {
@@ -293,7 +293,7 @@ enum Clock {
 }
 
 impl Clock {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn now<'clock, Dependency: MonotonicClock<Instant = Instant>>(
     &self,
   ) -> impl Effect<Seconds, Never, &'clock Dependency> {
@@ -360,7 +360,7 @@ impl MonotonicClock for LocalVideoPlayback {
 }
 
 impl Film {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<
     Dependency: Workers + MonotonicClock<Instant = Instant> + Clone + Send + 'static,
   >(
@@ -448,7 +448,7 @@ impl Film {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn at<'clock, Dependency: MonotonicClock<Instant = Instant>>(
     &self,
   ) -> impl Effect<Seconds, Never, &'clock Dependency> {
@@ -464,7 +464,7 @@ impl Film {
     Ok(Ended::Yes)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn stop<Dependency: Workers>(mut self) -> impl Effect<Option<Sounding>, Never, Dependency> {
     move |workers: &mut Dependency| {
       let Ok(()) = self.stop_worker(workers);
@@ -590,7 +590,7 @@ fn shown(
   let Ok(cues) = cues(&showing.film, &film, showing.captions);
   let pictures = film.pictures(showing.from, &showing.cores);
 
-  let pictures_3 = match pictures {
+  let mut pictures_3 = match pictures {
     Ok(Some(pictures_2)) => pictures_2,
     Ok(None) => return ended(control),
     Err(fault) => {
@@ -603,8 +603,8 @@ fn shown(
   let mut skipped = 0_u64;
   let Ok(compute) = VideoCompute::configured();
   let played = console_core_iteration::iterate(
-    (pictures_3, u64::MAX, &mut skipped, compute),
-    |(mut pictures_4, said_second, skipped_2, mut compute_2)| {
+    (&mut pictures_3, u64::MAX, &mut skipped, compute),
+    |(pictures_4, said_second, skipped_2, mut compute_2)| {
       let Ok(going_2) = state(control);
 
       match going_2 {
@@ -614,7 +614,7 @@ fn shown(
 
       let next = console_film_decoding::Effect::run(
         console_film_decoding::Pictures::next_picture(),
-        &mut pictures_4,
+        &mut *pictures_4,
       );
 
       let picture = match next {
@@ -656,6 +656,8 @@ fn shown(
       })
     },
   );
+
+  let Ok(()) = console_film_decoding::run_shared(pictures_3.close(), &showing.cores);
 
   let terminal = match played {
     Ok(stop) => stop,

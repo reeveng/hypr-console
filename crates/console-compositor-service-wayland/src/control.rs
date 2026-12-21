@@ -135,7 +135,7 @@ pub struct Control<Files: FileSystem> {
 }
 
 impl<Files: FileSystem + Reader> Control<Files> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn bind<Dependency: Datagrams>(
     path: PathBuf,
     files: Files,
@@ -157,7 +157,7 @@ impl<Files: FileSystem + Reader> Control<Files> {
     Ok(control)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn dispatch<'service, Backend>(
     desktop: &mut Desktop,
     configuration: &mut Configuration,

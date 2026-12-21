@@ -9,7 +9,7 @@ use crate::reader::BitReader;
 pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
   match boxes.color_specification {
     ColorSpecificationBox::Present(_) => return Ok(()),
-    ColorSpecificationBox::Missing => {}
+    ColorSpecificationBox::Absent => {}
   }
 
   let Ok(mut reader) = BitReader::new(data);
@@ -52,7 +52,7 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
 #[derive(Debug, Clone, Default)]
 pub(crate) enum ColorSpecificationBox {
   #[default]
-  Missing,
+  Absent,
   Present(ColorSpace),
 }
 

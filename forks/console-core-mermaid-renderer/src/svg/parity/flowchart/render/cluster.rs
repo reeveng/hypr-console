@@ -40,7 +40,7 @@ pub(in crate::svg::parity::flowchart) fn advance_rough_geometry(
     let agentflow = ctx.diagram_type == "agentflow";
 
     if agentflow && (!terminal.theme.requests_shape_style() || terminal.fill == "none") {
-        let path = rounded_rect_path_d(self::RoundedRectPathDArguments { x: left, y: top, w: width, h: height, r: 10.0 });
+        let ::core::result::Result::Ok(path) = rounded_rect_path_d(self::RoundedRectPathDArguments { x: left, y: top, w: width, h: height, r: 10.0 });
         let _ = super::node::roughjs::roughjs_prepare_hand_drawn_stroke_path_for_svg_path(
             super::node::roughjs::RoughGeometryTarget::Query,
             &path,
@@ -49,9 +49,9 @@ pub(in crate::svg::parity::flowchart) fn advance_rough_geometry(
             &ctx.hand_drawn_seed,
         );
     } else {
-        let path =
+        let ::core::result::Result::Ok(path) =
             rounded_rect_path_d(self::RoundedRectPathDArguments { x: left, y: top, w: width, h: height, r: if agentflow { 10.0 } else { 0.0 } });
-        let stroke_width = parse_css_px_f32(
+        let ::core::result::Result::Ok(stroke_width) = parse_css_px_f32(
             terminal.compiled.stroke_width.as_ref(),
             terminal
                 .typed_stroke_width
@@ -81,8 +81,7 @@ pub(in crate::svg::parity::flowchart) fn advance_rough_geometry(
         .map_err(crate::Error::from)
 }
 
-#[must_use]
-fn rounded_rect_path_d(RoundedRectPathDArguments { x, y, w, h, r }: RoundedRectPathDArguments) -> String {
+fn rounded_rect_path_d(RoundedRectPathDArguments { x, y, w, h, r }: RoundedRectPathDArguments) -> ::core::result::Result<String, ::core::convert::Infallible> {
     let mut out = String::new();
     let _ = write!(
         &mut out,
@@ -110,7 +109,7 @@ fn rounded_rect_path_d(RoundedRectPathDArguments { x, y, w, h, r }: RoundedRectP
         fmt_display(x + r),
         fmt_display(y),
     );
-    out
+    ::core::result::Result::Ok(out)
 }
 
 struct RoundedRectPathDArguments {
@@ -151,22 +150,19 @@ fn rough_style_from_node_style(node_style: &str, mut keep: impl FnMut(&str) -> b
     out
 }
 
-#[must_use]
-fn cluster_rough_background_style(node_style: &str) -> String {
-    rough_style_from_node_style(node_style, |key| key == "fill").replace("fill", "stroke")
+fn cluster_rough_background_style(node_style: &str) -> ::core::result::Result<String, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(rough_style_from_node_style(node_style, |key| key == "fill").replace("fill", "stroke"))
 }
 
-#[must_use]
-fn cluster_rough_border_style(node_style: &str) -> String {
-    rough_style_from_node_style(node_style, |key| key.contains("stroke"))
+fn cluster_rough_border_style(node_style: &str) -> ::core::result::Result<String, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(rough_style_from_node_style(node_style, |key| key.contains("stroke")))
 }
 
-#[must_use]
-fn parse_css_px_f32(v: Option<&String>, fallback: f32) -> f32 {
-    match v.and_then(|raw| match raw.trim_end_matches("px").trim().parse::<f32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }) {
+fn parse_css_px_f32(v: Option<&String>, fallback: f32) -> ::core::result::Result<f32, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(match v.and_then(|raw| match raw.trim_end_matches("px").trim().parse::<f32>() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => fallback,
-    }
+    })
 }
 
 fn write_flowchart_cluster_shape(
@@ -187,7 +183,7 @@ fn write_flowchart_cluster_shape(
         let stroke_2 = &ctx.compatibility.agentflow_container_stroke;
 
         if ctx.compatibility.look.as_str() == "handDrawn" {
-            let path = rounded_rect_path_d(self::RoundedRectPathDArguments { x: left, y: top, w: rect_w, h: rect_h, r: 10.0 });
+            let ::core::result::Result::Ok(path) = rounded_rect_path_d(self::RoundedRectPathDArguments { x: left, y: top, w: rect_w, h: rect_h, r: 10.0 });
 
             if let Some(stroke_d) =
                 super::node::roughjs::roughjs_hand_drawn_stroke_path_for_svg_path(
@@ -225,7 +221,7 @@ fn write_flowchart_cluster_shape(
     }
 
     if ctx.compatibility.look.as_str() == "handDrawn" {
-        let stroke_width = parse_css_px_f32(
+        let ::core::result::Result::Ok(stroke_width) = parse_css_px_f32(
             compiled_styles.stroke_width.as_ref(),
             typed_stroke_width.unwrap_or(if agentflow { 0.75 } else { 1.3 }),
         );
@@ -234,7 +230,7 @@ fn write_flowchart_cluster_shape(
             .as_deref()
             .unwrap_or("0 0")
             .trim();
-        let path = rounded_rect_path_d(
+        let ::core::result::Result::Ok(path) = rounded_rect_path_d(
             self::RoundedRectPathDArguments { x: left,
             y: top,
             w: rect_w,
@@ -251,7 +247,7 @@ fn write_flowchart_cluster_shape(
                     &ctx.hand_drawn_seed,
                 )
             {
-                let border_style = cluster_rough_border_style(rect_style);
+                let ::core::result::Result::Ok(border_style) = cluster_rough_border_style(rect_style);
                 let _ = write!(
                     out,
                     r#"<g><path d="{}" stroke="{}" stroke-width="{}" fill="none" stroke-dasharray="{}"{} /></g>"#,
@@ -281,8 +277,8 @@ fn write_flowchart_cluster_shape(
                 &ctx.hand_drawn_seed,
             )
         {
-            let background_style = cluster_rough_background_style(rect_style);
-            let border_style = cluster_rough_border_style(rect_style);
+            let ::core::result::Result::Ok(background_style) = cluster_rough_background_style(rect_style);
+            let ::core::result::Result::Ok(border_style) = cluster_rough_border_style(rect_style);
             let _ = write!(
                 out,
                 r#"<g><path d="{}" stroke="{}" stroke-width="{}" fill="none" stroke-dasharray="0 0"{} /><path d="{}" stroke="{}" stroke-width="{}" fill="none" stroke-dasharray="{}"{} /></g>"#,

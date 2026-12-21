@@ -50,7 +50,6 @@ pub use evidence::NativeFontDiagnostics;
 #[cfg(feature = "svg")]
 pub use evidence::{RenderEvidence, ThemeDiagnostic, ThemeEvidenceStatus, ThemeEvidenceSummary};
 
-/// Identifies the canonical facade path that produced a completed render artifact.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -60,12 +59,14 @@ pub enum OperationExecutionPath {
 
 #[cfg(feature = "svg")]
 impl OperationExecutionPath {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Renderer => "renderer",
         }
     }
 }
+
 #[cfg(all(feature = "svg", merman_internal_theme_acceptance))]
 pub(crate) use evidence::{ThemeAcceptanceEvidenceProjection, ThemeEvidenceScopeProjection};
 #[cfg(feature = "svg")]
@@ -92,7 +93,6 @@ pub use prepared::{PrepareSourceRequest, PreparedSource};
 #[cfg(feature = "presentation")]
 use std::sync::OnceLock;
 
-/// Successful SVG layout inspection output.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct SvgLayoutOutput {
@@ -102,6 +102,7 @@ pub struct SvgLayoutOutput {
 
 #[cfg(feature = "svg")]
 impl SvgLayoutOutput {
+    #[must_use]
     fn new(
         layout: merman_model::ManagedJson,
         gantt_time_axis: Option<merman_render::family::GanttTimeAxisDiagnostics>,
@@ -112,16 +113,19 @@ impl SvgLayoutOutput {
         }
     }
 
+    #[must_use]
     pub fn layout(&self) -> &merman_model::ManagedJson {
         &self.layout
     }
 
+    #[must_use]
     pub fn gantt_time_axis_diagnostics(
         &self,
     ) -> Option<merman_render::family::GanttTimeAxisDiagnostics> {
         self.gantt_time_axis
     }
 
+    #[must_use]
     pub fn into_parts(
         self,
     ) -> (
@@ -132,7 +136,6 @@ impl SvgLayoutOutput {
     }
 }
 
-/// Structured error returned by the canonical rendering facade.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RenderError {
@@ -141,23 +144,30 @@ pub enum RenderError {
     NativeFont(#[from] merman_export::NativeFontError),
     #[error("no Mermaid diagram detected")]
     NoDiagram,
+
     #[error(transparent)]
     Cancelled(#[from] OperationCancelled),
+
     #[error(transparent)]
     Parse(#[from] TerminalDiagnostic),
+
     #[error(transparent)]
     RuntimePolicy(#[from] TerminalRuntimePolicyError),
+
     #[error(transparent)]
     ResourceLimitExceeded(#[from] ResourceLimitExceeded),
+
     #[cfg(feature = "svg")]
     #[error(transparent)]
     Svg(merman_render::Error),
     #[cfg(feature = "svg")]
     #[error(transparent)]
     SvgEnvironment(merman_render::environment::RenderEnvironmentError),
+
     #[cfg(feature = "svg")]
     #[error(transparent)]
     TargetAdmission(#[from] TargetAdmissionError),
+
     #[cfg(feature = "svg")]
     #[error(
         "render target `{target}` does not support RequirePortable because it has no target portability admission"
@@ -176,11 +186,11 @@ pub enum RenderError {
 impl From<merman_core::Error> for RenderError {
     fn from(error: merman_core::Error) -> Self {
         match error {
-            merman_core::Error::OperationCancelled(error) => Self::Cancelled(error),
-            merman_core::Error::RuntimePolicy(error) => {
-                Self::RuntimePolicy(TerminalRuntimePolicyError::from(error))
+            merman_core::Error::OperationCancelled(error_2) => Self::Cancelled(error_2),
+            merman_core::Error::RuntimePolicy(error_3) => {
+                Self::RuntimePolicy(TerminalRuntimePolicyError::from(error_3))
             }
-            error => Self::Parse(TerminalDiagnostic::from(error)),
+            error_4 => Self::Parse(TerminalDiagnostic::from(error_4)),
         }
     }
 }
@@ -196,8 +206,8 @@ impl From<merman_render::Error> for RenderError {
     fn from(error: merman_render::Error) -> Self {
         match error {
             merman_render::Error::Cancelled(cancelled) => Self::Cancelled(cancelled),
-            merman_render::Error::SemanticProjection(error) => {
-                let (diagram_type, message) = error.into_parts();
+            merman_render::Error::SemanticProjection(error_2) => {
+                let (diagram_type, message) = error_2.into_parts();
                 Self::from(merman_core::Error::diagram_parse_fallback(
                     diagram_type,
                     message,
@@ -209,8 +219,8 @@ impl From<merman_render::Error> for RenderError {
             merman_render::Error::ResourceLimitExceeded(resource) => {
                 Self::from(ResourceLimitExceeded::from(resource))
             }
-            merman_render::Error::OperationResourceTerminal(error) => {
-                crate::operation_runner::operation_terminal_error(error)
+            merman_render::Error::OperationResourceTerminal(error_3) => {
+                crate::operation_runner::operation_terminal_error(error_3)
             }
             merman_render::Error::ThemeResourceLimitExceeded(resource) => {
                 Self::from(ResourceLimitExceeded::from_theme(resource))
@@ -220,11 +230,6 @@ impl From<merman_render::Error> for RenderError {
     }
 }
 
-/// Transport-neutral resource rejection projected by the common facade.
-///
-/// Target adapters retain their richer policy types internally. Hosts can classify every
-/// source, layout, output, ASCII-grid, and export quota through this stable descriptor without
-/// matching backend-specific errors.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "resource limit `{id}` exceeded during {phase}: actual={actual} maximum={maximum} cause={cause}{hint}",
@@ -240,7 +245,6 @@ pub struct ResourceLimitExceeded {
     pub provenance: Option<OperationResourceProvenance>,
 }
 
-/// Stable facade-level reason for a resource rejection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceLimitCause {
     Ceiling,
@@ -248,6 +252,7 @@ pub enum ResourceLimitCause {
 }
 
 impl ResourceLimitCause {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ceiling => "ceiling",
@@ -263,6 +268,7 @@ impl std::fmt::Display for ResourceLimitCause {
 }
 
 impl ResourceLimitExceeded {
+    #[must_use]
     fn recovery_hint(&self) -> &'static str {
         if self.id == "native_font_measurements" && self.cause == ResourceLimitCause::Ceiling {
             "; simplify the diagram or increase NativeFontLimits::max_measurements via NativeFontOptions::with_limits before loading fonts; render resource profiles do not change this limit"
@@ -271,6 +277,7 @@ impl ResourceLimitExceeded {
         }
     }
 
+    #[must_use]
     pub(crate) fn from_input(error: merman_model::resources::InputResourceLimitExceeded) -> Self {
         Self {
             id: error.limit,
@@ -311,6 +318,7 @@ impl ResourceLimitExceeded {
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     fn from_svg(error: SvgResourceLimitExceeded) -> Self {
         Self {
             id: error.limit,
@@ -339,6 +347,7 @@ impl ResourceLimitExceeded {
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     fn from_theme(error: merman_render::diagram_theme::ThemeResourceLimitExceeded) -> Self {
         Self {
             id: error.limit,
@@ -444,13 +453,6 @@ fn map_export_error(error: ExportError) -> RenderError {
     RenderError::from(error)
 }
 
-/// Target request for the canonical facade.
-///
-/// The semantic target is available in every feature configuration. SVG, ASCII, and terminal
-/// export variants are feature-gated leaves of the same dispatch seam.
-// Keep the request enum by-value: callers construct a single target request directly and the
-// feature-gated variants already own their complete render policy. Boxing only the ASCII leaf
-// would make the public constructors inconsistent without reducing the actual render payload.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -603,6 +605,7 @@ impl RenderTarget {
     }
 
     #[cfg(feature = "presentation")]
+    #[must_use]
     fn svg_input_resource_policy(&self) -> Option<InputResourcePolicy> {
         match self {
             Self::Semantic => None,
@@ -679,10 +682,6 @@ impl Default for SvgRequest {
 }
 
 #[cfg(feature = "ascii")]
-/// Target-local configuration for one ASCII render operation.
-///
-/// Presentation and family layout settings remain reusable in `options`; resource budgets belong
-/// to this request and are passed unchanged to the model backend.
 #[derive(Debug, Clone, Default)]
 pub struct AsciiRequest {
     pub options: AsciiRenderOptions,
@@ -711,8 +710,6 @@ pub struct PdfRequest {
     pub options: merman_export::PdfOptions,
 }
 
-/// One source-to-target request. The control is cloneable so a host can retain a handle and cancel
-/// the synchronous worker from another task or thread.
 #[derive(Debug, Clone)]
 pub struct RenderRequest<'a> {
     source: &'a str,
@@ -725,10 +722,7 @@ pub struct RenderRequest<'a> {
 }
 
 impl<'a> RenderRequest<'a> {
-    /// Creates a typed operation request that inherits the renderer's parse defaults.
-    ///
-    /// Input limits come from an explicit request override, then an explicit renderer policy,
-    /// then a graphical target's SVG environment, or otherwise the renderer's default policy.
+    #[must_use]
     pub fn new(source: &'a str, target: RenderTarget, control: OperationControl) -> Self {
         Self {
             source,
@@ -741,33 +735,37 @@ impl<'a> RenderRequest<'a> {
         }
     }
 
+    #[must_use]
     pub fn semantic(source: &'a str, control: OperationControl) -> Self {
         Self::new(source, RenderTarget::Semantic, control)
     }
 
-    /// Selects full Mermaid presentation and its explicit handoff APIs.
     #[cfg(feature = "presentation")]
+    #[must_use]
     pub fn presentation(source: &'a str, control: OperationControl) -> Self {
         Self::new(source, RenderTarget::Presentation, control)
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn svg(source: &'a str, control: OperationControl, request: SvgRequest) -> Self {
         Self::new(source, RenderTarget::Svg(request), control)
     }
 
-    /// Requests one completed graphical document that can project every enabled native target.
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn document(source: &'a str, control: OperationControl, request: SvgRequest) -> Self {
         Self::new(source, RenderTarget::Document(request), control)
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn layout_json(source: &'a str, control: OperationControl, request: SvgRequest) -> Self {
         Self::new(source, RenderTarget::LayoutJson(request), control)
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn edge_geometry_json(
         source: &'a str,
         control: OperationControl,
@@ -777,6 +775,7 @@ impl<'a> RenderRequest<'a> {
     }
 
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn svg_plan(source: &'a str, control: OperationControl, request: SvgRequest) -> Self {
         Self::new(source, RenderTarget::SvgPlan(request), control)
     }
@@ -801,31 +800,26 @@ impl<'a> RenderRequest<'a> {
         Self::new(source, RenderTarget::Pdf(request), control)
     }
 
+    #[must_use]
     pub fn with_parse_options(mut self, parse_options: ParseOptions) -> Self {
         self.parse_options = Some(parse_options);
         self
     }
 
-    /// Overrides input admission for this operation, ahead of renderer and target policies.
-    /// Target-local layout and output limits remain unchanged.
+    #[must_use]
     pub fn with_resource_policy(mut self, resources: InputResourcePolicy) -> Self {
         self.resources = Some(resources);
         self
     }
 
-    /// Binds one compiled theme to the whole parse-to-artifact operation.
-    ///
-    /// The same recipe supplies parse compatibility and family rendering evidence. Keeping the
-    /// theme on the operation prevents a semantic artifact parsed under one recipe from being
-    /// rendered under another.
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn with_theme(mut self, theme: DiagramTheme) -> Self {
         self.theme = Some(theme);
         self
     }
 }
 
-/// Successful output from a canonical request.
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(
@@ -856,7 +850,6 @@ pub enum RenderOutput {
     Pdf(Option<PdfOutput>),
 }
 
-/// Long-lived renderer defaults and host-independent engine configuration.
 #[derive(Debug, Clone)]
 pub struct Renderer {
     parser: SemanticParser,
@@ -893,15 +886,15 @@ impl Default for Renderer {
 }
 
 impl Renderer {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Selects the canonical parser used by semantic and terminal operations.
-    /// Inherited presentation defaults follow the new parser even after earlier full operations.
-    /// Full-only adapters installed with `with_presentation_engine` are independent.
+    #[must_use]
     pub fn with_semantic_parser(mut self, parser: SemanticParser) -> Self {
         self.parser = parser;
+
         #[cfg(feature = "presentation")]
         if matches!(
             self.presentation_engine,
@@ -909,52 +902,59 @@ impl Renderer {
         ) {
             self.presentation_engine = PresentationEngineSource::Inherited(OnceLock::new());
         }
+
         self
     }
 
-    /// Installs a full-only Mermaid engine, including its custom adapters and configuration.
-    /// Semantic and ASCII requests continue to use the explicitly selected canonical parser.
     #[cfg(feature = "presentation")]
+    #[must_use]
     pub fn with_presentation_engine(mut self, engine: MermaidEngine) -> Self {
         self.presentation_engine = PresentationEngineSource::Explicit(engine);
         self
     }
 
+    #[must_use]
     pub fn with_runtime_policy(mut self, policy: merman_model::runtime::RuntimePolicy) -> Self {
         self.parser = self.parser.with_runtime_policy(policy.clone());
+
         #[cfg(feature = "presentation")]
         match &mut self.presentation_engine {
             PresentationEngineSource::Inherited(cache) => {
-                if let Some(engine) = cache.get_mut() {
-                    *engine = engine.clone().with_runtime_policy(policy);
+                match cache.get_mut() {
+                    Some(engine) => {
+                        *engine = engine.clone().with_runtime_policy(policy);
+                    },
+                    ::core::option::Option::None => {},
                 }
             }
             PresentationEngineSource::Explicit(engine) => {
                 *engine = engine.clone().with_runtime_policy(policy);
             }
         }
+
         self
     }
 
+    #[must_use]
     pub fn with_parse_options(mut self, parse_options: ParseOptions) -> Self {
         self.parse_options = parse_options;
         self
     }
 
-    /// Sets an explicit input policy ahead of graphical targets' SVG environment defaults.
-    /// A request's explicit input policy can still override this policy.
+    #[must_use]
     pub fn with_resource_policy(mut self, resources: InputResourcePolicy) -> Self {
         self.resources = resources;
         self.resources_explicit = true;
         self
     }
 
+    #[must_use]
     pub fn semantic_parser(&self) -> &SemanticParser {
         &self.parser
     }
 
-    /// Initializes full presentation defaults only when a full operation requests them.
     #[cfg(feature = "presentation")]
+    #[must_use]
     pub fn presentation_engine(&self) -> &MermaidEngine {
         match &self.presentation_engine {
             PresentationEngineSource::Explicit(engine) => engine,
@@ -970,23 +970,21 @@ impl Renderer {
         }
     }
 
+    #[must_use]
     pub fn parse_options(&self) -> ParseOptions {
         self.parse_options
     }
 
+    #[must_use]
     pub fn resource_policy(&self) -> &InputResourcePolicy {
         &self.resources
     }
 
-    /// Executes one typed target request through the canonical operation runner.
-    ///
-    /// Input admission uses the request's explicit policy, then the renderer's explicit policy,
-    /// then the graphical target's SVG environment policy. Semantic and ASCII targets use the
-    /// renderer's input defaults when neither the request nor the renderer overrides them.
     pub fn render(&self, request: RenderRequest<'_>) -> Result<RenderOutput, RenderError> {
         match &request.target {
             RenderTarget::Semantic => {
                 let (artifact, target) = self.parse_semantic_request(request)?;
+
                 match artifact {
                     Some(artifact) => artifact.render(target),
                     None => Ok(RenderOutput::empty(target)),
@@ -1000,6 +998,7 @@ impl Renderer {
             #[cfg(feature = "presentation")]
             _ => {
                 let (artifact, target) = self.parse_presentation_request(request)?;
+
                 match artifact {
                     Some(artifact) => artifact.render(target),
                     None => Ok(RenderOutput::empty(target)),
@@ -1008,11 +1007,6 @@ impl Renderer {
         }
     }
 
-    /// Renders an SVG request into its bytes without constructing unrequested output metadata.
-    ///
-    /// Parse, resource, pipeline, native-font and cancellation behavior matches [`Self::render`].
-    /// `RequirePortable` still evaluates the actual selected output and returns the same admission
-    /// errors. This method accepts only requests constructed for [`RenderTarget::Svg`].
     #[cfg(feature = "svg")]
     pub fn render_svg_data(
         &self,
@@ -1023,14 +1017,19 @@ impl Renderer {
                 "render_svg_data requires an SVG request",
             ));
         }
+
         let (semantic, target) = self.parse_presentation_request(request)?;
-        let Some(semantic) = semantic else {
-            return Ok(None);
+
+        let semantic_2 = match semantic {
+            Some(matched_semantic) => matched_semantic,
+            ::core::option::Option::None => return Ok(None),
         };
-        let RenderTarget::Svg(request) = semantic.admit_target(target)? else {
+
+        let RenderTarget::Svg(request) = semantic_2.admit_target(target)? else {
             unreachable!("SVG data request retains its target during admission");
         };
-        render_svg_data_target(semantic, request).map(Some)
+
+        render_svg_data_target(semantic_2, request).map(Some)
     }
 
     #[cfg(feature = "presentation")]
@@ -1057,8 +1056,8 @@ impl Renderer {
         #[cfg(feature = "svg")]
         let themed_engine = theme.as_ref().map(|theme| {
             let recipe = theme.compatibility_recipe();
-            // Retain one source installation plan per facade. Changing themes replaces the
-            // cached recipe without accumulating an unbounded catalog of host theme inputs.
+
+
             let plan = {
                 let mut cached = self
                     .theme_plan
@@ -1067,11 +1066,13 @@ impl Renderer {
                 let plan = cached.get_or_insert_with(|| {
                     merman_core::presentation::ThemeCompatibilityPlan::from_recipe(recipe.clone())
                 });
+
                 if plan.recipe() != recipe {
                     *plan = merman_core::presentation::ThemeCompatibilityPlan::from_recipe(
                         recipe.clone(),
                     );
                 }
+
                 plan.clone()
             };
             self.presentation_engine().clone().with_theme_plan(&plan)
@@ -1119,7 +1120,6 @@ impl Renderer {
         Ok((artifact, request.target))
     }
 
-    /// Parses canonical meaning without presentation or compatibility projections.
     pub fn parse_semantic(
         &self,
         source: &str,
@@ -1129,7 +1129,6 @@ impl Renderer {
             .map(|(artifact, _)| artifact)
     }
 
-    /// Prepares full Mermaid presentation for a later output in the same operation.
     #[cfg(feature = "presentation")]
     pub fn prepare_presentation(
         &self,
@@ -1166,8 +1165,8 @@ fn ensure_native_font_theme_typography(
         "classDiagram" | "class" => "Class",
         _ => return Ok(()),
     };
-    // These families measure explicit px sizes but preserve the theme value in root CSS.
-    // Other families resolve or override their sizes independently before SVG emission.
+
+
     if let Some(size) = config.pointer("/themeVariables/fontSize") {
         let supported = size.as_str().is_some_and(|size| {
             let size = size.trim();
@@ -1203,13 +1202,12 @@ fn ensure_native_font_theme_typography(
 }
 
 impl SemanticArtifact {
-    /// Consumes canonical meaning into semantic inspection or terminal output.
-    /// Graphical targets require an independently requested full presentation parse.
     pub fn render(self, target: RenderTarget) -> Result<RenderOutput, RenderError> {
         crate::operation_runner::checkpoint(
             self.control(),
             merman_model::OperationPhase::Semantic,
         )?;
+
         match target {
             RenderTarget::Semantic => Ok(RenderOutput::Semantic(Some(self))),
             #[cfg(feature = "ascii")]
@@ -1257,7 +1255,6 @@ fn render_ascii_target(
 
 #[cfg(feature = "presentation")]
 impl PresentationArtifact {
-    /// Returns Mermaid's compatibility semantic JSON projection without exposing family internals.
     #[cfg(feature = "compat-json")]
     pub fn compatibility_json(&self) -> Result<merman_model::ManagedJson, RenderError> {
         self.parsed()
@@ -1271,7 +1268,10 @@ impl PresentationArtifact {
         #[cfg(feature = "svg")]
         if matches!(&target, RenderTarget::EdgeGeometryJson(_)) {
             crate::operation_runner::checkpoint(self.control(), OperationPhase::Layout)?;
-            if !merman_render::family::has_edge_geometry(self.parsed())? {
+
+            let has_edge_geometry = merman_render::family::has_edge_geometry(self.parsed())?;
+
+            if !has_edge_geometry {
                 return Ok(target);
             }
         }
@@ -1322,9 +1322,9 @@ impl PresentationArtifact {
         Ok(target)
     }
 
-    /// Consumes this operation-owned presentation artifact into one typed output target.
     pub fn render(self, target: RenderTarget) -> Result<RenderOutput, RenderError> {
         let target = self.admit_target(target)?;
+
         match target {
             RenderTarget::Semantic => Err(RenderError::UnsupportedTarget(
                 "canonical semantic output requires a semantic parse operation",
@@ -1371,6 +1371,7 @@ impl PresentationArtifact {
 }
 
 impl RenderOutput {
+    #[must_use]
     fn empty(target: RenderTarget) -> Self {
         match target {
             RenderTarget::Semantic => Self::Semantic(None),
@@ -1476,9 +1477,14 @@ fn finish_standalone_svg_data(
         None
     };
     crate::operation_runner::checkpoint(control, OperationPhase::Postprocess)?;
-    if let Some(admission) = admission {
-        target_admission::enforce_required_portability(&admission)?;
+
+    match admission {
+        Some(admission_2) => {
+            target_admission::enforce_required_portability(&admission_2)?;
+        },
+        ::core::option::Option::None => {},
     }
+
     Ok(finalized.into_string())
 }
 
@@ -1487,10 +1493,11 @@ fn render_layout_json_target(
     semantic: PresentationArtifact,
     request: SvgRequest,
 ) -> Result<Option<SvgLayoutOutput>, RenderError> {
-    // A prepared artifact keeps the operation's sticky terminal state. Observe it before
-    // rejecting a target-specific portability requirement so cancellation/deadline errors cannot
-    // be masked by a later target-admission error.
+
+
+
     crate::operation_runner::checkpoint(semantic.control(), OperationPhase::Layout)?;
+
     if request.environment.theme_portability_requirement()
         == merman_render::diagram_theme::ThemePortabilityRequirement::RequirePortable
     {
@@ -1498,6 +1505,7 @@ fn render_layout_json_target(
             target: "layout-json",
         });
     }
+
     let (parsed, operation) = semantic.into_parts();
     let session = request.environment.begin_session_in_context(
         operation.theme.as_ref(),
@@ -1519,6 +1527,7 @@ fn render_edge_geometry_json_target(
     request: SvgRequest,
 ) -> Result<Option<merman_render::model::EdgePaintGeometryOutput>, RenderError> {
     crate::operation_runner::checkpoint(semantic.control(), OperationPhase::Layout)?;
+
     if request.environment.theme_portability_requirement()
         == merman_render::diagram_theme::ThemePortabilityRequirement::RequirePortable
     {
@@ -1526,14 +1535,19 @@ fn render_edge_geometry_json_target(
             target: "edge-geometry-json",
         });
     }
+
     merman_render::family::validate_layout_options(semantic.parsed(), &request.layout)?;
-    if !merman_render::family::has_edge_geometry(semantic.parsed())? {
+
+    let has_edge_geometry = merman_render::family::has_edge_geometry(semantic.parsed())?;
+
+    if !has_edge_geometry {
         crate::operation_runner::checkpoint(semantic.control(), OperationPhase::Emit)?;
         return Ok(Some(merman_render::model::EdgePaintGeometryOutput::new(
             semantic.parsed().metadata().diagram_type.clone(),
             Vec::new(),
         )));
     }
+
     let (parsed, operation) = semantic.into_parts();
     let session = request.environment.begin_session_in_context(
         operation.theme.as_ref(),

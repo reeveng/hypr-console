@@ -62,7 +62,7 @@ pub fn store(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join("thumbnails").join("normal"))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn address<Files: FileSystem>(path: &Path) -> impl Effect<Option<String>, Never, Files> {
   move |files: &mut Files| {
     let real = match filesystem::canonicalize(path).run(files) {
@@ -93,7 +93,7 @@ pub fn of(store: &Path, address: &str) -> Result<Option<PathBuf>, Never> {
   Ok(Some(store.join(child)))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn drawn<'request, Films: FilmFiles, Pictures: PictureSources>(
   cores: Cores,
   thing: &'request Path,
@@ -185,10 +185,12 @@ fn into_a_film(
     None => return Ok(None),
   };
 
-  let shown = console_film_decoding::Effect::run(
+  let decoded = console_film_decoding::Effect::run(
     console_film_decoding::Pictures::next_picture(),
     &mut pictures_3,
-  )?;
+  );
+  let Ok(()) = console_film_decoding::run_shared(pictures_3.close(), &cores);
+  let shown = decoded?;
 
   let shown_3 = match shown {
     Some(shown_2) => shown_2,
@@ -225,7 +227,7 @@ pub enum Fresh {
   Stale,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn find_thumbnail<'request, Files: FileSystem>(
   store: &'request Path,
   path: &'request Path,

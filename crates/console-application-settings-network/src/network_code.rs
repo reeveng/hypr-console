@@ -112,7 +112,7 @@ fn folder() -> Result<Option<PathBuf>, Never> {
   Ok(runtime.map(|at| at.join(FOLDER)))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn password<Dependency: Programs>(
   network: &wifi::Network,
 ) -> impl Effect<String, Unshared, Dependency> {

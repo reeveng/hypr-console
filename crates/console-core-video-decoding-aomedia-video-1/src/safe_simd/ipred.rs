@@ -354,7 +354,7 @@ fn ipred_v_8bpc_avx512_inner(
   }: IpredV8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let top_off = (Wrapping(tl_off) + Wrapping(1)).0;
 
   match width {
@@ -362,7 +362,7 @@ fn ipred_v_8bpc_avx512_inner(
       let top_val = _mm_cvtsi32_si128(i32::from_le_bytes({
         let array_window = (*{
           let checked_value_25 =
-            predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(4)).0)
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(4)).0)
               .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
         })
@@ -387,14 +387,14 @@ fn ipred_v_8bpc_avx512_inner(
     }
     8 => {
       let Ok(top_val) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
+        let array_window = {
           let checked_value_27 =
-            predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(8)).0)
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(8)).0)
               .ok_or(Rav1dError::EINVAL)?;
           checked_value_27
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
 
@@ -420,9 +420,8 @@ fn ipred_v_8bpc_avx512_inner(
       }
     }
     16 => {
-      let checked_value =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(16)).0)
-          .ok_or(Rav1dError::EINVAL)?;
+      let checked_value = predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(16)).0)
+        .ok_or(Rav1dError::EINVAL)?;
       let top_val = loadu_128!(checked_value, [u8; 16]);
 
       for y in 0..height {
@@ -438,7 +437,7 @@ fn ipred_v_8bpc_avx512_inner(
     }
     32 => {
       let checked_value_3 =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
+        predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_val = loadu_256!(checked_value_3, [u8; 32]);
 
@@ -455,7 +454,7 @@ fn ipred_v_8bpc_avx512_inner(
     }
     64 => {
       let checked_value_5 =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(64)).0)
+        predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(64)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_val = loadu_512!(checked_value_5, [u8; 64]);
 
@@ -483,11 +482,9 @@ fn ipred_v_8bpc_avx512_inner(
             row_off..(Wrapping(row_off) + Wrapping(width)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
-          let checked_copy_source = predictor_get(
-            &*topleft_2,
-            top_off..(Wrapping(top_off) + Wrapping(width)).0,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
+          let checked_copy_source =
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(width)).0)
+              .ok_or(Rav1dError::EINVAL)?;
 
           for (destination_element, source_element) in checked_copy_destination
             .iter_mut()
@@ -525,7 +522,7 @@ fn ipred_v_8bpc_inner(
   }: IpredV8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let top_off = (Wrapping(tl_off) + Wrapping(1)).0;
 
@@ -534,7 +531,7 @@ fn ipred_v_8bpc_inner(
       let top_val = _mm_cvtsi32_si128(i32::from_le_bytes({
         let array_window = (*{
           let checked_value_25 =
-            predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(4)).0)
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(4)).0)
               .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
         })
@@ -559,14 +556,14 @@ fn ipred_v_8bpc_inner(
     }
     8 => {
       let Ok(top_val) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
+        let array_window = {
           let checked_value_27 =
-            predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(8)).0)
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(8)).0)
               .ok_or(Rav1dError::EINVAL)?;
           checked_value_27
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
 
@@ -592,9 +589,8 @@ fn ipred_v_8bpc_inner(
       }
     }
     16 => {
-      let checked_value =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(16)).0)
-          .ok_or(Rav1dError::EINVAL)?;
+      let checked_value = predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(16)).0)
+        .ok_or(Rav1dError::EINVAL)?;
       let top_val = loadu_128!(checked_value, [u8; 16]);
 
       for y in 0..height {
@@ -610,7 +606,7 @@ fn ipred_v_8bpc_inner(
     }
     32 => {
       let checked_value_3 =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
+        predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_val = loadu_256!(checked_value_3, [u8; 32]);
 
@@ -627,11 +623,11 @@ fn ipred_v_8bpc_inner(
     }
     64 => {
       let checked_value_5 =
-        predictor_get(&*topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
+        predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(32)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_val0 = loadu_256!(checked_value_5, [u8; 32]);
       let checked_value_6 = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping(top_off) + Wrapping(32)).0..(Wrapping(top_off) + Wrapping(64)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -667,11 +663,9 @@ fn ipred_v_8bpc_inner(
             row_off..(Wrapping(row_off) + Wrapping(width)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
-          let checked_copy_source = predictor_get(
-            &*topleft_2,
-            top_off..(Wrapping(top_off) + Wrapping(width)).0,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
+          let checked_copy_source =
+            predictor_get(topleft_2, top_off..(Wrapping(top_off) + Wrapping(width)).0)
+              .ok_or(Rav1dError::EINVAL)?;
 
           for (destination_element, source_element) in checked_copy_destination
             .iter_mut()
@@ -776,46 +770,44 @@ fn ipred_dc_8bpc_avx512_inner(
     height,
   }: IpredDc8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum: u32 = 0;
 
   for x in 0..width {
     let checked_value_4 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
   for y in 0..height {
     let checked_value_5 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -855,26 +847,25 @@ fn ipred_dc_top_8bpc_avx512_inner(
     height,
   }: IpredDcTop8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum: u32 = 0;
 
   for x in 0..width {
     let checked_value_4 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -913,26 +904,25 @@ fn ipred_dc_left_8bpc_avx512_inner(
     height,
   }: IpredDcLeft8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum: u32 = 0;
 
   for y in 0..height {
     let checked_value_4 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -971,47 +961,45 @@ fn ipred_dc_8bpc_inner(
     height,
   }: IpredDc8bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum: u32 = 0;
 
   for x in 0..width {
     let checked_value_3 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
   for y in 0..height {
     let checked_value_4 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -1051,27 +1039,26 @@ fn ipred_dc_top_8bpc_inner(
     height,
   }: IpredDcTop8bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum: u32 = 0;
 
   for x in 0..width {
     let checked_value_3 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -1110,27 +1097,26 @@ fn ipred_dc_left_8bpc_inner(
     height,
   }: IpredDcLeft8bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum: u32 = 0;
 
   for y in 0..height {
     let checked_value_3 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -1170,7 +1156,7 @@ fn ipred_paeth_8bpc_avx512_inner(
   }: IpredPaeth8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let &corner = predictor_get(topleft_2, tl_off).ok_or(Rav1dError::EINVAL)?;
   let topleft_vec = _mm512_set1_epi32(i32::from(corner));
 
@@ -1180,7 +1166,7 @@ fn ipred_paeth_8bpc_avx512_inner(
     .0
     .cast_unsigned();
     let &left = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -1190,7 +1176,7 @@ fn ipred_paeth_8bpc_avx512_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
           ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
             + Wrapping(16))
@@ -1248,7 +1234,7 @@ fn ipred_paeth_8bpc_avx512_inner(
       end: width,
     }) {
       let &top = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -1284,35 +1270,33 @@ fn ipred_smooth_8bpc_avx512_inner(
   }: IpredSmooth8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_56 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_56
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value_4 = predictor_get(&*topleft_2, (Wrapping(tl_off) + Wrapping(width)).0)
-    .ok_or(Rav1dError::EINVAL)?;
+  let checked_value_4 =
+    predictor_get(topleft_2, (Wrapping(tl_off) + Wrapping(width)).0).ok_or(Rav1dError::EINVAL)?;
   let right_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
-  let checked_value_5 = predictor_get(&*topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
+  let checked_value_5 = predictor_get(topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
     .ok_or(Rav1dError::EINVAL)?;
   let bottom_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
   let right_vec = _mm512_set1_epi32(right_val);
@@ -1327,13 +1311,13 @@ fn ipred_smooth_8bpc_avx512_inner(
     .0
     .cast_unsigned();
     let checked_value_6 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let left_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
     let left_vec = _mm512_set1_epi32(left_val);
-    let checked_value_7 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_7 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
     let w_v_vec = _mm512_set1_epi32(w_v);
     let w_v_inv = _mm512_sub_epi32(c256, w_v_vec);
@@ -1342,7 +1326,7 @@ fn ipred_smooth_8bpc_avx512_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
           ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
             + Wrapping(16))
@@ -1352,7 +1336,7 @@ fn ipred_smooth_8bpc_avx512_inner(
       let top_bytes = loadu_128!(checked_value, [u8; 16]);
       let top = _mm512_cvtepu8_epi32(top_bytes);
 
-      let checked_value_2 = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
+      let checked_value_2 = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value_2, [u8; 16]);
       let w_h = _mm512_cvtepu8_epi32(wh_bytes);
@@ -1398,12 +1382,12 @@ fn ipred_smooth_8bpc_avx512_inner(
       end: width,
     }) {
       let checked_value_8 = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
       let top_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_8);
-      let checked_value_9 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_9 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_9);
       let pred = ::core::primitive::i32::wrapping_add(
         ::core::primitive::i32::wrapping_add(
@@ -1461,20 +1445,20 @@ fn ipred_smooth_v_8bpc_avx512_inner(
   }: IpredSmoothV8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value_3 = predictor_get(&*topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
+  let checked_value_3 = predictor_get(topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
     .ok_or(Rav1dError::EINVAL)?;
   let bottom_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
   let bottom_vec = _mm512_set1_epi32(bottom_val);
@@ -1487,7 +1471,7 @@ fn ipred_smooth_v_8bpc_avx512_inner(
       + Wrapping((Wrapping(y.cast_signed()) * Wrapping(stride)).0))
     .0
     .cast_unsigned();
-    let checked_value_4 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
     let w_v_vec = _mm512_set1_epi32(w_v);
     let w_v_inv = _mm512_sub_epi32(c256, w_v_vec);
@@ -1496,7 +1480,7 @@ fn ipred_smooth_v_8bpc_avx512_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
           ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
             + Wrapping(16))
@@ -1540,7 +1524,7 @@ fn ipred_smooth_v_8bpc_avx512_inner(
       end: width,
     }) {
       let checked_value_5 = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -1592,21 +1576,19 @@ fn ipred_smooth_h_8bpc_avx512_inner(
   }: IpredSmoothH8bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value_3 = predictor_get(&*topleft_2, (Wrapping(tl_off) + Wrapping(width)).0)
-    .ok_or(Rav1dError::EINVAL)?;
+  let checked_value_3 =
+    predictor_get(topleft_2, (Wrapping(tl_off) + Wrapping(width)).0).ok_or(Rav1dError::EINVAL)?;
   let right_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
   let right_vec = _mm512_set1_epi32(right_val);
   let rounding = _mm512_set1_epi32(128);
@@ -1619,7 +1601,7 @@ fn ipred_smooth_h_8bpc_avx512_inner(
     .0
     .cast_unsigned();
     let checked_value_4 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -1629,7 +1611,7 @@ fn ipred_smooth_h_8bpc_avx512_inner(
     let mut x = 0;
 
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
-      let checked_value = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
+      let checked_value = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value, [u8; 16]);
       let w_h = _mm512_cvtepu8_epi32(wh_bytes);
@@ -1668,7 +1650,7 @@ fn ipred_smooth_h_8bpc_avx512_inner(
       start: x,
       end: width,
     }) {
-      let checked_value_5 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_5 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
       let pred = ::core::primitive::i32::wrapping_add(
         ::core::primitive::i32::wrapping_mul(w_h, left_val),
@@ -1717,7 +1699,7 @@ fn ipred_paeth_8bpc_inner(
   }: IpredPaeth8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let &corner = predictor_get(topleft_2, tl_off).ok_or(Rav1dError::EINVAL)?;
   let topleft_vec = _mm256_set1_epi32(i32::from(corner));
 
@@ -1727,7 +1709,7 @@ fn ipred_paeth_8bpc_inner(
     .0
     .cast_unsigned();
     let &left = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -1737,9 +1719,9 @@ fn ipred_paeth_8bpc_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
+        let array_window = {
           let checked_value_25 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
               ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
                 + Wrapping(8))
@@ -1747,9 +1729,9 @@ fn ipred_paeth_8bpc_inner(
           )
           .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
       let top_lo = _mm256_cvtepu8_epi32(top_bytes);
@@ -1832,7 +1814,7 @@ fn ipred_paeth_8bpc_inner(
       end: width,
     }) {
       let &top = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -1870,35 +1852,33 @@ fn ipred_smooth_8bpc_inner(
   }: IpredSmooth8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_56 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_56
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value = predictor_get(&*topleft_2, (Wrapping(tl_off) + Wrapping(width)).0)
-    .ok_or(Rav1dError::EINVAL)?;
+  let checked_value =
+    predictor_get(topleft_2, (Wrapping(tl_off) + Wrapping(width)).0).ok_or(Rav1dError::EINVAL)?;
   let right_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
-  let checked_value_2 = predictor_get(&*topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
+  let checked_value_2 = predictor_get(topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
     .ok_or(Rav1dError::EINVAL)?;
   let bottom_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_2);
   let right_vec = _mm256_set1_epi32(right_val);
@@ -1912,13 +1892,13 @@ fn ipred_smooth_8bpc_inner(
     .0
     .cast_unsigned();
     let checked_value_3 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let left_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
     let left_vec = _mm256_set1_epi32(left_val);
-    let checked_value_4 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
     let w_v_vec = _mm256_set1_epi32(w_v);
     let w_v_inv = _mm256_sub_epi32(c256, w_v_vec);
@@ -1927,9 +1907,9 @@ fn ipred_smooth_8bpc_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
+        let array_window = {
           let checked_value_25 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
               ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
                 + Wrapping(8))
@@ -1937,21 +1917,21 @@ fn ipred_smooth_8bpc_inner(
           )
           .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
       let top = _mm256_cvtepu8_epi32(top_bytes);
 
       let Ok(w_h_bytes) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
-          let checked_value_26 = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(8)).0)
+        let array_window = {
+          let checked_value_26 = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(8)).0)
             .ok_or(Rav1dError::EINVAL)?;
           checked_value_26
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
       let w_h = _mm256_cvtepu8_epi32(w_h_bytes);
@@ -2016,12 +1996,12 @@ fn ipred_smooth_8bpc_inner(
       end: width,
     }) {
       let checked_value_5 = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
       let top_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
-      let checked_value_6 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
       let pred = ::core::primitive::i32::wrapping_add(
         ::core::primitive::i32::wrapping_add(
@@ -2079,20 +2059,20 @@ fn ipred_smooth_v_8bpc_inner(
   }: IpredSmoothV8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value = predictor_get(&*topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
+  let checked_value = predictor_get(topleft_2, (Wrapping(tl_off) - Wrapping(height)).0)
     .ok_or(Rav1dError::EINVAL)?;
   let bottom_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
   let bottom_vec = _mm256_set1_epi32(bottom_val);
@@ -2104,7 +2084,7 @@ fn ipred_smooth_v_8bpc_inner(
       + Wrapping((Wrapping(y.cast_signed()) * Wrapping(stride)).0))
     .0
     .cast_unsigned();
-    let checked_value_2 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_2 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_2);
     let w_v_vec = _mm256_set1_epi32(w_v);
     let w_v_inv = _mm256_sub_epi32(c256, w_v_vec);
@@ -2113,9 +2093,9 @@ fn ipred_smooth_v_8bpc_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let Ok(top_bytes) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
+        let array_window = {
           let checked_value_25 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0
               ..(Wrapping((Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0)
                 + Wrapping(8))
@@ -2123,9 +2103,9 @@ fn ipred_smooth_v_8bpc_inner(
           )
           .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
       let top = _mm256_cvtepu8_epi32(top_bytes);
@@ -2183,7 +2163,7 @@ fn ipred_smooth_v_8bpc_inner(
       end: width,
     }) {
       let checked_value_3 = predictor_get(
-        &*topleft_2,
+        topleft_2,
         (Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(x)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -2235,21 +2215,19 @@ fn ipred_smooth_h_8bpc_inner(
   }: IpredSmoothH8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
-  let checked_value = predictor_get(&*topleft_2, (Wrapping(tl_off) + Wrapping(width)).0)
-    .ok_or(Rav1dError::EINVAL)?;
+  let checked_value =
+    predictor_get(topleft_2, (Wrapping(tl_off) + Wrapping(width)).0).ok_or(Rav1dError::EINVAL)?;
   let right_val = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
   let right_vec = _mm256_set1_epi32(right_val);
   let rounding = _mm256_set1_epi32(128);
@@ -2261,7 +2239,7 @@ fn ipred_smooth_h_8bpc_inner(
     .0
     .cast_unsigned();
     let checked_value_2 = predictor_get(
-      &*topleft_2,
+      topleft_2,
       (Wrapping((Wrapping(tl_off) - Wrapping(y)).0) - Wrapping(1)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -2272,13 +2250,13 @@ fn ipred_smooth_h_8bpc_inner(
 
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let Ok(w_h_bytes) = partial_simd::mm_loadl_epi64({
-        let array_window = (&*{
-          let checked_value_25 = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(8)).0)
+        let array_window = {
+          let checked_value_25 = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(8)).0)
             .ok_or(Rav1dError::EINVAL)?;
           checked_value_25
-        })
-          .try_into()
-          .map_err(|_| Rav1dError::EINVAL)?;
+        }
+        .try_into()
+        .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       });
       let w_h = _mm256_cvtepu8_epi32(w_h_bytes);
@@ -2336,7 +2314,7 @@ fn ipred_smooth_h_8bpc_inner(
       start: x,
       end: width,
     }) {
-      let checked_value_3 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_3 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
       let pred = ::core::primitive::i32::wrapping_add(
         ::core::primitive::i32::wrapping_mul(w_h, left_val),
@@ -2391,7 +2369,7 @@ fn ipred_filter_8bpc_inner(
   }: IpredFilter8bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let width_2 = width.wrapping_div(4).wrapping_mul(4);
   let filt_idx_2 = ({
     let ::core::result::Result::Ok(explicit_position) =
@@ -2399,7 +2377,7 @@ fn ipred_filter_8bpc_inner(
     explicit_position
   }) & 511;
 
-  let filter = &*{
+  let filter = {
     let checked_value_48 =
       predictor_get(&dav1d_filter_intra_taps, filt_idx_2).ok_or(Rav1dError::EINVAL)?;
     checked_value_48
@@ -2409,7 +2387,7 @@ fn ipred_filter_8bpc_inner(
     let ::core::result::Result::Ok(cur_tl_off) =
       ::console_core_number_conversion::fitted::<_, u64>((Wrapping(topleft_off) - Wrapping(y)).0);
     let checked_value = predictor_get(
-      &*topleft_2,
+      topleft_2,
       tl_off.wrapping_add(
         match ::console_core_number_conversion::fitted::<_, u64>(cur_tl_off) {
           ::core::result::Result::Ok(native_position) => native_position,
@@ -2448,7 +2426,7 @@ fn ipred_filter_8bpc_inner(
               ),
             );
           let checked_value_2 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             match ::console_core_number_conversion::fitted::<_, u64>(top_base) {
               ::core::result::Result::Ok(native_position) => native_position,
             },
@@ -2458,7 +2436,7 @@ fn ipred_filter_8bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_2),
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
               let checked_value_25 = predictor_get(
-                &*topleft_2,
+                topleft_2,
                 (Wrapping(
                   match ::console_core_number_conversion::fitted::<_, u64>(top_base) {
                     ::core::result::Result::Ok(native_position) => native_position,
@@ -2471,7 +2449,7 @@ fn ipred_filter_8bpc_inner(
             }),
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
               let checked_value_26 = predictor_get(
-                &*topleft_2,
+                topleft_2,
                 (Wrapping(
                   match ::console_core_number_conversion::fitted::<_, u64>(top_base) {
                     ::core::result::Result::Ok(native_position) => native_position,
@@ -2484,7 +2462,7 @@ fn ipred_filter_8bpc_inner(
             }),
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
               let checked_value_27 = predictor_get(
-                &*topleft_2,
+                topleft_2,
                 (Wrapping(
                   match ::console_core_number_conversion::fitted::<_, u64>(top_base) {
                     ::core::result::Result::Ok(native_position) => native_position,
@@ -2585,7 +2563,7 @@ fn ipred_filter_8bpc_inner(
               ),
             );
           let checked_value_4 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             match ::console_core_number_conversion::fitted::<_, u64>(left_base) {
               ::core::result::Result::Ok(native_position) => native_position,
             },
@@ -2595,7 +2573,7 @@ fn ipred_filter_8bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4),
             <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
               let checked_value_31 = predictor_get(
-                &*topleft_2,
+                topleft_2,
                 (match ::console_core_number_conversion::fitted::<_, u64>(left_base) {
                   ::core::result::Result::Ok(native_position) => native_position,
                 })
@@ -2648,12 +2626,10 @@ fn ipred_filter_8bpc_inner(
       let Ok([first_row, second_row]) = filter_predictions(filter, p);
 
       for (xx, acc) in (0..4).zip(first_row) {
-        let first_filtered_pixel =
-          match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
+        let ::core::result::Result::Ok(first_filtered_pixel) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
             ::core::primitive::i32::wrapping_shr(i32::wrapping_add(acc, 8), 4_u32).clamp(0, 255),
-          ) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          };
+          );
         *{
           let checked_value_35 = predictor_get_mut(
             &mut *dst_2,
@@ -2673,12 +2649,10 @@ fn ipred_filter_8bpc_inner(
       }
 
       for (xx, acc) in (0..4).zip(second_row) {
-        let second_filtered_pixel =
-          match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
+        let ::core::result::Result::Ok(second_filtered_pixel) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
             ::core::primitive::i32::wrapping_shr(i32::wrapping_add(acc, 8), 4_u32).clamp(0, 255),
-          ) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          };
+          );
         *{
           let checked_value_37 = predictor_get_mut(
             &mut *dst_2,
@@ -2738,14 +2712,10 @@ fn ipred_z1_8bpc_inner(
     size: Size { width, height },
   } = destination;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -2816,8 +2786,8 @@ fn ipred_z1_8bpc_inner(
 
       match filter_strength {
         0 => {
-          top = &*{
-            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+          top = {
+            let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
               .ok_or(Rav1dError::EINVAL)?;
             checked_value_25
           };
@@ -2854,21 +2824,18 @@ fn ipred_z1_8bpc_inner(
     }
   };
 
-  let top_2 = &*top;
+  let top_2 = top;
 
   let rounding = _mm256_set1_epi16(32);
 
   for y in 0..height_i {
     let xpos = i32::wrapping_mul(::core::primitive::i32::wrapping_add(y, 1), dx);
-    let frac =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
-    let inv_frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-      ::core::primitive::i16::wrapping_sub(64, frac),
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e);
+    let ::core::result::Result::Ok(inv_frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+        ::core::primitive::i16::wrapping_sub(64, frac),
+      );
 
     let frac_vec = _mm256_set1_epi16(frac);
     let inv_frac_vec = _mm256_set1_epi16(inv_frac);
@@ -2914,11 +2881,11 @@ fn ipred_z1_8bpc_inner(
           ) + Wrapping(x))
           .0;
 
-          let checked_value = predictor_get(&*top_2, base..(Wrapping(base) + Wrapping(16)).0)
+          let checked_value = predictor_get(top_2, base..(Wrapping(base) + Wrapping(16)).0)
             .ok_or(Rav1dError::EINVAL)?;
           let t0 = loadu_128!(checked_value, [u8; 16]);
           let checked_value_2 = predictor_get(
-            &*top_2,
+            top_2,
             (Wrapping(base) + Wrapping(1)).0..(Wrapping(base) + Wrapping(17)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -2986,7 +2953,7 @@ fn ipred_z1_8bpc_inner(
       ) {
         ::core::cmp::Ordering::Less => {
           let checked_value_4 = predictor_get(
-            &*top_2,
+            top_2,
             match ::console_core_number_conversion::fitted::<_, u64>(base) {
               ::core::result::Result::Ok(native_position) => native_position,
             },
@@ -2994,7 +2961,7 @@ fn ipred_z1_8bpc_inner(
           .ok_or(Rav1dError::EINVAL)?;
           let t0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
           let checked_value_5 = predictor_get(
-            &*top_2,
+            top_2,
             (Wrapping(
               match ::console_core_number_conversion::fitted::<_, u64>(base) {
                 ::core::result::Result::Ok(native_position) => native_position,
@@ -3036,7 +3003,7 @@ fn ipred_z1_8bpc_inner(
           };
         }
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-          let checked_value_6 = predictor_get(&*top_2, max_base_x).ok_or(Rav1dError::EINVAL)?;
+          let checked_value_6 = predictor_get(top_2, max_base_x).ok_or(Rav1dError::EINVAL)?;
           let fill_val = *checked_value_6;
 
           for xx in x..width {
@@ -3085,14 +3052,10 @@ fn ipred_z1_8bpc_v4x_inner(
     size: Size { width, height },
   } = destination;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -3163,8 +3126,8 @@ fn ipred_z1_8bpc_v4x_inner(
 
       match filter_strength {
         0 => {
-          top = &*{
-            let checked_value_25 = predictor_get(&*topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
+          top = {
+            let checked_value_25 = predictor_get(topleft, (Wrapping(tl_off) + Wrapping(1)).0..)
               .ok_or(Rav1dError::EINVAL)?;
             checked_value_25
           };
@@ -3203,17 +3166,17 @@ fn ipred_z1_8bpc_v4x_inner(
 
   let edge_len = (Wrapping(max_base_x) + Wrapping(1)).0.min(128);
   let mut ebuf = [0u8; 128];
-  let top_f = &*top;
+  let top_f = top;
 
   for i in 0..edge_len {
-    let checked_value = predictor_get(&*top_f, i).ok_or(Rav1dError::EINVAL)?;
+    let checked_value = predictor_get(top_f, i).ok_or(Rav1dError::EINVAL)?;
     *{
       let checked_value_26 = predictor_get_mut(&mut ebuf, i).ok_or(Rav1dError::EINVAL)?;
       checked_value_26
     } = *checked_value;
   }
 
-  let checked_value_2 = predictor_get(&*top_f, max_base_x.min(127)).ok_or(Rav1dError::EINVAL)?;
+  let checked_value_2 = predictor_get(top_f, max_base_x.min(127)).ok_or(Rav1dError::EINVAL)?;
   let fill_val = *checked_value_2;
 
   let Ok(present) = index(edge_len);
@@ -3246,15 +3209,12 @@ fn ipred_z1_8bpc_v4x_inner(
 
   for y in 0..height_i {
     let xpos = i32::wrapping_mul(::core::primitive::i32::wrapping_add(y, 1), dx);
-    let frac =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
-    let inv_frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-      ::core::primitive::i16::wrapping_sub(64, frac),
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e);
+    let ::core::result::Result::Ok(inv_frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+        ::core::primitive::i16::wrapping_sub(64, frac),
+      );
 
     let frac_vec = _mm512_set1_epi16(frac);
     let inv_frac_vec = _mm512_set1_epi16(inv_frac);
@@ -3351,7 +3311,7 @@ fn ipred_z1_8bpc_v4x_inner(
           ) {
             ::core::cmp::Ordering::Less => {
               let checked_value_3 = predictor_get(
-                &*top_f,
+                top_f,
                 match ::console_core_number_conversion::fitted::<_, u64>(base) {
                   ::core::result::Result::Ok(native_position) => native_position,
                 },
@@ -3360,7 +3320,7 @@ fn ipred_z1_8bpc_v4x_inner(
               let t0 =
                 <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
               let checked_value_4 = predictor_get(
-                &*top_f,
+                top_f,
                 (Wrapping(
                   match ::console_core_number_conversion::fitted::<_, u64>(base) {
                     ::core::result::Result::Ok(native_position) => native_position,
@@ -3403,8 +3363,7 @@ fn ipred_z1_8bpc_v4x_inner(
               };
             }
             ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-              let checked_value_5 =
-                predictor_get(&*top_f, max_base_x).ok_or(Rav1dError::EINVAL)?;
+              let checked_value_5 = predictor_get(top_f, max_base_x).ok_or(Rav1dError::EINVAL)?;
               let fv = *checked_value_5;
 
               for xx in x..width {
@@ -3471,14 +3430,10 @@ fn ipred_z2_8bpc_inner(
     height: max_height,
   } = reach;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -3557,7 +3512,7 @@ fn ipred_z2_8bpc_inner(
             )
             .ok_or(Rav1dError::EINVAL)?;
             let checked_copy_source = predictor_get(
-              &*topleft,
+              topleft,
               (Wrapping(tl_off) + Wrapping(1)).0
                 ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
             )
@@ -3631,7 +3586,7 @@ fn ipred_z2_8bpc_inner(
               predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
                 .ok_or(Rav1dError::EINVAL)?;
             let checked_copy_source =
-              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+              predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
                 .ok_or(Rav1dError::EINVAL)?;
 
             for (destination_element, source_element) in checked_copy_destination
@@ -3666,7 +3621,7 @@ fn ipred_z2_8bpc_inner(
     }
   }
 
-  let checked_value_4 = predictor_get(&*topleft, tl_off).ok_or(Rav1dError::EINVAL)?;
+  let checked_value_4 = predictor_get(topleft, tl_off).ok_or(Rav1dError::EINVAL)?;
   *{
     let checked_value_33 = predictor_get_mut(&mut edge, edge_tl).ok_or(Rav1dError::EINVAL)?;
     checked_value_33
@@ -3699,15 +3654,12 @@ fn ipred_z2_8bpc_inner(
       i32::wrapping_mul(dx, ::core::primitive::i32::wrapping_add(y, 1)),
     );
     let base_x0 = ::core::primitive::i32::wrapping_shr(xpos, 6_u32);
-    let frac_x =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
-    let inv_frac_x = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-      ::core::primitive::i16::wrapping_sub(64, frac_x),
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac_x) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e);
+    let ::core::result::Result::Ok(inv_frac_x) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+        ::core::primitive::i16::wrapping_sub(64, frac_x),
+      );
 
     let ::core::result::Result::Ok(row_off) = ::console_core_number_conversion::fitted::<_, u64>(
       dst_base
@@ -3790,7 +3742,7 @@ fn ipred_z2_8bpc_inner(
           explicit_position
         }));
       let checked_value_5 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(l0_idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -3798,7 +3750,7 @@ fn ipred_z2_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let l0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
       let checked_value_6 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(l1_idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -3868,11 +3820,11 @@ fn ipred_z2_8bpc_inner(
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
-          let checked_value = predictor_get(&*edge_2, idx..(Wrapping(idx) + Wrapping(16)).0)
+          let checked_value = predictor_get(edge_2, idx..(Wrapping(idx) + Wrapping(16)).0)
             .ok_or(Rav1dError::EINVAL)?;
           let t0 = loadu_128!(checked_value, [u8; 16]);
           let checked_value_2 = predictor_get(
-            &*edge_2,
+            edge_2,
             (Wrapping(idx) + Wrapping(1)).0..(Wrapping(idx) + Wrapping(17)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -3970,7 +3922,7 @@ fn ipred_z2_8bpc_inner(
       }
 
       let checked_value_7 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -3978,7 +3930,7 @@ fn ipred_z2_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let t0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
       let checked_value_8 = predictor_get(
-        &*edge_2,
+        edge_2,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(idx) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -4046,14 +3998,10 @@ fn ipred_z2_8bpc_v4x_inner(
     height: max_height,
   } = reach;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -4132,7 +4080,7 @@ fn ipred_z2_8bpc_v4x_inner(
             )
             .ok_or(Rav1dError::EINVAL)?;
             let checked_copy_source = predictor_get(
-              &*topleft,
+              topleft,
               (Wrapping(tl_off) + Wrapping(1)).0
                 ..(Wrapping((Wrapping(tl_off) + Wrapping(1)).0) + Wrapping(width)).0,
             )
@@ -4206,7 +4154,7 @@ fn ipred_z2_8bpc_v4x_inner(
               predictor_get_mut(&mut edge, (Wrapping(edge_tl) - Wrapping(height)).0..edge_tl)
                 .ok_or(Rav1dError::EINVAL)?;
             let checked_copy_source =
-              predictor_get(&*topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
+              predictor_get(topleft, (Wrapping(tl_off) - Wrapping(height)).0..tl_off)
                 .ok_or(Rav1dError::EINVAL)?;
 
             for (destination_element, source_element) in checked_copy_destination
@@ -4241,7 +4189,7 @@ fn ipred_z2_8bpc_v4x_inner(
     }
   }
 
-  let checked_value = predictor_get(&*topleft, tl_off).ok_or(Rav1dError::EINVAL)?;
+  let checked_value = predictor_get(topleft, tl_off).ok_or(Rav1dError::EINVAL)?;
   *{
     let checked_value_33 = predictor_get_mut(&mut edge, edge_tl).ok_or(Rav1dError::EINVAL)?;
     checked_value_33
@@ -4266,7 +4214,7 @@ fn ipred_z2_8bpc_v4x_inner(
 
   for k in 0..=top_k_max {
     let checked_value_2 =
-      predictor_get(&*edge_2, (Wrapping(edge_tl) + Wrapping(k)).0).ok_or(Rav1dError::EINVAL)?;
+      predictor_get(edge_2, (Wrapping(edge_tl) + Wrapping(k)).0).ok_or(Rav1dError::EINVAL)?;
     *{
       let checked_value_34 = predictor_get_mut(&mut tbuf, k).ok_or(Rav1dError::EINVAL)?;
       checked_value_34
@@ -4298,15 +4246,12 @@ fn ipred_z2_8bpc_v4x_inner(
       i32::wrapping_mul(dx, ::core::primitive::i32::wrapping_add(y, 1)),
     );
     let base_x0 = ::core::primitive::i32::wrapping_shr(xpos, 6_u32);
-    let frac_x =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
-    let inv_frac_x = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-      ::core::primitive::i16::wrapping_sub(64, frac_x),
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac_x) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(xpos & 0x3e);
+    let ::core::result::Result::Ok(inv_frac_x) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+        ::core::primitive::i16::wrapping_sub(64, frac_x),
+      );
 
     let ::core::result::Result::Ok(row_off) = ::console_core_number_conversion::fitted::<_, u64>(
       dst_base
@@ -4389,7 +4334,7 @@ fn ipred_z2_8bpc_v4x_inner(
           explicit_position
         }));
       let checked_value_3 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(l0_idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -4397,7 +4342,7 @@ fn ipred_z2_8bpc_v4x_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let l0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
       let checked_value_4 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(l1_idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -4550,7 +4495,7 @@ fn ipred_z2_8bpc_v4x_inner(
       }
 
       let checked_value_5 = predictor_get(
-        &*edge_2,
+        edge_2,
         match ::console_core_number_conversion::fitted::<_, u64>(idx) {
           ::core::result::Result::Ok(native_position) => native_position,
         },
@@ -4558,7 +4503,7 @@ fn ipred_z2_8bpc_v4x_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let t0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
       let checked_value_6 = predictor_get(
-        &*edge_2,
+        edge_2,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(idx) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -4621,14 +4566,10 @@ fn ipred_z3_8bpc_inner(
     size: Size { width, height },
   } = destination;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -4731,19 +4672,18 @@ fn ipred_z3_8bpc_inner(
     }
   };
 
-  let left_2 = &*left;
+  let left_2 = left;
 
   for x in 0..width {
     let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
       (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
     );
-    let frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
-      (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      }) & 0x3e,
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
+        (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
+          ::core::result::Result::Ok(native_position) => native_position,
+        }) & 0x3e,
+      );
     let inv_frac = ::core::primitive::i32::wrapping_sub(64, frac);
 
     'over_y_2: for y in 0..height_i {
@@ -4773,7 +4713,7 @@ fn ipred_z3_8bpc_inner(
       ) {
         ::core::cmp::Ordering::Less => {
           let checked_value = predictor_get(
-            &*left_2,
+            left_2,
             (Wrapping(left_off)
               - Wrapping(
                 match ::console_core_number_conversion::fitted::<_, u64>(base) {
@@ -4785,7 +4725,7 @@ fn ipred_z3_8bpc_inner(
           .ok_or(Rav1dError::EINVAL)?;
           let l0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
           let checked_value_2 = predictor_get(
-            &*left_2,
+            left_2,
             (Wrapping(
               (Wrapping(left_off)
                 - Wrapping(
@@ -4838,7 +4778,7 @@ fn ipred_z3_8bpc_inner(
         }
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let checked_value_3 =
-            predictor_get(&*left_2, (Wrapping(left_off) - Wrapping(max_base_y)).0)
+            predictor_get(left_2, (Wrapping(left_off) - Wrapping(max_base_y)).0)
               .ok_or(Rav1dError::EINVAL)?;
           let fill_val = *checked_value_3;
 
@@ -4900,14 +4840,10 @@ fn ipred_z3_8bpc_v4x_inner(
     size: Size { width, height },
   } = destination;
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -5010,14 +4946,14 @@ fn ipred_z3_8bpc_v4x_inner(
     }
   };
 
-  let left_f = &*left;
+  let left_f = left;
 
   let last = max_base_y.min(127);
   let mut lbuf = [0u8; 128];
 
   for k in 0..=last {
     let checked_value =
-      predictor_get(&*left_f, (Wrapping(left_off) - Wrapping(k)).0).ok_or(Rav1dError::EINVAL)?;
+      predictor_get(left_f, (Wrapping(left_off) - Wrapping(k)).0).ok_or(Rav1dError::EINVAL)?;
     *{
       let checked_value_25 = predictor_get_mut(&mut lbuf, k).ok_or(Rav1dError::EINVAL)?;
       checked_value_25
@@ -5059,18 +4995,16 @@ fn ipred_z3_8bpc_v4x_inner(
         let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
           (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
         );
-        let frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-          (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          }) & 0x3e,
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        };
-        let inv_frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-          ::core::primitive::i16::wrapping_sub(64, frac),
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        };
+        let ::core::result::Result::Ok(frac) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+            (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            }) & 0x3e,
+          );
+        let ::core::result::Result::Ok(inv_frac) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
+            ::core::primitive::i16::wrapping_sub(64, frac),
+          );
         let frac_vec = _mm512_set1_epi16(frac);
         let inv_frac_vec = _mm512_set1_epi16(inv_frac);
         let base0 = (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
@@ -5152,13 +5086,12 @@ fn ipred_z3_8bpc_v4x_inner(
         let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
           (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
         );
-        let frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
-          (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
-            ::core::result::Result::Ok(native_position) => native_position,
-          }) & 0x3e,
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        };
+        let ::core::result::Result::Ok(frac) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
+            (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
+              ::core::result::Result::Ok(native_position) => native_position,
+            }) & 0x3e,
+          );
         let inv_frac = ::core::primitive::i32::wrapping_sub(64, frac);
 
         'over_y_2: for y in 0..height_i {
@@ -5188,7 +5121,7 @@ fn ipred_z3_8bpc_v4x_inner(
           ) {
             ::core::cmp::Ordering::Less => {
               let checked_value_2 = predictor_get(
-                &*left_f,
+                left_f,
                 (Wrapping(left_off)
                   - Wrapping(
                     match ::console_core_number_conversion::fitted::<_, u64>(base) {
@@ -5201,7 +5134,7 @@ fn ipred_z3_8bpc_v4x_inner(
               let l0 =
                 <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_2);
               let checked_value_3 = predictor_get(
-                &*left_f,
+                left_f,
                 (Wrapping(
                   (Wrapping(left_off)
                     - Wrapping(
@@ -5255,7 +5188,7 @@ fn ipred_z3_8bpc_v4x_inner(
             }
             ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
               let checked_value_4 =
-                predictor_get(&*left_f, (Wrapping(left_off) - Wrapping(max_base_y)).0)
+                predictor_get(left_f, (Wrapping(left_off) - Wrapping(max_base_y)).0)
                   .ok_or(Rav1dError::EINVAL)?;
               let fv = *checked_value_4;
 
@@ -5314,11 +5247,10 @@ fn ipred_dc_128_16bpc_inner(
   }: IpredDc12816bpcInnerArguments,
   bitdepth_max: i32,
 ) -> Rav1dResult {
-  let mid_val = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-    ::core::primitive::i32::wrapping_div(i32::wrapping_add(bitdepth_max, 1), 2),
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mid_val) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+      ::core::primitive::i32::wrapping_div(i32::wrapping_add(bitdepth_max, 1), 2),
+    );
 
   let dimensions = Size { width, height };
   let Ok(target) = PredictorOutput::new(dst_base, stride, dimensions);
@@ -5354,7 +5286,7 @@ fn ipred_v_16bpc_inner(
   }: IpredV16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let top_off = (Wrapping(tl_off) + Wrapping(2)).0;
 
@@ -5370,7 +5302,7 @@ fn ipred_v_16bpc_inner(
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value =
-        predictor_get(&*topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
+        predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_vals = loadu_256!(checked_value, [u8; 32]);
       let store_off = (Wrapping(
@@ -5391,7 +5323,7 @@ fn ipred_v_16bpc_inner(
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_3 =
-        predictor_get(&*topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
+        predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_vals = loadu_128!(checked_value_3, [u8; 16]);
       let store_off = (Wrapping(
@@ -5425,7 +5357,7 @@ fn ipred_v_16bpc_inner(
         let checked_copy_destination = predictor_get_mut(&mut *dst_2, store_off..)
           .and_then(<[_]>::first_chunk_mut::<2>)
           .ok_or(Rav1dError::EINVAL)?;
-        let checked_copy_source = predictor_get(&*topleft_2, load_off..)
+        let checked_copy_source = predictor_get(topleft_2, load_off..)
           .and_then(<[_]>::first_chunk::<2>)
           .ok_or(Rav1dError::EINVAL)?;
         *checked_copy_destination = *checked_copy_source;
@@ -5494,11 +5426,10 @@ fn ipred_dc_128_16bpc_avx512_inner(
   }: IpredDc12816bpcAvx512InnerArguments,
   bitdepth_max: i32,
 ) -> Rav1dResult {
-  let mid_val = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
-    ::core::primitive::i32::wrapping_div(i32::wrapping_add(bitdepth_max, 1), 2),
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mid_val) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+      ::core::primitive::i32::wrapping_div(i32::wrapping_add(bitdepth_max, 1), 2),
+    );
 
   let dimensions = Size { width, height };
   let Ok(target) = PredictorOutput::new(dst_base, stride, dimensions);
@@ -5534,7 +5465,7 @@ fn ipred_v_16bpc_avx512_inner(
   }: IpredV16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let top_off = (Wrapping(tl_off) + Wrapping(2)).0;
 
   for y in 0..height {
@@ -5549,7 +5480,7 @@ fn ipred_v_16bpc_avx512_inner(
     for _ in 0..width.saturating_sub(x).wrapping_div(32) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value =
-        predictor_get(&*topleft_2, load_off..(Wrapping(load_off) + Wrapping(64)).0)
+        predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(64)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_vals = loadu_512!(checked_value, [u8; 64]);
       let store_off = (Wrapping(
@@ -5570,7 +5501,7 @@ fn ipred_v_16bpc_avx512_inner(
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_3 =
-        predictor_get(&*topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
+        predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(32)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_vals = loadu_256!(checked_value_3, [u8; 32]);
       let store_off = (Wrapping(
@@ -5591,7 +5522,7 @@ fn ipred_v_16bpc_avx512_inner(
     for _ in 0..width.saturating_sub(x).wrapping_div(8) {
       let load_off = (Wrapping(top_off) + Wrapping((Wrapping(x) * Wrapping(2)).0)).0;
       let checked_value_5 =
-        predictor_get(&*topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
+        predictor_get(topleft_2, load_off..(Wrapping(load_off) + Wrapping(16)).0)
           .ok_or(Rav1dError::EINVAL)?;
       let top_vals = loadu_128!(checked_value_5, [u8; 16]);
       let store_off = (Wrapping(
@@ -5625,7 +5556,7 @@ fn ipred_v_16bpc_avx512_inner(
         let checked_copy_destination = predictor_get_mut(&mut *dst_2, store_off..)
           .and_then(<[_]>::first_chunk_mut::<2>)
           .ok_or(Rav1dError::EINVAL)?;
-        let checked_copy_source = predictor_get(&*topleft_2, load_off..)
+        let checked_copy_source = predictor_get(topleft_2, load_off..)
           .and_then(<[_]>::first_chunk::<2>)
           .ok_or(Rav1dError::EINVAL)?;
         *checked_copy_destination = *checked_copy_source;
@@ -5695,7 +5626,7 @@ fn ipred_dc_16bpc_avx512_inner(
     height,
   }: IpredDc16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum = 0u32;
 
   for i in 1..=width {
@@ -5716,11 +5647,10 @@ fn ipred_dc_16bpc_avx512_inner(
     sum = sum.wrapping_add(u32::from(u16::from_le_bytes(pair)));
   }
 
-  let count = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(
-    (Wrapping(width) + Wrapping(height)).0,
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(count) = ::console_core_number_conversion::wrapped::<
+    _,
+    ::core::primitive::u32,
+  >((Wrapping(width) + Wrapping(height)).0);
   let average = rounded_dc(sum, u64::from(count))?;
   let Ok(avg) = console_core_number_conversion::wrapped::<_, u16>(average);
 
@@ -5756,31 +5686,30 @@ fn ipred_dc_top_16bpc_avx512_inner(
     height,
   }: IpredDcTop16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum = 0u32;
 
   for i in 1..=width {
     let off = (Wrapping(tl_off) + Wrapping((Wrapping(i) * Wrapping(2)).0)).0;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
-        let array_window = (*{
-          let checked_value_25 = predictor_get(&*topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
-            .ok_or(Rav1dError::EINVAL)?;
-          checked_value_25
-        })
-        .try_into()
-        .map_err(|_| Rav1dError::EINVAL)?;
-        array_window
-      })),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
+          let array_window = (*{
+            let checked_value_25 = predictor_get(topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          })
+          .try_into()
+          .map_err(|_| Rav1dError::EINVAL)?;
+          array_window
+        })),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -5819,31 +5748,30 @@ fn ipred_dc_left_16bpc_avx512_inner(
     height,
   }: IpredDcLeft16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let mut sum = 0u32;
 
   for i in 1..=height {
     let off = (Wrapping(tl_off) - Wrapping((Wrapping(i) * Wrapping(2)).0)).0;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
-        let array_window = (*{
-          let checked_value_25 = predictor_get(&*topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
-            .ok_or(Rav1dError::EINVAL)?;
-          checked_value_25
-        })
-        .try_into()
-        .map_err(|_| Rav1dError::EINVAL)?;
-        array_window
-      })),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
+          let array_window = (*{
+            let checked_value_25 = predictor_get(topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          })
+          .try_into()
+          .map_err(|_| Rav1dError::EINVAL)?;
+          array_window
+        })),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -5882,7 +5810,7 @@ fn ipred_dc_16bpc_inner(
     height,
   }: IpredDc16bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum = 0u32;
 
@@ -5904,11 +5832,10 @@ fn ipred_dc_16bpc_inner(
     sum = sum.wrapping_add(u32::from(u16::from_le_bytes(pair)));
   }
 
-  let count = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u32>(
-    (Wrapping(width) + Wrapping(height)).0,
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(count) = ::console_core_number_conversion::wrapped::<
+    _,
+    ::core::primitive::u32,
+  >((Wrapping(width) + Wrapping(height)).0);
   let average = rounded_dc(sum, u64::from(count))?;
   let Ok(avg) = console_core_number_conversion::wrapped::<_, u16>(average);
 
@@ -5944,32 +5871,31 @@ fn ipred_dc_top_16bpc_inner(
     height,
   }: IpredDcTop16bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum = 0u32;
 
   for i in 1..=width {
     let off = (Wrapping(tl_off) + Wrapping((Wrapping(i) * Wrapping(2)).0)).0;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
-        let array_window = (*{
-          let checked_value_25 = predictor_get(&*topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
-            .ok_or(Rav1dError::EINVAL)?;
-          checked_value_25
-        })
-        .try_into()
-        .map_err(|_| Rav1dError::EINVAL)?;
-        array_window
-      })),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
+          let array_window = (*{
+            let checked_value_25 = predictor_get(topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          })
+          .try_into()
+          .map_err(|_| Rav1dError::EINVAL)?;
+          array_window
+        })),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -6008,32 +5934,31 @@ fn ipred_dc_left_16bpc_inner(
     height,
   }: IpredDcLeft16bpcInnerArguments,
 ) -> Rav1dResult {
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
 
   let mut sum = 0u32;
 
   for i in 1..=height {
     let off = (Wrapping(tl_off) - Wrapping((Wrapping(i) * Wrapping(2)).0)).0;
 
-    match (
-      <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
-        let array_window = (*{
-          let checked_value_25 = predictor_get(&*topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
-            .ok_or(Rav1dError::EINVAL)?;
-          checked_value_25
-        })
-        .try_into()
-        .map_err(|_| Rav1dError::EINVAL)?;
-        array_window
-      })),
-      &mut sum,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        <u32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
+          let array_window = (*{
+            let checked_value_25 = predictor_get(topleft_2, off..(Wrapping(off) + Wrapping(2)).0)
+              .ok_or(Rav1dError::EINVAL)?;
+            checked_value_25
+          })
+          .try_into()
+          .map_err(|_| Rav1dError::EINVAL)?;
+          array_window
+        })),
+        &mut sum,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -6082,7 +6007,7 @@ fn ipred_paeth_16bpc_avx512_inner(
   }: IpredPaeth16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let corner = paeth_sample_at(topleft_2, tl_off)?;
   let topleft_vec = _mm512_set1_epi32(i32::from(corner));
 
@@ -6105,7 +6030,7 @@ fn ipred_paeth_16bpc_avx512_inner(
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         top_byte_off..(Wrapping(top_byte_off) + Wrapping(32)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -6197,28 +6122,26 @@ fn ipred_smooth_16bpc_avx512_inner(
   }: IpredSmooth16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_56 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_56
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -6226,11 +6149,9 @@ fn ipred_smooth_16bpc_avx512_inner(
   let right_val =
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
-        let checked_value_25 = predictor_get(
-          &*topleft_2,
-          right_off..(Wrapping(right_off) + Wrapping(2)).0,
-        )
-        .ok_or(Rav1dError::EINVAL)?;
+        let checked_value_25 =
+          predictor_get(topleft_2, right_off..(Wrapping(right_off) + Wrapping(2)).0)
+            .ok_or(Rav1dError::EINVAL)?;
         checked_value_25
       })
       .try_into()
@@ -6242,7 +6163,7 @@ fn ipred_smooth_16bpc_avx512_inner(
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
         let checked_value_26 = predictor_get(
-          &*topleft_2,
+          topleft_2,
           bottom_off..(Wrapping(bottom_off) + Wrapping(2)).0,
         )
         .ok_or(Rav1dError::EINVAL)?;
@@ -6271,7 +6192,7 @@ fn ipred_smooth_16bpc_avx512_inner(
       <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
         let array_window = (*{
           let checked_value_27 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             left_byte_off..(Wrapping(left_byte_off) + Wrapping(2)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -6282,7 +6203,7 @@ fn ipred_smooth_16bpc_avx512_inner(
         array_window
       }));
     let left_vec = _mm512_set1_epi32(left_val);
-    let checked_value_4 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
     let w_v_vec = _mm512_set1_epi32(w_v);
     let w_v_inv = _mm512_sub_epi32(c256, w_v_vec);
@@ -6294,14 +6215,14 @@ fn ipred_smooth_16bpc_avx512_inner(
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         top_byte_off..(Wrapping(top_byte_off) + Wrapping(32)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
       let top_u16 = loadu_256!(checked_value, [u8; 32]);
       let top = _mm512_cvtepu16_epi32(top_u16);
 
-      let checked_value_2 = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
+      let checked_value_2 = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value_2, [u8; 16]);
       let w_h = _mm512_cvtepu8_epi32(wh_bytes);
@@ -6345,7 +6266,7 @@ fn ipred_smooth_16bpc_avx512_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_28 = predictor_get(
-              &*topleft_2,
+              topleft_2,
               top_byte_off..(Wrapping(top_byte_off) + Wrapping(2)).0,
             )
             .ok_or(Rav1dError::EINVAL)?;
@@ -6355,7 +6276,7 @@ fn ipred_smooth_16bpc_avx512_inner(
           .map_err(|_| Rav1dError::EINVAL)?;
           array_window
         }));
-      let checked_value_5 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_5 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
       let pred = ::core::primitive::i32::wrapping_add(
         ::core::primitive::i32::wrapping_add(
@@ -6425,16 +6346,16 @@ fn ipred_smooth_v_16bpc_avx512_inner(
   }: IpredSmoothV16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -6443,7 +6364,7 @@ fn ipred_smooth_v_16bpc_avx512_inner(
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
         let checked_value_25 = predictor_get(
-          &*topleft_2,
+          topleft_2,
           bottom_off..(Wrapping(bottom_off) + Wrapping(2)).0,
         )
         .ok_or(Rav1dError::EINVAL)?;
@@ -6465,7 +6386,7 @@ fn ipred_smooth_v_16bpc_avx512_inner(
       .0
       .cast_unsigned(),
     );
-    let checked_value_3 = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_3 = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
     let w_v_vec = _mm512_set1_epi32(w_v);
     let w_v_inv = _mm512_sub_epi32(c256, w_v_vec);
@@ -6477,7 +6398,7 @@ fn ipred_smooth_v_16bpc_avx512_inner(
         + Wrapping((Wrapping((Wrapping(x) + Wrapping(1)).0) * Wrapping(2)).0))
       .0;
       let checked_value = predictor_get(
-        &*topleft_2,
+        topleft_2,
         top_byte_off..(Wrapping(top_byte_off) + Wrapping(32)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
@@ -6516,7 +6437,7 @@ fn ipred_smooth_v_16bpc_avx512_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_26 = predictor_get(
-              &*topleft_2,
+              topleft_2,
               top_byte_off..(Wrapping(top_byte_off) + Wrapping(2)).0,
             )
             .ok_or(Rav1dError::EINVAL)?;
@@ -6586,16 +6507,14 @@ fn ipred_smooth_h_16bpc_avx512_inner(
   }: IpredSmoothH16bpcAvx512InnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -6603,11 +6522,9 @@ fn ipred_smooth_h_16bpc_avx512_inner(
   let right_val =
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
-        let checked_value_25 = predictor_get(
-          &*topleft_2,
-          right_off..(Wrapping(right_off) + Wrapping(2)).0,
-        )
-        .ok_or(Rav1dError::EINVAL)?;
+        let checked_value_25 =
+          predictor_get(topleft_2, right_off..(Wrapping(right_off) + Wrapping(2)).0)
+            .ok_or(Rav1dError::EINVAL)?;
         checked_value_25
       })
       .try_into()
@@ -6632,7 +6549,7 @@ fn ipred_smooth_h_16bpc_avx512_inner(
       <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
         let array_window = (*{
           let checked_value_26 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             left_byte_off..(Wrapping(left_byte_off) + Wrapping(2)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -6647,7 +6564,7 @@ fn ipred_smooth_h_16bpc_avx512_inner(
     let mut x = 0;
 
     for _ in 0..width.saturating_sub(x).wrapping_div(16) {
-      let checked_value = predictor_get(&*weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
+      let checked_value = predictor_get(weights_hor, x..(Wrapping(x) + Wrapping(16)).0)
         .ok_or(Rav1dError::EINVAL)?;
       let wh_bytes = loadu_128!(checked_value, [u8; 16]);
       let w_h = _mm512_cvtepu8_epi32(wh_bytes);
@@ -6678,7 +6595,7 @@ fn ipred_smooth_h_16bpc_avx512_inner(
       start: x,
       end: width,
     }) {
-      let checked_value_3 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_3 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_3);
       let pred = ::core::primitive::i32::wrapping_shr(
         ::core::primitive::i32::wrapping_add(
@@ -6740,7 +6657,7 @@ fn ipred_paeth_16bpc_inner(
   }: IpredPaeth16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let corner = paeth_sample_at(topleft_2, tl_off)?;
 
   for y in 0..height {
@@ -6801,28 +6718,26 @@ fn ipred_smooth_16bpc_inner(
   }: IpredSmooth16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_56 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_56
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -6830,11 +6745,9 @@ fn ipred_smooth_16bpc_inner(
   let right_val =
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
-        let checked_value_25 = predictor_get(
-          &*topleft_2,
-          right_off..(Wrapping(right_off) + Wrapping(2)).0,
-        )
-        .ok_or(Rav1dError::EINVAL)?;
+        let checked_value_25 =
+          predictor_get(topleft_2, right_off..(Wrapping(right_off) + Wrapping(2)).0)
+            .ok_or(Rav1dError::EINVAL)?;
         checked_value_25
       })
       .try_into()
@@ -6846,7 +6759,7 @@ fn ipred_smooth_16bpc_inner(
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
         let checked_value_26 = predictor_get(
-          &*topleft_2,
+          topleft_2,
           bottom_off..(Wrapping(bottom_off) + Wrapping(2)).0,
         )
         .ok_or(Rav1dError::EINVAL)?;
@@ -6870,7 +6783,7 @@ fn ipred_smooth_16bpc_inner(
       <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
         let array_window = (*{
           let checked_value_27 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             left_byte_off..(Wrapping(left_byte_off) + Wrapping(2)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -6880,7 +6793,7 @@ fn ipred_smooth_16bpc_inner(
         .map_err(|_| Rav1dError::EINVAL)?;
         array_window
       }));
-    let checked_value = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
 
     for x in 0..width {
@@ -6891,7 +6804,7 @@ fn ipred_smooth_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_28 = predictor_get(
-              &*topleft_2,
+              topleft_2,
               top_byte_off..(Wrapping(top_byte_off) + Wrapping(2)).0,
             )
             .ok_or(Rav1dError::EINVAL)?;
@@ -6901,7 +6814,7 @@ fn ipred_smooth_16bpc_inner(
           .map_err(|_| Rav1dError::EINVAL)?;
           array_window
         }));
-      let checked_value_2 = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_2 = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_2);
 
       let vert = ::core::primitive::i32::wrapping_add(
@@ -6972,16 +6885,16 @@ fn ipred_smooth_v_16bpc_inner(
   }: IpredSmoothV16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_ver = predictor_get(
-    &(*{
+    {
       let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
+        crate::src::align::aligned_inner(&dav1d_sm_weights),
         height..,
       )
       .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..height,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -6990,7 +6903,7 @@ fn ipred_smooth_v_16bpc_inner(
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
         let checked_value_25 = predictor_get(
-          &*topleft_2,
+          topleft_2,
           bottom_off..(Wrapping(bottom_off) + Wrapping(2)).0,
         )
         .ok_or(Rav1dError::EINVAL)?;
@@ -7008,7 +6921,7 @@ fn ipred_smooth_v_16bpc_inner(
       .0
       .cast_unsigned(),
     );
-    let checked_value = predictor_get(&*weights_ver, y).ok_or(Rav1dError::EINVAL)?;
+    let checked_value = predictor_get(weights_ver, y).ok_or(Rav1dError::EINVAL)?;
     let w_v = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
 
     for x in 0..width {
@@ -7019,7 +6932,7 @@ fn ipred_smooth_v_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_26 = predictor_get(
-              &*topleft_2,
+              topleft_2,
               top_byte_off..(Wrapping(top_byte_off) + Wrapping(2)).0,
             )
             .ok_or(Rav1dError::EINVAL)?;
@@ -7087,16 +7000,14 @@ fn ipred_smooth_h_16bpc_inner(
   }: IpredSmoothH16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let weights_hor = predictor_get(
-    &(*{
-      let checked_value_55 = predictor_get(
-        &*crate::src::align::aligned_inner(&dav1d_sm_weights),
-        width..,
-      )
-      .ok_or(Rav1dError::EINVAL)?;
+    {
+      let checked_value_55 =
+        predictor_get(crate::src::align::aligned_inner(&dav1d_sm_weights), width..)
+          .ok_or(Rav1dError::EINVAL)?;
       checked_value_55
-    }),
+    },
     ..width,
   )
   .ok_or(Rav1dError::EINVAL)?;
@@ -7104,11 +7015,9 @@ fn ipred_smooth_h_16bpc_inner(
   let right_val =
     <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
       let array_window = (*{
-        let checked_value_25 = predictor_get(
-          &*topleft_2,
-          right_off..(Wrapping(right_off) + Wrapping(2)).0,
-        )
-        .ok_or(Rav1dError::EINVAL)?;
+        let checked_value_25 =
+          predictor_get(topleft_2, right_off..(Wrapping(right_off) + Wrapping(2)).0)
+            .ok_or(Rav1dError::EINVAL)?;
         checked_value_25
       })
       .try_into()
@@ -7129,7 +7038,7 @@ fn ipred_smooth_h_16bpc_inner(
       <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
         let array_window = (*{
           let checked_value_26 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             left_byte_off..(Wrapping(left_byte_off) + Wrapping(2)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -7141,7 +7050,7 @@ fn ipred_smooth_h_16bpc_inner(
       }));
 
     for x in 0..width {
-      let checked_value = predictor_get(&*weights_hor, x).ok_or(Rav1dError::EINVAL)?;
+      let checked_value = predictor_get(weights_hor, x).ok_or(Rav1dError::EINVAL)?;
       let w_h = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value);
       let pred = ::core::primitive::i32::wrapping_shr(
         ::core::primitive::i32::wrapping_add(
@@ -7203,14 +7112,10 @@ fn ipred_z1_16bpc_inner(
   }: IpredZ116bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -7297,27 +7202,26 @@ fn ipred_z1_16bpc_inner(
             }),
           )?;
 
-          match (
-            ::core::primitive::i32::wrapping_mul(
-              <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
-              <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
-                let checked_value_27 = predictor_get(&kernel, {
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
-                  explicit_position
-                })
-                .ok_or(Rav1dError::EINVAL)?;
-                checked_value_27
-              }),
-            ),
-            &mut s,
-          ) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
+                <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
+                  let checked_value_27 = predictor_get(&kernel, {
+                    let ::core::result::Result::Ok(explicit_position) =
+                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
+                    explicit_position
+                  })
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_27
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
 
@@ -7463,13 +7367,15 @@ fn ipred_z1_16bpc_inner(
                 }),
               )?;
 
-              match (
-                ::core::primitive::i32::wrapping_mul(
-                  <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
-                  <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                    let checked_value_52 =
-                      predictor_get(
-                        &(*{
+              {
+                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                  ::core::primitive::i32::wrapping_mul(
+                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
+                      checked_value_31,
+                    ),
+                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                      let checked_value_52 = predictor_get(
+                        {
                           let checked_value_51 = predictor_get(&KERNEL, {
                             let ::core::result::Result::Ok(explicit_position) =
                               ::console_core_number_conversion::wrapped::<
@@ -7483,7 +7389,7 @@ fn ipred_z1_16bpc_inner(
                           })
                           .ok_or(Rav1dError::EINVAL)?;
                           checked_value_51
-                        }),
+                        },
                         {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
@@ -7494,17 +7400,15 @@ fn ipred_z1_16bpc_inner(
                         },
                       )
                       .ok_or(Rav1dError::EINVAL)?;
-                    checked_value_52
-                  }),
-                ),
-                &mut s,
-              ) {
-                (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-                  *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                    *explicit_arithmetic_place,
-                    explicit_arithmetic_amount,
-                  )
-                }
+                      checked_value_52
+                    }),
+                  ),
+                  &mut s,
+                );
+                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+                  *explicit_arithmetic_place,
+                  explicit_arithmetic_amount,
+                )
               };
             }
 
@@ -7567,20 +7471,18 @@ fn ipred_z1_16bpc_inner(
   };
 
   let top_bytes: &[u8] = zerocopy::IntoBytes::as_bytes({
-    let [_explicit_part @ ..] = &top_px;
+    let _explicit_part = &top_px;
     let _explicit_slice: &[_] = _explicit_part;
     _explicit_slice
   });
-  let top_bytes_2 = &*top_bytes;
+  let top_bytes_2 = top_bytes;
 
   let rounding = _mm256_set1_epi32(32);
 
   for y in 0..height_i {
     let xpos = i32::wrapping_mul(::core::primitive::i32::wrapping_add(y, 1), dx);
-    let frac =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
+    let ::core::result::Result::Ok(frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(xpos & 0x3e);
     let inv_frac = ::core::primitive::i32::wrapping_sub(64, frac);
 
     let frac_vec = _mm256_set1_epi32(frac);
@@ -7645,11 +7547,11 @@ fn ipred_z1_16bpc_inner(
           ) * Wrapping(2))
           .0;
           let checked_value =
-            predictor_get(&*top_bytes_2, load0..(Wrapping(load0) + Wrapping(16)).0)
+            predictor_get(top_bytes_2, load0..(Wrapping(load0) + Wrapping(16)).0)
               .ok_or(Rav1dError::EINVAL)?;
           let t0 = loadu_128!(checked_value, [u8; 16]);
           let checked_value_2 =
-            predictor_get(&*top_bytes_2, load1..(Wrapping(load1) + Wrapping(16)).0)
+            predictor_get(top_bytes_2, load1..(Wrapping(load1) + Wrapping(16)).0)
               .ok_or(Rav1dError::EINVAL)?;
           let t1 = loadu_128!(checked_value_2, [u8; 16]);
 
@@ -7813,14 +7715,10 @@ fn ipred_z2_16bpc_inner(
   }: IpredZ216bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -7926,27 +7824,26 @@ fn ipred_z2_16bpc_inner(
             }),
           )?;
 
-          match (
-            ::core::primitive::i32::wrapping_mul(
-              <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
-              <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
-                let checked_value_27 = predictor_get(&kernel, {
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
-                  explicit_position
-                })
-                .ok_or(Rav1dError::EINVAL)?;
-                checked_value_27
-              }),
-            ),
-            &mut s,
-          ) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
+                <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
+                  let checked_value_27 = predictor_get(&kernel, {
+                    let ::core::result::Result::Ok(explicit_position) =
+                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
+                    explicit_position
+                  })
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_27
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
 
@@ -8093,13 +7990,15 @@ fn ipred_z2_16bpc_inner(
                 }),
               )?;
 
-              match (
-                ::core::primitive::i32::wrapping_mul(
-                  <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
-                  <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                    let checked_value_52 =
-                      predictor_get(
-                        &(*{
+              {
+                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                  ::core::primitive::i32::wrapping_mul(
+                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
+                      checked_value_31,
+                    ),
+                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                      let checked_value_52 = predictor_get(
+                        {
                           let checked_value_51 = predictor_get(&KERNEL, {
                             let ::core::result::Result::Ok(explicit_position) =
                               ::console_core_number_conversion::wrapped::<
@@ -8113,7 +8012,7 @@ fn ipred_z2_16bpc_inner(
                           })
                           .ok_or(Rav1dError::EINVAL)?;
                           checked_value_51
-                        }),
+                        },
                         {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
@@ -8124,17 +8023,15 @@ fn ipred_z2_16bpc_inner(
                         },
                       )
                       .ok_or(Rav1dError::EINVAL)?;
-                    checked_value_52
-                  }),
-                ),
-                &mut s,
-              ) {
-                (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-                  *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                    *explicit_arithmetic_place,
-                    explicit_arithmetic_amount,
-                  )
-                }
+                      checked_value_52
+                    }),
+                  ),
+                  &mut s,
+                );
+                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+                  *explicit_arithmetic_place,
+                  explicit_arithmetic_amount,
+                )
               };
             }
 
@@ -8250,27 +8147,26 @@ fn ipred_z2_16bpc_inner(
             .0,
           )?;
 
-          match (
-            ::core::primitive::i32::wrapping_mul(
-              <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_36),
-              <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
-                let checked_value_37 = predictor_get(&kernel, {
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
-                  explicit_position
-                })
-                .ok_or(Rav1dError::EINVAL)?;
-                checked_value_37
-              }),
-            ),
-            &mut s,
-          ) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_36),
+                <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
+                  let checked_value_37 = predictor_get(&kernel, {
+                    let ::core::result::Result::Ok(explicit_position) =
+                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
+                    explicit_position
+                  })
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_37
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
 
@@ -8421,13 +8317,15 @@ fn ipred_z2_16bpc_inner(
                 }),
               )?;
 
-              match (
-                ::core::primitive::i32::wrapping_mul(
-                  <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_41),
-                  <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                    let checked_value_54 =
-                      predictor_get(
-                        &(*{
+              {
+                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                  ::core::primitive::i32::wrapping_mul(
+                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
+                      checked_value_41,
+                    ),
+                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                      let checked_value_54 = predictor_get(
+                        {
                           let checked_value_53 = predictor_get(&KERNEL, {
                             let ::core::result::Result::Ok(explicit_position) =
                               ::console_core_number_conversion::wrapped::<
@@ -8441,7 +8339,7 @@ fn ipred_z2_16bpc_inner(
                           })
                           .ok_or(Rav1dError::EINVAL)?;
                           checked_value_53
-                        }),
+                        },
                         {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
@@ -8452,17 +8350,15 @@ fn ipred_z2_16bpc_inner(
                         },
                       )
                       .ok_or(Rav1dError::EINVAL)?;
-                    checked_value_54
-                  }),
-                ),
-                &mut s,
-              ) {
-                (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-                  *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                    *explicit_arithmetic_place,
-                    explicit_arithmetic_amount,
-                  )
-                }
+                      checked_value_54
+                    }),
+                  ),
+                  &mut s,
+                );
+                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+                  *explicit_arithmetic_place,
+                  explicit_arithmetic_amount,
+                )
               };
             }
 
@@ -8531,7 +8427,7 @@ fn ipred_z2_16bpc_inner(
   } = checked_value_14;
 
   let edge_bytes: &[u8] = zerocopy::IntoBytes::as_bytes(edge_px.as_slice());
-  let edge = &*edge_bytes;
+  let edge = edge_bytes;
 
   let base_inc_x = (Wrapping(1)
     + Wrapping(<u64 as ::core::convert::From<::core::primitive::bool>>::from(upsample_above)))
@@ -8558,10 +8454,8 @@ fn ipred_z2_16bpc_inner(
       i32::wrapping_mul(dx, ::core::primitive::i32::wrapping_add(y, 1)),
     );
     let base_x0 = ::core::primitive::i32::wrapping_shr(xpos, 6_u32);
-    let frac_x =
-      match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(xpos & 0x3e) {
-        ::core::result::Result::Ok(converted_position) => converted_position,
-      };
+    let ::core::result::Result::Ok(frac_x) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(xpos & 0x3e);
     let inv_frac_x = ::core::primitive::i32::wrapping_sub(64, frac_x);
 
     let ::core::result::Result::Ok(row_off) = ::console_core_number_conversion::fitted::<_, u64>(
@@ -8660,7 +8554,7 @@ fn ipred_z2_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_46 =
-              predictor_get(&*edge, l0_off..(Wrapping(l0_off) + Wrapping(2)).0)
+              predictor_get(edge, l0_off..(Wrapping(l0_off) + Wrapping(2)).0)
                 .ok_or(Rav1dError::EINVAL)?;
             checked_value_46
           })
@@ -8672,7 +8566,7 @@ fn ipred_z2_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_47 =
-              predictor_get(&*edge, l1_off..(Wrapping(l1_off) + Wrapping(2)).0)
+              predictor_get(edge, l1_off..(Wrapping(l1_off) + Wrapping(2)).0)
                 .ok_or(Rav1dError::EINVAL)?;
             checked_value_47
           })
@@ -8765,10 +8659,10 @@ fn ipred_z2_16bpc_inner(
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
           }
 
-          let checked_value = predictor_get(&*edge, load0..(Wrapping(load0) + Wrapping(16)).0)
+          let checked_value = predictor_get(edge, load0..(Wrapping(load0) + Wrapping(16)).0)
             .ok_or(Rav1dError::EINVAL)?;
           let t0 = loadu_128!(checked_value, [u8; 16]);
-          let checked_value_2 = predictor_get(&*edge, load1..(Wrapping(load1) + Wrapping(16)).0)
+          let checked_value_2 = predictor_get(edge, load1..(Wrapping(load1) + Wrapping(16)).0)
             .ok_or(Rav1dError::EINVAL)?;
           let t1 = loadu_128!(checked_value_2, [u8; 16]);
 
@@ -8866,7 +8760,7 @@ fn ipred_z2_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_49 =
-              predictor_get(&*edge, t0_off..(Wrapping(t0_off) + Wrapping(2)).0)
+              predictor_get(edge, t0_off..(Wrapping(t0_off) + Wrapping(2)).0)
                 .ok_or(Rav1dError::EINVAL)?;
             checked_value_49
           })
@@ -8878,7 +8772,7 @@ fn ipred_z2_16bpc_inner(
         <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
           let array_window = (*{
             let checked_value_50 =
-              predictor_get(&*edge, t1_off..(Wrapping(t1_off) + Wrapping(2)).0)
+              predictor_get(edge, t1_off..(Wrapping(t1_off) + Wrapping(2)).0)
                 .ok_or(Rav1dError::EINVAL)?;
             checked_value_50
           })
@@ -8954,14 +8848,10 @@ fn ipred_z3_16bpc_inner(
   }: IpredZ316bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let width_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
-  let height_i =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(width_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(width);
+  let ::core::result::Result::Ok(height_i) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(height);
 
   let is_sm = ::core::primitive::i32::wrapping_shr(angle, 9_u32) & 1 != 0;
   let enable_intra_edge_filter = ::core::primitive::i32::wrapping_shr(angle, 10_u32) != 0;
@@ -9050,27 +8940,26 @@ fn ipred_z3_16bpc_inner(
             }),
           )?;
 
-          match (
-            ::core::primitive::i32::wrapping_mul(
-              <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
-              <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
-                let checked_value_27 = predictor_get(&kernel, {
-                  let ::core::result::Result::Ok(explicit_position) =
-                    ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
-                  explicit_position
-                })
-                .ok_or(Rav1dError::EINVAL)?;
-                checked_value_27
-              }),
-            ),
-            &mut s,
-          ) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::i32::wrapping_mul(
+                <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_26),
+                <i32 as ::core::convert::From<::core::primitive::i8>>::from(*{
+                  let checked_value_27 = predictor_get(&kernel, {
+                    let ::core::result::Result::Ok(explicit_position) =
+                      ::console_core_number_conversion::wrapped::<::core::primitive::i32, u64>(j);
+                    explicit_position
+                  })
+                  .ok_or(Rav1dError::EINVAL)?;
+                  checked_value_27
+                }),
+              ),
+              &mut s,
+            );
+            *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
 
@@ -9210,13 +9099,15 @@ fn ipred_z3_16bpc_inner(
                 }),
               )?;
 
-              match (
-                ::core::primitive::i32::wrapping_mul(
-                  <i32 as ::core::convert::From<::core::primitive::u16>>::from(checked_value_31),
-                  <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
-                    let checked_value_52 =
-                      predictor_get(
-                        &(*{
+              {
+                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                  ::core::primitive::i32::wrapping_mul(
+                    <i32 as ::core::convert::From<::core::primitive::u16>>::from(
+                      checked_value_31,
+                    ),
+                    <i32 as ::core::convert::From<::core::primitive::u8>>::from(*{
+                      let checked_value_52 = predictor_get(
+                        {
                           let checked_value_51 = predictor_get(&KERNEL, {
                             let ::core::result::Result::Ok(explicit_position) =
                               ::console_core_number_conversion::wrapped::<
@@ -9230,7 +9121,7 @@ fn ipred_z3_16bpc_inner(
                           })
                           .ok_or(Rav1dError::EINVAL)?;
                           checked_value_51
-                        }),
+                        },
                         {
                           let ::core::result::Result::Ok(explicit_position) =
                             ::console_core_number_conversion::wrapped::<
@@ -9241,17 +9132,15 @@ fn ipred_z3_16bpc_inner(
                         },
                       )
                       .ok_or(Rav1dError::EINVAL)?;
-                    checked_value_52
-                  }),
-                ),
-                &mut s,
-              ) {
-                (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-                  *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-                    *explicit_arithmetic_place,
-                    explicit_arithmetic_amount,
-                  )
-                }
+                      checked_value_52
+                    }),
+                  ),
+                  &mut s,
+                );
+                *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+                  *explicit_arithmetic_place,
+                  explicit_arithmetic_amount,
+                )
               };
             }
 
@@ -9319,13 +9208,12 @@ fn ipred_z3_16bpc_inner(
     let ::core::result::Result::Ok(ypos) = ::console_core_number_conversion::fitted::<_, u64>(
       (Wrapping(dy) * Wrapping((Wrapping(x) + Wrapping(1)).0)).0,
     );
-    let frac = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
-      (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      }) & 0x3e,
-    ) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+    let ::core::result::Result::Ok(frac) =
+      ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
+        (match ::console_core_number_conversion::fitted::<_, u64>(ypos) {
+          ::core::result::Result::Ok(native_position) => native_position,
+        }) & 0x3e,
+      );
     let inv_frac = ::core::primitive::i32::wrapping_sub(64, frac);
 
     'over_y_2: for y in 0..height_i {
@@ -9514,7 +9402,7 @@ fn ipred_filter_16bpc_inner(
   }: IpredFilter16bpcInnerArguments,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let topleft_2 = &*topleft;
+  let topleft_2 = topleft;
   let width_2 = match ::console_core_number_conversion::wrapped::<_, u64>(width) {
     ::core::result::Result::Ok(converted_position) => converted_position,
   }
@@ -9526,7 +9414,7 @@ fn ipred_filter_16bpc_inner(
     explicit_position
   }) & 511;
 
-  let filter = &*{
+  let filter = {
     let checked_value_48 =
       predictor_get(&dav1d_filter_intra_taps, filt_idx_2).ok_or(Rav1dError::EINVAL)?;
     checked_value_48
@@ -9548,7 +9436,7 @@ fn ipred_filter_16bpc_inner(
       <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
         let array_window = (*{
           let checked_value_25 = predictor_get(
-            &*topleft_2,
+            topleft_2,
             tl_pixel_off..(Wrapping(tl_pixel_off) + Wrapping(2)).0,
           )
           .ok_or(Rav1dError::EINVAL)?;
@@ -9589,7 +9477,7 @@ fn ipred_filter_16bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
                 let checked_value_26 =
-                  predictor_get(&*topleft_2, top_base..(Wrapping(top_base) + Wrapping(2)).0)
+                  predictor_get(topleft_2, top_base..(Wrapping(top_base) + Wrapping(2)).0)
                     .ok_or(Rav1dError::EINVAL)?;
                 checked_value_26
               })
@@ -9600,7 +9488,7 @@ fn ipred_filter_16bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
                 let checked_value_27 = predictor_get(
-                  &*topleft_2,
+                  topleft_2,
                   (Wrapping(top_base) + Wrapping(2)).0..(Wrapping(top_base) + Wrapping(4)).0,
                 )
                 .ok_or(Rav1dError::EINVAL)?;
@@ -9613,7 +9501,7 @@ fn ipred_filter_16bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
                 let checked_value_28 = predictor_get(
-                  &*topleft_2,
+                  topleft_2,
                   (Wrapping(top_base) + Wrapping(4)).0..(Wrapping(top_base) + Wrapping(6)).0,
                 )
                 .ok_or(Rav1dError::EINVAL)?;
@@ -9626,7 +9514,7 @@ fn ipred_filter_16bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
                 let checked_value_29 = predictor_get(
-                  &*topleft_2,
+                  topleft_2,
                   (Wrapping(top_base) + Wrapping(6)).0..(Wrapping(top_base) + Wrapping(8)).0,
                 )
                 .ok_or(Rav1dError::EINVAL)?;
@@ -9733,11 +9621,9 @@ fn ipred_filter_16bpc_inner(
           (
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
-                let checked_value_34 = predictor_get(
-                  &*topleft_2,
-                  left_base..(Wrapping(left_base) + Wrapping(2)).0,
-                )
-                .ok_or(Rav1dError::EINVAL)?;
+                let checked_value_34 =
+                  predictor_get(topleft_2, left_base..(Wrapping(left_base) + Wrapping(2)).0)
+                    .ok_or(Rav1dError::EINVAL)?;
                 checked_value_34
               })
               .try_into()
@@ -9747,7 +9633,7 @@ fn ipred_filter_16bpc_inner(
             <i32 as ::core::convert::From<::core::primitive::u16>>::from(u16::from_le_bytes({
               let array_window = (*{
                 let checked_value_35 = predictor_get(
-                  &*topleft_2,
+                  topleft_2,
                   left_base2..(Wrapping(left_base2) + Wrapping(2)).0,
                 )
                 .ok_or(Rav1dError::EINVAL)?;
@@ -9805,8 +9691,8 @@ fn ipred_filter_16bpc_inner(
       let Ok([first_row, second_row]) = filter_predictions(filter, p);
 
       for (xx, acc) in (0..4).zip(first_row) {
-        let first_filtered_pixel =
-          match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+        let ::core::result::Result::Ok(first_filtered_pixel) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
             ::core::primitive::i32::wrapping_shr(i32::wrapping_add(acc, 8), 4_u32).clamp(
               0,
               match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
@@ -9815,9 +9701,7 @@ fn ipred_filter_16bpc_inner(
                 ::core::result::Result::Ok(converted_position) => converted_position,
               },
             ),
-          ) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          };
+          );
         let off = (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row0_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -9834,8 +9718,8 @@ fn ipred_filter_16bpc_inner(
       }
 
       for (xx, acc) in (0..4).zip(second_row) {
-        let second_filtered_pixel =
-          match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+        let ::core::result::Result::Ok(second_filtered_pixel) =
+          ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
             ::core::primitive::i32::wrapping_shr(i32::wrapping_add(acc, 8), 4_u32).clamp(
               0,
               match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(
@@ -9844,9 +9728,7 @@ fn ipred_filter_16bpc_inner(
                 ::core::result::Result::Ok(converted_position) => converted_position,
               },
             ),
-          ) {
-            ::core::result::Result::Ok(converted_position) => converted_position,
-          };
+          );
         let off = (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row1_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -9915,7 +9797,7 @@ fn cfl_pred_8bpc_inner(
 
         for _ in 0..width.saturating_sub(x).wrapping_div(8) {
           let checked_value = predictor_get(
-            &*ac,
+            ac,
             (Wrapping(ac_off) + Wrapping(x)).0
               ..(Wrapping((Wrapping(ac_off) + Wrapping(x)).0) + Wrapping(8)).0,
           )
@@ -9958,7 +9840,7 @@ fn cfl_pred_8bpc_inner(
           {
             let checked_copy_destination =
               <[_]>::first_chunk_mut::<4>(&mut buf).ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source = predictor_get(&*ac, ac_off..)
+            let checked_copy_source = predictor_get(ac, ac_off..)
               .and_then(<[_]>::first_chunk::<4>)
               .ok_or(Rav1dError::EINVAL)?;
             *checked_copy_destination = *checked_copy_source;
@@ -10042,7 +9924,7 @@ fn cfl_pred_16bpc_inner(
 
         for _ in 0..width.saturating_sub(x).wrapping_div(8) {
           let checked_value = predictor_get(
-            &*ac,
+            ac,
             (Wrapping(ac_off) + Wrapping(x)).0
               ..(Wrapping((Wrapping(ac_off) + Wrapping(x)).0) + Wrapping(8)).0,
           )
@@ -10103,7 +9985,7 @@ fn cfl_pred_16bpc_inner(
           {
             let checked_copy_destination =
               <[_]>::first_chunk_mut::<4>(&mut buf).ok_or(Rav1dError::EINVAL)?;
-            let checked_copy_source = predictor_get(&*ac, ac_off..)
+            let checked_copy_source = predictor_get(ac, ac_off..)
               .and_then(<[_]>::first_chunk::<4>)
               .ok_or(Rav1dError::EINVAL)?;
             *checked_copy_destination = *checked_copy_source;
@@ -11185,7 +11067,7 @@ fn cfl_ac_420_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row1_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11215,7 +11097,7 @@ fn cfl_ac_420_8bpc_inner(
         .map_err(|_| crate::src::error::Rav1dError::EINVAL)?;
       let r1 = loadu_256!(checked_value_16);
       let checked_value_2 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row2_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11278,7 +11160,7 @@ fn cfl_ac_420_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_4 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row1_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11308,7 +11190,7 @@ fn cfl_ac_420_8bpc_inner(
         .map_err(|_| crate::src::error::Rav1dError::EINVAL)?;
       let r1 = loadu_128!(checked_value_19);
       let checked_value_5 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row2_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11374,7 +11256,7 @@ fn cfl_ac_420_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_7 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row1_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11389,7 +11271,7 @@ fn cfl_ac_420_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let a = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
       let checked_value_8 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           (Wrapping(
             match ::console_core_number_conversion::fitted::<_, u64>(row1_off) {
@@ -11407,7 +11289,7 @@ fn cfl_ac_420_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let b = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_8);
       let checked_value_9 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row2_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11422,7 +11304,7 @@ fn cfl_ac_420_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let c = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_9);
       let checked_value_10 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           (Wrapping(
             match ::console_core_number_conversion::fitted::<_, u64>(row2_off) {
@@ -11571,11 +11453,11 @@ fn cfl_ac_420_8bpc_inner(
     }
   }
 
-  let mean = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-    i32::wrapping_shr(sum_i32, i32::cast_unsigned(log2sz)),
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mean) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(i32::wrapping_shr(
+      sum_i32,
+      i32::cast_unsigned(log2sz),
+    ));
 
   {
     let mean_v = _mm256_set1_epi16(mean);
@@ -11650,7 +11532,7 @@ fn cfl_ac_422_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11711,7 +11593,7 @@ fn cfl_ac_422_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_3 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11775,7 +11657,7 @@ fn cfl_ac_422_8bpc_inner(
       let ::core::result::Result::Ok(lx) =
         ::console_core_number_conversion::fitted::<_, u64>((Wrapping(2) * Wrapping(x)).0);
       let checked_value_5 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -11790,7 +11672,7 @@ fn cfl_ac_422_8bpc_inner(
       .ok_or(Rav1dError::EINVAL)?;
       let a = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
       let checked_value_6 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           (Wrapping(
             match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
@@ -11931,11 +11813,11 @@ fn cfl_ac_422_8bpc_inner(
     }
   }
 
-  let mean = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-    i32::wrapping_shr(sum_i32, i32::cast_unsigned(log2sz)),
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mean) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(i32::wrapping_shr(
+      sum_i32,
+      i32::cast_unsigned(log2sz),
+    ));
 
   {
     let mean_v = _mm256_set1_epi16(mean);
@@ -12006,7 +11888,7 @@ fn cfl_ac_444_8bpc_inner(
 
     for _ in 0..active_w.saturating_sub(x).wrapping_div(16) {
       let checked_value = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -12056,9 +11938,9 @@ fn cfl_ac_444_8bpc_inner(
     }
 
     for _ in 0..active_w.saturating_sub(x).wrapping_div(8) {
-      let arr: &[u8; 8] = (&*{
+      let arr: &[u8; 8] = {
         let checked_value_25 = predictor_get(
-          &*src_bytes,
+          src_bytes,
           (Wrapping(
             match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
               ::core::result::Result::Ok(native_position) => native_position,
@@ -12077,9 +11959,9 @@ fn cfl_ac_444_8bpc_inner(
         )
         .ok_or(Rav1dError::EINVAL)?;
         checked_value_25
-      })
-        .try_into()
-        .map_err(|_| Rav1dError::EINVAL)?;
+      }
+      .try_into()
+      .map_err(|_| Rav1dError::EINVAL)?;
 
       let mut buf = [0u8; 16];
       let (lo, _) = buf.split_first_chunk_mut::<8>().ok_or(Rav1dError::EINVAL)?;
@@ -12117,7 +11999,7 @@ fn cfl_ac_444_8bpc_inner(
       end: active_w,
     }) {
       let checked_value_4 = predictor_get(
-        &*src_bytes,
+        src_bytes,
         (Wrapping(
           match ::console_core_number_conversion::fitted::<_, u64>(row_off) {
             ::core::result::Result::Ok(native_position) => native_position,
@@ -12249,11 +12131,11 @@ fn cfl_ac_444_8bpc_inner(
     }
   }
 
-  let mean = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
-    i32::wrapping_shr(sum_i32, i32::cast_unsigned(log2sz)),
-  ) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mean) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(i32::wrapping_shr(
+      sum_i32,
+      i32::cast_unsigned(log2sz),
+    ));
 
   {
     let mean_v = _mm256_set1_epi16(mean);
@@ -12413,6 +12295,48 @@ pub fn cfl_ac_dispatch<BD: BitDepth>(
   predicted.map(|()| PredictionDispatch::Applied)
 }
 
+enum AboveSampling {
+  Upsample,
+  Original,
+}
+
+impl ::core::convert::From<bool> for AboveSampling {
+  fn from(upsample: bool) -> Self {
+    match upsample {
+      true => Self::Upsample,
+      false => Self::Original,
+    }
+  }
+}
+
+enum IntraEdgeFiltering {
+  Enabled,
+  Disabled,
+}
+
+impl ::core::convert::From<bool> for IntraEdgeFiltering {
+  fn from(enabled: bool) -> Self {
+    match enabled {
+      true => Self::Enabled,
+      false => Self::Disabled,
+    }
+  }
+}
+
+enum LeftSampling {
+  Upsample,
+  Original,
+}
+
+impl ::core::convert::From<bool> for LeftSampling {
+  fn from(upsample: bool) -> Self {
+    match upsample {
+      true => Self::Upsample,
+      false => Self::Original,
+    }
+  }
+}
+
 #[cfg(test)]
 #[cfg(target_arch = "x86_64")]
 mod v4x_dir_tests {
@@ -12470,14 +12394,14 @@ mod v4x_dir_tests {
           DirectionalPrediction {
             destination: PredictorOutput {
               base: 0,
-              stride: stride,
+              stride,
               size: Size {
                 width: w,
                 height: h
               },
             },
             edge_center: tl_off,
-            angle: angle,
+            angle,
           },
         ),
         Ok(())
@@ -12490,14 +12414,14 @@ mod v4x_dir_tests {
           DirectionalPrediction {
             destination: PredictorOutput {
               base: 0,
-              stride: stride,
+              stride,
               size: Size {
                 width: w,
                 height: h
               },
             },
             edge_center: tl_off,
-            angle: angle,
+            angle,
           },
         ),
         Ok(())
@@ -12532,14 +12456,14 @@ mod v4x_dir_tests {
           DirectionalPrediction {
             destination: PredictorOutput {
               base: 0,
-              stride: stride,
+              stride,
               size: Size {
                 width: w,
                 height: h
               },
             },
             edge_center: tl_off,
-            angle: angle,
+            angle,
           },
         ),
         Ok(())
@@ -12552,14 +12476,14 @@ mod v4x_dir_tests {
           DirectionalPrediction {
             destination: PredictorOutput {
               base: 0,
-              stride: stride,
+              stride,
               size: Size {
                 width: w,
                 height: h
               },
             },
             edge_center: tl_off,
-            angle: angle,
+            angle,
           },
         ),
         Ok(())
@@ -12598,14 +12522,14 @@ mod v4x_dir_tests {
         DirectionalPrediction {
           destination: PredictorOutput {
             base: 0,
-            stride: stride,
+            stride,
             size: Size {
               width: w,
               height: h,
             },
           },
           edge_center: tl_off,
-          angle: angle,
+          angle,
         },
         Size {
           width: mw,
@@ -12627,14 +12551,14 @@ mod v4x_dir_tests {
           DirectionalPrediction {
             destination: PredictorOutput {
               base: 0,
-              stride: stride,
+              stride,
               size: Size {
                 width: w,
                 height: h
               },
             },
             edge_center: tl_off,
-            angle: angle,
+            angle,
           },
           Size {
             width: mw,
@@ -12829,47 +12753,5 @@ mod v4x_dir_tests {
       "z2 test compared too few configs: {compared}"
     );
     Ok(())
-  }
-}
-
-enum AboveSampling {
-  Upsample,
-  Original,
-}
-
-impl ::core::convert::From<bool> for AboveSampling {
-  fn from(upsample: bool) -> Self {
-    match upsample {
-      true => Self::Upsample,
-      false => Self::Original,
-    }
-  }
-}
-
-enum IntraEdgeFiltering {
-  Enabled,
-  Disabled,
-}
-
-impl ::core::convert::From<bool> for IntraEdgeFiltering {
-  fn from(enabled: bool) -> Self {
-    match enabled {
-      true => Self::Enabled,
-      false => Self::Disabled,
-    }
-  }
-}
-
-enum LeftSampling {
-  Upsample,
-  Original,
-}
-
-impl ::core::convert::From<bool> for LeftSampling {
-  fn from(upsample: bool) -> Self {
-    match upsample {
-      true => Self::Upsample,
-      false => Self::Original,
-    }
   }
 }

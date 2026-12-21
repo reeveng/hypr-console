@@ -62,7 +62,7 @@ enum Phase {
   PausingMusic,
   Requesting(Request),
   ReportingFailure,
-  Done(Outcome),
+  Finished(Outcome),
 }
 
 enum Reply {
@@ -135,11 +135,11 @@ impl SingleEffectMachine for Power {
         effect: Some(Effect::ReportFailure { request, fault }),
       },
       (Phase::Requesting(_), Reply::PowerFinished(Ok(()))) => Turn {
-        state: Phase::Done(Outcome::Accepted),
+        state: Phase::Finished(Outcome::Accepted),
         effect: None,
       },
       (Phase::ReportingFailure, Reply::FailureReported) => Turn {
-        state: Phase::Done(Outcome::Failed),
+        state: Phase::Finished(Outcome::Failed),
         effect: None,
       },
       (waiting @ Phase::PausingMusic, Reply::PowerFinished(_) | Reply::FailureReported)
@@ -148,7 +148,7 @@ impl SingleEffectMachine for Power {
         waiting @ Phase::ReportingFailure,
         Reply::MusicPauseFinished | Reply::PowerFinished(_),
       )
-      | (waiting @ Phase::Done(_), _) => Turn {
+      | (waiting @ Phase::Finished(_), _) => Turn {
         state: waiting,
         effect: None,
       },
@@ -195,8 +195,8 @@ impl Request {
     });
 
     Ok(match finished {
-      Ok(Phase::Done(Outcome::Accepted)) => ExitCode::SUCCESS,
-      Ok(Phase::Done(Outcome::Failed)) => ExitCode::FAILURE,
+      Ok(Phase::Finished(Outcome::Accepted)) => ExitCode::SUCCESS,
+      Ok(Phase::Finished(Outcome::Failed)) => ExitCode::FAILURE,
       Ok(incomplete @ (Phase::PausingMusic | Phase::Requesting(_) | Phase::ReportingFailure)) => {
         let Ok(()) = self.report(&format!("The power request stopped in {incomplete:?}"));
 
@@ -213,7 +213,7 @@ impl Request {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn perform<Dependency: Programs>(
     self,
   ) -> impl console_core_external_programs::Effect<(), io::Error, Dependency> {
@@ -380,7 +380,7 @@ mod tests {
     ));
 
     let Ok(finished) = Power::handle(third.state, Reply::FailureReported);
-    assert!(matches!(finished.state, Phase::Done(Outcome::Failed)));
+    assert!(matches!(finished.state, Phase::Finished(Outcome::Failed)));
     assert!(finished.effect.is_none());
   }
 }

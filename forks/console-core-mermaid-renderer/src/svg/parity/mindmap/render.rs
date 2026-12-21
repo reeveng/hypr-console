@@ -361,15 +361,15 @@ fn mindmap_css(
     let scoped_drop_shadow = scoped_drop_shadow(fragment_id, &binding.drop_shadow);
 
     for i in 0..theme_color_limit {
-        let section = i as i64 - 1;
+        let section = ::core::primitive::i64::wrapping_sub(i as i64, 1);
         let slot = &binding.sections[i];
         let c_scale = &slot.fill;
         let c_scale_inv = &slot.inverse;
         let c_scale_label = &slot.label;
         let sw = if binding.look.as_ref() == "neo" {
-            (10_i64 - (section * 2)).max(2)
+            ::core::primitive::i64::wrapping_sub(10_i64, ::core::primitive::i64::wrapping_mul(section, 2)).max(2)
         } else {
-            17_i64 - 3_i64 * (i as i64)
+            ::core::primitive::i64::wrapping_sub(17_i64, ::core::primitive::i64::wrapping_mul(3_i64, i as i64 ))
         };
         let neo_node_fill = if theme == "redux" || theme == "redux-dark" || theme == "neutral" {
             main_bkg
@@ -533,7 +533,7 @@ fn mindmap_css(
 
     if use_gradient {
         for i in 0..theme_color_limit {
-            let section = i as i64 - 1;
+            let section = ::core::primitive::i64::wrapping_sub(i as i64, 1);
             let _ = write!(
                 out,
                 r#"#{} [data-look="neo"].mindmap-node.section-{} rect,#{} [data-look="neo"].mindmap-node.section-{} path,#{} [data-look="neo"].mindmap-node.section-{} circle,#{} [data-look="neo"].mindmap-node.section-{} polygon{{stroke:url(#{}-gradient);fill:{};}}"#,

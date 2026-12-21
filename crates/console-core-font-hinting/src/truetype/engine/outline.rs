@@ -92,12 +92,11 @@ impl Engine<'_> {
       _ => u64::wrapping_add(
         {
           let Ok(value) = console_core_number_conversion::wrapped::<_, u64>({
-            let answer = {
+            {
               let Ok(value) = gs.zp2();
               value
             }
-            .contour(u64::wrapping_sub(contour_ix, 1))?;
-            answer
+            .contour(u64::wrapping_sub(contour_ix, 1))?
           });
           value
         },
@@ -115,12 +114,11 @@ impl Engine<'_> {
         let Ok(value) = console_core_number_conversion::index(u64::wrapping_add(
           {
             let Ok(value) = console_core_number_conversion::wrapped::<_, u64>({
-              let answer = {
+              {
                 let Ok(value) = gs.zp2();
                 value
               }
-              .contour(contour_ix)?;
-              answer
+              .contour(contour_ix)?
             });
             value
           },
@@ -264,35 +262,31 @@ impl Engine<'_> {
     match gs.zp1 {
       ZonePointer::Twilight => {
         *{
-          let answer = {
+          {
             let Ok(value) = gs.zp1_mut();
             value
           }
-          .point_mut(point_ix)?;
-          answer
+          .point_mut(point_ix)?
         } = {
-          let answer = {
+          {
             let Ok(value) = gs.zp0();
             value
           }
-          .original(gs.rp0)?;
-          answer
+          .original(gs.rp0)?
         };
         gs.move_original(gs.zp1, point_ix, distance)?;
         *{
-          let answer = {
+          {
             let Ok(value) = gs.zp1_mut();
             value
           }
-          .point_mut(point_ix)?;
-          answer
+          .point_mut(point_ix)?
         } = {
-          let answer = {
+          {
             let Ok(value) = gs.zp1();
             value
           }
-          .original(point_ix)?;
-          answer
+          .original(point_ix)?
         };
       }
       ZonePointer::Glyph => {}
@@ -300,20 +294,18 @@ impl Engine<'_> {
 
     let Ok(d) = gs.project(
       {
-        let answer = {
+        {
           let Ok(value) = gs.zp1();
           value
         }
-        .point(point_ix)?;
-        answer
+        .point(point_ix)?
       },
       {
-        let answer = {
+        {
           let Ok(value) = gs.zp0();
           value
         }
-        .point(gs.rp0)?;
-        answer
+        .point(gs.rp0)?
       },
     );
     gs.move_point(gs.zp1, point_ix, {
@@ -353,12 +345,11 @@ impl Engine<'_> {
       _ => {
         let Ok(cur_dist) = gs.project(
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp0();
               value
             }
-            .point(p)?;
-            answer
+            .point(p)?
           },
           Default::default(),
         );
@@ -413,22 +404,18 @@ impl Engine<'_> {
           });
           value
         };
-        *{
-          let answer = z.point_mut(point_ix)?;
-          answer
-        } = *original_point;
+        *{ z.point_mut(point_ix)? } = *original_point;
       }
       ZonePointer::Glyph => {}
     }
 
     let Ok(original_distance) = gs.project(
       {
-        let answer = {
+        {
           let Ok(value) = gs.zp0();
           value
         }
-        .point(point_ix)?;
-        answer
+        .point(point_ix)?
       },
       Default::default(),
     );
@@ -496,20 +483,18 @@ impl Engine<'_> {
       (ZonePointer::Twilight, _) | (ZonePointer::Glyph, ZonePointer::Twilight) => {
         let Ok(value) = gs.dual_project(
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp1();
               value
             }
-            .original(p)?;
-            answer
+            .original(p)?
           },
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp0();
               value
             }
-            .original(gs.rp0)?;
-            answer
+            .original(gs.rp0)?
           },
         );
         value
@@ -583,20 +568,18 @@ impl Engine<'_> {
     original_distance = {
       let Ok(value_4) = gs.project(
         {
-          let answer = {
+          {
             let Ok(value_2) = gs.zp1();
             value_2
           }
-          .point(p)?;
-          answer
+          .point(p)?
         },
         {
-          let answer = {
+          {
             let Ok(value_3) = gs.zp0();
             value_3
           }
-          .point(gs.rp0)?;
-          answer
+          .point(gs.rp0)?
         },
       );
       value_4
@@ -702,12 +685,11 @@ impl Engine<'_> {
           *p1
         };
         *{
-          let answer = {
+          {
             let Ok(value_8) = gs.zp1_mut();
             value_8
           }
-          .point_mut(p)?;
-          answer
+          .point_mut(p)?
         } = point;
       }
       ZonePointer::Glyph => {}
@@ -777,20 +759,18 @@ impl Engine<'_> {
       let p = self.value_stack.pop_index()?;
       let Ok(distance) = gs.project(
         {
-          let answer = {
+          {
             let Ok(value) = gs.zp1();
             value
           }
-          .point(p)?;
-          answer
+          .point(p)?
         },
         {
-          let answer = {
+          {
             let Ok(value) = gs.zp0();
             value
           }
-          .point(gs.rp0)?;
-          answer
+          .point(gs.rp0)?
         },
       );
       gs.move_point(gs.zp1, p, -distance)?;
@@ -948,20 +928,18 @@ impl Engine<'_> {
         let Ok(value) = {
           let Ok(value) = gs.project(
             {
-              let answer = {
+              {
                 let Ok(value) = gs.zp0();
                 value
               }
-              .point(p2)?;
-              answer
+              .point(p2)?
             },
             {
-              let answer = {
+              {
                 let Ok(value) = gs.zp1();
                 value
               }
-              .point(p1)?;
-              answer
+              .point(p1)?
             },
           );
           value
@@ -1024,12 +1002,11 @@ impl Engine<'_> {
       TwilightZone::Selected => {
         let Ok(value) = gs.dual_project(
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp1();
               value
             }
-            .original(gs.rp2)?;
-            answer
+            .original(gs.rp2)?
           },
           orus_base,
         );
@@ -1059,12 +1036,11 @@ impl Engine<'_> {
     };
     let Ok(cur_range) = gs.project(
       {
-        let answer = {
+        {
           let Ok(value) = gs.zp1();
           value
         }
-        .point(gs.rp2)?;
-        answer
+        .point(gs.rp2)?
       },
       cur_base,
     );
@@ -1201,6 +1177,20 @@ impl Engine<'_> {
   }
 }
 
+enum TwilightZone {
+  Selected,
+  Unselected,
+}
+
+impl ::core::convert::From<bool> for TwilightZone {
+  fn from(selected: bool) -> Self {
+    match selected {
+      true => Self::Selected,
+      false => Self::Unselected,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::{super::MockEngine, CoordAxis, Engine, ZonePointer, math};
@@ -1234,18 +1224,12 @@ mod tests {
     );
 
     engine.op_flippt().required()?;
-    let flags = &(*match &engine.graphics.zones {
+    let flags = &match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags;
 
-    for (i, flag) in {
-      let checked_value = flags.get(..10).required()?;
-      checked_value
-    }
-    .iter()
-    .enumerate()
-    {
+    for (i, flag) in { flags.get(..10).required()? }.iter().enumerate() {
       assert_eq!(
         matches!(
           flag.curve_membership(),
@@ -1287,9 +1271,9 @@ mod tests {
     engine.graphics.did_iup_y = crate::InterpolationProgress::Applied;
 
     engine.op_flippt().required()?;
-    let flags = &(*match &engine.graphics.zones {
+    let flags = &match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags;
 
     let visible_flags = flags.get(..10).required()?;
@@ -1315,9 +1299,9 @@ mod tests {
     engine.value_stack.push(20).required()?;
     engine.op_fliprgon().required()?;
 
-    for (i, flag) in (*match &engine.graphics.zones {
+    for (i, flag) in match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags
     .iter()
     .enumerate()
@@ -1335,9 +1319,9 @@ mod tests {
     engine.value_stack.push(15).required()?;
     engine.op_fliprgoff().required()?;
 
-    for (i, flag) in (*match &engine.graphics.zones {
+    for (i, flag) in match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags
     .iter()
     .enumerate()
@@ -1369,9 +1353,9 @@ mod tests {
     engine.value_stack.push(20).required()?;
     engine.op_fliprgon().required()?;
 
-    for flag in (*match &engine.graphics.zones {
+    for flag in match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags
     .iter()
     {
@@ -1381,9 +1365,9 @@ mod tests {
       ));
     }
 
-    for flag in (*match &mut engine.graphics.zones {
+    for flag in match &mut engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags
     .iter_mut()
     {
@@ -1394,9 +1378,9 @@ mod tests {
     engine.value_stack.push(15).required()?;
     engine.op_fliprgoff().required()?;
 
-    for flag in (*match &engine.graphics.zones {
+    for flag in match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .flags
     .iter()
     {
@@ -1432,7 +1416,10 @@ mod tests {
       let Ok(point_index) = console_core_number_conversion::index(point_ix);
       let Ok(zone) = interpreter.graphics.zp0();
       let flag = zone.flags.get(point_index).required()?;
-      assert_eq!(flag.marker_presence(marker), console_core_font_reading::Presence::Present);
+      assert_eq!(
+        flag.marker_presence(marker),
+        console_core_font_reading::Presence::Present
+      );
 
       interpreter.graphics.freedom_vector.x = fx;
       interpreter.graphics.freedom_vector.y = fy;
@@ -1537,9 +1524,9 @@ mod tests {
     };
     engine.value_stack.push(0).required()?;
     engine.op_shc(0).required()?;
-    let points = (*match &engine.graphics.zones {
+    let points = match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .points
     .iter()
     .map(|p| {
@@ -1601,9 +1588,9 @@ mod tests {
     };
     engine.value_stack.push(0).required()?;
     engine.op_shz(0).required()?;
-    let points = (*match &engine.graphics.zones {
+    let points = match &engine.graphics.zones {
       [_, element, ..] => element,
-    })
+    }
     .points
     .iter()
     .map(|p| {
@@ -2459,20 +2446,6 @@ mod tests {
         value
       };
       Ok(())
-    }
-  }
-}
-
-enum TwilightZone {
-  Selected,
-  Unselected,
-}
-
-impl ::core::convert::From<bool> for TwilightZone {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Selected,
-      false => Self::Unselected,
     }
   }
 }

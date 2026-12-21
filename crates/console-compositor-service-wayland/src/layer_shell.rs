@@ -20,7 +20,7 @@ use zwlr_layer_surface_v1::{Anchor, Error, KeyboardInteractivity, ZwlrLayerSurfa
 pub const FRONT_TO_BACK: [Layer; 4] =
   [Layer::Overlay, Layer::Top, Layer::Bottom, Layer::Background];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Margins {
   top: i32,
   right: i32,
@@ -28,7 +28,7 @@ struct Margins {
   left: i32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
   pub layer: Layer,
   pub keyboard: KeyboardInteractivity,
@@ -161,7 +161,7 @@ pub enum Commit {
 
 #[derive(PartialEq, Eq)]
 pub enum Content {
-  Keep,
+  Retain,
   Read,
   Unmap,
 }
@@ -234,7 +234,7 @@ impl LayerSurface {
 
     Ok(match commit {
       Commit::Buffer => Content::Read,
-      Commit::Empty | Commit::Detach => Content::Keep,
+      Commit::Empty | Commit::Detach => Content::Retain,
     })
   }
 

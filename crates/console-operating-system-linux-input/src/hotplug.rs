@@ -13,12 +13,12 @@ pub struct Changes(OwnedFd);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Observation {
-  Changed,
+  Modified,
   Current,
 }
 
 impl Changes {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<Dependency: Service>() -> impl Effect<Self, io::Error, Dependency> {
     Service::watch_changes
   }
@@ -29,10 +29,10 @@ impl Changes {
     watch_directory(Path::new(INPUT), mask).map(Self)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn observe<'watch>() -> impl Effect<Observation, io::Error, &'watch Self> {
     |watch: &mut &'watch Self| match rustix::io::read(&watch.0, &mut [0_u8; 4096]) {
-      Ok(_bytes) => Ok(Observation::Changed),
+      Ok(_bytes) => Ok(Observation::Modified),
       Err(Errno::AGAIN | Errno::INTR) => Ok(Observation::Current),
       Err(fault) => Err(io::Error::from(fault)),
     }
@@ -75,7 +75,7 @@ mod tests {
     LocalFiles::run(filesystem::remove_directory(&directory))?;
 
     assert_eq!(before, Observation::Current);
-    assert_eq!(arrived, Observation::Changed);
+    assert_eq!(arrived, Observation::Modified);
     assert_eq!(after, Observation::Current);
 
     Ok(())

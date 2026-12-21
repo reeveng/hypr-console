@@ -53,10 +53,6 @@ pub(crate) fn gitgraph_theme_is_redux_geometry(theme: &str) -> bool {
     )
 }
 
-/// Whether Mermaid's GitGraph color-generated theme branch owns the commit-label background.
-///
-/// These themes deliberately emit a transparent label rectangle even when
-/// `commitLabelBackground` has a configured value.
 #[must_use]
 pub(crate) fn gitgraph_theme_uses_color_gen(theme: &str) -> bool {
     matches!(
@@ -181,7 +177,7 @@ fn find_lane(y1: f64, y2: f64, lanes: &mut Vec<f64>, depth: usize) -> f64 {
     }
 
     let diff = (y1 - y2).abs();
-    find_lane(y1, y2 - diff / 5.0, lanes, depth + 1)
+    find_lane(y1, y2 - diff / 5.0, lanes, (::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0)
 }
 
 fn draw_arrow(

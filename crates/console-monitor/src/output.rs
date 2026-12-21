@@ -4,8 +4,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
-use console_core_number_conversion::fitted;
 use console_core_never::Never;
+use console_core_number_conversion::fitted;
 use core::cmp::Ordering;
 use core::ops::Bound::{Excluded, Unbounded};
 

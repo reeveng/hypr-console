@@ -15,10 +15,6 @@ use super::resolved::{ResolvedThemeStyle, ThemeRuleOrigin};
 use super::semantic::{ThemeTarget, ThemeVariant};
 use super::typography::TextStyle;
 
-/// One immutable, family-local interpretation of a validated theme recipe.
-///
-/// Family, target, and variant matching are compiled once. Only ordinal selectors remain dynamic
-/// because they depend on the concrete diagram element being styled.
 #[derive(Debug)]
 pub(crate) struct FamilyThemeProgram {
     spec: Arc<DiagramThemeSpec>,
@@ -34,7 +30,6 @@ pub(crate) struct FamilyThemeProgram {
     rule_facet_dispositions: BTreeMap<(usize, FamilyThemeRuleFacet), FamilyThemeDisposition>,
 }
 
-/// Per-recipe cache for the immutable family programs consumed by typed adapters.
 #[derive(Debug)]
 pub(super) struct FamilyThemeProgramCache {
     spec: Arc<DiagramThemeSpec>,
@@ -363,12 +358,11 @@ impl FamilyThemeProgram {
         work_meter: Option<&OperationWorkMeter>,
     ) -> Result<ResolvedThemeStyle, OperationWorkError> {
         let mut resolved = ResolvedThemeStyle::new(self.base_typography.clone());
-        let ordinal_candidate_count = self.ordinal_candidate_count(ThemeTarget::Text, variant)
-            + if target == ThemeTarget::Text {
+        let ordinal_candidate_count = self.ordinal_candidate_count(ThemeTarget::Text, variant).wrapping_add(if target == ThemeTarget::Text {
                 0
             } else {
                 self.ordinal_candidate_count(target, variant)
-            };
+            });
         charge_ordinal_candidates(work_meter, ordinal, ordinal_candidate_count)?;
         self.apply_text_target(ThemeTarget::Text, &mut resolved, variant, ordinal);
 
@@ -456,7 +450,7 @@ impl FamilyRuleSlot {
 
     #[must_use]
     fn ordinal_candidate_count(&self, variant: ThemeVariant) -> usize {
-        self.common_ordinal.len() + self.variant_ordinal.get(&variant).map_or(0, Vec::len)
+        self.common_ordinal.len().wrapping_add(self.variant_ordinal.get(&variant).map_or(0, Vec::len))
     }
 
     fn apply_ordinal(

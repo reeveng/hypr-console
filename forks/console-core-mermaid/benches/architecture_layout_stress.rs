@@ -20,8 +20,6 @@ fn bench_architecture_layout_stress(c: &mut Criterion) {
     let mut group = c.benchmark_group("layout_stress");
     group.sample_size(50);
 
-    // Benchmark operation-owned preparation from the borrowed presentation data. Source parsing
-    // remains outside the layout measurement.
     group.bench_function("architecture_reasonable_height_prepare_x50", move |b| {
         b.iter(|| {
             for _ in 0..50usize {

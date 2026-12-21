@@ -14,7 +14,7 @@ pub trait ProcessorBudget {
   fn worker_limit(&self) -> Result<NonZeroU32, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn worker_limit<Provider: ProcessorBudget + ?Sized>()
 -> impl Effect<NonZeroU32, Never, Provider> {
   |provider: &mut Provider| provider.worker_limit()

@@ -83,18 +83,18 @@ enum Cleanup {
   ReapIfExited,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn alongside() -> impl crate::Effect<BoundToParent, io::Error, Command> {
   |command: &mut Command| LocalSupervision::run(supervision::alongside(command))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn start_command_in_own_session() -> impl Effect<(), Never, Command> {
   hooks::detach
 }
 
 impl BoundToParent {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn exit_descriptor<Dependency: ProcessSignals>(
     &self,
   ) -> impl crate::Effect<OwnedFd, io::Error, Dependency> {
@@ -121,7 +121,7 @@ impl BoundToParent {
     Ok(self.child.id())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait<TimeSource: Clock>(
     &mut self,
   ) -> impl crate::Effect<ExitStatus, io::Error, TimeSource> {
@@ -132,14 +132,14 @@ impl BoundToParent {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn try_wait<Dependency: Children>(
     &mut self,
   ) -> impl crate::Effect<Option<ExitStatus>, io::Error, Dependency> {
     move |children: &mut Dependency| children.try_wait(&mut self.child)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn terminate_within<TimeSource: Clock>(
     &mut self,
     patience: Duration,
@@ -152,7 +152,7 @@ impl BoundToParent {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn interrupt_and_wait<Dependency: ProcessSignals>(
     &mut self,
     signal: Signal,
@@ -174,7 +174,7 @@ impl BoundToParent {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn still<Dependency: Children>(&mut self) -> impl crate::Effect<Still, Never, Dependency> {
     move |children: &mut Dependency| {
       Ok(match crate::Effect::run(self.try_wait(), children) {

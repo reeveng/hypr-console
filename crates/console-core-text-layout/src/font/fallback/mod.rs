@@ -3,9 +3,9 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
-use core::{mem, ops::Range};
 use console_core_font_database::Family;
 use console_core_writing_scripts::Script;
+use core::{mem, ops::Range};
 
 use crate::{BuildHasher, Font, FontMatchKey, FontSystem, HashMap, ShapeBuffer};
 
@@ -302,7 +302,10 @@ impl<'a> FontFallbackIter<'a> {
     Ok(())
   }
 
-  pub fn face_name(&self, id: console_core_font_database::ID) -> Result<&str, console_core_never::Never> {
+  pub fn face_name(
+    &self,
+    id: console_core_font_database::ID,
+  ) -> Result<&str, console_core_never::Never> {
     {
       let Ok(db) = self.font_system.db();
       let Ok(db_face) = db.face(id);
@@ -533,7 +536,9 @@ impl<'a> FontFallbackIter<'a> {
     }
   }
 
-  fn script_monospace_ids(&self) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
+  fn script_monospace_ids(
+    &self,
+  ) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
     let scripts = self.scripts.iter().filter_map(|script| {
       let Ok(short_name) = script.short_name();
       let lower = short_name.to_lowercase();

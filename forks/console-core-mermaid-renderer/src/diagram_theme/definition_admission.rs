@@ -16,7 +16,6 @@ const MAX_TOTAL_COLLECTION_ITEMS: usize = 65_536;
 const MAX_JSON_STRING_BYTES: usize = 64 * 1_024;
 const PREFLIGHT_SENTINEL: &str = "theme design JSON preflight failed";
 
-/// A bounded wire serialization failed before semantic decoding.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(super) enum ThemeInputEncodingError {
     #[error("typed theme input cannot be encoded for bounded admission")]
@@ -249,8 +248,6 @@ impl PreflightState {
     }
 }
 
-/// Checks structure without interpreting token types or materialization semantics.
-/// Duplicate keys are rejected before map normalization can erase their provenance.
 pub(super) fn preflight_json(bytes: &[u8]) -> Result<(), ThemeMaterializationErrorV1> {
     let mut state = PreflightState::default();
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
@@ -351,7 +348,7 @@ impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
             })?
             .is_some()
         {
-            count += 1;
+            count = count.wrapping_add(1);
         }
 
         Ok(())

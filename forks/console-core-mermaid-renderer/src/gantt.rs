@@ -106,7 +106,7 @@ fn format_dayjs_like(ms: i64, fmt: &str, local_time_zone: &LocalTimeZone) -> Opt
 
         match c {
             '[' => {
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
 
                 'inner_for_2_: for _ in (::core::ops::Range { start: i, end: chars.len() }) {
                     match chars[i] {
@@ -119,7 +119,7 @@ fn format_dayjs_like(ms: i64, fmt: &str, local_time_zone: &LocalTimeZone) -> Opt
                 }
 
                 if match <[_]>::get(&chars, i) { ::core::option::Option::Some(&checked_element) => checked_element == ']', ::core::option::Option::None => false } {
-                    i += 1;
+                    i = ::core::primitive::usize::wrapping_add(i, 1);
                 }
 
                 continue;
@@ -195,14 +195,15 @@ fn format_dayjs_like(ms: i64, fmt: &str, local_time_zone: &LocalTimeZone) -> Opt
                     _ => {}
                 }
 
-                i += t.len();
+                match (t.len(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
         }
 
         out.push(c);
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
     }
 
     Some(out)
@@ -269,7 +270,7 @@ fn is_invalid_date(
     if excludes.iter().any(|t| t == "weekends") {
         let start = weekend_start_day(weekend);
 
-        if iso_weekday == start || iso_weekday == start + 1 {
+        if iso_weekday == start || iso_weekday == ::core::primitive::u32::wrapping_add(start, 1) {
             return true;
         }
     }
@@ -371,7 +372,7 @@ fn get_max_intersections(tasks: &mut [GanttRenderTask], order_offset: i64) -> i6
         'inner_for_2: for (j, slot) in timeline.iter_mut().enumerate() {
             if tasks[idx].start_ms >= *slot {
                 *slot = tasks[idx].end_ms;
-                tasks[idx].order = j as i64 + order_offset;
+                tasks[idx].order = ::core::primitive::i64::wrapping_add(j as i64, order_offset);
                 max_i = max_i.max(j as i64);
                 break 'inner_for_2;
             }
@@ -474,7 +475,7 @@ fn auto_tick_interval(min_ms: i64, max_ms: i64) -> (i64, &'static str) {
     let mut i = 0usize;
 
     while i < intervals.len() && intervals[i].0 < target {
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     match i {
@@ -490,7 +491,7 @@ fn auto_tick_interval(min_ms: i64, max_ms: i64) -> (i64, &'static str) {
         return (years, "year");
     }
 
-    let (d0, e0, u0) = intervals[i - 1];
+    let (d0, e0, u0) = intervals[i.wrapping_sub(1)];
     let (d1, e1, u1) = intervals[i];
 
     if target / d0 < d1 / target {
@@ -509,7 +510,7 @@ fn parse_tick_interval(s: &str) -> Option<(i64, &str)> {
     for ch in s_2.chars() {
         if ch.is_ascii_digit() {
             num.push(ch);
-            idx += 1;
+            idx = ::core::primitive::usize::wrapping_add(idx, 1);
         } else {
             break;
         }
@@ -714,9 +715,9 @@ fn ceil_tick_start(
             };
 
             let mut d = local.date();
-            let cur_wd = i64::from(d.weekday().number_from_sunday() - 1);
-            let start_wd = i64::from(start.number_from_sunday() - 1);
-            let delta = (cur_wd - start_wd).rem_euclid(7);
+            let cur_wd = i64::from(::core::primitive::u32::wrapping_sub(d.weekday().number_from_sunday(), 1));
+            let start_wd = i64::from(::core::primitive::u32::wrapping_sub(start.number_from_sunday(), 1));
+            let delta = ::core::primitive::i64::wrapping_sub(cur_wd, start_wd).rem_euclid(7);
             let checked_value_6 = d.checked_sub_days(delta)?;
             d = checked_value_6;
             let mut cur = d.at_midnight();
@@ -900,7 +901,7 @@ fn write_d3_padded(out: &mut String, value: i64, fill: Option<char>, width: usiz
             1
         },
         _ => {
-            absolute.ilog10() as usize + 1
+            (::core::num::Wrapping(absolute.ilog10() as usize) + ::core::num::Wrapping(1)).0
         },
     };
 
@@ -919,15 +920,15 @@ fn write_d3_padded(out: &mut String, value: i64, fill: Option<char>, width: usiz
 #[must_use]
 fn d3_week_number(date: CivilDate, week_start: Weekday) -> u32 {
     let january_first = CivilDate::new(date.year(), 1, 1).expect("January 1 is always valid");
-    let january_index = january_first.weekday().number_from_sunday() - 1;
-    let start_index = week_start.number_from_sunday() - 1;
+    let january_index = ::core::primitive::u32::wrapping_sub(january_first.weekday().number_from_sunday(), 1);
+    let start_index = ::core::primitive::u32::wrapping_sub(week_start.number_from_sunday(), 1);
     let first_start = ::core::primitive::i64::wrapping_sub(i64::from(start_index), i64::from(january_index)).rem_euclid(7) as u32;
-    let ordinal0 = date.ordinal() - 1;
+    let ordinal0 = ::core::primitive::u32::wrapping_sub(date.ordinal(), 1);
 
     if ordinal0 < first_start {
         0
     } else {
-        ::core::primitive::u32::wrapping_add(1, ::core::primitive::u32::wrapping_div(ordinal0 - first_start, 7))
+        ::core::primitive::u32::wrapping_add(1, ::core::primitive::u32::wrapping_div(::core::primitive::u32::wrapping_sub(ordinal0, first_start), 7))
     }
 }
 
@@ -1036,7 +1037,7 @@ fn format_axis_tick_label_into(
             ),
             'V' => write_d3_padded(out, i64::from(local.date().iso_week().week()), fill, 2),
             'w' => {
-                let _ = write!(out, "{}", local.weekday().number_from_sunday() - 1);
+                let _ = write!(out, "{}", ::core::primitive::u32::wrapping_sub(local.weekday().number_from_sunday(), 1));
             }
             'W' => write_d3_padded(
                 out,
@@ -1169,11 +1170,6 @@ fn build_ticks(request: GanttTickRequest<'_>) -> Vec<GanttAxisTickLayout> {
     ticks
 }
 
-/// Mirrors JavaScript remainder stringification for Mermaid's generated Gantt class names.
-///
-/// In particular, `index % 0` is `NaN` in JavaScript rather than a thrown division error. The
-/// class suffix is observable in Mermaid SVG, so preserve that behavior at the language boundary
-/// instead of relying on Rust's integer remainder operator at every call site.
 #[must_use]
 pub(crate) fn gantt_section_class_suffix(
     task_type: &str,
@@ -1319,8 +1315,10 @@ pub(crate) fn layout_gantt_diagram_typed(
                 m.tasks[orig_idx].order = subset[pos].order;
             }
 
-            let height = max_i + 1;
-            order_offset += height;
+            let height = ::core::primitive::i64::wrapping_add(max_i, 1);
+
+            match (height, &mut order_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             category_heights.push((sec, height));
         }
     } else {
@@ -1684,7 +1682,8 @@ pub(crate) fn layout_gantt_diagram_typed(
                 (*h as f64 * gap) / 2.0 + top_padding
             },
             _ => {
-                prev_gap += category_heights[idx - 1].1;
+                match (category_heights[idx.wrapping_sub(1)].1, &mut prev_gap) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 (*h as f64 * gap) / 2.0 + prev_gap as f64 * gap + top_padding
             },
         };

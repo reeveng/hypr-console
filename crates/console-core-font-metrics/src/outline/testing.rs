@@ -1,19 +1,19 @@
 //! Helpers for unit testing
 
 use super::OutlinePen;
-use core::str::FromStr;
 use console_core_font_reading::{
+  ReadError,
   tables::glyf::PointFlags,
   types::{F2Dot14, F26Dot6, GlyphId, Point},
 };
+use core::str::FromStr;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[allow(clippy::enum_variant_names)]
 pub enum PathElement {
-  MoveTo([f32; 2]),
-  LineTo([f32; 2]),
-  QuadTo([f32; 4]),
-  CurveTo([f32; 6]),
+  Move([f32; 2]),
+  Line([f32; 2]),
+  Quad([f32; 4]),
+  Curve([f32; 6]),
 }
 
 #[derive(Default)]
@@ -24,24 +24,24 @@ pub struct Path {
 
 impl OutlinePen for Path {
   fn move_to(&mut self, x: f32, y: f32) {
-    self.elements.push(PathElement::MoveTo([x, y]));
+    self.elements.push(PathElement::Move([x, y]));
     self.last_end = Some([x, y]);
   }
 
   fn line_to(&mut self, x: f32, y: f32) {
-    self.elements.push(PathElement::LineTo([x, y]));
+    self.elements.push(PathElement::Line([x, y]));
     self.last_end = Some([x, y]);
   }
 
   fn quad_to(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
-    self.elements.push(PathElement::QuadTo([x0, y0, x1, y1]));
+    self.elements.push(PathElement::Quad([x0, y0, x1, y1]));
     self.last_end = Some([x1, y1]);
   }
 
   fn curve_to(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32) {
     self
       .elements
-      .push(PathElement::CurveTo([x0, y0, x1, y1, x2, y2]));
+      .push(PathElement::Curve([x0, y0, x1, y1, x2, y2]));
     self.last_end = Some([x2, y2]);
   }
 
@@ -50,15 +50,19 @@ impl OutlinePen for Path {
       .elements
       .iter()
       .rev()
-      .find(|element| matches!(*element, PathElement::MoveTo(_)))
+      .find(|element| matches!(*element, PathElement::Move(_)))
       .copied();
-    if let Some(PathElement::MoveTo(point)) = last_move {
-      match Some(point) != self.last_end {
-        true => {
-          self.elements.push(PathElement::LineTo(point));
+
+    match last_move {
+      Some(PathElement::Move(point)) => {
+        match console_core_computer_concepts::Equality::from(Some(point) == self.last_end) {
+          console_core_computer_concepts::Equality::Unequal => {
+            self.elements.push(PathElement::Line(point));
+          }
+          console_core_computer_concepts::Equality::Equal => {}
         }
-        false => {}
       }
+      Some(PathElement::Line(_) | PathElement::Quad(_) | PathElement::Curve(_)) | None => {}
     }
   }
 }
@@ -66,7 +70,7 @@ impl OutlinePen for Path {
 #[derive(Clone, Default, Debug)]
 pub struct GlyphOutline {
   pub glyph_id: GlyphId,
-  pub size: f32,
+  pub size: crate::instance::PixelsPerEm,
   pub coords: Vec<F2Dot14>,
   pub points: Vec<Point<F26Dot6>>,
   pub contours: Vec<u16>,
@@ -74,133 +78,141 @@ pub struct GlyphOutline {
   pub path: Vec<PathElement>,
 }
 
-pub fn parse_glyph_outlines(source: &str) -> Vec<GlyphOutline> {
-  let mut outlines = vec![];
-  let mut cur_outline = GlyphOutline::default();
-  for line in source.lines() {
-    let line = line.trim();
-    match line == "-" {
-      true => {
-        outlines.push(cur_outline.clone());
-      }
-      false => match line.starts_with("glyph") {
-        true => {
-          cur_outline = GlyphOutline::default();
-          let parts = line.split(' ').collect::<Vec<_>>();
-          cur_outline.glyph_id = ({
-            let Ok(value) = GlyphId::new(parts[1].parse().unwrap());
-            value
-          });
-          cur_outline.size = parts[2].parse().unwrap();
-        }
-        false => match line.starts_with("coords") {
-          true => {
-            for coord in line.split(' ').skip(1) {
-              cur_outline.coords.push(
-                ({
-                  let Ok(value) = F2Dot14::from_f32(coord.parse().unwrap());
-                  value
-                }),
-              );
-            }
-          }
-          false => match line.starts_with("contours") {
-            true => {
-              for contour in line.split(' ').skip(1) {
-                cur_outline.contours.push(contour.parse().unwrap());
-              }
-            }
-            false => match line.starts_with("points") {
-              true => {
-                let is_scaled = cur_outline.size != 0.0;
-                for mut point in parse_points(line.strip_prefix("points").unwrap().trim()) {
-                  match !is_scaled {
-                    true => {
-                      point[0] <<= 6;
-                      point[1] <<= 6;
-                    }
-                    false => {}
-                  }
-                  cur_outline.points.push(Point {
-                    x: ({
-                      let Ok(value) = F26Dot6::from_bits(point[0]);
-                      value
-                    }),
-                    y: ({
-                      let Ok(value) = F26Dot6::from_bits(point[1]);
-                      value
-                    }),
-                  });
-                }
-              }
-              false => match line.starts_with("tags") {
-                true => {
-                  for tag in line.split(' ').skip(1) {
-                    cur_outline
-                      .flags
-                      .push(PointFlags::from_bits(tag.parse().unwrap()));
-                  }
-                }
-                false => match line.as_bytes()[0] {
-                  b'm' => {
-                    let points = parse_points(line.strip_prefix("m ").unwrap().trim());
-                    cur_outline.path.push(PathElement::MoveTo(points[0]));
-                  }
-                  b'l' => {
-                    let points = parse_points(line.strip_prefix("l ").unwrap().trim());
-                    cur_outline.path.push(PathElement::LineTo(points[0]));
-                  }
-                  b'q' => {
-                    let points = parse_points(line.strip_prefix("q ").unwrap().trim());
-                    cur_outline.path.push(PathElement::QuadTo([
-                      points[0][0],
-                      points[0][1],
-                      points[1][0],
-                      points[1][1],
-                    ]));
-                  }
-                  b'c' => {
-                    let points = parse_points(line.strip_prefix("c ").unwrap().trim());
-                    cur_outline.path.push(PathElement::CurveTo([
-                      points[0][0],
-                      points[0][1],
-                      points[1][0],
-                      points[1][1],
-                      points[2][0],
-                      points[2][1],
-                    ]));
-                  }
-                  _ => panic!("unexpected path element"),
-                },
-              },
-            },
-          },
-        },
-      },
-    }
-  }
-  outlines
+fn number<F: FromStr>(text: &str) -> Result<F, ReadError> {
+  text
+    .parse()
+    .map_err(|_not_numeric| ReadError::MalformedData("invalid glyph fixture number"))
 }
 
-fn parse_points<F>(source: &str) -> Vec<[F; 2]>
-where
-  F: FromStr + Copy + Default,
-  <F as FromStr>::Err: core::fmt::Debug,
-{
-  let mut points = vec![];
-  for point in source.split(' ') {
-    let point = point.trim();
-    match point.is_empty() {
-      true => {
-        continue;
-      }
-      false => {}
+fn point<F: FromStr>(text: &str) -> Result<[F; 2], ReadError> {
+  let (first, second) = text
+    .split_once(',')
+    .ok_or(ReadError::MalformedData("incomplete point"))?;
+  let x = number(first)?;
+  let y = number(second)?;
+  Ok([x, y])
+}
+
+fn path_element(
+  command: &str,
+  mut values: core::str::SplitWhitespace<'_>,
+) -> Result<PathElement, ReadError> {
+  let next = |values_2: &mut core::str::SplitWhitespace<'_>| {
+    let pair = values_2
+      .next()
+      .ok_or(ReadError::MalformedData("missing path coordinate"))?;
+    point::<f32>(pair)
+  };
+  let first = next(&mut values)?;
+
+  match command {
+    "m" => Ok(PathElement::Move(first)),
+    "l" => Ok(PathElement::Line(first)),
+    "q" => {
+      let [x, y] = first;
+      let [cx, cy] = next(&mut values)?;
+      Ok(PathElement::Quad([x, y, cx, cy]))
     }
-    let mut components = [F::default(); 2];
-    for (i, component) in point.trim().split(',').take(2).enumerate() {
-      components[i] = F::from_str(component).unwrap();
+    "c" => {
+      let [x, y] = first;
+      let [cx, cy] = next(&mut values)?;
+      let [ex, ey] = next(&mut values)?;
+      Ok(PathElement::Curve([x, y, cx, cy, ex, ey]))
     }
-    points.push(components);
+    _ => Err(ReadError::MalformedData("unknown path command")),
   }
-  points
+}
+
+pub fn parse_glyph_outlines(source: &str) -> Result<Vec<GlyphOutline>, ReadError> {
+  let mut outlines = Vec::new();
+  let mut current = GlyphOutline::default();
+
+  for line in source.lines() {
+    let mut values = line.split_whitespace();
+    let command = match values.next() {
+      Some(command) => command,
+      None => continue,
+    };
+
+    match command {
+      "-" => outlines.push(core::mem::take(&mut current)),
+      "glyph" => {
+        let id = values
+          .next()
+          .ok_or(ReadError::MalformedData("missing glyph identifier"))?;
+        let size = values
+          .next()
+          .ok_or(ReadError::MalformedData("missing glyph size"))?;
+        let identifier = number::<u32>(id)?;
+        let Ok(glyph_id) = GlyphId::new(identifier);
+        let size_2 = number(size)?;
+        current = GlyphOutline {
+          glyph_id,
+          size: crate::instance::PixelsPerEm(size_2),
+          ..GlyphOutline::default()
+        };
+      }
+      "coords" => {
+        for value in values {
+          let parsed = number(value)?;
+          let Ok(coord) = F2Dot14::from_f32(parsed);
+          current.coords.push(coord);
+        }
+      }
+      "contours" => {
+        for value in values {
+          let end = number(value)?;
+          current.contours.push(end);
+        }
+      }
+      "points" => {
+        let shift = match current.size.0.classify() {
+          core::num::FpCategory::Zero => 6,
+          core::num::FpCategory::Normal | core::num::FpCategory::Subnormal => 0,
+          core::num::FpCategory::Nan | core::num::FpCategory::Infinite => {
+            return Err(ReadError::MalformedData("non-finite glyph size"));
+          }
+        };
+
+        for value in values {
+          let [x, y] = point::<i32>(value)?;
+          let Ok(x_coord) = F26Dot6::from_bits(x.wrapping_shl(shift));
+          let Ok(y_coord) = F26Dot6::from_bits(y.wrapping_shl(shift));
+          current.points.push(Point {
+            x: x_coord,
+            y: y_coord,
+          });
+        }
+      }
+      "tags" => {
+        for value in values {
+          let tag = number(value)?;
+          current.flags.push(PointFlags::from_bits(tag));
+        }
+      }
+      _ => {
+        let element = path_element(command, values)?;
+        current.path.push(element);
+      }
+    }
+  }
+
+  Ok(outlines)
+}
+
+#[test]
+fn malformed_outline_records_return_read_errors() {
+  for outline in [
+    "glyph 1",
+    "tags x",
+    "points 1",
+    "q 1,2",
+    "c 1,2 3,4",
+    "z 1,2",
+  ] {
+    assert!(matches!(
+      parse_glyph_outlines(outline),
+      Err(ReadError::MalformedData(_))
+    ));
+  }
 }

@@ -1,48 +1,30 @@
-/// One demuxed frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Packet {
-    /// Index into [`MkvFile::tracks`].
     pub track: usize,
-    /// Matroska `TrackNumber`.
     pub track_number: u64,
-    /// Presentation timestamp in timestamp ticks (the track timebase, [`Track::timebase`]).
     pub pts: i64,
-    /// Presentation timestamp in nanoseconds.
     pub pts_ns: i64,
-    /// Duration in ticks (0 if unknown).
     pub duration: u64,
-    /// Duration in nanoseconds (0 if unknown).
     pub duration_ns: u64,
     pub keyframe: bool,
     pub discardable: bool,
     pub invisible: bool,
-    /// `DiscardPadding` (ns) from the enclosing BlockGroup.
     pub discard_padding_ns: Option<i64>,
-    /// Absolute offset of the stored frame data.
     pub offset: u64,
-    /// Index of the frame within a laced block (0 when not laced). Laced frames after the first
-    /// only have exact timestamps when the block or track carries a duration; otherwise they
-    /// repeat the block timestamp and `duration` is 0.
     pub lace: u16,
-    /// Frame bytes with header stripping undone. Frames of tracks with other content encodings
-    /// (zlib, encryption) are returned as stored; see [`Track::frames_readable`].
     pub data: Vec<u8>,
 }
 
-/// Result of [`Demuxer::seek`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeekPoint {
     pub track: usize,
-    /// Keyframe timestamp in ticks and ns.
     pub pts: i64,
     pub pts_ns: i64,
-    /// Sample index of the keyframe when the file is indexed.
     pub sample: Option<usize>,
     pub cluster_offset: u64,
     pub block_offset: u64,
 }
 
-/// A keyframe index entry ([`Demuxer::keyframe_index`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keyframe {
     pub sample: usize,
@@ -51,17 +33,12 @@ pub struct Keyframe {
     pub block_offset: u64,
 }
 
-// ---------------------------------------------------------------------------------------------
-// Demuxer (streaming packets + seeking)
-// ---------------------------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug)]
 struct InCluster {
     ts: i64,
     end: Option<u64>,
 }
 
-/// Packet reader over a [`ByteSource`]: iterates frames in file order and seeks to keyframes.
 pub struct Demuxer<S> {
     src: S,
     file: MkvFile,
@@ -75,21 +52,18 @@ pub struct Demuxer<S> {
 }
 
 impl<R: std::io::Read + std::io::Seek> Demuxer<ReadSeekSource<R>> {
-    /// Open from any `Read + Seek` stream.
     pub fn from_reader(r: R) -> Result<Self> {
         Self::new(ReadSeekSource::new(r)?)
     }
 }
 
 impl<'a> Demuxer<&'a [u8]> {
-    /// Open from an in-memory byte slice.
     pub fn from_slice(data: &'a [u8]) -> Result<Self> {
         Self::new(data)
     }
 }
 
 impl<S: ByteSource> Demuxer<S> {
-    /// Open with default options (full index).
     pub fn new(src: S) -> Result<Self> {
         Self::with_options(src, OpenOptions::default())
     }
@@ -113,12 +87,10 @@ impl<S: ByteSource> Demuxer<S> {
     pub fn into_parts(self) -> (S, MkvFile) {
         (self.src, self.file)
     }
-    /// Segment duration in ns.
     pub fn duration_ns(&self) -> Option<u64> {
         self.file.duration_ns()
     }
 
-    /// Scan all clusters and build sample tables (no-op if already indexed).
     pub fn build_index(&mut self) -> Result<()> {
         if self.file.indexed {
             return Ok(());
@@ -128,7 +100,6 @@ impl<S: ByteSource> Demuxer<S> {
         Ok(())
     }
 
-    /// Keyframes of `track` (builds the index if needed).
     pub fn keyframe_index(&mut self, track: usize) -> Result<Vec<Keyframe>> {
         self.build_index()?;
         let t = self.file.tracks.get(track).ok_or(Error::NoSuchTrack(track))?;
@@ -141,7 +112,6 @@ impl<S: ByteSource> Demuxer<S> {
             .collect())
     }
 
-    /// Rewind to the first cluster.
     pub fn rewind(&mut self) {
         self.pos = self.file.first_cluster.unwrap_or(self.file.segment_end);
         self.cluster = None;
@@ -150,17 +120,10 @@ impl<S: ByteSource> Demuxer<S> {
         self.done = false;
     }
 
-    /// Read sample `index` of `track` (requires an index).
     pub fn read_sample(&self, track: usize, index: usize) -> Result<Vec<u8>> {
         self.file.read_sample(&self.src, track, index)
     }
 
-    /// Position the packet stream at the keyframe of `track` with the greatest pts ≤ `time_ns`
-    /// (or the track's first keyframe if none precedes it). The next [`Demuxer::next_packet`]
-    /// call returns packets starting at that keyframe's block (all tracks).
-    ///
-    /// Uses the sample index when present, else Cues (refined by scanning the cued cluster), else
-    /// builds the index first.
     pub fn seek(&mut self, track: usize, time_ns: i64) -> Result<SeekPoint> {
         let t = self.file.tracks.get(track).ok_or(Error::NoSuchTrack(track))?;
         let ticks = t.ns_to_ticks(time_ns);
@@ -221,7 +184,6 @@ impl<S: ByteSource> Demuxer<S> {
         Ok(Some(sp))
     }
 
-    /// Next frame in file order, or `None` at the end of the Segment.
     pub fn next_packet(&mut self) -> Result<Option<Packet>> {
         loop {
             if let Some(f) = self.pending.pop_front() {
@@ -266,7 +228,6 @@ impl<S: ByteSource> Demuxer<S> {
         })
     }
 
-    /// Advance over elements until at least one frame is pending. Returns false at the end.
     fn fill(&mut self) -> Result<bool> {
         let seg_end = self.file.segment_end;
         let scale = self.file.info.timestamp_scale;

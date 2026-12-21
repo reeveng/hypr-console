@@ -101,24 +101,24 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
 
         while from < attrs.len() {
             let rel = attrs[from..].find(key)?;
-            let pos = from + rel;
+            let pos = from.wrapping_add(rel);
             let ok_prefix = pos == 0 || bytes[pos.saturating_sub(1)].is_ascii_whitespace();
 
             if ok_prefix {
-                let after_key = pos + key.len();
+                let after_key = pos.wrapping_add(key.len());
 
-                if after_key + 1 < attrs.len()
+                if after_key.wrapping_add(1) < attrs.len()
                     && bytes[after_key] == b'='
-                    && bytes[after_key + 1] == b'"'
+                    && bytes[after_key.wrapping_add(1)] == b'"'
                 {
-                    let start = after_key + 2;
+                    let start = after_key.wrapping_add(2);
                     let rest = &attrs[start..];
                     let end = rest.find('"')?;
                     return Some(&rest[..end]);
                 }
             }
 
-            from = pos + 1;
+            from = pos.wrapping_add(1);
         }
 
         None
@@ -152,7 +152,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             };
 
             let name = s[..paren].trim();
-            let rest = &s[paren + 1..];
+            let rest = &s[::core::primitive::usize::wrapping_add(paren, 1)..];
 
             let end = {
                 let optional_end = rest.find(')');
@@ -301,7 +301,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 _ => {}
             };
 
-            s = &rest[end + 1..];
+            s = &rest[::core::primitive::usize::wrapping_add(end, 1)..];
         }
 
 
@@ -601,13 +601,13 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             }
         };
 
-        i += rel;
+        match (rel, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
         if svg[i..].starts_with("<!--") {
-            match svg[i + 4..].find("-->") {
+            match svg[i.wrapping_add(4)..].find("-->") {
                 Some(end_rel) => {
-                    i = i + 4 + end_rel + 3;
+                    i = i.wrapping_add(4).wrapping_add(end_rel).wrapping_add(3);
                     continue;
                 },
                 ::core::option::Option::None => {},
@@ -618,9 +618,9 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
 
 
         if svg[i..].starts_with("<?") {
-            match svg[i + 2..].find("?>") {
+            match svg[i.wrapping_add(2)..].find("?>") {
                 Some(end_rel) => {
-                    i = i + 2 + end_rel + 2;
+                    i = i.wrapping_add(2).wrapping_add(end_rel).wrapping_add(2);
                     continue;
                 },
                 ::core::option::Option::None => {},
@@ -630,7 +630,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
         }
 
         let close = svg[i..].starts_with("</");
-        let tag_start = if close { i + 2 } else { i + 1 };
+        let tag_start = if close { i.wrapping_add(2) } else { i.wrapping_add(1) };
 
         let tag_end_rel = {
             let optional_tag_end_rel = svg[tag_start..].find(|c: char| c == '>' || c.is_whitespace() || c == '/');
@@ -641,11 +641,11 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             }
         };
 
-        let tag = &svg[tag_start..tag_start + tag_end_rel];
+        let tag = &svg[tag_start..::core::primitive::usize::wrapping_add(tag_start, tag_end_rel)];
 
 
         let gt_rel = {
-            let optional_gt_rel = svg[tag_start + tag_end_rel..].find('>');
+            let optional_gt_rel = svg[::core::primitive::usize::wrapping_add(tag_start, tag_end_rel)..].find('>');
 
             match optional_gt_rel {
                 Some(matched_gt_rel) => matched_gt_rel,
@@ -653,7 +653,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             }
         };
 
-        let gt = tag_start + tag_end_rel + gt_rel;
+        let gt = ::core::primitive::usize::wrapping_add(tag_start, tag_end_rel).wrapping_add(gt_rel);
         let raw = &svg[i..=gt];
         let self_closing = raw.ends_with("/>");
 
@@ -674,7 +674,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                     }
                 }
                 "svg" if nested_svg_depth > 0 => {
-                    nested_svg_depth -= 1;
+                    nested_svg_depth = nested_svg_depth.wrapping_sub(1);
 
                     match tf_stack.pop() {
                         Some(len) => {
@@ -688,12 +688,12 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 _ => {}
             }
 
-            i = gt + 1;
+            i = gt.wrapping_add(1);
             continue;
         }
 
 
-        let attrs_start = tag_start + tag_end_rel;
+        let attrs_start = ::core::primitive::usize::wrapping_add(tag_start, tag_end_rel);
         let attrs_end = if self_closing {
             gt.saturating_sub(1)
         } else {
@@ -716,7 +716,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 | "linearGradient"
                 | "radialGradient"
         ) {
-            defs_depth += 1;
+            defs_depth = (::core::num::Wrapping(defs_depth) + ::core::num::Wrapping(1)).0;
         }
 
         el_ops_buf.clear();
@@ -746,7 +746,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 }
             }
 
-            i = gt + 1;
+            i = gt.wrapping_add(1);
             continue;
         }
 
@@ -757,7 +757,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 seen_root_svg = true;
             } else {
                 tf_stack.push(cur_ops.len());
-                nested_svg_depth += 1;
+                nested_svg_depth = nested_svg_depth.wrapping_add(1);
                 let vp_tf = svg_viewport_transform(attrs);
                 cur_ops.extend_from_slice(el_ops);
                 cur_ops.push(vp_tf);
@@ -776,7 +776,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
                 }
             }
 
-            i = gt + 1;
+            i = gt.wrapping_add(1);
             continue;
         }
 
@@ -981,7 +981,7 @@ pub(in crate::svg::parity) fn svg_emitted_bounds_from_svg_inner(
             _ => {},
         }
 
-        i = gt + 1;
+        i = gt.wrapping_add(1);
     }
 
     bounds.finish()

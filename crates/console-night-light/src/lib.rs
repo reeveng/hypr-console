@@ -199,7 +199,7 @@ pub enum Standing {
   Invalid(String),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);
@@ -217,7 +217,7 @@ pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_for_user<Places: Locations, Files: Reader>()
 -> impl Effect<Option<(PathBuf, Standing)>, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
@@ -234,7 +234,7 @@ pub fn load_for_user<Places: Locations, Files: Reader>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save<Files: FileSystem + Writer>(
   home: &Path,
   warmth: NightShift,

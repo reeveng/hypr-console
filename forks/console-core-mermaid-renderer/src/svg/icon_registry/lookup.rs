@@ -87,7 +87,7 @@ fn valid_identifier_segment(value: &str) -> bool {
 
 #[must_use]
 pub(super) fn canonical_key(prefix: &str, name: &str) -> String {
-    let mut key = String::with_capacity(prefix.len() + name.len() + 1);
+    let mut key = String::with_capacity(prefix.len().wrapping_add(name.len()).wrapping_add(1));
     key.push_str(prefix);
     key.push(':');
     key.push_str(name);

@@ -1,21 +1,30 @@
 //! Music Library actions for the named conversion job.
 
-use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_notifications::Application;
-use console_panel_user_interface::background_job::{Submission, status};
+use console_operating_system_linux::program_runtime::background_job::queue::MUSIC;
+use console_panel_user_interface::background_job::{Submission, job_row, scheduled, status};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Row, Showing, Subject, YET,
 };
 use console_panel_user_interface::tasks::STOP;
-use console_program_contract::Command;
-use console_program_contract::background_job::{Action, Name, Outcome, Status};
+use console_program_contract::background_job::{Action, Outcome, Pausable, Status, Work};
 
-const JOB: Name = Name("music-library-conversion");
 const MUSIC_LIBRARY: Application = Application("Music Library");
 
 pub(super) fn row() -> Result<Row, Never> {
-  let Ok(job) = status(JOB);
+  let Ok(entries) = console_panel_user_interface::background_job::LocalJobs::run(scheduled());
+
+  match entries
+    .iter()
+    .find(|entry| entry.work == Work::ConvertMusic)
+  {
+    Some(entry) => return job_row(entry),
+    None => {}
+  }
+
+  let Ok(job) =
+    console_core_state_machine::portable::Effect::run(status(MUSIC), &mut Default::default());
 
   match job {
     Status::Idle | Status::Finished { .. } => {
@@ -58,10 +67,10 @@ pub(super) fn row() -> Result<Row, Never> {
           Box::new(move |confirmed, _| {
             let action = match id {
               Some(active) => Action::StopRun {
-                job: JOB,
+                job: MUSIC,
                 id: active,
               },
-              None => Action::Stop(JOB),
+              None => Action::Stop(MUSIC),
             };
             let Ok(()) = confirmed.submit_background_job(Submission {
               action,
@@ -78,9 +87,8 @@ pub(super) fn row() -> Result<Row, Never> {
 }
 
 fn start(showing: &dyn Showing) -> Result<(), Never> {
-  let Ok(command) = Command::internal(InternalProgram::DownloadsFormat, &["--music-library"]);
   showing.submit_background_job(Submission {
-    action: Action::Start { job: JOB, command },
+    action: Action::Pausable(Pausable::Schedule(Work::ConvertMusic)),
     application: MUSIC_LIBRARY,
     failure: "Could not start Music Library conversion",
   })

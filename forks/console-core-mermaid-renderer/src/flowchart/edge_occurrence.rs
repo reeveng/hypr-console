@@ -1,11 +1,6 @@
 use super::FlowEdge;
 use std::collections::{HashMap, HashSet};
 
-/// Operation-local identity for one rendered Flowchart edge occurrence.
-///
-/// Mermaid permits distinct semantic edges to share the same public `edge.id`. Internal layout
-/// and SVG caches must therefore use the semantic owner plus any generated self-loop segment.
-/// Source styles and labels continue to use the stable semantic model index instead of raw DOM ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct FlowchartEdgeKey {
     semantic_index: usize,
@@ -53,11 +48,6 @@ impl FlowchartEdgeKey {
     }
 }
 
-/// Collision-safe adapter identities for one prepared set of semantic edge occurrences.
-///
-/// Unique Mermaid ids stay byte-identical so source-backed adapter ordering remains unchanged.
-/// Only repeated ids enter the private occurrence namespace, and generated ids avoid every raw id
-/// already present in the same model.
 #[derive(Debug, Clone)]
 pub(crate) struct FlowchartEdgeTransportPlan {
     ids: HashMap<FlowchartEdgeKey, String>,
@@ -83,7 +73,8 @@ impl FlowchartEdgeTransportPlan {
         let mut reserved = HashSet::<&str>::with_capacity(entries.len());
 
         for (_, edge) in &entries {
-            *counts.entry(edge.id.as_str()).or_default() += 1;
+            match (1, &mut *counts.entry(edge.id.as_str()).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             reserved.insert(edge.id.as_str());
         }
 
@@ -119,10 +110,6 @@ impl FlowchartEdgeTransportPlan {
     }
 }
 
-/// Atomic ownership ledger aligned with a prepared layout's renderable edges.
-///
-/// Keeping the typed keys behind this crate-private seam prevents public Mermaid ids and naked
-/// `usize` sidecars from becoming competing sources of occurrence identity.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FlowchartEdgeOwners(Vec<FlowchartEdgeKey>);
 
@@ -191,7 +178,7 @@ impl FlowchartEdgeOwners {
                             "{}-cyclic-special-{suffix}",
                             semantic_edge.from
                         )),
-                        1_u8 << order,
+                        ::core::primitive::u8::wrapping_shl(1_u8, ::core::primitive::u32::from(order)),
                     )
                 }
                 Some(_) => {

@@ -13,9 +13,9 @@ pub(in crate::svg::parity) fn maybe_fix_corners(points: &mut Vec<crate::model::L
     let mut corner_positions: Vec<usize> = Vec::new();
 
     for i in 1..points.len().saturating_sub(1) {
-        let prev = &points[i - 1];
+        let prev = &points[i.wrapping_sub(1)];
         let curr = &points[i];
-        let next = &points[i + 1];
+        let next = &points[i.wrapping_add(1)];
 
         let is_corner_xy = <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&prev.x, &curr.x) == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
             && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&curr.y, &next.y) == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
@@ -65,8 +65,8 @@ pub(in crate::svg::parity) fn maybe_fix_corners(points: &mut Vec<crate::model::L
             continue;
         }
 
-        let prev = &points[i - 1];
-        let next = &points[i + 1];
+        let prev = &points[i.wrapping_sub(1)];
+        let next = &points[i.wrapping_add(1)];
         let corner = &points[i];
         let new_prev = find_adjacent_point(prev, corner, CORNER_DIST);
         let new_next = find_adjacent_point(next, corner, CORNER_DIST);

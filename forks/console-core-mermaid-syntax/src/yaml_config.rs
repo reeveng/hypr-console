@@ -79,7 +79,7 @@ pub(crate) fn parse_yaml_value_with_limits_controlled(
     materialization_budget: usize,
     control: &OperationControl,
 ) -> OperationControlResult<Result<Value, String>> {
-    Ok(parse_yaml_value_with_limits_capture_mode_controlled(
+    let yaml_value_with_limits_capture_mode_controlled = parse_yaml_value_with_limits_capture_mode_controlled(
         input,
         max_input_bytes,
         max_nesting_depth,
@@ -87,7 +87,9 @@ pub(crate) fn parse_yaml_value_with_limits_controlled(
         #[cfg(feature = "editor-facts")]
         false,
         control,
-    )?
+    )?;
+
+    Ok(yaml_value_with_limits_capture_mode_controlled
     .value)
 }
 
@@ -1010,7 +1012,8 @@ fn parse_yaml_bool(raw: &str) -> Option<bool> {
 #[must_use]
 fn parse_yaml_int(raw: &str) -> Option<Number> {
     let cleaned = raw.replace('_', "");
-    let (negative, body) = match cleaned.as_bytes().first()? {
+    let byte = cleaned.as_bytes().first()?;
+    let (negative, body) = match byte {
         b'-' => (true, &cleaned[1..]),
         b'+' => (false, &cleaned[1..]),
         _ => (false, cleaned.as_str()),
@@ -1055,7 +1058,8 @@ fn parse_yaml_int(raw: &str) -> Option<Number> {
 #[must_use]
 fn parse_yaml_float(raw: &str) -> Option<Number> {
     let cleaned = raw.replace('_', "");
-    let (negative, body) = match cleaned.as_bytes().first()? {
+    let byte = cleaned.as_bytes().first()?;
+    let (negative, body) = match byte {
         b'-' => (true, &cleaned[1..]),
         b'+' => (false, &cleaned[1..]),
         _ => (false, cleaned.as_str()),
@@ -1135,7 +1139,7 @@ fn is_yaml_float_body(body: &str) -> bool {
     while chars.peek().is_some_and(|ch| ch.is_ascii_digit()) {
         chars.next();
         saw_digit = true;
-        int_digits += 1;
+        int_digits = int_digits.wrapping_add(1);
     }
 
     let mut frac_digits = 0usize;
@@ -1146,7 +1150,7 @@ fn is_yaml_float_body(body: &str) -> bool {
         while chars.peek().is_some_and(|ch| ch.is_ascii_digit()) {
             chars.next();
             saw_digit = true;
-            frac_digits += 1;
+            frac_digits = frac_digits.wrapping_add(1);
         }
 
         if int_digits == 0 && frac_digits == 0 {
@@ -1169,7 +1173,7 @@ fn is_yaml_float_body(body: &str) -> bool {
 
         while chars.peek().is_some_and(|ch_2| ch_2.is_ascii_digit()) {
             chars.next();
-            exp_digits += 1;
+            exp_digits = exp_digits.wrapping_add(1);
         }
 
         match exp_digits {

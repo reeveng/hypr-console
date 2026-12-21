@@ -114,11 +114,7 @@ impl<'de> Deserialize<'de> for ToggleSpecialWorkspace {
 
     let fields = Fields::deserialize(input)?;
     let name = match fields.name {
-      Some(text) => {
-        let workspace = parse_special(&text).map_err(de::Error::custom)?;
-
-        workspace
-      }
+      Some(text) => parse_special(&text).map_err(de::Error::custom)?,
       None => SpecialWorkspace::Default,
     };
 

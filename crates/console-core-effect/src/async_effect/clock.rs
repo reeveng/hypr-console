@@ -4,7 +4,7 @@ use console_core_time::Duration;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::sync::{Arc, Condvar};
+use std::sync::{Arc, Condvar, Weak};
 use std::thread;
 use std::vec::Vec;
 
@@ -13,22 +13,22 @@ use console_core_synchronization::nonpoison::{Mutex, unpoison};
 
 use crate::LiveClock;
 
-struct Timer {
-  deadline: Duration,
-  waker: Waker,
-}
-
-#[derive(Default)]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
-    reason = "sleep futures retain stable registration identities while the timer driver owns the pending queue"
+    reason = "only the sleeping future owns its waker, so cancelling it never locks the timer queue"
   )
 )]
+struct Timer {
+  deadline: Duration,
+  waker: Weak<Waker>,
+}
+
+#[derive(Default)]
 pub(super) struct Timers {
   now: Duration,
-  sleepers: Vec<Arc<Timer>>,
+  sleepers: Vec<Timer>,
 }
 
 #[doc = "A shared virtual clock. Sleepers wake when an explicit adjustment reaches their deadline."]
@@ -67,23 +67,31 @@ impl TestClock {
       let mut timers = self.0.0.lock();
       timers.now = timers.now.saturating_add(by);
       let now = timers.now;
-      let elapsed = timers
+
+      timers
         .sleepers
         .extract_if(.., |timer| timer.deadline <= now)
-        .collect();
-
-      elapsed
+        .collect()
     };
 
     for timer in elapsed {
-      timer.waker.wake_by_ref();
+      match timer.waker.upgrade() {
+        Some(waker) => waker.wake_by_ref(),
+        None => {}
+      }
     }
   }
 
   #[doc = "Wait for a test to reach at least this many parked sleeps."]
   pub fn wait_for_sleepers(&self, count: u32, limit: Duration) -> std::io::Result<()> {
     let (timers, changed) = &*self.0;
-    let below_target = |state: &Timers| match u32::try_from(state.sleepers.len()) {
+    let below_target = |state: &Timers| match u32::try_from(
+      state
+        .sleepers
+        .iter()
+        .filter(|timer| timer.waker.strong_count() > 0)
+        .count(),
+    ) {
       Ok(registered) => registered < count,
       Err(_too_many_to_fit) => false,
     };
@@ -168,6 +176,7 @@ impl Clock {
         .lock()
         .sleepers
         .iter()
+        .filter(|timer| timer.waker.strong_count() > 0)
         .map(|timer| timer.deadline)
         .min(),
       Self::Test(_) => None,
@@ -205,7 +214,7 @@ impl Clock {
 )]
 enum Registration {
   Unregistered,
-  Registered(Arc<Timer>),
+  Registered(Arc<Waker>),
 }
 
 pub(super) struct Sleep {
@@ -214,11 +223,39 @@ pub(super) struct Sleep {
   registration: Registration,
 }
 
+impl Registration {
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "only the sleeper owns the waker and the registry observes a weak handle"
+    )
+  )]
+  fn update(&mut self, waker: &Waker) -> Result<Option<Weak<Waker>>, Never> {
+    let changed = match self {
+      Self::Registered(previous) => !previous.will_wake(waker),
+      Self::Unregistered => true,
+    };
+    let next = changed.then(|| Arc::new(waker.clone()));
+
+    match next {
+      None => Ok(None),
+      Some(owner) => {
+        let registration = Arc::downgrade(&owner);
+        *self = Self::Registered(owner);
+
+        Ok(Some(registration))
+      }
+    }
+  }
+}
+
 impl Future for Sleep {
   type Output = ();
 
   fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
     let sleep = self.get_mut();
+    let Ok(registration) = sleep.registration.update(cx.waker());
     let Ok(registry) = sleep.clock.timers();
     let mut timers = registry.lock();
     let now = match &sleep.clock {
@@ -229,77 +266,54 @@ impl Future for Sleep {
       Clock::Test(_) => timers.now,
     };
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(sleep.deadline), &(now)) {
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => Poll::Ready(()),
-      Some(::core::cmp::Ordering::Greater) | None => {
-        let Ok(()) = Sleep::register(
-          &sleep.clock,
-          sleep.deadline,
-          &mut sleep.registration,
-          &mut timers,
-          cx.waker(),
-        );
-
-        Poll::Pending
-      }
+    match sleep.deadline.cmp(&now) {
+      core::cmp::Ordering::Less | core::cmp::Ordering::Equal => return Poll::Ready(()),
+      core::cmp::Ordering::Greater => {}
     }
-  }
-}
 
-impl Sleep {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the returned sleep and registry share a stable cancellation identity until the deadline"
-    )
-  )]
-  fn register(
-    clock: &Clock,
-    deadline: Duration,
-    registration: &mut Registration,
-    timers: &mut Timers,
-    waker: &Waker,
-  ) -> Result<(), Never> {
     match registration {
-      Registration::Registered(_) => {}
-      Registration::Unregistered => {
-        let timer = Arc::new(Timer {
-          deadline,
-          waker: waker.clone(),
+      Some(waker) => {
+        timers
+          .sleepers
+          .retain(|timer| timer.waker.strong_count() > 0);
+        timers.sleepers.push(Timer {
+          deadline: sleep.deadline,
+          waker,
         });
-        timers.sleepers.push(Arc::clone(&timer));
-        *registration = Registration::Registered(timer);
 
-        match clock {
+        match &sleep.clock {
           Clock::Test(test) => test.0.1.notify_all(),
           Clock::Live(_, _) => {}
         }
       }
+      None => {}
     }
 
-    Ok(())
+    Poll::Pending
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the recorded timer identity deregisters only this sleep when the future is dropped"
-  )
-)]
-impl Drop for Sleep {
-  fn drop(&mut self) {
-    match &self.registration {
-      Registration::Registered(timer) => {
-        let Ok(registry) = self.clock.timers();
-        registry
-          .lock()
-          .sleepers
-          .retain(|active| !Arc::ptr_eq(active, timer));
-      }
-      Registration::Unregistered => {}
-    }
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cancelled_timers_stop_counting_without_waiting_for_the_registry() -> std::io::Result<()> {
+    let test = TestClock::default();
+    let clock = Clock::Test(test.clone());
+    let Ok(mut sleep) = clock.sleep(Duration::from_secs(1));
+    let mut context = Context::from_waker(Waker::noop());
+    assert_eq!(Pin::new(&mut sleep).poll(&mut context), Poll::Pending);
+    test.wait_for_sleepers(1, Duration::ZERO)?;
+    let registry = test.0.0.lock();
+    drop(sleep);
+    drop(registry);
+    assert!(
+      matches!(test.wait_for_sleepers(1, Duration::ZERO), Err(fault) if fault.kind() == std::io::ErrorKind::TimedOut)
+    );
+    test.adjust(Duration::from_secs(1));
+    assert!(test.0.0.lock().sleepers.is_empty());
+
+    Ok(())
   }
 }

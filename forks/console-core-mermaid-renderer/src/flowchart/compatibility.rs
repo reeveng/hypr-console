@@ -1,7 +1,6 @@
 use crate::config::{config_css_number_or_string, config_string};
 use serde_json::Value;
 
-/// Operation-local visual compatibility inputs. Raw CSS remains observable in SVG.
 #[derive(Debug)]
 pub(crate) struct FlowchartCompatibilityBinding {
     pub(crate) look: crate::config::DiagramLook<'static>,

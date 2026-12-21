@@ -23,7 +23,6 @@ use crate::family::{
 };
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Records actual Sequence writer emission so program routes alone cannot manufacture evidence.
 #[derive(Debug, Default)]
 pub(crate) struct SequenceThemeEvidenceRecorder {
     state: Option<RefCell<SequenceThemeEvidenceState>>,
@@ -223,7 +222,6 @@ impl SequenceThemeEvidenceRecorder {
         state.typography = Some(receipt);
     }
 
-    /// Reconcile unsupported text requests only after the final SVG has completed.
     pub(crate) fn record_unsupported_text_emission(
         &self,
         theme: Option<&ResolvedDiagramTheme>,

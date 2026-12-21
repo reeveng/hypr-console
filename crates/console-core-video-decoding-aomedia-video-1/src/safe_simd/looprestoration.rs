@@ -864,7 +864,7 @@ fn wiener_filter7_16bpc_avx512_inner(
         let mut sum = i32::wrapping_neg(round_offset);
 
         for ([sample], coefficient) in samples.into_iter().zip(vertical_filter) {
-          sum = sum.wrapping_add(i32::from(*sample).wrapping_mul(i32::from(*coefficient)));
+          sum = sum.wrapping_add((*sample).wrapping_mul(i32::from(*coefficient)));
         }
 
         *pixel =
@@ -1101,7 +1101,7 @@ fn wiener_filter7_16bpc_avx2_inner(
         let mut sum = i32::wrapping_neg(round_offset);
 
         for ([sample], coefficient) in samples.into_iter().zip(vertical_filter) {
-          sum = sum.wrapping_add(i32::from(*sample).wrapping_mul(i32::from(*coefficient)));
+          sum = sum.wrapping_add((*sample).wrapping_mul(i32::from(*coefficient)));
         }
 
         *pixel =

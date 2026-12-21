@@ -19,7 +19,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 const REQUIREMENT_RELATION_PAINT_PATH: &str = "themeVariables.relationColor";
 
-/// One static cascade lane shared by Requirement paths and both marker definitions.
 #[derive(Debug)]
 pub(crate) struct RequirementRelationPaintPlan {
     assignment: Option<(ResolvedStyleProperty, DirectPaintExpectation)>,
@@ -306,7 +305,6 @@ fn relation_rule_key(index: usize) -> FamilyThemeMechanismKey {
     }
 }
 
-/// Constant-size terminal identity checks; the ledger only stores the one static property.
 #[derive(Debug)]
 pub(crate) struct RequirementRelationPaintReceipt {
     expected: DirectPaintExpectation,

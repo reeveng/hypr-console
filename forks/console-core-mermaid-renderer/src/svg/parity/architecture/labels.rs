@@ -525,10 +525,10 @@ pub(super) fn wrap_svg_words_to_lines(
     for ev in parser {
         match ev {
             console_core_markdown::Event::Start(console_core_markdown::Tag::Strong) => {
-                strong_depth += 1;
+                strong_depth = (::core::num::Wrapping(strong_depth) + ::core::num::Wrapping(1)).0;
             }
             console_core_markdown::Event::Start(console_core_markdown::Tag::Emphasis) => {
-                em_depth += 1;
+                em_depth = (::core::num::Wrapping(em_depth) + ::core::num::Wrapping(1)).0;
             }
             console_core_markdown::Event::End(console_core_markdown::TagEnd::Strong) => {
                 strong_depth = strong_depth.saturating_sub(1);
@@ -557,7 +557,7 @@ pub(super) fn wrap_svg_words_to_lines(
                     match idx {
                         0 => {},
                         _ => {
-                            current_line += 1;
+                            current_line = (::core::num::Wrapping(current_line) + ::core::num::Wrapping(1)).0;
                             parsed_lines.push(Vec::new());
                         },
                     }
@@ -582,7 +582,7 @@ pub(super) fn wrap_svg_words_to_lines(
                 });
             }
             console_core_markdown::Event::SoftBreak | console_core_markdown::Event::HardBreak => {
-                current_line += 1;
+                current_line = (::core::num::Wrapping(current_line) + ::core::num::Wrapping(1)).0;
                 parsed_lines.push(Vec::new());
             }
             _ => {}

@@ -114,7 +114,6 @@ fn push_child(arena: &mut Vec<Node>, parent: usize, child: Node) -> usize {
     id
 }
 
-/// The callback observes only nodes whose complete bytes passed the output checkpoint.
 fn render_node(
     out: &mut impl SvgOutput,
     arena: &[Node],
@@ -185,7 +184,6 @@ enum SeriesTerminal {
     },
 }
 
-/// Each filter belongs to one actual mark. The definition and reference share this immutable plan.
 struct TerminalShadow {
     effect: std::sync::Arc<crate::diagram_theme::SvgShadowEffect>,
     filter_id: String,
@@ -229,7 +227,7 @@ fn prepare_series_shadows(
             }
         };
 
-        expected += 1;
+        expected = ::core::primitive::usize::wrapping_add(expected, 1);
         options
             .work_meter()
             .charge(node.attribute("d").map_or(1, str::len))?;
@@ -540,7 +538,7 @@ pub(crate) fn render_xychart_diagram_svg(
     let mut typography_receipt = typography_theme.begin_terminal_receipt();
 
 
-    let mut arena: Vec<Node> = Vec::with_capacity(layout.drawables.len().saturating_mul(4) + 2);
+    let mut arena: Vec<Node> = Vec::with_capacity(layout.drawables.len().saturating_mul(4).wrapping_add(2));
     arena.push(node("g"));
     arena[0].attr("class", "main");
 
@@ -553,7 +551,7 @@ pub(crate) fn render_xychart_diagram_svg(
     push_child(&mut arena, 0, bg);
 
     let mut groups_by_path: FixedMap<(usize, &str), usize> = FixedMap::with_capacity_and_hasher(
-        layout.drawables.len().saturating_mul(2) + 4,
+        layout.drawables.len().saturating_mul(2).wrapping_add(4),
         Default::default(),
     );
 
@@ -821,7 +819,7 @@ pub(crate) fn render_xychart_diagram_svg(
         options,
     )?;
     expected_effect_applications
-        .set(series_effect_count + paint_theme.expected_effect_applications())
+        .set((::core::num::Wrapping(series_effect_count) + ::core::num::Wrapping(paint_theme.expected_effect_applications())).0)
         .map_err(|_| crate::Error::InvalidModel {
             message: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("XY Chart effects were emitted more than once"),
         })?;

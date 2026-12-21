@@ -18,21 +18,21 @@ fn accumulate_crossings(
     cc: &mut f64,
 ) {
     for entry in entries {
-        let mut index = entry.pos + first_index;
+        let mut index = (::core::num::Wrapping(entry.pos) + ::core::num::Wrapping(first_index)).0;
         tree[index] += entry.weight;
         let mut weight_sum: f64 = 0.0;
 
         while index > 0 {
             match {
-                ::core::primitive::bool::then_some(index % 2 == 1, ())
+                ::core::primitive::bool::then_some(index.wrapping_rem(2) == 1, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    weight_sum += tree[index + 1];
+                    weight_sum += tree[::core::primitive::usize::wrapping_add(index, 1)];
                 },
                 ::core::option::Option::None => {},
             }
 
-            index = (index - 1) >> 1;
+            index = ::core::primitive::usize::wrapping_sub(index, 1).wrapping_shr(1_u32);
             tree[index] += entry.weight;
         }
 
@@ -50,7 +50,7 @@ where
     let mut cc: f64 = 0.0;
 
     for i in 1..layering.len() {
-        cc += two_layer_cross_count(g, &layering[i - 1], &layering[i]);
+        cc += two_layer_cross_count(g, &layering[i.wrapping_sub(1)], &layering[i]);
     }
 
     cc
@@ -97,13 +97,13 @@ impl ZeroCrossingDomain {
     }
 
     fn finish_layer(&mut self, edge_count: Option<usize>, maximum_weight: f64) {
-        let Some(edge_count) = edge_count else {
+        let Some(edge_count_2) = edge_count else {
             self.all_layer_weight_sums_are_finite = false;
             return;
         };
 
         match {
-            ::core::primitive::bool::then_some(edge_count == 0 || maximum_weight == 0.0, ())
+            ::core::primitive::bool::then_some(edge_count_2 == 0 || ::core::matches!(::core::primitive::f64::classify(maximum_weight), ::core::num::FpCategory::Zero), ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -111,10 +111,10 @@ impl ZeroCrossingDomain {
             ::core::option::Option::None => {},
         }
 
-        // A finite total weight keeps every non-negative accumulator-tree cell and every
-        // `weight_sum` finite in every ordering. Bound the total conservatively with the next
-        // power of two so a zero-weight edge can never observe JavaScript's `0 * Infinity = NaN`.
-        let Some(capacity) = edge_count.checked_next_power_of_two() else {
+
+
+
+        let Some(capacity) = edge_count_2.checked_next_power_of_two() else {
             self.all_layer_weight_sums_are_finite = false;
             return;
         };
@@ -124,7 +124,7 @@ impl ZeroCrossingDomain {
 
     #[must_use]
     fn proves_zero_is_global_minimum(self, value: f64) -> bool {
-        value == 0.0
+        ::core::matches!(::core::primitive::f64::classify(value), ::core::num::FpCategory::Zero)
             && self.all_weights_are_non_negative_and_finite
             && self.all_layer_weight_sums_are_finite
             && self
@@ -150,7 +150,7 @@ where
     for i in 1..layering.len() {
         cc += two_layer_cross_count_ix_controlled(
             g,
-            &layering[i - 1],
+            &layering[i.wrapping_sub(1)],
             &layering[i],
             &mut zero_domain,
             work_control,
@@ -186,11 +186,11 @@ where
     let mut first_index: usize = 1;
 
     while first_index < south.len() {
-        first_index <<= 1;
+        first_index = first_index.wrapping_shl(1_u32);
     }
 
-    let tree_size = 2 * first_index - 1;
-    first_index -= 1;
+    let tree_size = ::core::primitive::usize::wrapping_sub((::core::num::Wrapping(2) * ::core::num::Wrapping(first_index)).0, 1);
+    first_index = (::core::num::Wrapping(first_index) - ::core::num::Wrapping(1)).0;
     let mut tree: Vec<f64> = vec![0.0; tree_size];
 
     let mut cc: f64 = 0.0;
@@ -227,7 +227,7 @@ where
             ::core::primitive::bool::then_some(entries.len() > 1, ())
         } {
             ::core::option::Option::Some(()) => {
-                // Dagre's per-north stable sort preserves the graph's edge order for equal positions.
+
                 entries.sort_by_key(|entry| entry.pos);
             },
             ::core::option::Option::None => {},
@@ -288,14 +288,14 @@ where
     let mut first_index: usize = 1;
 
     while first_index < south.len() {
-        first_index <<= 1;
+        first_index = first_index.wrapping_shl(1_u32);
     }
 
     let tree_size = checked_mul(first_index, 2)?
         .checked_sub(1)
         .ok_or(WorkError::ArithmeticOverflow)?;
     charge_nonzero(work_control, tree_size)?;
-    first_index -= 1;
+    first_index = (::core::num::Wrapping(first_index) - ::core::num::Wrapping(1)).0;
     let mut tree: Vec<f64> = vec![0.0; tree_size];
 
     let tree_depth = ceil_log2(south.len());
@@ -364,7 +364,7 @@ where
         } {
             ::core::option::Option::Some(()) => {
                 charge_nonzero(work_control, checked_n_log_n(entries.len())?)?;
-                // Dagre's per-north stable sort preserves the graph's edge order for equal positions.
+
                 entries.sort_by_key(|entry| entry.pos);
             },
             ::core::option::Option::None => {},
@@ -446,7 +446,7 @@ mod tests {
 
         let actual = cross_count_ix_controlled(&graph, &layering, &mut work_control).unwrap();
 
-        // Moving the large equal-position edge after both unit edges changes the rounded sum.
+
         assert_eq!(public.to_bits(), 1e16f64.to_bits());
         assert_eq!(actual.value.to_bits(), public.to_bits());
     }
@@ -548,7 +548,7 @@ mod tests {
             directed: false,
             ..GraphOptions::default()
         });
-        // Both queried north nodes are the canonical `w` endpoint of their undirected edge.
+
         graph.set_edge_with_label("b", "z", weighted_edge(1.0));
         graph.set_edge_with_label("a", "y", weighted_edge(1.0));
         let north = ["z", "y"];

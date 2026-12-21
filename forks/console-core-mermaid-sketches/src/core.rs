@@ -39,7 +39,6 @@ pub enum LineCap {
     Square,
 }
 
-/// Options for angled joins in strokes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LineJoin {
     Miter { limit: f64 },
@@ -59,11 +58,6 @@ impl Default for LineJoin {
     }
 }
 
-/// A Rough.js seed represented as a JavaScript Number without early integer normalization.
-///
-/// The Number is stored without early integer normalization. This preserves Rough.js behavior at
-/// boundaries where `cloneOptionsAlterSeed` applies JavaScript `seed + 1` before `Math.imul`
-/// performs its 32-bit coercion.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct RoughJsSeed {
     number_bits: u64,
@@ -82,7 +76,6 @@ impl RoughJsSeed {
         f64::from_bits(self.number_bits)
     }
 
-    /// Returns whether the base or `seed + 1` stream can reach Rough.js' `Math.random()` branch.
     #[must_use]
     pub fn may_use_math_random(self) -> bool {
         #[must_use]
@@ -97,7 +90,7 @@ impl RoughJsSeed {
     #[must_use]
     pub(crate) fn for_second_stroke(self) -> Self {
         let number = self.number();
-        let number = match {
+        let number_2 = match {
             let _explicit_decision = ::core::primitive::bool::then_some(javascript_truthy(number), ());
             _explicit_decision
         } {
@@ -108,7 +101,7 @@ impl RoughJsSeed {
                 number
             },
         };
-        Self::new(number)
+        Self::new(number_2)
     }
 }
 
@@ -124,20 +117,16 @@ impl DeterministicMathRandom {
     }
 
     fn next(&mut self) -> f64 {
-        // SplitMix64 supplies a stable, non-constant stream without ambient process state.
+
         self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut value = self.state;
-        value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^= value >> 31;
-        ((value >> 11) as f64) / 9_007_199_254_740_992.0
+        value = (value ^ ::core::primitive::u64::wrapping_shr(value, 30_u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        value = (value ^ ::core::primitive::u64::wrapping_shr(value, 27_u32)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        value ^= ::core::primitive::u64::wrapping_shr(value, 31_u32);
+        (::core::primitive::u64::wrapping_shr(value, 11_u32) as f64) / 9_007_199_254_740_992.0
     }
 }
 
-/// An explicitly injected deterministic replacement for the operation's shared `Math.random()`.
-///
-/// Clones retain the same ordered stream. This mirrors JavaScript's process-wide `Math.random()`
-/// ownership across Rough.js generator calls without reading ambient host state.
 #[derive(Clone, Debug)]
 pub struct RoughMathRandom {
     initial_seed: u64,
@@ -185,10 +174,6 @@ impl RoughMathRandom {
         self.initial_seed
     }
 
-    /// Creates an independent stream at this stream's original operation-owned seed.
-    ///
-    /// This is reserved for non-emitting geometry estimates. Rendering code must clone the
-    /// existing handle so all generated Rough.js shapes consume one ordered stream.
     #[must_use]
     pub fn isolated_copy(&self) -> Self {
         #[cfg(feature = "host-random")]
@@ -211,7 +196,6 @@ impl RoughMathRandom {
     }
 }
 
-/// Complete caller-owned randomness contract for one Rough.js options object.
 #[derive(Clone, Debug)]
 pub struct RoughRandomness {
     seed: RoughJsSeed,
@@ -234,10 +218,6 @@ impl RoughRandomness {
         &self.math_random
     }
 
-    /// Creates a fresh deterministic stream for non-emitting geometry estimates.
-    ///
-    /// Do not use this for generated SVG paths: cloned `RoughRandomness` values intentionally
-    /// share the operation-owned fallback stream.
     #[must_use]
     pub fn isolated_copy(&self) -> Self {
         Self::new(self.seed, self.math_random.isolated_copy())
@@ -278,10 +258,10 @@ impl RoughRandomizer {
             ::core::option::Option::None => {},
         }
 
-        // `Math.imul(48271, seed)` first applies JavaScript ToUint32 to both operands, then
-        // exposes the signed 32-bit product as the next Number-valued PRNG state.
+
+
         let product = 48_271_u32.wrapping_mul(javascript_to_uint32(self.number));
-        let signed = product as i32;
+        let signed = ::core::primitive::u32::cast_signed(product);
         self.number = f64::from(signed);
         f64::from(signed & 0x7fff_ffff) / 2_147_483_648.0
     }
@@ -289,13 +269,13 @@ impl RoughRandomizer {
 
 #[must_use]
 fn javascript_truthy(number: f64) -> bool {
-    number != 0.0 && !number.is_nan()
+    !::core::matches!(::core::primitive::f64::classify(number), ::core::num::FpCategory::Zero) && !number.is_nan()
 }
 
 #[must_use]
 fn javascript_to_uint32(number: f64) -> u32 {
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some(!number.is_finite() || number == 0.0, ());
+        let _explicit_decision = ::core::primitive::bool::then_some(!number.is_finite() || ::core::matches!(::core::primitive::f64::classify(number), ::core::num::FpCategory::Zero), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -304,11 +284,11 @@ fn javascript_to_uint32(number: f64) -> u32 {
         ::core::option::Option::None => {},
     }
 
-    // Decode the IEEE-754 Number directly so the low 32 integer bits match ECMAScript ToUint32
-    // even for values too large for Rust's saturating float-to-integer cast.
+
+
     let bits = number.to_bits();
-    let negative = bits >> 63 != 0;
-    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023;
+    let negative = ::core::primitive::u64::wrapping_shr(bits, 63_u32) != 0;
+    let exponent = ::core::primitive::i32::wrapping_sub((::core::primitive::u64::wrapping_shr(bits, 52_u32) & 0x7ff) as i32, 1023);
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(exponent < 0, ());
@@ -320,8 +300,8 @@ fn javascript_to_uint32(number: f64) -> u32 {
         ::core::option::Option::None => {},
     }
 
-    let significand = (1_u64 << 52) | (bits & ((1_u64 << 52) - 1));
-    let shift = exponent - 52;
+    let significand = ::core::primitive::u64::wrapping_shl(1_u64, 52_u32) | (bits & ::core::primitive::u64::wrapping_sub(::core::primitive::u64::wrapping_shl(1_u64, 52_u32), 1));
+    let shift = ::core::primitive::i32::wrapping_sub(exponent, 52);
     let magnitude = match {
         let _explicit_decision = ::core::primitive::bool::then_some(shift >= 32, ());
         _explicit_decision
@@ -334,10 +314,10 @@ fn javascript_to_uint32(number: f64) -> u32 {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                (significand as u32).wrapping_shl(shift as u32)
+                (significand as u32).wrapping_shl(::core::primitive::i32::cast_unsigned(shift))
             },
             ::core::option::Option::None => {
-                (significand >> (-shift as u32)) as u32
+                ::core::primitive::u64::wrapping_shr(significand, ::core::primitive::i32::cast_unsigned(::core::primitive::i32::wrapping_neg(shift))) as u32
             },
         },
     };
@@ -382,15 +362,11 @@ pub struct Options {
     pub disable_multi_stroke_fill: Option<bool>,
     pub preserve_vertices: Option<bool>,
     pub fixed_decimal_place_digits: Option<f32>,
-    // Rough.js stores the evolving seeded PRNG state in `ops.randomizer`.
-    // This is internal-only and must not be user-set.
+
+
     pub(crate) randomizer: Option<RoughRandomizer>,
 }
 
-/// Builder for [`Options`].
-///
-/// Randomness has no ambient fallback: callers must provide the operation-owned
-/// [`RoughRandomness`] contract before building.
 #[derive(Clone, Debug)]
 pub struct OptionsBuilder {
     max_randomness_offset: Option<f32>,
@@ -503,11 +479,6 @@ options_builder_setters! {
 }
 
 impl OptionsBuilder {
-    /// Restores the builder contract used by Merman 0.7 and `roughr-merman` 0.12.1.
-    ///
-    /// New callers should inject the complete operation-owned [`RoughRandomness`] contract with
-    /// [`Self::randomness`]. The compatibility path retains the historical host-random fallback
-    /// when the `host-random` feature is enabled.
     pub fn seed(&mut self, value: u64) -> &mut Self {
         self.randomness = Some(RoughRandomness::new(
             RoughJsSeed::new(value as f64),
@@ -574,10 +545,10 @@ impl std::error::Error for OptionsBuilderError {}
 
 impl Options {
     pub fn random(&mut self) -> f64 {
-        // Match Rough.js `random(ops)` in `bin/renderer.js`:
-        //
-        // - `ops.seed` is represented by `ops.randomness.seed` and is stable across calls.
-        // - `ops.randomizer` is lazily created and holds the evolving 32-bit state.
+
+
+
+
         self.randomizer
             .get_or_insert_with(|| RoughRandomizer::new(&self.randomness))
             .next()
@@ -683,8 +654,8 @@ mod tests {
 
     #[test]
     fn roughjs_random_seed_1_matches_known_sequence() {
-        // Matches Rough.js `Random.next()` from `bin/math.js` with `seed = 1`.
-        let denom = 2147483648.0_f64; // 2^31
+
+        let denom = 2147483648.0_f64;
         let expected_out: [u32; 10] = [
             48_271,
             182_605_793,

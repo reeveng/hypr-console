@@ -47,7 +47,7 @@ pub(super) fn model_into_render_model_controlled(
         }
 
         let padding = match node.node_type {
-            NODE_TYPE_ROUNDED_RECT | NODE_TYPE_RECT | NODE_TYPE_HEXAGON => base_padding * 2,
+            NODE_TYPE_ROUNDED_RECT | NODE_TYPE_RECT | NODE_TYPE_HEXAGON => ::core::primitive::i64::wrapping_mul(base_padding, 2),
             _ => base_padding,
         };
         nodes.push(MindmapProjectionNode {
@@ -173,7 +173,7 @@ fn mindmap_edge_classes(parent: &MindmapProjectionNode, child: &MindmapProjectio
         ::core::option::Option::None => {},
     }
 
-    let edge_depth = parent.level + 1;
+    let edge_depth = ::core::primitive::i32::wrapping_add(parent.level, 1);
     classes.push_str(&format!(" edge-depth-{edge_depth}"));
     classes
 }
@@ -246,7 +246,7 @@ impl MindmapProjection {
 
                 let child_id = self.nodes[node_idx].children[index];
                 let child_section = display.child_section(node_level, index, section_2);
-                stack.push((child_id, child_section, depth + 1));
+                stack.push((child_id, child_section, ::core::primitive::usize::wrapping_add(depth, 1)));
             }
         }
 
@@ -342,7 +342,7 @@ impl MindmapProjection {
                 continue;
             };
 
-            frame.next_child_index += 1;
+            match (1, &mut frame.next_child_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             let child_idx = {
                 let outcome_child_idx = usize::try_from(child_id);

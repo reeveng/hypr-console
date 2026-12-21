@@ -49,7 +49,7 @@ const CHECK_WITHOUT_PIDFD: Timespec = Timespec {
   tv_nsec: 100_000_000,
 };
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn reap(child: Detached) -> impl crate::Effect<(), Never, LocalReaper> {
   move |reaper: &mut LocalReaper| reaper.register(child)
 }

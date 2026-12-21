@@ -94,8 +94,6 @@ fn mindmap_registered_elk_preserves_labels_and_clips_circle_routes() {
         .find(|node| node.id == "0")
         .expect("root");
     assert_eq!(root.width, root.height);
-    // label_width is an internal layout metric and is intentionally skipped from the public
-    // projection; verify the measured label reached the rendered SVG instead.
     let document = roxmltree::Document::parse(&svg).expect("SVG XML");
     let root_label = document
         .descendants()

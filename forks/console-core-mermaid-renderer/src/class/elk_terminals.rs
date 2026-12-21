@@ -311,7 +311,6 @@ pub(super) fn slide_off_frames(
                 if moved.is_some() {
                     break;
                 }
-                // Finite coordinates beyond exact integer precision must still terminate.
                 let next = step + 1.0;
                 if next == step {
                     break;

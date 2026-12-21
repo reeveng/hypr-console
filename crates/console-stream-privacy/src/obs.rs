@@ -68,7 +68,7 @@ impl Logs {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<'logs, Dependency: LogFiles>(
     &'logs mut self,
     processes: &'logs Path,
@@ -189,7 +189,7 @@ fn combine(first: Obs, second: Obs) -> Result<Obs, Never> {
 fn combine_output(first: Output, second: Output) -> Result<Output, Never> {
   Ok(match (first, second) {
     (Output::Active, _) | (_, Output::Active) => Output::Active,
-    (Output::Unreadable, _) | (_, Output::Unreadable) => Output::Unreadable,
+    (Output::Invalid, _) | (_, Output::Invalid) => Output::Invalid,
     (Output::Idle, _) | (_, Output::Idle) => Output::Idle,
     (Output::Closed, Output::Closed) => Output::Closed,
   })

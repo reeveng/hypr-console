@@ -86,7 +86,7 @@ impl Paths {
 }
 
 pub(super) enum Reuse {
-  Keep,
+  Retain,
   Restart,
 }
 
@@ -124,7 +124,7 @@ impl Session {
       Some(child) => {
         let status = LocalChildren::run(child.try_wait())?;
 
-        Ok(status.map_or(Reuse::Keep, |_finished| Reuse::Restart))
+        Ok(status.map_or(Reuse::Retain, |_finished| Reuse::Restart))
       }
       None => Ok(Reuse::Restart),
     }

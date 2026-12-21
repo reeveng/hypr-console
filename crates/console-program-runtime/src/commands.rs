@@ -95,7 +95,7 @@ pub trait Platform {
   ) -> Result<(), Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn resolve<CommandPlatform: Platform>(
   command: &Command,
 ) -> impl Effect<Invocation<CommandPlatform::Executable>, CommandPlatform::Error, CommandPlatform>
@@ -110,7 +110,7 @@ pub fn resolve<CommandPlatform: Platform>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
@@ -118,7 +118,7 @@ pub fn run<CommandPlatform: Platform>(
   run_reporting(command, streams, None)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_reporting<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
@@ -138,7 +138,7 @@ pub fn run_reporting<CommandPlatform: Platform>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_invocation<CommandPlatform: Platform>(
   invocation: &Invocation<CommandPlatform::Executable>,
   streams: Streams,
@@ -147,7 +147,7 @@ pub fn run_invocation<CommandPlatform: Platform>(
   move |platform: &mut CommandPlatform| platform.run(invocation, streams, report)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn spawn<CommandPlatform: Platform>(
   command: &Command,
   streams: Streams,
@@ -160,7 +160,7 @@ pub fn spawn<CommandPlatform: Platform>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn spawn_invocation<CommandPlatform: Platform>(
   invocation: &Invocation<CommandPlatform::Executable>,
   streams: Streams,

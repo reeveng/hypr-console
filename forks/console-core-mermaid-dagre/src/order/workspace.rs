@@ -169,8 +169,8 @@ impl LayerRank {
             ::core::option::Option::None => {},
         }
 
-        if let Some(previous) = previous
-            && let Some(children) = self.nodes.get_mut(previous).map(|node| &mut node.children)
+        if let Some(previous_2) = previous
+            && let Some(children) = self.nodes.get_mut(previous_2).map(|node| &mut node.children)
         {
             children.retain(|&candidate| candidate != child);
         }
@@ -194,7 +194,8 @@ impl LayerRank {
 
     #[must_use]
     fn original_ix(&self, local_ix: usize) -> Option<usize> {
-        self.nodes.get(local_ix)?.original_ix
+        let checked_value = self.nodes.get(local_ix)?;
+        checked_value.original_ix
     }
 
     #[must_use]
@@ -233,7 +234,9 @@ impl LayerRank {
             ::core::option::Option::None => {},
         }
 
-        g.node_label_by_ix(node.original_ix?)?.order()
+        let original_ix = node.original_ix?;
+        let checked_value = g.node_label_by_ix(original_ix)?;
+        checked_value.order()
     }
 
     #[must_use]
@@ -263,7 +266,8 @@ impl LayerRank {
         if let Some(local_ix) = self.local_ix(original_ix) {
             self.order(g, local_ix)
         } else {
-            g.node_label_by_ix(original_ix)?.order()
+            let checked_value = g.node_label_by_ix(original_ix)?;
+            checked_value.order()
         }
     }
 }
@@ -355,7 +359,7 @@ impl OrderWorkspace {
         let in_neighbors = build_weighted_neighbors(g, node_slots, Relationship::InEdges);
         let out_neighbors = build_weighted_neighbors(g, node_slots, Relationship::OutEdges);
         let rank_count =
-            usize::try_from(i64::from(max_rank) + 1).map_err(|_| WorkError::ArithmeticOverflow)?;
+            usize::try_from(::core::primitive::i64::wrapping_add(i64::from(max_rank), 1)).map_err(|_| WorkError::ArithmeticOverflow)?;
         let mut layers = Vec::with_capacity(rank_count);
 
         for rank_index in 0..rank_count {
@@ -364,11 +368,11 @@ impl OrderWorkspace {
                 .get(rank_index)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            layers.push(LayerRank::build(g, rank, nodes)?);
+            layers.push({ let checked_value = LayerRank::build(g, rank, nodes)?; checked_value });
         }
 
-        let mut in_iteration_work_prefix = Vec::with_capacity(layers.len() + 1);
-        let mut out_iteration_work_prefix = Vec::with_capacity(layers.len() + 1);
+        let mut in_iteration_work_prefix = Vec::with_capacity(layers.len().wrapping_add(1));
+        let mut out_iteration_work_prefix = Vec::with_capacity(layers.len().wrapping_add(1));
         in_iteration_work_prefix.push(0usize);
         out_iteration_work_prefix.push(0usize);
 
@@ -438,8 +442,9 @@ impl OrderWorkspace {
             }
         };
         let start = usize::try_from(first.min(last)).map_err(|_| WorkError::ArithmeticOverflow)?;
-        let end = usize::try_from(first.max(last))
-            .map_err(|_| WorkError::ArithmeticOverflow)?
+        let map_err = usize::try_from(first.max(last))
+            .map_err(|_| WorkError::ArithmeticOverflow)?;
+        let end = map_err
             .checked_add(1)
             .ok_or(WorkError::ArithmeticOverflow)?;
         let prefix = match relationship {
@@ -500,7 +505,8 @@ impl OrderWorkspace {
 
     #[must_use]
     pub(super) fn original_ix(&self, rank: usize, local_ix: usize) -> Option<usize> {
-        self.layers.get(rank)?.original_ix(local_ix)
+        let checked_value = self.layers.get(rank)?;
+        checked_value.original_ix(local_ix)
     }
 
     pub(super) fn add_constraints(&mut self, rank: usize, sorted: &[usize]) {
@@ -619,18 +625,18 @@ fn add_subgraph_constraints(
         'inner_while_2: while let Some(current) = child {
             let parent = layer.parent(current);
             let previous = match parent {
-                Some(parent) => {
-                    previous_by_parent.insert(parent, current)
+                Some(parent_2) => {
+                    previous_by_parent.insert(parent_2, current)
                 },
                 ::core::option::Option::None => {
                     previous_root.replace(current)
                 },
             };
 
-            if let Some(previous) = previous
-                && previous != current
+            if let Some(previous_2) = previous
+                && previous_2 != current
             {
-                match (layer.original_ix(previous), layer.original_ix(current)) {
+                match (layer.original_ix(previous_2), layer.original_ix(current)) {
                     (Some(from), Some(to)) => {
                         constraints.insert(from, to);
                     },
@@ -761,7 +767,7 @@ where
 
                 match (frame.border_left, frame.border_right) {
                     (Some(border_left), Some(border_right)) => {
-                        let mut ordered = Vec::with_capacity(result.vs.len() + 2);
+                        let mut ordered = Vec::with_capacity(result.vs.len().wrapping_add(2));
                         ordered.push(border_left);
                         ordered.extend(result.vs);
                         ordered.push(border_right);
@@ -890,8 +896,10 @@ fn first_neighbor_original(
     local_ix: usize,
 ) -> Option<usize> {
     let original_ix = layer.original_ix(local_ix)?;
-    neighbors
-        .get(original_ix)?
+    let neighbor = neighbors
+        .get(original_ix)?;
+
+    neighbor
         .first()
         .map(|edge| edge.original_ix)
 }
@@ -983,11 +991,11 @@ fn resolve_conflicts(
         });
     }
 
-    // Pinned Graphlib's global edge scan appends every constraint to its source entry's `out`
-    // array. Interleaving edges from different sources cannot affect those per-source arrays, so
-    // replay sources in entry order while preserving each source's outgoing insertion order. This
-    // is equivalent to Dagre's adjacency construction without collecting and sorting global edge
-    // ordinals.
+
+
+
+
+
     for (from_entry, entry) in entries.iter().enumerate() {
         let from = {
             let optional_from = layer.original_ix(entry.v_ix);
@@ -1016,7 +1024,9 @@ fn resolve_conflicts(
                     ::core::option::Option::Some(::core::option::Option::None) | ::core::option::Option::None => continue 'inner_for_2,
                 }
             };
-            conflicts[to_entry].indegree += 1;
+
+            match (1, &mut conflicts[to_entry].indegree) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             conflicts[from_entry].outs.push(to_entry);
         }
     }
@@ -1055,7 +1065,7 @@ fn resolve_conflicts(
                 conflicts[entry_ix].barycenter,
             ) {
                 (None, _) | (_, None) => true,
-                (Some(incoming), Some(current)) => incoming >= current,
+                (Some(incoming_2), Some(current)) => incoming_2 >= current,
             };
 
             match ::core::primitive::bool::then_some(should_merge, ()) {
@@ -1098,9 +1108,9 @@ fn resolve_conflicts(
         let mut vs = Vec::new();
         let mut current = entry.head;
 
-        while let Some(entry_ix) = current {
-            vs.push(entries[entry_ix].v_ix);
-            current = next_in_group[entry_ix];
+        while let Some(entry_ix_2) = current {
+            vs.push(entries[entry_ix_2].v_ix);
+            current = next_in_group[entry_ix_2];
         }
 
         resolved.push(SortEntryIx {
@@ -1142,14 +1152,14 @@ fn merge_conflict_entries(
     let mut weight = 0.0;
 
     if let (Some(barycenter), Some(entry_weight)) = (target_entry.barycenter, target_entry.weight)
-        && entry_weight != 0.0
+        && !::core::matches!(::core::primitive::f64::classify(entry_weight), ::core::num::FpCategory::Zero)
     {
         sum += barycenter * entry_weight;
         weight += entry_weight;
     }
 
     if let (Some(barycenter), Some(entry_weight)) = (source_entry.barycenter, source_entry.weight)
-        && entry_weight != 0.0
+        && !::core::matches!(::core::primitive::f64::classify(entry_weight), ::core::num::FpCategory::Zero)
     {
         sum += barycenter * entry_weight;
         weight += entry_weight;
@@ -1176,7 +1186,7 @@ fn merge_conflict_entries(
     source_entry.tail = None;
 
     match {
-        ::core::primitive::bool::then_some(weight != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(weight), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             target_entry.barycenter = Some(sum / weight);

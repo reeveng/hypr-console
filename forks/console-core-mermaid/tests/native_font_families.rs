@@ -599,7 +599,6 @@ fn mindmap_icon_label_viewports_contain_the_selected_font_glyphs() {
                 .unwrap()
                 .contains("overflow:hidden")
         );
-        // Shape the emitted text independently, before its viewport can conceal clipped glyphs.
         let mut probe = output.svg()[text.range()].to_owned();
         probe.insert_str("<text".len(), " id=\"mindmap-font-probe\"");
         let probe = format!(

@@ -400,7 +400,7 @@ fn append_xy_series(design: &mut ThemeDesignV1) {
         color_token(
             design,
             &color_id,
-            &format!("Chart series {}", offset + 1),
+            &format!("Chart series {}", ::core::primitive::usize::wrapping_add(offset, 1)),
             "Series palette",
             "Dedicated XY chart bar and line color, including its matching glow.",
             color,
@@ -414,7 +414,7 @@ fn append_xy_series(design: &mut ThemeDesignV1) {
             effect_token(
                 design,
                 &effect_id,
-                &format!("Chart {} {} glow", kind.id(), offset + 1),
+                &format!("Chart {} {} glow", kind.id(), ::core::primitive::usize::wrapping_add(offset, 1)),
                 "Glow for this repeating XY chart series and variant.",
                 vec![shadow(&color_id, 0.0, sigma, opacity)],
             );

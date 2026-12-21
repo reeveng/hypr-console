@@ -158,7 +158,6 @@ pub enum ModeMatch {
 }
 
 impl Mode {
-  #[must_use]
   pub fn read(said: &str) -> Result<Self, InvalidMode> {
     let mode = match said.strip_suffix("Hz") {
       Some(without_units) => without_units,
@@ -199,6 +198,28 @@ impl std::fmt::Display for Mode {
   }
 }
 
+impl OutputRule<'_> {
+  #[must_use]
+  pub fn matches_mode_and_scale(
+    self,
+    mode: Mode,
+    scale: OutputScale,
+  ) -> Result<ModeMatch, Never> {
+    let Ok(agreement) = mode.matches(Mode {
+      size: self.mode,
+      refresh: self.refresh,
+    });
+    let difference = (self.scale.0 - scale.0).abs();
+    Ok(match (agreement, difference.partial_cmp(&0.0001)) {
+      (ModeMatch::Same, Some(Ordering::Less)) => ModeMatch::Same,
+      (ModeMatch::Different, _)
+      | (ModeMatch::Same, Some(Ordering::Equal | Ordering::Greater) | None) => {
+        ModeMatch::Different
+      }
+    })
+  }
+}
+
 impl Output {
   #[must_use]
   pub fn current_mode(&self) -> Result<Mode, Never> {
@@ -234,7 +255,7 @@ impl DisplayLock for LocalCompositor {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn try_edit<DisplayService: DisplayLock>()
 -> impl Effect<Option<File>, std::io::Error, DisplayService> {
   |display: &mut DisplayService| {
@@ -286,7 +307,7 @@ impl Question for Outputs {
   }
 
   fn console(at: &Path) -> Result<(Vec<Output>, String), crate::native::Error> {
-    crate::native::output_configurations(at)
+    crate::native::LocalDatagrams::run(crate::native::output_configurations(at))
   }
 }
 
@@ -457,7 +478,7 @@ impl fmt::Display for ConfigureOutputError {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn configure_output<'rule, Connection: socket::Connection>(
   rule: OutputRule<'rule>,
   identifier: i64,
@@ -467,8 +488,10 @@ pub fn configure_output<'rule, Connection: socket::Connection>(
 
     match control {
       Some(endpoint) => {
-        let scale = crate::native::configure_output(&endpoint, identifier, rule)
-          .map_err(ConfigureOutputError::Console)?;
+        let scale = crate::native::LocalDatagrams::run(crate::native::configure_output(
+          &endpoint, identifier, rule,
+        ))
+        .map_err(ConfigureOutputError::Console)?;
         Ok(OutputRule { scale, ..rule })
       }
       None => {
@@ -515,4 +538,43 @@ pub fn configure_outputs(rules: &[OutputRule<'_>]) -> Result<Script, Never> {
   }
 
   Script::from_lua(lines.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn confirmation_tolerates_rounding_but_requires_mode_and_scale() {
+    let desired = OutputRule {
+      connector: "DP-1",
+      mode: (1920, 1080),
+      refresh: RefreshHertz(60.0),
+      scale: OutputScale(1.25),
+      position: (0, 0),
+      transform: 0,
+      mirror: None,
+      touch: TouchUpdate::Preserve,
+    };
+    let observed = Mode {
+      size: desired.mode,
+      refresh: RefreshHertz(59.995),
+    };
+    assert_eq!(
+      desired.matches_mode_and_scale(observed, OutputScale(1.25001)),
+      Ok(ModeMatch::Same)
+    );
+    assert_eq!(
+      desired.matches_mode_and_scale(observed, OutputScale(1.0)),
+      Ok(ModeMatch::Different)
+    );
+    let slower = Mode {
+      refresh: RefreshHertz(59.99),
+      ..observed
+    };
+    assert_eq!(
+      desired.matches_mode_and_scale(slower, desired.scale),
+      Ok(ModeMatch::Different)
+    );
+  }
 }

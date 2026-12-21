@@ -13,8 +13,14 @@ use console_core_screen_orientation::Transform;
 use console_operating_system_linux::kms::Slot;
 use std::io;
 
-type PaintScene<Context> =
-  fn(&mut Context, &Desktop, Display, &mut [u8], FrameLayout, Option<Bounds<u32>>) -> Result<(), Never>;
+type PaintScene<Context> = fn(
+  &mut Context,
+  &Desktop,
+  Display,
+  &mut [u8],
+  FrameLayout,
+  Option<Bounds<u32>>,
+) -> Result<(), Never>;
 
 #[derive(Default)]
 pub struct RetainedScanout {
@@ -186,7 +192,14 @@ impl RetainedScanout {
       SceneDamage::Partial { pictures, cursor } => {
         match pictures {
           Some(bounds) => {
-            let Ok(()) = paint(context, desktop, display, &mut self.upright, picture, Some(bounds));
+            let Ok(()) = paint(
+              context,
+              desktop,
+              display,
+              &mut self.upright,
+              picture,
+              Some(bounds),
+            );
           }
           None => {}
         }

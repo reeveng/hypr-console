@@ -231,7 +231,7 @@ impl Machine for Index {
 
 enum Edited {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl Catalog {
@@ -265,13 +265,13 @@ impl Catalog {
       let Ok(applied) = self.edit(edit);
 
       match applied {
-        Edited::Changed => changed = Edited::Changed,
+        Edited::Modified => changed = Edited::Modified,
         Edited::Unchanged => {}
       }
     }
 
     match changed {
-      Edited::Changed => self.changed(effects),
+      Edited::Modified => self.changed(effects),
       Edited::Unchanged => Ok(()),
     }
   }
@@ -284,7 +284,7 @@ impl Catalog {
           self
             .entries
             .remove(&path)
-            .map_or(Edited::Unchanged, |_| Edited::Changed),
+            .map_or(Edited::Unchanged, |_| Edited::Modified),
         );
       }
     };
@@ -302,7 +302,7 @@ impl Catalog {
         (Ordering::Less | Ordering::Greater, Ordering::Less) => {
           let _previous = self.entries.insert(path, incoming);
 
-          Edited::Changed
+          Edited::Modified
         }
       },
     )
@@ -337,10 +337,8 @@ impl Observation {
         }
       }
     });
-    let cache = cached.as_ref().map(|index| {
+    let cache = cached.as_ref().inspect(|index| {
       let _registered = index.index.send(Request::Observe);
-
-      index
     });
 
     Ok(Self(cache))
@@ -367,7 +365,7 @@ impl Drop for Observation {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn start<Host: Workers<StartError = std::io::Error>>()
 -> impl Effect<Option<Cache>, BootError, Host> {
   |host: &mut Host| {
@@ -483,7 +481,7 @@ fn maintain(
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn space_rescans<Time: Clock>(gap: Duration) -> impl Effect<(), Never, Time> {
   move |clock: &mut Time| clock.pause(gap)
 }

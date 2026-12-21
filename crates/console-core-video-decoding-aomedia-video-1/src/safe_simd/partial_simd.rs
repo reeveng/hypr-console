@@ -25,9 +25,7 @@ mod x86_64_aliases {
     dst: &mut [u8; 8],
     val: __m128i,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      archmage::intrinsics::x86_64::_mm_storeu_si64(dst, val)
-    };
+    archmage::intrinsics::x86_64::_mm_storeu_si64(dst, val);
 
     Ok(())
   }

@@ -339,7 +339,7 @@ impl Card {
       let Ok(moved) = jobs.add(&every, &self.part.slug, onto);
 
       Ok(match moved {
-        Moved::Already => table::Change::Keep(moved),
+        Moved::Already => table::Change::Retain(moved),
         Moved::Onto | Moved::TookFrom(_) => table::Change::Save(moved),
       })
     }));

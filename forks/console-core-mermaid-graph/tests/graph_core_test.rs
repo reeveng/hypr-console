@@ -102,8 +102,6 @@ fn undirected_neighbors_preserve_counted_graphlib_property_order() {
 
     assert!(graph.remove_edge("m", "b", Some("first")));
 
-    // Graphlib keeps the `b` predecessor property in its original position until the last
-    // parallel edge is removed. Scanning only live edge slots would incorrectly yield a, c, b.
     assert_eq!(graph.neighbors("m"), ["b", "a", "c"]);
 }
 
@@ -482,8 +480,6 @@ fn remove_nodes_batches_incident_edges_and_preserves_live_order() {
     g.set_edge_named("d", "a", Some("da"), Some(4));
     g.set_edge_named("b", "c", Some("bc"), Some(5));
 
-    // Materialize the cache first: a batch must remain correct after cached queries and only
-    // invalidate once when the mutation begins.
     assert_eq!(g.successors("b"), vec!["b", "c"]);
     assert_eq!(g.remove_nodes(["missing", "b", "b"].into_iter()), 1);
 
@@ -519,8 +515,6 @@ fn remove_nodes_clears_removed_parents_and_children_together() {
 
     assert_eq!(g.parent("child"), None);
     assert_eq!(g.parent("sibling"), None);
-    // Graphlib removes `root` first, promoting `middle` and `sibling`, then removes `middle` and
-    // recreates `child` after the surviving `sibling` root property.
     assert_eq!(g.children_root(), vec!["sibling", "child"]);
     assert_eq!(g.remove_nodes(std::iter::empty::<&str>()), 0);
 }
@@ -602,8 +596,6 @@ fn set_parent_ix_rejects_removed_node_slots() {
     g.set_parent_ix(0, 2);
     assert_eq!(g.parent("child"), None);
 
-    // Removing the tail trims both trailing slots. No stale parent index may survive and make a
-    // later batch index outside its live slot vector.
     assert!(g.remove_node("tail"));
     assert_eq!(g.remove_nodes(["sibling"].into_iter()), 1);
     assert_eq!(g.children_root(), vec!["child"]);
@@ -676,8 +668,6 @@ fn set_parent_repeating_array_index_keys_preserves_javascript_enumeration_order(
         vec!["0", "4294967294", "00", "01", "-1", "4294967295"]
     );
 
-    // Leading-zero, negative, and `2^32 - 1` keys are ordinary strings, not JavaScript array
-    // indexes. Recreating any of those properties moves it to the end of the ordinary segment.
     g.set_parent("00", "parent");
     g.set_parent("-1", "parent");
     assert_eq!(
@@ -1100,8 +1090,6 @@ fn filter_nodes_replays_parent_links_in_pinned_object_keys_node_order() {
 
     let copy = g.filter_nodes(|_| true);
 
-    // Pinned graphlib's filterNodes iterates copy.nodes(), so ordinary child creation follows the
-    // node object's Object.keys order rather than the source parent's last reassignment order.
     assert_eq!(copy.children("parent"), vec!["1", "2", "b", "a"]);
 }
 

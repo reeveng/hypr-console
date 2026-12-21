@@ -13,7 +13,6 @@ pub(crate) enum GraphLayoutBackend {
     CoseBilkent,
 }
 
-/// The root loaders registered by Mermaid 12. Container metadata has its own allowlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ElkRootAlgorithm {
     Layered,
@@ -70,8 +69,6 @@ impl GraphLayoutSelection {
         }
     }
 
-    /// The selected CoSE loader requires Mindmap's root node. Graph-family adapters
-    /// must preserve that upstream failure instead of silently executing Dagre.
     pub(crate) fn validate_rootless_graph(self) -> crate::Result<()> {
         if self.backend == GraphLayoutBackend::CoseBilkent {
             return Err(crate::Error::InvalidModel {
@@ -83,7 +80,6 @@ impl GraphLayoutSelection {
     }
 }
 
-/// Select a registered loader before validating the family's layout data.
 #[must_use]
 pub(crate) fn resolve_graph_layout(config: &Value) -> GraphLayoutSelection {
     let requested = config.get("layout").and_then(Value::as_str).unwrap_or("");

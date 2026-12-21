@@ -272,14 +272,14 @@ pub(crate) fn layout_journey_diagram_typed_with_resolved_typography(
 
             'over_t_2: for t in model.tasks.iter().skip(i) {
                 if t.section == task.section {
-                    count += 1;
+                    count = ::core::primitive::i64::wrapping_add(count, 1);
                 } else {
                     break 'over_t_2;
                 }
             }
 
             let section_width =
-                cfg.cell_width * (count as f64) + cfg.diagram_margin_x * ((count - 1) as f64);
+                cfg.cell_width * (count as f64) + cfg.diagram_margin_x * (::core::primitive::i64::wrapping_sub(count, 1) as f64);
 
             sections.push(JourneySectionLayout {
                 section: task.section.to_string(),
@@ -293,7 +293,7 @@ pub(crate) fn layout_journey_diagram_typed_with_resolved_typography(
             });
 
             last_section = task.section.to_string();
-            section_number += 1;
+            section_number = ::core::primitive::i64::wrapping_add(section_number, 1);
         }
 
         let center_x = x + cfg.cell_width / 2.0;

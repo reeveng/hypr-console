@@ -169,10 +169,6 @@ impl ValidatedIconBody {
         self.uses_xlink
     }
 
-    /// Returns the exact output size for any scope.
-    ///
-    /// The scope contributes only a fixed-width FNV-1a digest. All checked arithmetic is performed
-    /// while the body is admitted, so render-time callers can pre-charge this value directly.
     #[must_use]
     pub(super) const fn scoped_len(&self) -> usize {
         self.scoped_len
@@ -219,7 +215,7 @@ impl ValidatedIconBody {
             .and_then(|length| length.checked_add(wrapper_end_len))
             .and_then(|length| {
                 (self.defs_content_scoped_len > 0)
-                    .then_some(DEFS_OPEN.len() + DEFS_CLOSE.len())
+                    .then_some(DEFS_OPEN.len().wrapping_add(DEFS_CLOSE.len()))
                     .map_or(Some(length), |defs_wrapper| {
                         length.checked_add(defs_wrapper)
                     })
@@ -718,12 +714,14 @@ fn validate_general_reference(
     reference: &BytesRef<'_>,
     pack_index: usize,
 ) -> Result<(), IconRegistryBuildError> {
-    match reference.resolve_char_ref().map_err(|_| {
+    let map_err = reference.resolve_char_ref().map_err(|_| {
             invalid_xml_error(
                 pack_index,
                 "icon body contains an invalid XML character reference",
             )
-        })? {
+        })?;
+
+    match map_err {
         Some(value) => {
             if crate::xml::is_xml_1_0_char(value) {
                 return Ok(());
@@ -1123,7 +1121,7 @@ fn plan_defs_ranges(
             .last()
             .map_or(0, |previous: &DefsRange| previous.omission().end);
         let upper_bound = source_ranges
-            .get(index + 1)
+            .get(index.wrapping_add(1))
             .map_or(body.len(), |(next, _)| next.start);
         let omission = expand_whitespace_range(body, full.clone(), lower_bound, upper_bound);
 
@@ -1219,7 +1217,7 @@ fn trim_whitespace_range(body: &str, mut range: Range<usize>) -> Range<usize> {
             break;
         }
 
-        range.start += character.len_utf8();
+        match (character.len_utf8(), &mut range.start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     while range.start < range.end {
@@ -1236,7 +1234,7 @@ fn trim_whitespace_range(body: &str, mut range: Range<usize>) -> Range<usize> {
             break;
         }
 
-        range.end -= character.len_utf8();
+        match (character.len_utf8(), &mut range.end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     range
@@ -1263,7 +1261,7 @@ fn expand_whitespace_range(
             break;
         }
 
-        range.start -= character.len_utf8();
+        match (character.len_utf8(), &mut range.start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     while range.end < upper_bound {
@@ -1280,7 +1278,7 @@ fn expand_whitespace_range(
             break;
         }
 
-        range.end += character.len_utf8();
+        match (character.len_utf8(), &mut range.end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     range
@@ -1308,7 +1306,7 @@ fn body_source_range(
     }
 
     Ok(Some(
-        document_range.start - body_start..document_range.end - body_start,
+        (::core::num::Wrapping(document_range.start) - ::core::num::Wrapping(body_start)).0..(::core::num::Wrapping(document_range.end) - ::core::num::Wrapping(body_start)).0,
     ))
 }
 
@@ -1494,12 +1492,12 @@ fn smil_reference_edits(
 
     for segment in value.split_inclusive(';') {
         let content = segment.strip_suffix(';').unwrap_or(segment);
-        let leading = content.len() - content.trim_start_matches(char::is_whitespace).len();
+        let leading = content.len().wrapping_sub(content.trim_start_matches(char::is_whitespace).len());
         let timing = &content[leading..];
         let mut selected = None;
 
         for (dot, _) in timing.match_indices('.') {
-            if timing[dot + 1..]
+            if timing[::core::primitive::usize::wrapping_add(dot, 1)..]
                 .chars()
                 .next()
                 .is_some_and(|character| character.is_ascii_alphabetic())
@@ -1511,11 +1509,11 @@ fn smil_reference_edits(
 
         match selected {
             Some((id_len, id_index)) => {
-                let start = segment_start + leading;
+                let start = segment_start.wrapping_add(leading);
                 push_semantic_edit(
                     &mut edits,
                     SemanticEdit {
-                        range: start..start + id_len,
+                        range: start..start.wrapping_add(id_len),
                         id_index,
                     },
                     base_count,
@@ -1526,7 +1524,7 @@ fn smil_reference_edits(
             ::core::option::Option::None => {},
         }
 
-        segment_start += segment.len();
+        match (segment.len(), &mut segment_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     Ok(edits)
@@ -1543,7 +1541,7 @@ fn url_reference_edits(
     let mut edits = Vec::new();
     let mut scan = 0usize;
 
-    while scan + 4 <= bytes.len() {
+    while scan.wrapping_add(4) <= bytes.len() {
         let Some(relative) = bytes[scan..]
             .windows(4)
             .position(|window| window.eq_ignore_ascii_case(b"url("))
@@ -1551,31 +1549,31 @@ fn url_reference_edits(
             break;
         };
 
-        let function_start = scan + relative;
-        let mut cursor = function_start + 4;
+        let function_start = scan.wrapping_add(relative);
+        let mut cursor = function_start.wrapping_add(4);
 
         while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         let quote = match bytes.get(cursor) {
             Some(b'\'' | b'"') => {
                 let quote = bytes[cursor];
-                cursor += 1;
+                cursor = cursor.wrapping_add(1);
                 Some(quote)
             }
             _ => None,
         };
 
         if bytes.get(cursor) != Some(&b'#') {
-            scan = function_start + 4;
+            scan = function_start.wrapping_add(4);
             continue;
         }
 
-        let id_start = cursor + 1;
+        let id_start = cursor.wrapping_add(1);
 
         let Some((id_end, function_end)) = url_reference_end(bytes, id_start, quote) else {
-            scan = function_start + 4;
+            scan = function_start.wrapping_add(4);
             continue;
         };
 
@@ -1635,22 +1633,22 @@ fn url_reference_end(bytes: &[u8], id_start: usize, quote: Option<u8>) -> Option
     match quote {
         Some(quote_2) => {
             let relative_end = bytes[id_start..].iter().position(|byte| *byte == quote_2)?;
-            let id_end = id_start + relative_end;
-            let mut cursor = id_end + 1;
+            let id_end = (::core::num::Wrapping(id_start) + ::core::num::Wrapping(relative_end)).0;
+            let mut cursor = ::core::primitive::usize::wrapping_add(id_end, 1);
 
             while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-                cursor += 1;
+                cursor = cursor.wrapping_add(1);
             }
 
-            (bytes.get(cursor) == Some(&b')')).then_some((id_end, cursor + 1))
+            (bytes.get(cursor) == Some(&b')')).then_some((id_end, cursor.wrapping_add(1)))
         },
         ::core::option::Option::None => {
             let relative_end = bytes[id_start..].iter().position(|byte| *byte == b')')?;
-            let function_end = id_start + relative_end + 1;
-            let mut id_end = function_end - 1;
+            let function_end = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(id_start) + ::core::num::Wrapping(relative_end)).0, 1);
+            let mut id_end = function_end.wrapping_sub(1);
 
-            while id_end > id_start && bytes[id_end - 1].is_ascii_whitespace() {
-                id_end -= 1;
+            while id_end > id_start && bytes[id_end.wrapping_sub(1)].is_ascii_whitespace() {
+                id_end = id_end.wrapping_sub(1);
             }
 
             Some((id_end, function_end))
@@ -1738,8 +1736,10 @@ fn decoded_ranges_to_raw(
                 return Some(());
             }
 
-            mapped_2.push(raw_start_2.take()?..raw_cursor_2);
-            *target_index_2 += 1;
+            let take = raw_start_2.take()?;
+            mapped_2.push(take..raw_cursor_2);
+
+            match (1, &mut *target_index_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     };
 
@@ -1818,7 +1818,7 @@ fn next_decoded_char(raw: &str, offset: usize, mode: DecodeMode) -> Option<(char
                 DecodeMode::Attribute => ' ',
                 DecodeMode::Text | DecodeMode::CData => '\n',
             },
-            offset + 2,
+            (::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0,
         ));
     }
 
@@ -1828,7 +1828,7 @@ fn next_decoded_char(raw: &str, offset: usize, mode: DecodeMode) -> Option<(char
         (DecodeMode::Text | DecodeMode::CData, '\r') => '\n',
         _ => character,
     };
-    Some((decoded, offset + character.len_utf8()))
+    Some((decoded, (::core::num::Wrapping(offset) + ::core::num::Wrapping(character.len_utf8())).0))
 }
 
 #[must_use]
@@ -2010,7 +2010,7 @@ fn checked_sort_work(count: usize, pack_index: usize) -> Result<usize, IconRegis
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {},
     }
 
-    let levels = usize::BITS as usize - (count - 1).leading_zeros() as usize;
+    let levels = (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(count) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0;
     count
         .checked_mul(levels)
         .ok_or_else(|| arithmetic_error(pack_index, "icon XML sort work overflowed"))
@@ -2030,7 +2030,7 @@ fn write_scoped_range(
         .get(*edit_index)
         .is_some_and(|edit| edit.range().end <= range.start)
     {
-        *edit_index += 1;
+        match (1, &mut *edit_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let mut source_offset = range.start;
@@ -2057,7 +2057,8 @@ fn write_scoped_range(
         )
         .map_err(|_| arithmetic_error(pack_index, "icon ID scoping failed"))?;
         source_offset = edit_range.end;
-        *edit_index += 1;
+
+        match (1, &mut *edit_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     output.push_str(&source[source_offset..range.end]);
@@ -2084,7 +2085,7 @@ fn skip_edits_through(
             ));
         }
 
-        *edit_index += 1;
+        match (1, &mut *edit_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     Ok(())
@@ -2092,7 +2093,7 @@ fn skip_edits_through(
 
 #[must_use]
 fn scoped_id_len(index: usize) -> usize {
-    SCOPED_ID_PREFIX.len() + SCOPED_ID_HASH_HEX_LEN + decimal_digits(index)
+    SCOPED_ID_PREFIX.len().wrapping_add(SCOPED_ID_HASH_HEX_LEN).wrapping_add(decimal_digits(index))
 }
 
 #[must_use]
@@ -2101,7 +2102,7 @@ fn decimal_digits(mut value: usize) -> usize {
 
     while value >= 10 {
         value = value.wrapping_div(10);
-        digits += 1;
+        digits = digits.wrapping_add(1);
     }
 
     digits

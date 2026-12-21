@@ -1,0 +1,163 @@
+use super::{BTreeSet, EventGroup, Message};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+
+#[derive(Default)]
+pub(super) enum Connection<S> {
+  #[default]
+  Dormant,
+  Reconnecting,
+  Established(S),
+  Closed,
+}
+
+pub(super) struct State<S> {
+  pub groups: BTreeSet<EventGroup>,
+  pub connection: Connection<S>,
+}
+
+impl<S> Default for State<S> {
+  fn default() -> Self {
+    Self {
+      groups: BTreeSet::new(),
+      connection: Connection::Dormant,
+    }
+  }
+}
+
+pub(super) enum Request<S> {
+  Subscribe(EventGroup),
+  Unsubscribe(EventGroup),
+  Started,
+  Connected,
+  Replayed(S),
+  Lost,
+  Stop,
+}
+
+pub(super) enum Work<S> {
+  Start,
+  Replay,
+  Send(Message),
+  Shutdown(S),
+}
+
+impl<S> EffectDependencies for Work<S> {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Start => &[Service::Process, Service::Clock, Service::Events],
+      Self::Replay | Self::Send(_) | Self::Shutdown(_) => &[Service::Events],
+    })
+  }
+}
+
+impl<S> SingleEffectMachine for State<S> {
+  type State = Self;
+  type Input = ();
+  type Request = Request<S>;
+  type Effect = Work<S>;
+
+  fn initialize(_: &(), _: Option<Self>) -> Result<SingleTransition<Self, Work<S>>, Never> {
+    Ok(SingleTransition {
+      state: Self::default(),
+      effect: None,
+    })
+  }
+
+  fn handle(
+    mut state: Self,
+    request: Request<S>,
+  ) -> Result<SingleTransition<Self, Work<S>>, Never> {
+    let effect = match request {
+      Request::Subscribe(group) => {
+        let added = state.groups.insert(group.clone());
+
+        match (&state.connection, added) {
+          (Connection::Dormant, _) => Some(Work::Start),
+          (Connection::Established(_), true) => Some(Work::Send(Message::Subscribe(group))),
+          _ => None,
+        }
+      }
+      Request::Unsubscribe(group) => match (state.groups.take(&group), &state.connection) {
+        (Some(group_2), Connection::Established(_)) => {
+          Some(Work::Send(Message::Unsubscribe(group_2)))
+        }
+        _ => None,
+      },
+      Request::Started => {
+        match state.connection {
+          Connection::Dormant => state.connection = Connection::Reconnecting,
+          Connection::Established(_) | Connection::Reconnecting | Connection::Closed => {}
+        }
+
+        None
+      }
+      Request::Connected => match state.connection {
+        Connection::Reconnecting => Some(Work::Replay),
+        Connection::Dormant | Connection::Established(_) | Connection::Closed => None,
+      },
+      Request::Replayed(writer) => match state.connection {
+        Connection::Reconnecting => {
+          state.connection = Connection::Established(writer);
+          None
+        }
+        Connection::Dormant | Connection::Established(_) | Connection::Closed => {
+          Some(Work::Shutdown(writer))
+        }
+      },
+      Request::Lost | Request::Stop => {
+        let next = match (&state.connection, request) {
+          (Connection::Closed, _) | (_, Request::Stop) => Connection::Closed,
+          _ => Connection::Reconnecting,
+        };
+
+        match std::mem::replace(&mut state.connection, next) {
+          Connection::Established(writer) => Some(Work::Shutdown(writer)),
+          Connection::Dormant | Connection::Reconnecting | Connection::Closed => None,
+        }
+      }
+    };
+    Ok(SingleTransition { state, effect })
+  }
+}
+
+impl<S> State<S> {
+  pub fn update(&mut self, request: Request<S>) -> Result<Option<Work<S>>, Never> {
+    let Ok(turn) = Self::handle(std::mem::take(self), request);
+    *self = turn.state;
+    Ok(turn.effect)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn reconnect_replays_only_current_groups_and_stop_is_terminal() {
+    let mut state = State::<u32>::default();
+    assert!(matches!(
+      state.update(Request::Subscribe(EventGroup::Wifi)),
+      Ok(Some(Work::Start))
+    ));
+    let Ok(_) = state.update(Request::Started);
+    let Ok(_) = state.update(Request::Replayed(1));
+    assert!(matches!(
+      state.update(Request::Lost),
+      Ok(Some(Work::Shutdown(1)))
+    ));
+    let Ok(_) = state.update(Request::Unsubscribe(EventGroup::Wifi));
+    assert!(matches!(
+      state.update(Request::Connected),
+      Ok(Some(Work::Replay))
+    ));
+    assert!(state.groups.is_empty());
+    let Ok(_) = state.update(Request::Stop);
+    assert!(matches!(
+      state.update(Request::Replayed(2)),
+      Ok(Some(Work::Shutdown(2)))
+    ));
+    assert!(matches!(state.connection, Connection::Closed));
+  }
+}

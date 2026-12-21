@@ -74,6 +74,89 @@ impl EffectDependencies for Effect {
   }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Permission {
+  Launch(Key, Kind),
+  Interrupt(Key),
+  Publish(Key, Kind),
+  ReapAll,
+  None,
+}
+
+impl Permission {
+  pub(super) fn for_request(state: &State, input: &Request) -> Result<Self, Never> {
+    Ok(match (state, input) {
+      (State::Closed, _) => Self::None,
+      (State::Open(_), Request::Close) => Self::ReapAll,
+      (
+        State::Open(pending),
+        Request::Start {
+          key, destination, ..
+        },
+      ) => pending
+        .get(key)
+        .map_or(Self::Launch(*key, destination.kind), |_| Self::None),
+      (State::Open(pending), Request::Cancel(key)) => match pending.get(key) {
+        Some(Pending {
+          status: Status::Running,
+          ..
+        }) => Self::Interrupt(*key),
+        Some(Pending {
+          status: Status::Cancelling,
+          ..
+        })
+        | None => Self::None,
+      },
+      (State::Open(pending), Request::Finished { key, .. }) => match pending.get(key) {
+        Some(job) => Self::Publish(*key, job.destination.kind),
+        None => Self::None,
+      },
+    })
+  }
+
+  pub(super) fn check(&self, state: &State, effect: &Effect) -> Result<(), Denied> {
+    let required = match (state, effect) {
+      (State::Closed, Effect::ReapAll) => Self::ReapAll,
+      (State::Open(pending), Effect::Launch { key, kind, .. }) => {
+        let job = pending.get(key).ok_or(Denied)?;
+
+        match job.status {
+          Status::Running => (job.destination.kind == *kind)
+            .then_some(())
+            .ok_or(Denied)?,
+          Status::Cancelling => return Err(Denied),
+        }
+
+        Self::Launch(*key, *kind)
+      }
+      (State::Open(pending), Effect::Interrupt(key)) => {
+        let job = pending.get(key).ok_or(Denied)?;
+
+        match job.status {
+          Status::Cancelling => Self::Interrupt(*key),
+          Status::Running => return Err(Denied),
+        }
+      }
+      (
+        State::Open(pending),
+        Effect::Publish {
+          key, destination, ..
+        },
+      ) => {
+        pending.get(key).is_none().then_some(()).ok_or(Denied)?;
+
+        Self::Publish(*key, destination.kind)
+      }
+      (State::Closed, _) | (State::Open(_), Effect::ReapAll) => return Err(Denied),
+    };
+
+    (self == &required).then_some(()).ok_or(Denied)
+  }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Denied;
+
 pub(super) struct Lifecycle;
 
 impl Machine for Lifecycle {

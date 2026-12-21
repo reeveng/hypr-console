@@ -3,9 +3,6 @@ use crate::mermaid_style::{
     visit_style_declaration_boundaries_with_checkpoints,
 };
 
-/// Reads the final declaration for one non-metric HTML fallback helper property.
-/// Typography itself is resolved by `cascade`, which retains source context and
-/// cascade priority.
 pub(super) fn extract_style_property_with_checkpoints<E>(
     style: &str,
     property: &str,

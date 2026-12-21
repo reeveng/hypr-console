@@ -17,7 +17,7 @@ const DATAGRAMS_PER_OBSERVATION: u32 = 64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayChange {
   Current,
-  Changed,
+  Modified,
 }
 
 pub struct Hotplug {
@@ -52,7 +52,7 @@ impl Hotplug {
     Ok(Self { socket, cards })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn observe<'watch>() -> impl Effect<DisplayChange, io::Error, &'watch Self> {
     |watch: &mut &'watch Self| watch.read_events()
   }
@@ -64,14 +64,14 @@ impl Hotplug {
     for _ in 0..DATAGRAMS_PER_OBSERVATION {
       match recvfrom(&self.socket, buffer.as_mut_slice(), RecvFlags::TRUNC) {
         Ok((_, length, address)) => match change {
-          DisplayChange::Changed => {}
+          DisplayChange::Modified => {}
           DisplayChange::Current => {
             let Ok(observed) = datagram_change(address, buffer.get(..length), &self.cards);
             change = observed;
           }
         },
         Err(Errno::AGAIN) => return Ok(change),
-        Err(Errno::NOBUFS) => change = DisplayChange::Changed,
+        Err(Errno::NOBUFS) => change = DisplayChange::Modified,
         Err(Errno::INTR) => continue,
         Err(fault) => return Err(io::Error::from(fault)),
       }
@@ -103,14 +103,14 @@ fn datagram_change(
     (Some(0), Some(received)) => {
       for card in cards {
         match display_change(received, card) {
-          Ok(DisplayChange::Changed) => return Ok(DisplayChange::Changed),
+          Ok(DisplayChange::Modified) => return Ok(DisplayChange::Modified),
           Ok(DisplayChange::Current) => {}
         }
       }
 
       Ok(DisplayChange::Current)
     }
-    (Some(0), None) => Ok(DisplayChange::Changed),
+    (Some(0), None) => Ok(DisplayChange::Modified),
     (Some(_) | None, _) => Ok(DisplayChange::Current),
   }
 }
@@ -144,7 +144,7 @@ fn display_change(data: &[u8], card: &[u8]) -> Result<DisplayChange, Never> {
     (Subsystem::Drm, Event::Hotplug, Some(path)) => path
       .split(|byte| *byte == b'/')
       .find(|component| *component == card)
-      .map_or(DisplayChange::Current, |_| DisplayChange::Changed),
+      .map_or(DisplayChange::Current, |_| DisplayChange::Modified),
     (Subsystem::Other, _, _) | (_, Event::Other, _) | (_, _, None) => DisplayChange::Current,
   })
 }
@@ -160,9 +160,9 @@ mod tests {
     let property = b"ACTION=change\0DEVPATH=/devices/pci/drm/card1\0SUBSYSTEM=drm\0";
     assert_eq!(
       display_change(connector, b"card1"),
-      Ok(DisplayChange::Changed)
+      Ok(DisplayChange::Modified)
     );
-    assert_eq!(display_change(card, b"card1"), Ok(DisplayChange::Changed));
+    assert_eq!(display_change(card, b"card1"), Ok(DisplayChange::Modified));
     assert_eq!(
       display_change(connector, b"card10"),
       Ok(DisplayChange::Current)

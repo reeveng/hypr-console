@@ -16,7 +16,6 @@ use super::target_admission::{
     document_svg_admission, enforce_portability_requirement, standalone_svg_admission,
 };
 
-/// Successful SVG output and the evidence for the operation that produced it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgOutput {
     layout_adaptation: Option<merman_render::LayoutAdaptationObservation>,
@@ -25,14 +24,6 @@ pub struct SvgOutput {
     admission: TargetAdmissionReceipt,
 }
 
-/// Completed graphical document retained as the single source for every terminal target.
-///
-/// The document owns its sealed native SVG and frozen family/session outcomes. PNG, JPEG, and PDF
-/// projections reuse this exact object without repeating parsing, layout, SVG emission, or terminal
-/// finalization. Each terminal target evaluates its own portability; completing a document does not
-/// construct a standalone-SVG target result.
-/// A native font context selected for layout is retained for every native projection. Export
-/// options can share that exact context but cannot replace it or add one after layout completed.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RenderedDocument {
     layout_adaptation: Option<merman_render::LayoutAdaptationObservation>,
@@ -58,7 +49,6 @@ struct PreparedRasterTarget<'a> {
     report: merman_export::RasterExportReport,
 }
 
-/// PNG export prepared from one completed document but not yet encoded.
 #[cfg(feature = "png")]
 pub struct PreparedPngExport<'a> {
     inner: PreparedRasterTarget<'a>,
@@ -85,7 +75,6 @@ impl PreparedPngExport<'_> {
     }
 }
 
-/// JPEG export prepared from one completed document but not yet encoded.
 #[cfg(feature = "jpeg")]
 pub struct PreparedJpegExport<'a> {
     inner: PreparedRasterTarget<'a>,
@@ -112,7 +101,6 @@ impl PreparedJpegExport<'_> {
     }
 }
 
-/// PDF export prepared from one completed document but not yet encoded.
 #[cfg(feature = "pdf")]
 pub struct PreparedPdfExport<'a> {
     document: &'a RenderedDocument,
@@ -142,11 +130,12 @@ impl PreparedPdfExport<'_> {
 }
 
 impl RenderedDocument {
-    /// Actual width and overflow from explicitly adapted family placement.
+    #[must_use]
     pub const fn layout_adaptation(&self) -> Option<merman_render::LayoutAdaptationObservation> {
         self.layout_adaptation
     }
 
+    #[must_use]
     pub(super) fn new(
         completion: merman_render::family::FamilyRenderCompletion<
             merman_render::svg::ResvgCompatibleSvg,
@@ -184,26 +173,27 @@ impl RenderedDocument {
         }
     }
 
+    #[must_use]
     pub fn svg(&self) -> &str {
         self.svg.as_str()
     }
 
-    /// Borrows the immutable native SVG and resources used by every export.
+    #[must_use]
     pub fn sealed_svg(&self) -> &merman_render::svg::ResvgCompatibleSvg {
         &self.svg
     }
 
+    #[must_use]
     pub fn evidence(&self) -> &RenderEvidence {
         &self.evidence
     }
 
+    #[must_use]
     pub const fn portability(&self) -> &DocumentPortabilityReport {
         &self.portability
     }
 
-    /// Evaluates the standalone SVG target only when the caller requests that projection.
-    ///
-    /// Native exports use their own target outcomes and do not need this result.
+    #[must_use]
     pub fn standalone_svg_admission(&self) -> TargetAdmissionReceipt {
         document_svg_admission(&self.svg, &self.portability)
     }
@@ -393,32 +383,27 @@ impl SvgOutput {
         self
     }
 
-    /// Actual width and overflow from explicitly adapted family placement.
+    #[must_use]
     pub const fn layout_adaptation(&self) -> Option<merman_render::LayoutAdaptationObservation> {
         self.layout_adaptation
     }
 
+    #[must_use]
     pub fn svg(&self) -> &str {
         &self.svg
     }
 
+    #[must_use]
     pub fn evidence(&self) -> &RenderEvidence {
         &self.evidence
     }
 
-    /// Returns the target-owned admission bound to these exact SVG bytes.
-    ///
-    /// Every successful standalone SVG has a receipt. Ordinary `BestEffort` output is unverified
-    /// for native compatibility; an explicitly resvg-safe pipeline still observes that contract.
-    /// Receipts may also be host-dependent or rejected. `RequirePortable` rejects nonportable output with
-    /// [`RenderError::TargetAdmission`]. Callers must inspect the receipt status, for example with
-    /// `output.admission().status().is_portable()`, rather than treating receipt presence as
-    /// portability. Neither policy changes the selected SVG pipeline.
+    #[must_use]
     pub const fn admission(&self) -> &TargetAdmissionReceipt {
         &self.admission
     }
 
-    /// Returns SVG text and evidence, deliberately discarding any target-admission receipt.
+    #[must_use]
     pub fn into_parts(self) -> (String, RenderEvidence) {
         (self.svg, self.evidence)
     }
@@ -436,7 +421,6 @@ pub struct RasterOutput {
 
 #[cfg(any(feature = "png", feature = "jpeg"))]
 impl RasterOutput {
-    /// Actual width and overflow from explicitly adapted family placement.
     pub const fn layout_adaptation(&self) -> Option<merman_render::LayoutAdaptationObservation> {
         self.layout_adaptation
     }
@@ -461,7 +445,6 @@ impl RasterOutput {
         &self.admission
     }
 
-    /// Returns the encoded bytes and deliberately discards render and target-admission evidence.
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }
@@ -479,7 +462,6 @@ pub struct PdfOutput {
 
 #[cfg(feature = "pdf")]
 impl PdfOutput {
-    /// Actual width and overflow from explicitly adapted family placement.
     pub const fn layout_adaptation(&self) -> Option<merman_render::LayoutAdaptationObservation> {
         self.layout_adaptation
     }
@@ -504,7 +486,6 @@ impl PdfOutput {
         &self.admission
     }
 
-    /// Returns the encoded bytes and deliberately discards render and target-admission evidence.
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }

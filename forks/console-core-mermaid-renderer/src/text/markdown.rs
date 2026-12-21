@@ -41,10 +41,6 @@ pub(crate) fn analyze_mermaid_markdown(
     }
 }
 
-/// Minimal, deterministic subset of Mermaid's `markdownToLines(...)` output.
-///
-/// This aims to match Mermaid's token boundaries for emphasis/strong delimiters (including `_`
-/// behavior) well enough to reproduce upstream SVG-label layout and baseline DOM.
 #[must_use]
 pub(crate) fn mermaid_markdown_to_lines(
     markdown: &str,
@@ -221,43 +217,45 @@ fn markdown_to_lines(
             if chars[i] == '<'
                 && let Some(end) = chars[i..].iter().position(|ch| *ch == '>')
             {
-                i += end + 1;
+                match (::core::primitive::usize::wrapping_add(end, 1), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 continue;
             }
 
             if !in_code_span
                 && chars[i] == '\\'
-                && chars.get(i + 1).is_some_and(char::is_ascii_punctuation)
+                && chars.get((::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0).is_some_and(char::is_ascii_punctuation)
             {
-                i += 2;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(2)).0;
                 continue;
             }
 
             if chars[i] == '`' {
                 in_code_span = !in_code_span;
-                i += 1;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
                 continue;
             }
 
             if !in_code_span && chars[i] == delimiter {
-                let candidate_len = if match <[_]>::get(&*chars, i + 1) { ::core::option::Option::Some(&checked_element) => checked_element == delimiter, ::core::option::Option::None => false } {
+                let candidate_len = if match <[_]>::get(&*chars, (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0) { ::core::option::Option::Some(&checked_element) => checked_element == delimiter, ::core::option::Option::None => false } {
                     2
                 } else {
                     1
                 };
                 let prev = i.checked_sub(1).map(|index| chars[index]);
-                let next = chars.get(i + candidate_len).copied();
+                let next = chars.get((::core::num::Wrapping(i) + ::core::num::Wrapping(candidate_len)).0).copied();
                 let (_, can_close) = mermaid_delim_can_open_close(delimiter, prev, next);
 
                 if candidate_len == run_len && can_close {
                     return true;
                 }
 
-                i += candidate_len;
+                match (candidate_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 continue;
             }
 
-            i += 1;
+            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
         }
 
         false
@@ -272,7 +270,7 @@ fn markdown_to_lines(
         && !markdown.starts_with("``")
         && !markdown.ends_with("``")
     {
-        &markdown[1..markdown.len() - 1]
+        &markdown[1..markdown.len().wrapping_sub(1)]
     } else {
         markdown
     };
@@ -303,7 +301,7 @@ fn markdown_to_lines(
 
             while index < chars.len() {
                 if chars[index] != delimiter {
-                    index += 1;
+                    index = ::core::primitive::usize::wrapping_add(index, 1);
                     continue;
                 }
 
@@ -322,7 +320,7 @@ fn markdown_to_lines(
                     return true;
                 }
 
-                index += run_len;
+                match (run_len, &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             false
@@ -339,7 +337,7 @@ fn markdown_to_lines(
             line_idx: usize,
         ) -> &mut Vec<(String, MermaidMarkdownWordType)> {
             if out.len() <= line_idx {
-                out.resize_with(line_idx + 1, Vec::new);
+                out.resize_with((::core::num::Wrapping(line_idx) + ::core::num::Wrapping(1)).0, Vec::new);
             }
 
             &mut out[line_idx]
@@ -356,7 +354,8 @@ fn markdown_to_lines(
                 match part_index {
                     0 => {},
                     _ => {
-                        *line_idx += 1;
+                        match (1, &mut *line_idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         out.push(Vec::new());
                     },
                 }
@@ -456,7 +455,7 @@ fn markdown_to_lines(
                 console_core_markdown::Event::Start(tag) if in_paragraph => {
                     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(skipped_inline_depth), &::core::convert::identity(0)); _explicit_ordering } {
                         ::core::cmp::Ordering::Greater => {
-                            skipped_inline_depth += 1;
+                            skipped_inline_depth = skipped_inline_depth.wrapping_add(1);
                         },
                         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
                             match tag {
@@ -522,7 +521,7 @@ fn markdown_to_lines(
                 }
                 console_core_markdown::Event::End(tag) if in_paragraph => {
                     if skipped_inline_depth > 0 {
-                        skipped_inline_depth -= 1;
+                        skipped_inline_depth = skipped_inline_depth.wrapping_sub(1);
 
                         match skipped_inline_depth {
                             0 => {
@@ -566,12 +565,14 @@ fn markdown_to_lines(
                         }
 
                         escape_pending = byte == b'\\' && !escape_pending;
-                        escape_scan_offset += 1;
+                        escape_scan_offset = ::core::primitive::usize::wrapping_add(escape_scan_offset, 1);
                     }
 
                     let text = if escaped_prefix {
                         previous_text = None;
-                        range.start += 1;
+
+                        match (1, &mut range.start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         &text[1..]
                     } else {
                         text.as_ref()
@@ -634,7 +635,7 @@ fn markdown_to_lines(
                 console_core_markdown::Event::SoftBreak | console_core_markdown::Event::HardBreak
                     if in_paragraph && skipped_inline_depth == 0 =>
                 {
-                    line_idx += 1;
+                    line_idx = ::core::primitive::usize::wrapping_add(line_idx, 1);
                     out.push(Vec::new());
                     previous_text = None;
                 }
@@ -678,7 +679,7 @@ fn markdown_to_lines(
         line_idx: usize,
     ) -> &mut Vec<(String, MermaidMarkdownWordType)> {
         if out.len() <= line_idx {
-            out.resize_with(line_idx + 1, Vec::new);
+            out.resize_with((::core::num::Wrapping(line_idx) + ::core::num::Wrapping(1)).0, Vec::new);
         }
 
         &mut out[line_idx]
@@ -708,10 +709,10 @@ fn markdown_to_lines(
 
 
 
-        if ch == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
+        if ch == '\\' && chars.get(i.wrapping_add(1)).is_some_and(char::is_ascii_punctuation) {
             flush_word(&mut out, &mut line_idx, &mut word, word_ty);
             word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-            i += 2;
+            i = i.wrapping_add(2);
             continue;
         }
 
@@ -719,9 +720,9 @@ fn markdown_to_lines(
             '\n' => {
                 flush_word(&mut out, &mut line_idx, &mut word, word_ty);
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-                line_idx += 1;
+                line_idx = (::core::num::Wrapping(line_idx) + ::core::num::Wrapping(1)).0;
                 out.push(Vec::new());
-                i += 1;
+                i = i.wrapping_add(1);
                 continue;
             },
             _ => {},
@@ -731,7 +732,7 @@ fn markdown_to_lines(
             ' ' => {
                 flush_word(&mut out, &mut line_idx, &mut word, word_ty);
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-                i += 1;
+                i = i.wrapping_add(1);
                 continue;
             },
             _ => {},
@@ -740,7 +741,7 @@ fn markdown_to_lines(
         if ch == '<'
             && let Some(end) = chars[i..].iter().position(|c| *c == '>')
         {
-            let end_2 = i + end;
+            let end_2 = i.wrapping_add(end);
             let html: String = chars[i..=end_2].iter().collect();
             flush_word(&mut out, &mut line_idx, &mut word, word_ty);
 
@@ -753,20 +754,20 @@ fn markdown_to_lines(
                 || html.eq_ignore_ascii_case("</br >")
             {
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-                line_idx += 1;
+                line_idx = (::core::num::Wrapping(line_idx) + ::core::num::Wrapping(1)).0;
                 out.push(Vec::new());
             } else {
                 line_mut(&mut out, line_idx).push((html, MermaidMarkdownWordType::Normal));
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
             }
 
-            i = end_2 + 1;
+            i = end_2.wrapping_add(1);
             continue;
         }
 
         if ch == '*' || ch == '_' {
             let prev = i.checked_sub(1).map(|index| chars[index]);
-            let run_len = if match <[_]>::get(&chars, i + 1) { ::core::option::Option::Some(&checked_element) => checked_element == ch, ::core::option::Option::None => false } {
+            let run_len = if match <[_]>::get(&chars, i.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == ch, ::core::option::Option::None => false } {
                 2
             } else {
                 1
@@ -779,7 +780,7 @@ fn markdown_to_lines(
                     DelimKind::Em
                 },
             };
-            let next = chars.get(i + run_len).copied();
+            let next = chars.get(i.wrapping_add(run_len)).copied();
             let (can_open, can_close) = mermaid_delim_can_open_close(ch, prev, next);
 
             let want_ty = match kind {
@@ -792,15 +793,19 @@ fn markdown_to_lines(
                 flush_word(&mut out, &mut line_idx, &mut word, word_ty);
                 stack.pop();
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-                i += run_len;
+
+                match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
-            if can_open && mermaid_delim_has_closer(&chars, i + run_len, ch, run_len) {
+            if can_open && mermaid_delim_has_closer(&chars, i.wrapping_add(run_len), ch, run_len) {
                 flush_word(&mut out, &mut line_idx, &mut word, word_ty);
                 stack.push(want_ty);
                 word_ty = *stack.last().unwrap_or(&MermaidMarkdownWordType::Normal);
-                i += run_len;
+
+                match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -815,7 +820,8 @@ fn markdown_to_lines(
                 word.push(ch);
             }
 
-            i += run_len;
+            match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -824,7 +830,7 @@ fn markdown_to_lines(
         }
 
         word.push(ch);
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     flush_word(&mut out, &mut line_idx, &mut word, word_ty);

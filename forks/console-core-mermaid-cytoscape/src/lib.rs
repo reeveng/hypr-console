@@ -20,7 +20,6 @@ pub use graph::{
 };
 pub use work::{NoopWorkControl, WorkControl};
 
-/// Headless layout entry point.
 pub fn layout(graph: &Graph, algorithm: Algorithm) -> Result<LayoutResult> {
     match algorithm {
         Algorithm::CoseBilkent => algo::cose_bilkent::layout(graph),

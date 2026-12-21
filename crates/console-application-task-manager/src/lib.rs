@@ -68,7 +68,7 @@ fn add_name(path: &Path, said: &str, names: &mut BTreeMap<String, String>) -> Re
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn names<Dependency: DesktopFiles>(
   roots: &[PathBuf],
 ) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
@@ -137,22 +137,22 @@ fn presence(target: &Window, open: &[Window]) -> Result<WindowPresence, Never> {
 }
 
 enum WindowActionFailure {
-  Unreadable,
+  Read,
   Closed,
-  Refused,
+  Denied,
 }
 
 impl WindowActionFailure {
   fn message(&self) -> Result<&'static str, Never> {
     Ok(match self {
-      Self::Unreadable => "Couldn’t read open windows",
+      Self::Read => "Couldn’t read open windows",
       Self::Closed => "That window has closed",
-      Self::Refused => "The compositor couldn’t complete that action",
+      Self::Denied => "The compositor couldn’t complete that action",
     })
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn act<Compositor: Connection>(
   action: WindowAction,
   target: &Window,
@@ -160,7 +160,7 @@ fn act<Compositor: Connection>(
   move |compositor: &mut Compositor| {
     let open = ask(Clients)
       .run(compositor)
-      .map_err(|_| WindowActionFailure::Unreadable)?;
+      .map_err(|_| WindowActionFailure::Read)?;
     let Ok(present) = presence(target, &open);
 
     match present {
@@ -172,7 +172,7 @@ fn act<Compositor: Connection>(
 
     match outcome {
       DispatchResult::Success => Ok(()),
-      DispatchResult::Failure(_could_not_dispatch) => Err(WindowActionFailure::Refused),
+      DispatchResult::Failure(_could_not_dispatch) => Err(WindowActionFailure::Denied),
     }
   }
 }
@@ -192,7 +192,7 @@ fn run_action(action: WindowAction, target: &Task) -> Result<ActionOutcome, Neve
 struct WindowSelection;
 
 enum SelectionRequest {
-  Choose(Task),
+  Choose(Box<Task>),
   Back,
 }
 
@@ -219,7 +219,7 @@ impl Machine for WindowSelection {
     effects: &mut Queue<Self::Effect>,
   ) -> Result<Self::State, Never> {
     match request {
-      SelectionRequest::Choose(task) => Ok(Some(task)),
+      SelectionRequest::Choose(task) => Ok(Some(*task)),
       SelectionRequest::Back => {
         let action = match selected {
           Some(_return_to_windows) => ActionOutcome::Stay,
@@ -274,7 +274,7 @@ fn task_rows(names: &BTreeMap<String, String>, selected: &Selection) -> Result<V
     let selection = selected.clone();
     let Ok(row) = Row::stacked(Picture::None, &task.name, Aside(&task.detail));
     let Ok(handler) = Handler::and_stay(move |showing| {
-      match selection.send(SelectionRequest::Choose(task.clone())) {
+      match selection.send(SelectionRequest::Choose(Box::new(task.clone()))) {
         Ok(_chosen) => showing.replace(2),
         Err(SendError::Closed | SendError::MachineDefect(_)) => {
           let Ok(()) =
@@ -442,12 +442,16 @@ pub fn door(_asked: &[String]) -> Result<Door, Never> {
 
 pub fn card(_asked: &[String]) -> Result<Card, Never> {
   Card::supervised::<WindowSelection, _>((), |selected| {
-    let Ok(roots) = LocalPlaces::run(console_core_places::applications());
-    let Ok(names) = LocalDesktopFiles::run(names(&roots));
+    let catalog = std::sync::OnceLock::new();
     let browsing = selected.clone();
     let backing = selected.clone();
     let Ok(rows) = Rows::computed(move || {
-      let Ok(current) = current_rows(&names, &browsing);
+      let desktop_names = catalog.get_or_init(|| {
+        let Ok(roots) = LocalPlaces::run(console_core_places::applications());
+        let Ok(found) = LocalDesktopFiles::run(names(&roots));
+        found
+      });
+      let Ok(current) = current_rows(desktop_names, &browsing);
 
       current
     });
@@ -588,11 +592,11 @@ mod tests {
     let console_actor::Booted { actor, scope, .. } =
       console_actor::HostWorkers::run(console_actor::boot::<WindowSelection, _>(()))?;
 
-    let _chosen = actor.send(SelectionRequest::Choose(target.clone()))?;
+    let _chosen = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));
 
-    let _another_chosen = actor.send(SelectionRequest::Choose(another))?;
+    let _another_chosen = actor.send(SelectionRequest::Choose(Box::new(another)))?;
     assert_eq!(
       confirmed_target(&target, &actor),
       Ok(WindowPresence::Closed)
@@ -605,7 +609,7 @@ mod tests {
       Ok(WindowPresence::Closed)
     );
 
-    let _chosen_again = actor.send(SelectionRequest::Choose(target.clone()))?;
+    let _chosen_again = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
     let Ok(()) = console_actor::HostWorkers::run(scope.close());
     assert_eq!(
       confirmed_target(&target, &actor),

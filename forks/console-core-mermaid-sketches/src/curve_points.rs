@@ -50,11 +50,11 @@ pub(crate) fn flatness<F>(points: &[Point2D<F>], offset: usize) -> F
 where
     F: Float + MulAssign,
 {
-    let points = [points[offset], points[offset + 1], points[offset + 2], points[offset + 3]];
+    let points_2 = [points[offset], points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0], points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0], points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(3)).0]];
     let two = F::from(2).unwrap();
     let three = F::from(3).unwrap();
-    bezier::cubic_control_deviation(points.map(|point| point.x), two, three)
-        + bezier::cubic_control_deviation(points.map(|point| point.y), two, three)
+    bezier::cubic_control_deviation(points_2.map(|point| point.x), two, three)
+        + bezier::cubic_control_deviation(points_2.map(|point| point.y), two, three)
 }
 
 fn simplify_points_with_control<F: Float + Display>(
@@ -77,17 +77,17 @@ fn simplify_points_with_control<F: Float + Display>(
     control.charge(1)?;
     let mut pending = vec![(start, end)];
 
-    while let Some((start, end)) = pending.pop() {
+    while let Some((start_2, end_2)) = pending.pop() {
         control.charge(1)?;
-        let first = points[start];
-        let last = points[end - 1];
+        let first = points[start_2];
+        let last = points[::core::primitive::usize::wrapping_sub(end_2, 1)];
         finite(&[first.x, first.y, last.x, last.y])?;
         let length_squared = first.distance_to(last).powi(2);
         finite(&[length_squared])?;
         let mut maximum = F::zero();
-        let mut split = start;
+        let mut split = start_2;
 
-        for (index, point) in points.iter().enumerate().take(end - 1).skip(start + 1) {
+        for (index, point) in points.iter().enumerate().take(::core::primitive::usize::wrapping_sub(end_2, 1)).skip(::core::primitive::usize::wrapping_add(start_2, 1)) {
             control.charge(1)?;
             finite(&[
                 point.x,
@@ -115,7 +115,7 @@ fn simplify_points_with_control<F: Float + Display>(
         } {
             ::core::option::Option::Some(()) => {
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(split <= start || split >= end - 1, ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(split <= start_2 || split >= ::core::primitive::usize::wrapping_sub(end_2, 1), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
@@ -125,8 +125,8 @@ fn simplify_points_with_control<F: Float + Display>(
                 }
 
                 control.charge(2)?;
-                pending.push((split, end));
-                pending.push((start, split + 1));
+                pending.push((split, end_2));
+                pending.push((start_2, ::core::primitive::usize::wrapping_add(split, 1)));
             },
             ::core::option::Option::None => {
                 control.charge(2)?;
@@ -173,9 +173,9 @@ where
 
     let mut pending = vec![[
         points[offset],
-        points[offset + 1],
-        points[offset + 2],
-        points[offset + 3],
+        points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(1)).0],
+        points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(2)).0],
+        points[(::core::num::Wrapping(offset) + ::core::num::Wrapping(3)).0],
     ]];
     while let Some(curve) = pending.pop() {
         control.charge(1)?;
@@ -193,7 +193,7 @@ where
         } {
             ::core::option::Option::Some(()) => {
                 control.charge(2)?;
-                let p0 = curve[0];
+                let [p0, ..] = curve;
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(!new_points.is_empty(), ());
@@ -217,7 +217,7 @@ where
                     },
                 }
 
-                new_points.push(curve[3]);
+                new_points.push(match curve { [_, _, _, _explicit_element, ..] => _explicit_element });
             },
             ::core::option::Option::None => {
                 let t = F::from(0.5).unwrap();
@@ -280,10 +280,10 @@ where
     }
 
     let mut new_points = vec![];
-    let num_segments = points.len() / 3;
+    let num_segments = points.len().wrapping_div(3);
 
     for i in 0..num_segments {
-        let offset = i * 3;
+        let offset = i.wrapping_mul(3);
         get_points_on_bezier_curve_with_splitting(
             points,
             offset,
@@ -348,7 +348,7 @@ where
                         points.push(points_in[i]);
 
                         match {
-                            let _explicit_decision = ::core::primitive::bool::then_some(i == points_in.len() - 1, ());
+                            let _explicit_decision = ::core::primitive::bool::then_some(i == points_in.len().wrapping_sub(1), ());
                             _explicit_decision
                         } {
                             ::core::option::Option::Some(()) => {
@@ -361,12 +361,12 @@ where
                     let s = F::one() - curve_tightness;
                     out.push(points[0]);
 
-                    for i in 1..points.len() - 2 {
-                        let span = [points[i - 1], points[i], points[i + 1], points[i + 2]];
+                    for i in 1..points.len().wrapping_sub(2) {
+                        let span = [points[i.wrapping_sub(1)], points[i], points[i.wrapping_add(1)], points[i.wrapping_add(2)]];
                         let divisor = F::from(6).unwrap();
                         let [first_x, second_x] = bezier::cardinal_controls(span.map(|p| p.x), s, divisor);
                         let [first_y, second_y] = bezier::cardinal_controls(span.map(|p| p.y), s, divisor);
-                        let b_3 = points[i + 1];
+                        let b_3 = points[i.wrapping_add(1)];
                         out.push(point2(first_x, first_y));
                         out.push(point2(second_x, second_y));
                         out.push(b_3);

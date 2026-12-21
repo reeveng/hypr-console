@@ -12,8 +12,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 use super::outcomes::ClassSelectedPaint;
 use super::paint::ClassPaintBinding;
 
-/// Namespace and root titles retain their distinct Mermaid paint owners.
-/// Generic Text participates in author order and retains its own evidence key.
 #[derive(Debug, Clone, Default)]
 pub(super) struct ClassTitleThemePlan {
     pub(super) fill: ClassPaintBinding,

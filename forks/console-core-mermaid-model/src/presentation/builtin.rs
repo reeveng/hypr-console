@@ -8,10 +8,6 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A pinned family payload with a pure Mermaid-compatible JSON projection.
-///
-/// Membership is sealed to the canonical family data. Declared context affects projection shape;
-/// it does not authenticate source history or provide source-admission authority.
 pub trait BuiltinRenderSemantic: sealed::Sealed {
     fn compatibility_json(
         &self,
@@ -464,12 +460,6 @@ impl BuiltinRenderSemantic for crate::families::mindmap::MindmapDiagramRenderMod
 }
 
 impl RenderSemanticModel {
-    /// Projects this family-owned typed model into the public compatibility JSON shape.
-    ///
-    /// Built-in families delegate to their own lossless projector. This never reparses source;
-    /// custom adapters retain their explicitly named JSON boundary. Output facts held outside this
-    /// value default to their declared model shape. Use `PresentationDiagram::compatibility_json`
-    /// to retain the output shape frozen by source construction.
     pub fn compatibility_json(
         &self,
         meta: &PresentationMetadata,
@@ -479,10 +469,6 @@ impl RenderSemanticModel {
             .expect("a private operation control cannot be cancelled")
     }
 
-    /// Projects the public compatibility JSON while observing the caller's operation control.
-    ///
-    /// Output facts held in a parsed context use their manual defaults here. Parsed consumers use
-    /// `PresentationDiagram::compatibility_json_controlled` to retain the paired output shape.
     pub fn compatibility_json_controlled(
         &self,
         meta: &PresentationMetadata,

@@ -133,7 +133,7 @@ mod tests {
   use super::*;
 
   #[derive(Debug)]
-  enum Fault {
+  enum LayerError {
     Downstream,
   }
 
@@ -144,11 +144,11 @@ mod tests {
     let ran = Cell::new(false);
     let Ok(upstream) = Layer::scoped(
       |_: &mut ()| Ok("upstream"),
-      |service, exit: &Exit<(), Fault>| {
+      |service, exit: &Exit<(), LayerError>| {
         assert_eq!(service, "upstream");
         assert!(matches!(
           exit,
-          Exit::Failure(Cause::Fail(Fault::Downstream))
+          Exit::Failure(Cause::Fail(LayerError::Downstream))
         ));
         upstream_released.set(true);
 
@@ -156,13 +156,13 @@ mod tests {
       },
     );
     let Ok(downstream) = Layer::scoped(
-      |(_, context): &mut (&mut (), Context<&&str>)| -> Result<(), Fault> {
+      |(_, context): &mut (&mut (), Context<&&str>)| -> Result<(), LayerError> {
         let Ok(service) = context.service();
         assert_eq!(*service, "upstream");
 
-        Err(Fault::Downstream)
+        Err(LayerError::Downstream)
       },
-      |(), _exit: &Exit<(), Fault>| {
+      |(), _exit: &Exit<(), LayerError>| {
         downstream_released.set(true);
 
         Ok(())
@@ -177,7 +177,7 @@ mod tests {
 
     assert!(matches!(
       ended,
-      Exit::Failure(Cause::Fail(Fault::Downstream))
+      Exit::Failure(Cause::Fail(LayerError::Downstream))
     ));
     assert!(upstream_released.get());
     assert!(!downstream_released.get());

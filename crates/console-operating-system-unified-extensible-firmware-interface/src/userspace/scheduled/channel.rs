@@ -6,7 +6,7 @@ use console_kernel::document_store::OperationIdentifier;
 use console_kernel::interprocess_communication::{
   Call, Effect, Event, Packet, QueueCleanup, Receipt, RequestIdentifier, Slot, State,
 };
-use console_kernel_handles::{ChannelHandle, DirectPacket, HandleError, Kernel, PacketRoute};
+use console_kernel::handles::{ChannelHandle, DirectPacket, HandleError, Kernel, PacketRoute};
 
 use super::Error;
 
@@ -47,7 +47,7 @@ impl Channel {
     match next.effect {
       Some(Effect::Reserved) => {}
       None => return Ok(None),
-      Some(Effect::Received | Effect::Refunded { .. } | Effect::Taken(_)) => {
+      Some(Effect::Received | Effect::Refunded { .. } | Effect::Claimed(_)) => {
         return Err(Error::Transport);
       }
     }
@@ -73,7 +73,7 @@ impl Channel {
             self.state = delivered.state;
             Ok(Some(Delivery::Direct))
           }
-          None | Some(Effect::Reserved | Effect::Refunded { .. } | Effect::Taken(_)) => {
+          None | Some(Effect::Reserved | Effect::Refunded { .. } | Effect::Claimed(_)) => {
             Err(Error::Transport)
           }
         }
@@ -105,7 +105,7 @@ impl Channel {
         self.state = next.state;
         Ok(Receive::Arrived(packet))
       }
-      None | Some(Effect::Reserved | Effect::Refunded { .. } | Effect::Taken(_)) => {
+      None | Some(Effect::Reserved | Effect::Refunded { .. } | Effect::Claimed(_)) => {
         Err(Error::Transport)
       }
     }
@@ -173,7 +173,7 @@ impl Channel {
         cleanup: QueueCleanup::None,
         ..
       })
-      | Some(Effect::Reserved | Effect::Received | Effect::Taken(_))
+      | Some(Effect::Reserved | Effect::Received | Effect::Claimed(_))
       | None => {}
     }
 
@@ -187,7 +187,7 @@ impl Channel {
     self.state = next.state;
 
     match next.effect {
-      Some(Effect::Taken(outcome)) => Ok(Some(outcome)),
+      Some(Effect::Claimed(outcome)) => Ok(Some(outcome)),
       None => Ok(None),
       Some(Effect::Reserved | Effect::Received | Effect::Refunded { .. }) => {
         Err(Error::Transport)

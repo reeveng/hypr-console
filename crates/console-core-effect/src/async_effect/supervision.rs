@@ -21,7 +21,7 @@ impl Supervisor {
       reason = "the attempt callback marks readiness on the same run state that the supervisor advances after cleanup"
     )
   )]
-  pub fn supervise<A, E, R>(
+  pub fn boot<A, E, R>(
     self,
     open: Effect<A, E, R>,
     serve: impl Fn(A) -> Effect<(), E, R> + Send + Sync + 'static,

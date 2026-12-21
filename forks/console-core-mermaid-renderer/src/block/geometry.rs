@@ -170,11 +170,6 @@ impl BlockShapeGeometry {
         }
     }
 
-    /// Returns the geometric bounds of the emitted outline in diagram coordinates.
-    ///
-    /// Block layout stores the grid slot separately from the shape that Mermaid actually draws.
-    /// The latter is the source of truth for the SVG root viewport, because several shapes may
-    /// intentionally extend beyond their allocated slot.
     #[must_use]
     pub(crate) fn rendered_extents(&self) -> (f64, f64, f64, f64) {
         let (min_x, min_y, max_x, max_y) = boundary_extents(&self.boundary);
@@ -187,10 +182,6 @@ impl BlockShapeGeometry {
     }
 }
 
-/// Computes the intrinsic shape size used while the grid is choosing a common slot.
-///
-/// This is the equivalent of Mermaid's first `insertNode(..., positioned = false)` pass.  The
-/// returned dimensions are shape dimensions, not the eventual grid slot dimensions.
 #[must_use]
 pub(crate) fn natural_shape_size(
     block_type: &str,
@@ -1150,8 +1141,8 @@ fn intersect_polygon(
             y: points_element.y + translation.y + center.y,
         };
         let b = LayoutPoint {
-            x: points[(index + 1) % points.len()].x + translation.x + center.x,
-            y: points[(index + 1) % points.len()].y + translation.y + center.y,
+            x: points[index.wrapping_add(1) % points.len()].x + translation.x + center.x,
+            y: points[index.wrapping_add(1) % points.len()].y + translation.y + center.y,
         };
         let ex = b.x - a.x;
         let ey = b.y - a.y;

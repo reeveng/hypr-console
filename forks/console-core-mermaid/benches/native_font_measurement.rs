@@ -23,7 +23,6 @@ fn context(cache_entries: usize) -> NativeFontContext {
     NativeFontOptions::default()
         .with_font_file(Path::new(env!("CARGO_MANIFEST_DIR")).join(FONT))
         .with_limits(NativeFontLimits {
-            // Criterion can issue more operations than a single production request.
             max_measurements: usize::MAX,
             max_cache_entries: cache_entries,
             ..Default::default()
@@ -57,8 +56,6 @@ fn native_probe(context: &NativeFontContext, text: &str, style: &TextStyle, wrap
 }
 
 fn report_allocations<T>(name: &str, operation: impl FnOnce() -> T) {
-    // Report one operation separately from Criterion's timing loop. These are allocator live
-    // bytes, not process RSS; setup retained before the snapshot is excluded from peak growth.
     let snapshot = ALLOCATOR.begin_measurement();
     let started = Instant::now();
     let output = black_box(operation());
@@ -101,7 +98,6 @@ fn benchmark_batched<I, O>(
 }
 
 fn flowchart_source(batch: usize) -> String {
-    // Change every label, including groups, while retaining the fixture's graph topology.
     let diagram = FLOWCHART
         .replace("[Service ", &format!("[Batch {batch} service "))
         .replace("[Group ", &format!("[Batch {batch} group "));
@@ -130,7 +126,6 @@ fn render_flowchart(renderer: &Renderer, source: &str, request: &SvgRequest) -> 
 }
 
 fn render_thread_batch(renderer: &Renderer, sources: &[String], request: &SvgRequest, jobs: usize) {
-    // This includes thread creation/join, not CLI I/O, parsing arguments or publication.
     thread::scope(|scope| {
         for worker in 0..jobs {
             scope.spawn(move || {
@@ -144,7 +139,6 @@ fn render_thread_batch(renderer: &Renderer, sources: &[String], request: &SvgReq
 
 fn bench_native_font_measurement(c: &mut Criterion) {
     ALLOCATOR.stop_measurement();
-    // Each acquisition reloads a new context. This does not flush the operating system file cache.
     benchmark(c, "native_font/context_acquisition", || context(1024));
 
     let native = context(1024);
@@ -229,8 +223,6 @@ fn bench_native_font_measurement(c: &mut Criterion) {
         );
     }
 
-    // A fresh cache is acquired outside timing. The first render primes the reused context;
-    // the timed render has wholly different labels. Reset per iteration bounds retained cache.
     let prime_source = flowchart_source(0);
     let unique_source = flowchart_source(1);
     benchmark_batched(
@@ -247,8 +239,6 @@ fn bench_native_font_measurement(c: &mut Criterion) {
         },
     );
 
-    // Acquisition is inside timing; source construction and the reused renderer are outside.
-    // This is cold font context + SVG render, not cold process or cold OS filesystem cache.
     benchmark_batched(
         c,
         "native_font/whole_flowchart_cold_context/native",
@@ -266,8 +256,6 @@ fn bench_native_font_measurement(c: &mut Criterion) {
     let working_set: Vec<_> = (0..8)
         .map(|index| format!("Later batch label {index}"))
         .collect();
-    // Fill beyond capacity outside timing, then repeat a new working set that fits capacity.
-    // The batch measures 64 probes and exposes admission-only versus replacement policies.
     benchmark_batched(
         c,
         "native_font/cache_saturated_repeated_working_set/native",

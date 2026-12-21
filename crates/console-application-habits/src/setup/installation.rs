@@ -22,7 +22,7 @@ fn write(paths: &Paths) -> Result<()> {
   let local;
   let installed = match SuffixMatch::from(exe.ends_with(packaged)) {
     SuffixMatch::Found => &exe,
-    SuffixMatch::Missing => {
+    SuffixMatch::NotFound => {
       local = paths.home.join(".local/bin").join(env!("CARGO_BIN_NAME"));
       let read = LocalFiles::run(console_core_atomic_writes::filesystem::read(&exe))?;
       LocalFiles::run(whole_with_folders_and_permissions(
@@ -73,14 +73,14 @@ pub fn install(paths: &Paths) -> Result<()> {
 
 enum SuffixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for SuffixMatch {
   fn from(suffix_matches: bool) -> Self {
     match suffix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

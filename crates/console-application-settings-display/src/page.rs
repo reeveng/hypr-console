@@ -1,103 +1,32 @@
 //! The Display settings tab, including the home screen grid.
 
-use std::cmp::Ordering;
 use std::fmt;
 
 use console_compositor::HyprctlError;
 use console_compositor::setup::{Output, Outputs};
 use console_compositor::socket::Connection;
-use console_core_atomic_writes::{LocalFiles, Writer};
+use console_core_atomic_writes::Writer;
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
-use console_core_places::LocalPlaces;
+
 use console_home_screen::Unkept;
 use console_home_screen::shape::{self, Shape};
-use console_night_light::NightShift;
-use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
+
+use console_panel_user_interface::before::{self, ObservationServices};
 use console_panel_user_interface::door::{self, PadInput};
-use console_panel_user_interface::page::{Level, Page};
+use console_panel_user_interface::page::Page;
 use console_program_contract::{Effect, Event};
 
-use console_application_settings_controls::rows::{adjustment, computed};
+use console_application_settings_controls::rows::{adjustment, computed, with_preview};
 use console_application_settings_navigation::Navigation;
 use console_application_settings_navigation::choosing::{SettingsEffect, SettingsEvent};
 use console_application_settings_navigation::press;
 
-use crate::learned::{self, Following};
-use crate::rows::{ScreenScale, screen_rows};
-use crate::{display, light, screen, size, turning};
+use crate::rows::{ScreenScale, screen_rows_with};
+use crate::{display, size, turning};
 
-fn brightness() -> Result<Option<i32>, Never> {
-  let Ok(panel) = screen::LocalFiles::run(screen::here());
+pub(super) const SCREENS: &str = "screens";
 
-  let panel_2 = match panel {
-    Some(matched_panel) => matched_panel,
-    ::core::option::Option::None => return Ok(None),
-  };
-
-  let Ok(now) = screen::LocalFiles::run(panel_2.now());
-
-  Ok(now.map(|now_2| {
-    let Ok(points) = panel_2.as_points(now_2);
-    let Ok(percent) = fitted(points);
-    percent
-  }))
-}
-
-fn dim() -> Result<Level, Never> {
-  adjustment(|step| {
-    let way = match step.cmp(&0) {
-      Ordering::Greater => screen::Way::Up,
-      Ordering::Less | Ordering::Equal => screen::Way::Down,
-    };
-
-    let Ok(panel) = screen::LocalFiles::run(screen::here());
-
-    match panel {
-      Some(panel_2) => {
-        let Ok(now) = screen::LocalFiles::run(panel_2.now());
-
-        match now {
-          Some(now_2) => {
-            let Ok(going) = panel_2.step_from(now_2, way);
-
-            let ::core::result::Result::Ok(_) = screen::LocalFiles::run(panel_2.set(going));
-          }
-          None => {}
-        }
-      }
-      None => {}
-    }
-  })
-}
-
-fn warmth() -> Result<NightShift, Never> {
-  use console_core_atomic_writes::Effect;
-  use console_night_light::Standing;
-
-  let Ok(preference) = console_night_light::load_for_user().run(&mut (LocalPlaces, LocalFiles));
-
-  match preference {
-    Some((_home, Standing::Loaded(warmth))) => Ok(warmth),
-    Some((home, Standing::Invalid(fault))) => {
-      let Ok(at) = console_night_light::at(&home);
-
-      console_core_logging::warn!(
-        "settings-panel: {} says whether the screen follows the clock, and it will not \
-                 be read: {fault}. The row is drawn as though it were following, which is what a \
-                 machine no one has told does.",
-        at.display()
-      );
-
-      Ok(NightShift::Scheduled)
-    }
-    None => Ok(NightShift::Scheduled),
-  }
-}
-
-const SCREENS: &str = "screens";
-
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_outputs<Compositor: Connection, Observations: ObservationServices>()
 -> impl console_compositor::Effect<Vec<Output>, HyprctlError, (Compositor, Observations)> {
   |(compositor, observations): &mut (Compositor, Observations)| {
@@ -109,7 +38,7 @@ pub fn read_outputs<Compositor: Connection, Observations: ObservationServices>()
   }
 }
 
-fn refreshed_outputs(
+pub(super) fn refreshed_outputs(
   read: impl FnOnce() -> Result<Vec<Output>, HyprctlError>,
 ) -> Result<Vec<Output>, Never> {
   Ok(match read() {
@@ -136,26 +65,6 @@ fn screen_orientation(
   })
 }
 
-fn room() -> Result<Option<Following>, Never> {
-  let Ok(found) = LocalFiles::run(light::here());
-
-  match found {
-    Some(_a_machine_with_eyes) => {}
-    None => return Ok(None),
-  }
-
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
-
-  let home_3 = match home {
-    Some(home_2) => home_2,
-    None => return Ok(None),
-  };
-
-  let Ok(following) = LocalFiles::run(learned::following(&home_3));
-
-  Ok(Some(following))
-}
-
 fn primary_screen(outputs: &[Output]) -> Result<Option<console_screen::Screen>, Never> {
   let Ok(primary) = display::selected(outputs, None);
 
@@ -165,17 +74,19 @@ fn primary_screen(outputs: &[Output]) -> Result<Option<console_screen::Screen>, 
   }
 }
 
-fn display_rows(
+fn display_rows<P: crate::DisplaySettings>(
   held: &Navigation,
   outputs: &[Output],
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(brightness) = brightness();
-  let Ok(warmth) = warmth();
+  let Ok(brightness) = P::brightness();
+  let Ok(warmth) = P::warmth();
   let Ok(primary) = primary_screen(outputs);
   let Ok((_, shape)) = screen_orientation(primary.as_ref());
-  let Ok(home) = home_rows(held, shape);
-  let Ok(dim) = dim();
-  let Ok(room) = room();
+  let Ok(home) = home_rows::<P>(held, shape);
+  let Ok(dim) = adjustment(|step| {
+    let Ok(()) = P::adjust(step);
+  });
+  let Ok(room) = P::following();
 
   let selected = match held.address.get() {
     Ok(state) => state.display,
@@ -192,7 +103,7 @@ fn display_rows(
     match optional_output {
       Some(matched_output) => matched_output,
       ::core::option::Option::None => {
-        return screen_rows(brightness, dim, room, warmth, None, home);
+        return screen_rows_with::<P>(brightness, dim, room, warmth, None, home);
       }
     }
   };
@@ -202,7 +113,7 @@ fn display_rows(
     let Ok(()) = press(&address, SettingsEvent::SelectDisplay(connector), showing);
   });
   let mut rows = vec![selector];
-  let Ok(settings) = display::rows::settings(output, outputs);
+  let Ok(settings) = P::monitor_settings(output, outputs);
   rows.extend(settings);
 
   let Ok(screen) = display::screen(output);
@@ -215,13 +126,15 @@ fn display_rows(
       turn,
     }
   });
-  let Ok(controls) = screen_rows(brightness, dim, room, warmth, scale, home);
+  let Ok(controls) = screen_rows_with::<P>(brightness, dim, room, warmth, scale, home);
   rows.extend(controls);
 
   Ok(rows)
 }
 
-fn home_standing(compositor: &mut impl Connection) -> Result<console_screen::Shape, Never> {
+pub(super) fn home_standing(
+  compositor: &mut impl Connection,
+) -> Result<console_screen::Shape, Never> {
   let observed = console_compositor::Effect::run(console_home_screen::standing(), compositor);
 
   Ok(match observed {
@@ -232,30 +145,6 @@ fn home_standing(compositor: &mut impl Connection) -> Result<console_screen::Sha
       console_screen::Shape::Wider
     }
   })
-}
-
-fn home_shape() -> Result<Shape, Never> {
-  let Ok(standing) = home_standing(&mut console_screen::LocalCompositor::default());
-
-  home_shape_at(standing)
-}
-
-fn home_shape_at(standing: console_screen::Shape) -> Result<Shape, Never> {
-  let Ok(hers) = LocalPlaces::run(console_core_places::home());
-
-  let home = match hers {
-    Some(home) => home,
-    None => return Shape::usual(standing),
-  };
-
-  match LocalFiles::run(console_home_screen::grid(&home, standing)) {
-    Ok(grid) => Ok(grid),
-    Err(fault) => {
-      console_core_logging::warn!("settings-panel: {fault}");
-
-      Shape::usual(standing)
-    }
-  }
 }
 
 #[derive(Debug)]
@@ -279,7 +168,7 @@ impl fmt::Display for HomeGridError {
 
 impl std::error::Error for HomeGridError {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn home_set<
   Compositor: Connection,
   Files: Writer,
@@ -299,16 +188,16 @@ pub fn home_set<
   }
 }
 
-fn home_rows(
+fn home_rows<P: crate::DisplaySettings>(
   held: &Navigation,
   standing: console_screen::Shape,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let across = held.clone();
   let down = held.clone();
-  let Ok(shape) = home_shape_at(standing);
+  let Ok(shape) = P::grid(Some(standing));
 
   let Ok(cross) = adjustment(move |step| {
-    let Ok(shape_2) = home_shape();
+    let Ok(shape_2) = P::grid(None);
     let Ok(()) = grid(
       &across,
       SettingsEvent::Across {
@@ -318,7 +207,7 @@ fn home_rows(
     );
   });
   let Ok(descend) = adjustment(move |step| {
-    let Ok(shape_3) = home_shape();
+    let Ok(shape_3) = P::grid(None);
     let Ok(()) = grid(
       &down,
       SettingsEvent::Down {
@@ -385,52 +274,36 @@ pub fn page(
   looking: &Navigation,
   read_outputs: impl Fn() -> Result<Vec<Output>, HyprctlError> + Send + Sync + 'static,
 ) -> Result<Page, Never> {
+  with_outputs::<console_application_settings_controls::Linux>(title, looking, move || {
+    refreshed_outputs(&read_outputs)
+  })
+}
+
+pub fn page_with<P: crate::DisplaySettings>(
+  title: &str,
+  looking: &Navigation,
+) -> Result<Page, Never> {
+  with_outputs::<P>(title, looking, P::outputs)
+}
+
+fn with_outputs<P: crate::DisplaySettings>(
+  title: &str,
+  looking: &Navigation,
+  read: impl Fn() -> Result<Vec<Output>, Never> + Send + Sync + 'static,
+) -> Result<Page, Never> {
   let sizing = looking.clone();
   let drawing = looking.clone();
 
   let Ok(asked) = computed(move || {
-    let Ok(outputs) = refreshed_outputs(&read_outputs);
+    let Ok(outputs) = read();
 
-    display_rows(&drawing, &outputs)
+    display_rows::<P>(&drawing, &outputs)
   });
-  let Ok(page) = Page::new(title, asked);
-
-  let Ok(page_2) = page.meanwhile(move || {
-    let Ok(screens) = LocalObservations::run(last(SCREENS));
-    let outputs = match console_compositor::read(Outputs, &screens) {
-      Ok(outputs) => outputs,
-      Err(_missing_or_invalid_cache) => Vec::new(),
-    };
-    let Ok(rows) = display_rows(&sizing, &outputs);
-
-    rows
+  let Ok(page) = with_preview(title, asked, move || {
+    let Ok(outputs) = P::cached_outputs();
+    display_rows::<P>(&sizing, &outputs)
   });
-  page_2.with_subscription(console_program_contract::EventGroup::Compositor, |line| {
-    use console_compositor::events::{CompositorEvent, OutputChange};
-    use console_events::again::Worth;
-    let Ok(event) = console_compositor::events::read(line);
-    let Ok(outputs) = console_compositor::events::outputs_changed(line);
-    Ok(match (outputs, event) {
-      (OutputChange::Changed, _)
-      | (OutputChange::Unchanged, CompositorEvent::ConfigurationReloaded) => Worth::Querying,
-      (
-        OutputChange::Unchanged,
-        CompositorEvent::WindowOpened(_)
-        | CompositorEvent::WindowClosed(_)
-        | CompositorEvent::WindowRenamed(_)
-        | CompositorEvent::WindowMoved
-        | CompositorEvent::WindowFloated
-        | CompositorEvent::WindowPinned
-        | CompositorEvent::WindowFilled
-        | CompositorEvent::WindowFocused
-        | CompositorEvent::LayerOpened
-        | CompositorEvent::LayerClosed
-        | CompositorEvent::WorkspaceChanged
-        | CompositorEvent::ScreenFocused
-        | CompositorEvent::Ignored,
-      ) => Worth::Ignoring,
-    })
-  })
+  page.with_subscription(console_program_contract::EventGroup::Compositor, P::changed)
 }
 
 #[cfg(test)]

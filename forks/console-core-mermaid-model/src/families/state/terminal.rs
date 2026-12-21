@@ -17,11 +17,6 @@ enum StateTerminalOwner<'a> {
     Render(&'a StateDiagramRenderModel),
 }
 
-/// Paired borrowed State owner for terminal graph and complete fallback consumers.
-///
-/// Serialization retains the flat statement document and document references in state records.
-/// Full owners retain their typed node and edge fields. Unlike Mermaid compatibility JSON,
-/// this shape does not duplicate nested documents or synthesize config, look, or theme values.
 #[derive(Clone, Copy, Debug)]
 pub struct StateTerminalView<'a> {
     owner: StateTerminalOwner<'a>,
@@ -70,7 +65,6 @@ impl<'a> StateTerminalView<'a> {
         }
     }
 
-    /// Counts this complete serialized shape, retaining the authored logical nesting bound.
     #[must_use]
     pub fn complexity(self) -> ModelComplexity {
         let mut complexity = ModelComplexity::from_serializable(&self);
@@ -135,7 +129,7 @@ impl Serialize for FullStateNodes<'_> {
 struct FullStateNode<'a> {
     #[serde(flatten)]
     node: &'a StateDiagramRenderNode,
-    // Detached full models may have authored direction provenance without a document.
+
     #[serde(rename = "explicitDir", skip_serializing_if = "Option::is_none")]
     explicit_dir: Option<bool>,
 }
@@ -260,7 +254,6 @@ pub struct StateTerminalNode<'a> {
     pub explicit_dir: Option<bool>,
     pub shape: &'a str,
     pub position: Option<&'a str>,
-    /// Detached render models may carry an additional authored terminal style.
     pub label_style: &'a str,
 }
 
@@ -309,7 +302,6 @@ pub struct StateTerminalEdge<'a> {
     pub end: &'a str,
     pub classes: &'a str,
     pub label: &'a str,
-    /// Validated for detached render models; canonical edges have no visual arrow selector.
     pub arrow_type_end: &'a str,
 }
 

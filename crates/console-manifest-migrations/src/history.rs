@@ -28,6 +28,7 @@ mod at_1795535160;
 mod at_1795614091;
 mod at_1795621878;
 mod at_1795729529;
+mod at_1797713935;
 
 use crate::sweeping::Migration;
 
@@ -54,6 +55,7 @@ pub const EVERY: &[Migration] = &[
   at_1795614091::MIGRATION,
   at_1795621878::MIGRATION,
   at_1795729529::MIGRATION,
+  at_1797713935::MIGRATION,
 ];
 
 pub const CRATE: &str = "crates/console-manifest-migrations";
@@ -73,6 +75,16 @@ mod tests {
     let moments: Vec<Moment> = EVERY.iter().map(|one| one.moment).collect();
 
     assert!(moments.windows(2).all(|pair| pair.first() < pair.last()));
+  }
+
+  #[test]
+  fn only_upgrades_retire_wvkbd_after_installing_the_console_keyboard() {
+    use crate::sweeping::{FirstApply, Step, Timing};
+
+    let keyboard = at_1797713935::MIGRATION;
+    assert_eq!(keyboard.first_apply(), Ok(FirstApply::Remember));
+    assert_eq!(keyboard.timing(), Ok(Timing::AfterDeployment));
+    assert_eq!(keyboard.steps, &[Step::RemovePackage("wvkbd")]);
   }
 
   #[test]

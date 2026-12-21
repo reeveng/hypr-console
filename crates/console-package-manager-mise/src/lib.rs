@@ -63,7 +63,7 @@ impl ToolService for LocalTools {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn command<Tools: ToolService>(
   project: &Path,
   operation: Operation<'_>,

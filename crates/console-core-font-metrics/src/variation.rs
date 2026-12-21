@@ -1,7 +1,6 @@
 //! Axes of variation in a variable font.
 
 use alloc::vec;
-use alloc::vec::Vec;
 use console_core_font_reading::{
   FontRef, TableProvider,
   tables::avar::Avar,
@@ -15,99 +14,118 @@ use crate::{
   string::NameId,
 };
 
-/// Axis of variation in a variable font.
-///
-/// In variable fonts, an axis usually refers to a single aspect of a
-/// typeface's design that can be altered by the user.
-///
-/// See <https://fonts.google.com/knowledge/glossary/axis_in_variable_fonts>
+#[doc = " Axis of variation in a variable font."]
+#[doc = ""]
+#[doc = " In variable fonts, an axis usually refers to a single aspect of a"]
+#[doc = " typeface's design that can be altered by the user."]
+#[doc = ""]
+#[doc = " See <https://fonts.google.com/knowledge/glossary/axis_in_variable_fonts>"]
 #[derive(Clone)]
 pub struct Axis {
-  index: usize,
+  index: u64,
   record: fvar::VariationAxisRecord,
 }
 
 impl Axis {
-  /// Returns the tag that identifies the axis.
-  pub fn tag(&self) -> Tag {
+  #[doc = " Returns the tag that identifies the axis."]
+  #[must_use]
+  pub fn tag(&self) -> core::result::Result<Tag, console_core_never::Never> {
     let Ok(axis_tag) = self.record.axis_tag();
 
-    axis_tag
+    Ok(axis_tag)
   }
 
-  /// Returns the index of the axis in its owning collection.
-  pub fn index(&self) -> usize {
-    self.index
+  #[doc = " Returns the index of the axis in its owning collection."]
+  #[must_use]
+  pub fn index(
+    &self,
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
+    let Ok(index) = console_core_number_conversion::index(self.index);
+
+    Ok(index)
   }
 
-  /// Returns the localized string identifier for the name of the axis.
-  pub fn name_id(&self) -> NameId {
+  #[doc = " Returns the localized string identifier for the name of the axis."]
+  #[must_use]
+  pub fn name_id(&self) -> core::result::Result<NameId, console_core_never::Never> {
     let Ok(axis_name_id) = self.record.axis_name_id();
 
-    axis_name_id
+    Ok(axis_name_id)
   }
 
-  /// Returns true if the axis should be hidden in user interfaces.
-  pub fn is_hidden(&self) -> bool {
+  #[doc = " Returns true if the axis should be hidden in user interfaces."]
+  #[must_use]
+  pub fn is_hidden(
+    &self,
+  ) -> core::result::Result<crate::explicit_answers::Visibility, console_core_never::Never> {
     const AXIS_HIDDEN_FLAG: u16 = 0x1;
     let Ok(flags) = self.record.flags();
 
-    flags & AXIS_HIDDEN_FLAG != 0
+    Ok(crate::explicit_answers::Visibility::from(
+      flags & AXIS_HIDDEN_FLAG != 0,
+    ))
   }
 
-  /// Returns the minimum value of the axis.
-  pub fn min_value(&self) -> f32 {
-    ({
-      let Ok(min_value) = self.record.min_value();
-      let Ok(value) = min_value.to_f64();
-      value
-    }) as _
+  #[doc = " Returns the minimum value of the axis."]
+  #[must_use]
+  pub fn min_value(&self) -> core::result::Result<f32, console_core_never::Never> {
+    let Ok(min_value) = self.record.min_value();
+    min_value.to_f32()
   }
 
-  /// Returns the default value of the axis.
-  pub fn default_value(&self) -> f32 {
-    ({
-      let Ok(default_value) = self.record.default_value();
-      let Ok(value) = default_value.to_f64();
-      value
-    }) as _
+  #[doc = " Returns the default value of the axis."]
+  #[must_use]
+  pub fn default_value(&self) -> core::result::Result<f32, console_core_never::Never> {
+    let Ok(default_value) = self.record.default_value();
+    default_value.to_f32()
   }
 
-  /// Returns the maximum value of the axis.
-  pub fn max_value(&self) -> f32 {
-    ({
-      let Ok(max_value) = self.record.max_value();
-      let Ok(value) = max_value.to_f64();
-      value
-    }) as _
+  #[doc = " Returns the maximum value of the axis."]
+  #[must_use]
+  pub fn max_value(&self) -> core::result::Result<f32, console_core_never::Never> {
+    let Ok(max_value) = self.record.max_value();
+    max_value.to_f32()
   }
 
-  /// Returns a normalized coordinate for the given user coordinate.
-  ///
-  /// The value will be clamped to the range specified by the minimum
-  /// and maximum values.
-  ///
-  /// This does not apply any axis variation remapping.
-  pub fn normalize(&self, coord: f32) -> NormalizedCoord {
-    ({
-      let Ok(value) = self
-        .record
-        .normalize({
-          let Ok(value) = Fixed::from_f64(f64::from(coord));
-          value
-        })
-        .to_f2dot14();
-      value
-    })
+  #[doc = " Returns a normalized coordinate for the given user coordinate."]
+  #[doc = ""]
+  #[doc = " The value will be clamped to the range specified by the minimum"]
+  #[doc = " and maximum values."]
+  #[doc = ""]
+  #[doc = " This does not apply any axis variation remapping."]
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit067_no_unit_less_quantity",
+    expect(
+      explicit067_no_unit_less_quantity,
+      reason = "The selected variation axis defines the numeric domain of this coordinate"
+    )
+  )]
+  pub fn normalize(
+    &self,
+    coord: f32,
+  ) -> core::result::Result<NormalizedCoord, console_core_never::Never> {
+    let Ok(value) = self
+      .record
+      .normalize({
+        let Ok(value) = Fixed::from_f64(f64::from(coord));
+        value
+      })
+      .to_f2dot14();
+
+    Ok(value)
   }
 }
 
-/// Collection of axes in a variable font.
-///
-/// Converts user ([fvar](https://learn.microsoft.com/en-us/typography/opentype/spec/fvar))
-/// locations to normalized locations. See [`Self::location`].
-///
-/// See the [`Axis`] type for more detail.
+#[doc = " Collection of axes in a variable font."]
+#[doc = ""]
+#[doc = " Converts user ([fvar](https://learn.microsoft.com/en-us/typography/opentype/spec/fvar))"]
+#[doc = " locations to normalized locations. See [`Self::location`]."]
+#[doc = ""]
+#[doc = " See the [`Axis`] type for more detail."]
 #[derive(Clone)]
 pub struct AxisCollection<'a> {
   fvar: Option<Fvar<'a>>,
@@ -115,107 +133,189 @@ pub struct AxisCollection<'a> {
 }
 
 impl<'a> AxisCollection<'a> {
-  /// Creates a new axis collection from the given font.
-  pub fn new(font: &FontRef<'a>) -> Self {
-    let fvar = font.fvar().ok();
-    let avar = font.avar().ok();
-    Self { fvar, avar }
+  #[doc = " Creates a new axis collection from the given font."]
+  #[must_use]
+  pub fn new(font: &FontRef<'a>) -> core::result::Result<Self, console_core_never::Never> {
+    let fvar = match font.fvar() {
+      Ok(value) => Some(value),
+      Err(_missing_fvar_table) => None,
+    };
+    let avar = match font.avar() {
+      Ok(value) => Some(value),
+      Err(_missing_avar_table) => None,
+    };
+
+    Ok(Self { fvar, avar })
   }
 
-  /// Returns the number of variation axes in the font.
-  pub fn len(&self) -> usize {
-    self
-      .fvar
-      .as_ref()
-      .map(|fvar| {
-        ({
-          let Ok(axis_count) = fvar.axis_count();
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(axis_count);
-          migrated_value
-        })
+  #[doc = " Returns the number of variation axes in the font."]
+  #[must_use]
+  #[expect(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the named Emptiness outcome"
+  )]
+  pub fn len(
+    &self,
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
+    Ok(
+      match self.fvar.as_ref().map(|fvar| {
+        let Ok(axis_count) = fvar.axis_count();
+        let Ok(migrated_value) = console_core_number_conversion::index(axis_count);
+        migrated_value
+      }) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 0,
+      },
+    )
+  }
+
+  #[doc = " Returns true if the collection is empty."]
+  #[must_use]
+  pub fn is_empty(
+    &self,
+  ) -> core::result::Result<crate::explicit_answers::Emptiness, console_core_never::Never> {
+    Ok(crate::explicit_answers::Emptiness::from(
+      (match self.len() {
+        Ok(position) => position,
+      }) == 0,
+    ))
+  }
+
+  #[doc = " Returns the axis at the given index."]
+  #[must_use]
+  pub fn get(
+    &self,
+    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> core::result::Result<Option<Axis>, console_core_never::Never> {
+    let checked_value = match self.fvar.as_ref() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let record = match ::core::option::Option::<&_>::copied(
+      (match match checked_value.axes() {
+        Ok(value) => Some(value),
+        Err(_invalid_axes) => None,
+      } {
+        Some(explicit_value) => explicit_value,
+        None => return Ok(None),
       })
-      .unwrap_or(0)
+      .get({
+        let Ok(position) = console_core_number_conversion::index(index);
+        position
+      }),
+    ) {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(index);
+
+    Ok(Some(Axis {
+      index: fixed_index,
+      record,
+    }))
   }
 
-  /// Returns true if the collection is empty.
-  pub fn is_empty(&self) -> bool {
-    self.len() == 0
+  #[doc = " Returns the axis with the given tag."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " let Ok(opsz) = Tag::new(b\"opsz\");"]
+  #[doc = " assert_eq!(font.axes().get_by_tag(opsz).map(|axis| axis.tag()), Some(opsz));"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  #[must_use]
+  pub fn get_by_tag(
+    &self,
+    tag: Tag,
+  ) -> core::result::Result<Option<Axis>, console_core_never::Never> {
+    Ok(
+      ({
+        let Ok(explicit_value) = self.iter();
+        explicit_value
+      })
+      .find(|axis| {
+        ({
+          let Ok(explicit_value) = axis.tag();
+          explicit_value
+        }) == tag
+      }),
+    )
   }
 
-  /// Returns the axis at the given index.
-  pub fn get(&self, index: usize) -> Option<Axis> {
-    let record = *(self.fvar.as_ref()?.axes().ok()?.get(index))?;
-    Some(Axis { index, record })
-  }
-
-  /// Returns the axis with the given tag.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// let Ok(opsz) = Tag::new(b"opsz");
-  /// assert_eq!(font.axes().get_by_tag(opsz).map(|axis| axis.tag()), Some(opsz));
-  /// # }
-  /// ```
-  pub fn get_by_tag(&self, tag: Tag) -> Option<Axis> {
-    self.iter().find(|axis| axis.tag() == tag)
-  }
-
-  /// Given an iterator of variation settings in user space, computes an
-  /// ordered sequence of normalized coordinates.
-  ///
-  /// * Setting selectors that don't match an axis are ignored.
-  /// * Setting values are clamped to the range of their associated axis
-  ///   before normalization.
-  /// * If more than one setting for an axis is provided, the last one is
-  ///   used.
-  /// * Omitted settings are set to 0.0, representing the default position
-  ///   in variation space.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// let location = font.axes().location([("wght", 250.0), ("wdth", 75.0)]);
-  /// # }
-  /// ```
-  pub fn location<I>(&self, settings: I) -> Location
+  #[doc = " Given an iterator of variation settings in user space, computes an"]
+  #[doc = " ordered sequence of normalized coordinates."]
+  #[doc = ""]
+  #[doc = " * Setting selectors that don't match an axis are ignored."]
+  #[doc = " * Setting values are clamped to the range of their associated axis"]
+  #[doc = "   before normalization."]
+  #[doc = " * If more than one setting for an axis is provided, the last one is"]
+  #[doc = "   used."]
+  #[doc = " * Omitted settings are set to 0.0, representing the default position"]
+  #[doc = "   in variation space."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " let location = font.axes().location([(\"wght\", 250.0), (\"wdth\", 75.0)]);"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  #[must_use]
+  pub fn location<I>(
+    &self,
+    settings: I,
+  ) -> core::result::Result<Location, console_core_never::Never>
   where
     I: IntoIterator,
     I::Item: Into<VariationSetting>,
   {
-    let mut location = Location::new(self.len());
-    self.location_to_slice(settings, location.coords_mut());
-    location
+    let Ok(mut location) = Location::new(match self.len() {
+      Ok(position) => position,
+    });
+    let Ok(()) = self.location_to_slice(settings, {
+      let Ok(explicit_value) = location.coords_mut();
+      explicit_value
+    });
+
+    Ok(location)
   }
 
-  /// Given an iterator of variation settings in user space, computes an
-  /// ordered sequence of normalized coordinates and stores them in the
-  /// target slice.
-  ///
-  /// * Setting selectors that don't match an axis are ignored.
-  /// * Setting values are clamped to the range of their associated axis
-  ///   before normalization.
-  /// * If more than one setting for an axis is provided, the last one is
-  ///   used.
-  /// * If no setting for an axis is provided, the associated coordinate is
-  ///   set to the normalized value 0.0, representing the default position
-  ///   in variation space.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// let axes = font.axes();
-  /// let mut location = vec![NormalizedCoord::default(); axes.len()];
-  /// axes.location_to_slice([("wght", 250.0), ("wdth", 75.0)], &mut location);
-  /// # }
-  /// ```
-  pub fn location_to_slice<I>(&self, settings: I, location: &mut [NormalizedCoord])
+  #[doc = " Given an iterator of variation settings in user space, computes an"]
+  #[doc = " ordered sequence of normalized coordinates and stores them in the"]
+  #[doc = " target slice."]
+  #[doc = ""]
+  #[doc = " * Setting selectors that don't match an axis are ignored."]
+  #[doc = " * Setting values are clamped to the range of their associated axis"]
+  #[doc = "   before normalization."]
+  #[doc = " * If more than one setting for an axis is provided, the last one is"]
+  #[doc = "   used."]
+  #[doc = " * If no setting for an axis is provided, the associated coordinate is"]
+  #[doc = "   set to the normalized value 0.0, representing the default position"]
+  #[doc = "   in variation space."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " let axes = font.axes();"]
+  #[doc = " let mut location = vec![NormalizedCoord::default(); axes.len()];"]
+  #[doc = " axes.location_to_slice([(\"wght\", 250.0), (\"wdth\", 75.0)], &mut location);"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  pub fn location_to_slice<I>(
+    &self,
+    settings: I,
+    location: &mut [NormalizedCoord],
+  ) -> core::result::Result<(), console_core_never::Never>
   where
     I: IntoIterator,
     I::Item: Into<VariationSetting>,
@@ -226,7 +326,9 @@ impl<'a> AxisCollection<'a> {
           self.avar.as_ref(),
           settings
             .into_iter()
-            .map(|setting| setting.into())
+            .map(
+              <_ as ::core::convert::Into<crate::setting::Setting<::core::primitive::f32>>>::into,
+            )
             .map(|setting| {
               (
                 setting.selector,
@@ -242,40 +344,56 @@ impl<'a> AxisCollection<'a> {
       None => {
         location.fill(NormalizedCoord::default());
       }
-    }
+    };
+
+    Ok(())
   }
 
-  /// Given an iterator of variation settings in user space, returns a
-  /// new iterator yielding those settings that are valid for this axis
-  /// collection.
-  ///
-  /// * Setting selectors that don't match an axis are dropped.
-  /// * If more than one setting for an axis is provided, the last one is
-  ///   retained.
-  /// * Setting values are clamped to the range of their associated axis.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// // Assuming a font contains a single "wght" (weight) axis with range
-  /// // 100-900:
-  /// let axes = font.axes();
-  /// let filtered: Vec<_> = axes
-  ///     .filter([("wght", 400.0), ("opsz", 100.0), ("wght", 1200.0)])
-  ///     .collect();
-  /// // The first "wght" and "opsz" settings are dropped and the final
-  /// // "wght" axis is clamped to the maximum value of 900.
-  /// assert_eq!(&filtered, &[("wght", 900.0).into()]);
-  /// # }
-  /// ```
-  pub fn filter<I>(&self, settings: I) -> impl Iterator<Item = VariationSetting> + Clone
+  #[doc = " Given an iterator of variation settings in user space, returns a"]
+  #[doc = " new iterator yielding those settings that are valid for this axis"]
+  #[doc = " collection."]
+  #[doc = ""]
+  #[doc = " * Setting selectors that don't match an axis are dropped."]
+  #[doc = " * If more than one setting for an axis is provided, the last one is"]
+  #[doc = "   retained."]
+  #[doc = " * Setting values are clamped to the range of their associated axis."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " // Assuming a font contains a single \"wght\" (weight) axis with range"]
+  #[doc = " // 100-900:"]
+  #[doc = " let axes = font.axes();"]
+  #[doc = " let filtered: Vec<_> = axes"]
+  #[doc = "     .filter([(\"wght\", 400.0), (\"opsz\", 100.0), (\"wght\", 1200.0)])"]
+  #[doc = "     .collect();"]
+  #[doc = " // The first \"wght\" and \"opsz\" settings are dropped and the final"]
+  #[doc = " // \"wght\" axis is clamped to the maximum value of 900."]
+  #[doc = " assert_eq!(&filtered, &[(\"wght\", 900.0).into()]);"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  #[must_use = "iterators are lazy and must be consumed"]
+  pub fn filter<I>(
+    &self,
+    settings: I,
+  ) -> core::result::Result<
+    impl Iterator<Item = VariationSetting> + Clone,
+    console_core_never::Never,
+  >
   where
     I: IntoIterator,
     I::Item: Into<VariationSetting>,
   {
     #[derive(Copy, Clone, Default)]
+    #[cfg_attr(
+      dylint_lib = "explicit067_no_unit_less_quantity",
+      expect(
+        explicit067_no_unit_less_quantity,
+        reason = "Each tagged axis supplies its own numeric domain for the value and both clamp bounds"
+      )
+    )]
     struct Entry {
       tag: Tag,
       min: f32,
@@ -283,44 +401,92 @@ impl<'a> AxisCollection<'a> {
       value: f32,
       present: bool,
     }
-    let mut results = vec![Entry::default(); self.len()];
-    for (axis, result) in self.iter().zip(results.as_mut_slice()) {
-      result.tag = axis.tag();
-      result.min = axis.min_value();
-      result.max = axis.max_value();
-      result.value = axis.default_value();
+
+    let mut results = vec![
+      Entry::default();
+      match self.len() {
+        Ok(position) => position,
+      }
+      .min(65_535)
+    ];
+
+    for (axis, result) in ({
+      let Ok(explicit_value) = self.iter();
+      explicit_value
+    })
+    .zip(results.as_mut_slice())
+    {
+      result.tag = {
+        let Ok(explicit_value) = axis.tag();
+        explicit_value
+      };
+      result.min = {
+        let Ok(explicit_value) = axis.min_value();
+        explicit_value
+      };
+      result.max = {
+        let Ok(explicit_value) = axis.max_value();
+        explicit_value
+      };
+      result.value = {
+        let Ok(explicit_value) = axis.default_value();
+        explicit_value
+      };
     }
+
     for setting in settings {
-      let setting = setting.into();
+      let setting_2 = <_ as ::core::convert::Into<
+        crate::setting::Setting<::core::primitive::f32>,
+      >>::into(setting);
+
       for entry in results.as_mut_slice() {
-        match entry.tag == setting.selector {
-          true => {
-            entry.value = setting.value.max(entry.min).min(entry.max);
+        match console_core_computer_concepts::Equality::from(entry.tag == setting_2.selector) {
+          console_core_computer_concepts::Equality::Equal => {
+            entry.value = setting_2.value.max(entry.min).min(entry.max);
             entry.present = true;
           }
-          false => {}
+          console_core_computer_concepts::Equality::Unequal => {}
         }
       }
     }
-    results
-      .into_iter()
-      .filter(|entry| entry.present)
-      .map(|entry| VariationSetting::new(entry.tag, entry.value))
+
+    Ok(
+      results
+        .into_iter()
+        .filter(|entry| entry.present)
+        .map(|entry| {
+          let Ok(explicit_value) = VariationSetting::new(entry.tag, entry.value);
+          explicit_value
+        }),
+    )
   }
 
-  /// Returns an iterator over the axes in the collection.
-  pub fn iter(&self) -> impl Iterator<Item = Axis> + 'a + Clone {
+  #[doc = " Returns an iterator over the axes in the collection."]
+  #[must_use = "iterators are lazy and must be consumed"]
+  pub fn iter(
+    &self,
+  ) -> core::result::Result<impl Iterator<Item = Axis> + 'a + Clone, console_core_never::Never>
+  {
     let copy = self.clone();
-    (0..self.len()).filter_map(move |i| (copy.get(i)))
+
+    Ok(
+      (0..(match self.len() {
+        Ok(position) => position,
+      }))
+        .filter_map(move |i| {
+          let Ok(explicit_value) = copy.get(i);
+          explicit_value
+        }),
+    )
   }
 }
 
-/// Named instance of a variation.
-///
-/// A set of fixed axis positions selected by the type designer and assigned a
-/// name.
-///
-/// See <https://fonts.google.com/knowledge/glossary/instance>
+#[doc = " Named instance of a variation."]
+#[doc = ""]
+#[doc = " A set of fixed axis positions selected by the type designer and assigned a"]
+#[doc = " name."]
+#[doc = ""]
+#[doc = " See <https://fonts.google.com/knowledge/glossary/instance>"]
 #[derive(Clone)]
 pub struct NamedInstance<'a> {
   axes: AxisCollection<'a>,
@@ -328,126 +494,201 @@ pub struct NamedInstance<'a> {
 }
 
 impl<'a> NamedInstance<'a> {
-  /// Returns the string identifier for the subfamily name of the instance.
-  pub fn subfamily_name_id(&self) -> NameId {
-    self.record.subfamily_name_id
+  #[doc = " Returns the string identifier for the subfamily name of the instance."]
+  #[must_use]
+  pub fn subfamily_name_id(&self) -> core::result::Result<NameId, console_core_never::Never> {
+    Ok(self.record.subfamily_name_id)
   }
 
-  /// Returns the string identifier for the PostScript name of the instance.
-  pub fn postscript_name_id(&self) -> Option<NameId> {
-    self.record.post_script_name_id
+  #[doc = " Returns the string identifier for the PostScript name of the instance."]
+  #[must_use]
+  pub fn postscript_name_id(
+    &self,
+  ) -> core::result::Result<Option<NameId>, console_core_never::Never> {
+    Ok(self.record.post_script_name_id)
   }
 
-  /// Returns an iterator over the ordered sequence of user space coordinates
-  /// that define the instance, one coordinate per axis.
-  pub fn user_coords(&self) -> impl Iterator<Item = f32> + 'a + Clone {
-    self.record.coordinates.iter().map(|coord| {
-      ({
-        let Ok(value) = ({
-          let Ok(value) = coord.get();
-          value
-        })
-        .to_f64();
-        value
-      }) as _
+  #[doc = " Returns an iterator over the ordered sequence of user space coordinates"]
+  #[doc = " that define the instance, one coordinate per axis."]
+  #[must_use = "iterators are lazy and must be consumed"]
+  pub fn user_coords(
+    &self,
+  ) -> core::result::Result<impl Iterator<Item = f32> + 'a + Clone, console_core_never::Never> {
+    Ok(self.record.coordinates.iter().map(|coord| {
+      let Ok(coordinate) = coord.get();
+      let Ok(value) = coordinate.to_f32();
+      value
+    }))
+  }
+
+  #[doc = " Computes a location in normalized variation space for this instance."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " let location = font.named_instances().get(0).unwrap().location();"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  #[must_use]
+  pub fn location(&self) -> core::result::Result<Location, console_core_never::Never> {
+    let Ok(mut location) = Location::new(match self.axes.len() {
+      Ok(position) => position,
+    });
+    let Ok(()) = self.location_to_slice({
+      let Ok(explicit_value) = location.coords_mut();
+      explicit_value
+    });
+
+    Ok(location)
+  }
+
+  #[doc = " Computes a location in normalized variation space for this instance and"]
+  #[doc = " stores the result in the given slice."]
+  #[doc = ""]
+  #[doc = " # Examples"]
+  #[doc = ""]
+  #[doc = " ```rust"]
+  #[doc = " # use console_core_font_metrics::prelude::*;"]
+  #[doc = " # fn wrapper(font: &FontRef) {"]
+  #[doc = " let instance = font.named_instances().get(0).unwrap();"]
+  #[doc = " let mut location = vec![NormalizedCoord::default(); instance.user_coords().count()];"]
+  #[doc = " instance.location_to_slice(&mut location);"]
+  #[doc = " # }"]
+  #[doc = " ```"]
+  pub fn location_to_slice(
+    &self,
+    location: &mut [NormalizedCoord],
+  ) -> core::result::Result<(), console_core_never::Never> {
+    let settings = ({
+      let Ok(explicit_value) = self.axes.iter();
+      explicit_value
     })
-  }
+    .map(|axis| {
+      let Ok(explicit_value) = axis.tag();
+      explicit_value
+    })
+    .zip({
+      let Ok(explicit_value) = self.user_coords();
+      explicit_value
+    });
+    let Ok(()) = self.axes.location_to_slice(settings, location);
 
-  /// Computes a location in normalized variation space for this instance.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// let location = font.named_instances().get(0).unwrap().location();
-  /// # }
-  /// ```
-  pub fn location(&self) -> Location {
-    let mut location = Location::new(self.axes.len());
-    self.location_to_slice(location.coords_mut());
-    location
-  }
-
-  /// Computes a location in normalized variation space for this instance and
-  /// stores the result in the given slice.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// # use console_core_font_metrics::prelude::*;
-  /// # fn wrapper(font: &FontRef) {
-  /// let instance = font.named_instances().get(0).unwrap();
-  /// let mut location = vec![NormalizedCoord::default(); instance.user_coords().count()];
-  /// instance.location_to_slice(&mut location);
-  /// # }
-  /// ```
-  pub fn location_to_slice(&self, location: &mut [NormalizedCoord]) {
-    let settings = self
-      .axes
-      .iter()
-      .map(|axis| axis.tag())
-      .zip(self.user_coords());
-    self.axes.location_to_slice(settings, location);
+    Ok(())
   }
 }
 
-/// Collection of named instances in a variable font.
-///
-/// See the [`NamedInstance`] type for more detail.
+#[doc = " Collection of named instances in a variable font."]
+#[doc = ""]
+#[doc = " See the [`NamedInstance`] type for more detail."]
 #[derive(Clone)]
 pub struct NamedInstanceCollection<'a> {
   axes: AxisCollection<'a>,
 }
 
 impl<'a> NamedInstanceCollection<'a> {
-  /// Creates a new instance collection from the given font.
-  pub fn new(font: &FontRef<'a>) -> Self {
-    Self {
-      axes: AxisCollection::new(font),
-    }
-  }
-
-  /// Returns the number of instances in the collection.
-  pub fn len(&self) -> usize {
-    self
-      .axes
-      .fvar
-      .as_ref()
-      .map(|fvar| {
-        ({
-          let Ok(instance_count) = fvar.instance_count();
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(instance_count);
-          migrated_value
-        })
-      })
-      .unwrap_or(0)
-  }
-
-  /// Returns true if the collection is empty.
-  pub fn is_empty(&self) -> bool {
-    self.len() == 0
-  }
-
-  /// Returns the instance at the given index.
-  pub fn get(&self, index: usize) -> Option<NamedInstance<'a>> {
-    let record = (self.axes.fvar.as_ref()?.instances().ok()?.get(
-      ({
-        let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-        value
+  #[doc = " Creates a new instance collection from the given font."]
+  #[must_use]
+  pub fn new(font: &FontRef<'a>) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self {
+      axes: ({
+        let Ok(explicit_value) = AxisCollection::new(font);
+        explicit_value
       }),
-    ))
-    .ok()?;
-    Some(NamedInstance {
-      axes: self.axes.clone(),
-      record,
     })
   }
 
-  /// Returns an iterator over the instances in the collection.
-  pub fn iter(&self) -> impl Iterator<Item = NamedInstance<'a>> + 'a + Clone {
+  #[doc = " Returns the number of instances in the collection."]
+  #[must_use]
+  #[expect(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the named Emptiness outcome"
+  )]
+  pub fn len(
+    &self,
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    console_core_never::Never,
+  > {
+    Ok(
+      match self.axes.fvar.as_ref().map(|fvar| {
+        let Ok(instance_count) = fvar.instance_count();
+        let Ok(migrated_value) = console_core_number_conversion::index(instance_count);
+        migrated_value
+      }) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => 0,
+      },
+    )
+  }
+
+  #[doc = " Returns true if the collection is empty."]
+  #[must_use]
+  pub fn is_empty(
+    &self,
+  ) -> core::result::Result<crate::explicit_answers::Emptiness, console_core_never::Never> {
+    Ok(crate::explicit_answers::Emptiness::from(
+      (match self.len() {
+        Ok(position) => position,
+      }) == 0,
+    ))
+  }
+
+  #[doc = " Returns the instance at the given index."]
+  #[must_use]
+  pub fn get(
+    &self,
+    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> core::result::Result<Option<NamedInstance<'a>>, console_core_never::Never> {
+    let record = match match (match match (match self.axes.fvar.as_ref() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .instances()
+    {
+      Ok(value) => Some(value),
+      Err(_invalid_instances) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .get({
+      let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
+      value
+    }) {
+      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+
+    Ok(Some(NamedInstance {
+      axes: self.axes.clone(),
+      record,
+    }))
+  }
+
+  #[doc = " Returns an iterator over the instances in the collection."]
+  #[must_use = "iterators are lazy and must be consumed"]
+  pub fn iter(
+    &self,
+  ) -> core::result::Result<
+    impl Iterator<Item = NamedInstance<'a>> + 'a + Clone,
+    console_core_never::Never,
+  > {
     let copy = self.clone();
-    (0..self.len()).filter_map(move |i| (copy.get(i)))
+
+    Ok(
+      (0..(match self.len() {
+        Ok(position) => position,
+      }))
+        .filter_map(move |i| {
+          let Ok(explicit_value) = copy.get(i);
+          explicit_value
+        }),
+    )
   }
 }
 
@@ -457,207 +698,155 @@ mod tests {
   use crate::MetadataProvider;
   use console_core_font_fixtures::VAZIRMATN_VAR;
   use console_core_font_reading::FontRef;
-  use core::str::FromStr;
 
   #[test]
-  fn axis() {
-    let font = FontRef::from_index(VAZIRMATN_VAR, 0).unwrap();
-    let axis = ({
-      let value = font.axes();
-      value
-    })
-    .get(0)
-    .unwrap();
-    assert_eq!(axis.index(), 0);
-    assert_eq!(
-      axis.tag(),
-      ({
-        let Ok(value) = Tag::new(b"wght");
-        value
-      })
-    );
-    assert_eq!(axis.min_value(), 100.0);
-    assert_eq!(axis.default_value(), 400.0);
-    assert_eq!(axis.max_value(), 900.0);
-    assert_eq!(
-      axis.name_id(),
-      ({
-        let Ok(value) = NameId::new(257);
-        value
-      })
-    );
-    assert_eq!(
-      font
-        .localized_strings(axis.name_id())
-        .english_or_first()
-        .unwrap()
-        .to_string(),
-      "Weight"
-    );
+  fn axis() -> ::core::result::Result<(), &'static str> {
+    let font = FontRef::from_index(VAZIRMATN_VAR, 0)
+      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
+    let Ok(found) = font.axes().get(0);
+    let axis = found.ok_or("missing weight axis")?;
+    let Ok(position) = match axis.index() {
+      Ok(raw) => console_core_number_conversion::fixed_index(raw),
+    };
+    let Ok(tag) = axis.tag();
+    let Ok(weight) = Tag::new(b"wght");
+    let Ok(minimum) = axis.min_value();
+    let Ok(default) = axis.default_value();
+    let Ok(maximum) = axis.max_value();
+    let Ok(name_id) = axis.name_id();
+    let Ok(expected_id) = NameId::new(257);
+
+    assert_eq!(position, 0);
+    assert_eq!(tag, weight);
+    assert_eq!(minimum, 100.0);
+    assert_eq!(default, 400.0);
+    assert_eq!(maximum, 900.0);
+    assert_eq!(name_id, expected_id);
+
+    let Ok(localized) = font.localized_strings(name_id).english_or_first();
+    let label = localized.ok_or("missing axis name")?;
+    assert_eq!(label.to_string(), "Weight");
+    Ok(())
   }
 
   #[test]
-  fn named_instances() {
-    let font = FontRef::from_index(VAZIRMATN_VAR, 0).unwrap();
+  fn named_instances() -> ::core::result::Result<(), &'static str> {
+    let font = FontRef::from_index(VAZIRMATN_VAR, 0)
+      .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
     let named_instances = font.named_instances();
-    let thin = named_instances.get(0).unwrap();
-    assert_eq!(
-      thin.subfamily_name_id(),
-      ({
-        let Ok(value) = NameId::new(258);
-        value
-      })
-    );
-    assert_eq!(
-      font
-        .localized_strings(thin.subfamily_name_id())
-        .english_or_first()
-        .unwrap()
-        .to_string(),
-      "Thin"
-    );
-    assert_eq!(
-      thin.location().coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(-1.0);
-        value
-      })]
-    );
-    let regular = named_instances.get(3).unwrap();
-    assert_eq!(
-      regular.subfamily_name_id(),
-      ({
-        let Ok(value) = NameId::new(261);
-        value
-      })
-    );
-    assert_eq!(
-      font
-        .localized_strings(regular.subfamily_name_id())
-        .english_or_first()
-        .unwrap()
-        .to_string(),
-      "Regular"
-    );
-    assert_eq!(
-      regular.location().coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(0.0);
-        value
-      })]
-    );
-    let bold = named_instances.get(6).unwrap();
-    assert_eq!(
-      bold.subfamily_name_id(),
-      ({
-        let Ok(value) = NameId::new(264);
-        value
-      })
-    );
-    assert_eq!(
-      font
-        .localized_strings(bold.subfamily_name_id())
-        .english_or_first()
-        .unwrap()
-        .to_string(),
-      "Bold"
-    );
-    assert_eq!(
-      bold.location().coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(0.6776123);
-        value
-      })]
-    );
+
+    for (index, id, label, coordinate) in [
+      (0, 258, "Thin", -1.0),
+      (3, 261, "Regular", 0.0),
+      (6, 264, "Bold", 0.6776123),
+    ] {
+      let Ok(found) = named_instances.get(index);
+      let instance = found.ok_or("missing weight instance")?;
+      let Ok(name_id) = instance.subfamily_name_id();
+      let Ok(expected_id) = NameId::new(id);
+      assert_eq!(name_id, expected_id);
+
+      let Ok(localized) = font.localized_strings(name_id).english_or_first();
+      let name = localized.ok_or("missing subfamily name")?;
+      assert_eq!(name.to_string(), label);
+
+      let Ok(location) = instance.location();
+      let Ok(coords) = location.coords();
+      let Ok(expected) = NormalizedCoord::from_f32(coordinate);
+      assert_eq!(coords, &[expected]);
+    }
+
+    Ok(())
   }
 
   #[test]
-  fn location() {
-    let font = FontRef::from_index(VAZIRMATN_VAR, 0).unwrap();
-    let axes = ({
-      let value = font.axes();
-      value
-    });
-    let axis = axes.get_by_tag(Tag::from_str("wght").unwrap()).unwrap();
-    assert_eq!(
-      axes.location([("wght", -1000.0)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(-1.0);
-        value
-      })]
-    );
-    assert_eq!(
-      axes.location([("wght", 100.0)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(-1.0);
-        value
-      })]
-    );
-    assert_eq!(
-      axes.location([("wght", 200.0)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(-0.5);
-        value
-      })]
-    );
-    assert_eq!(
-      axes.location([("wght", 400.0)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(0.0);
-        value
-      })]
-    );
+  fn location() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::from_index(VAZIRMATN_VAR, 0)?;
+    let axes = font.axes();
+    let Ok(weight) = Tag::new(b"wght");
+    let Ok(found) = axes.get_by_tag(weight);
+    let axis = found.ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+    let Ok(default) = axis.default_value();
+    let Ok(maximum) = axis.max_value();
 
-    assert_eq!(
-      axes
-        .location(&[(
-          "wght",
-          axis.default_value() + (axis.max_value() - axis.default_value()) * 0.8,
-        )])
-        .coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(0.83875);
-        value
-      })]
-    );
-    assert_eq!(
-      axes.location([("wght", 900.0)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(1.0);
-        value
-      })]
-    );
-    assert_eq!(
-      axes.location([("wght", 1251.5)]).coords(),
-      &[({
-        let Ok(value) = NormalizedCoord::from_f32(1.0);
-        value
-      })]
-    );
+    for (weight_value, normalized) in [
+      (-1000.0, -1.0),
+      (100.0, -1.0),
+      (200.0, -0.5),
+      (400.0, 0.0),
+      (default + (maximum - default) * 0.8, 0.83875),
+      (900.0, 1.0),
+      (1251.5, 1.0),
+    ] {
+      let Ok(location) = axes.location([("wght", weight_value)]);
+      let Ok(coords) = location.coords();
+      let Ok(expected) = NormalizedCoord::from_f32(normalized);
+      assert_eq!(coords, &[expected]);
+    }
+
+    Ok(())
   }
 
   #[test]
-  fn filter() {
-    let font = FontRef::from_index(VAZIRMATN_VAR, 0).unwrap();
+  fn filter() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::from_index(VAZIRMATN_VAR, 0)?;
 
-    let axes = ({
+    let axes = {
       let value = font.axes();
       value
-    });
+    };
 
-    let drop_missing: Vec<_> = axes.filter(&[("slnt", 25.0), ("wdth", 50.0)]).collect();
+    let drop_missing: Vec<_> = ({
+      let Ok(explicit_value) = axes.filter(&[("slnt", 25.0), ("wdth", 50.0)]);
+      explicit_value
+    })
+    .collect();
     assert_eq!(&drop_missing, &[]);
 
-    let clamp: Vec<_> = axes.filter(&[("wght", 50.0)]).collect();
-    assert_eq!(&clamp, &[("wght", 100.0).into()]);
+    let clamp: Vec<_> = ({
+      let Ok(explicit_value) = axes.filter(&[("wght", 50.0)]);
+      explicit_value
+    })
+    .collect();
+    assert_eq!(
+      &clamp,
+      &[
+        <crate::setting::Setting<::core::primitive::f32> as ::core::convert::From<(
+          &::core::primitive::str,
+          ::core::primitive::f32
+        )>>::from(("wght", 100.0))
+      ]
+    );
 
-    let drop_missing_and_clamp: Vec<_> =
-      axes.filter(&[("slnt", 25.0), ("wght", 1000.0)]).collect();
-    assert_eq!(&drop_missing_and_clamp, &[("wght", 900.0).into()]);
+    let drop_missing_and_clamp: Vec<_> = ({
+      let Ok(explicit_value) = axes.filter(&[("slnt", 25.0), ("wght", 1000.0)]);
+      explicit_value
+    })
+    .collect();
+    assert_eq!(
+      &drop_missing_and_clamp,
+      &[
+        <crate::setting::Setting<::core::primitive::f32> as ::core::convert::From<(
+          &::core::primitive::str,
+          ::core::primitive::f32
+        )>>::from(("wght", 900.0))
+      ]
+    );
 
-    let drop_duplicate_and_missing: Vec<_> = axes
-      .filter(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)])
-      .collect();
-    assert_eq!(&drop_duplicate_and_missing, &[("wght", 120.5).into()]);
+    let drop_duplicate_and_missing: Vec<_> = ({
+      let Ok(explicit_value) = axes.filter(&[("wght", 400.0), ("opsz", 100.0), ("wght", 120.5)]);
+      explicit_value
+    })
+    .collect();
+    assert_eq!(
+      &drop_duplicate_and_missing,
+      &[
+        <crate::setting::Setting<::core::primitive::f32> as ::core::convert::From<(
+          &::core::primitive::str,
+          ::core::primitive::f32
+        )>>::from(("wght", 120.5))
+      ]
+    );
+    ::core::result::Result::Ok(())
   }
 }

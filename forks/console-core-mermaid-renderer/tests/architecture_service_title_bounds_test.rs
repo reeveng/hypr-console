@@ -18,7 +18,6 @@ struct ServiceTitleFaceHost;
 impl HostTextMeasurer for ServiceTitleFaceHost {
     fn measure(&self, request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult {
         let characters = request.text.chars().count() as f64;
-        // Wrapping advances fit within 120px; styled ink exceeds the 80px icon.
         Ok(Some(match request.operation {
             TextMeasurementOperation::Measure | TextMeasurementOperation::Wrapped => {
                 HostTextMeasurement::Metrics(TextMetrics {
@@ -142,7 +141,6 @@ fn assert_service_title_viewport(
         }
     }
 
-    // Pinned svgDraw centers the label at iconSize / 2 before the final root getBBox.
     let transform = service.attribute("transform").expect("service translation");
     let translation = transform
         .strip_prefix("translate(")
@@ -184,7 +182,6 @@ fn assert_service_title_viewport(
             .expect("numeric max-width");
         assert!((max_width - expected_bounds[2]).abs() < 1e-6, "{title}");
     } else {
-        // Architecture's intrinsic sizing exports viewBox without width/height attributes.
         assert_eq!(root.attribute("width"), None);
     }
 }
@@ -221,8 +218,6 @@ fn architecture_standalone_service_emphasis_title_expands_root_bounds() {
 
 #[test]
 fn architecture_standalone_service_mixed_faces_position_ink_by_advances() {
-    // The three advances are 20/30/30px. Their positioned ink union is [-80, 130]
-    // around the row anchor, rather than the 290px sum of the separate ink widths.
     assert_service_title_viewport(
         "WW **WW** *WW*",
         &[&[

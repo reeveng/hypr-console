@@ -58,7 +58,6 @@ pub fn default_site_config() -> MermaidConfig {
         .clone()
 }
 
-/// Returns hardened full configuration with its initialization mutation history.
 #[cfg(feature = "presentation")]
 #[must_use]
 pub fn default_presentation_config() -> SourcePresentationConfig {
@@ -71,13 +70,11 @@ pub fn default_presentation_config() -> SourcePresentationConfig {
         .clone()
 }
 
-/// Returns the flat key set used by Mermaid 11.16 to sanitize init directives.
 #[must_use]
 fn default_config_keys() -> &'static BTreeSet<String> {
     &default_config_shape().config_keys
 }
 
-/// Returns whether `key` belongs to Mermaid's generated default-config shape.
 #[must_use]
 pub(crate) fn is_default_config_key(key: &str) -> bool {
     default_config_keys().contains(key)

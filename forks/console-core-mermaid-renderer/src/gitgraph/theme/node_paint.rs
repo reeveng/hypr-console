@@ -139,17 +139,17 @@ impl GitGraphNodePaintPlan {
             };
 
             'over_i_2: for i in sources {
-                if paint_inputs.is_some() && available_sources & (1 << i) == 0 {
+                if paint_inputs.is_some() && available_sources & ::core::primitive::u8::wrapping_shl(1, ::core::primitive::i32::cast_unsigned(i)) == 0 {
                     continue 'over_i_2;
                 }
 
                 if route.disposition() == FamilyThemeDisposition::TypedAdapter
-                    && available_sources & (1 << i) != 0
+                    && available_sources & ::core::primitive::u8::wrapping_shl(1, ::core::primitive::i32::cast_unsigned(i)) != 0
                     && paint.is_some_and(|paint_2| paint_2.rule_index() == rule_index)
                 {
-                    observation.direct |= 1 << i;
+                    observation.direct |= ::core::primitive::u8::wrapping_shl(1, ::core::primitive::i32::cast_unsigned(i));
                 } else {
-                    observation.unsupported |= 1 << i;
+                    observation.unsupported |= ::core::primitive::u8::wrapping_shl(1, ::core::primitive::i32::cast_unsigned(i));
                 }
             }
         }
@@ -246,7 +246,7 @@ impl GitGraphNodePaintPlan {
                         .into_iter()
                         .enumerate()
                         .filter(|(i, _)| {
-                            observation.direct & facts.sources & (0b111 << (i * 3)) != 0
+                            observation.direct & facts.sources & (0b111 << ::core::primitive::usize::wrapping_mul(*(i), 3)) != 0
                         })
                         .filter_map(|(_, paint)| paint.map(DirectStaticPaint::capability)),
                 );
@@ -257,7 +257,6 @@ impl GitGraphNodePaintPlan {
     }
 }
 
-/// Bounded CSS facts are recorded alongside their declarations, never recovered from SVG.
 #[derive(Debug)]
 pub(crate) struct GitGraphNodePaintCss {
     values: [Option<String>; 6],
@@ -305,7 +304,6 @@ impl GitGraphNodePaintCss {
     }
 }
 
-/// Streaming checks borrow layout identities without retaining per-node state.
 pub(crate) struct GitGraphNodePaintReceipt<'a> {
     plan: &'a GitGraphNodePaintPlan,
     layout: &'a GitGraphDiagramLayout,
@@ -344,15 +342,15 @@ impl GitGraphNodePaintReceipt<'_> {
                 .is_some_and(|branch| palette_slot(branch.index) == slot);
 
         if slot < GITGRAPH_PALETTE_SLOT_COUNT {
-            let fill = if self.palette_fill_masked[1][slot] {
+            let fill = if (*match &self.palette_fill_masked { [_, element, ..] => element })[slot] {
                 0
             } else {
-                self.css.branches[0][slot]
+                (*match &self.css.branches { [element, ..] => element })[slot]
             };
-            self.consume(fill | self.css.branches[1][slot] | self.css.branches[2][slot]);
+            self.consume(fill | (*match &self.css.branches { [_, element, ..] => element })[slot] | (*match &self.css.branches { [_, _, element, ..] => element })[slot]);
         }
 
-        self.next_branch += 1;
+        match (1, &mut self.next_branch) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[must_use]
@@ -378,15 +376,15 @@ impl GitGraphNodePaintReceipt<'_> {
                     GitGraphCommitKind::CherryPick => self.consume(self.css.cherry),
                     GitGraphCommitKind::Highlight => self.facts.nodes_visible = true,
                     _ if slot < GITGRAPH_PALETTE_SLOT_COUNT => {
-                        let fill = if self.palette_fill_masked[0][slot] {
+                        let fill = if (*match &self.palette_fill_masked { [element, ..] => element })[slot] {
                             0
                         } else {
-                            self.css.commits[0][slot]
+                            (*match &self.css.commits { [element, ..] => element })[slot]
                         };
-                        let stroke = if self.palette_stroke_masked[0][slot] {
+                        let stroke = if (*match &self.palette_stroke_masked { [element, ..] => element })[slot] {
                             0
                         } else {
-                            self.css.commits[1][slot]
+                            (*match &self.css.commits { [_, element, ..] => element })[slot]
                         };
                         self.consume(fill | stroke);
                     }
@@ -396,7 +394,7 @@ impl GitGraphNodePaintReceipt<'_> {
             ::core::option::Option::None => {},
         }
 
-        self.next_commit += 1;
+        match (1, &mut self.next_commit) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     pub(crate) fn record_arrow(&mut self, index: usize, slot: usize) {
@@ -407,17 +405,18 @@ impl GitGraphNodePaintReceipt<'_> {
                 .get(index)
                 .is_some_and(|arrow| palette_slot(arrow.class_index) == slot);
 
-        if slot < GITGRAPH_PALETTE_SLOT_COUNT && !self.palette_stroke_masked[1][slot] {
+        if slot < GITGRAPH_PALETTE_SLOT_COUNT && !(*match &self.palette_stroke_masked { [_, element, ..] => element })[slot] {
             self.consume(self.css.arrows[slot]);
         }
 
-        self.next_arrow += 1;
+        match (1, &mut self.next_arrow) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn next_label_commit(&mut self) -> Option<usize> {
         while let Some(commit) = self.layout.commits.get(self.next_label) {
             let index = self.next_label;
-            self.next_label += 1;
+
+            match (1, &mut self.next_label) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if super::gitgraph_commit_label_is_visible(self.layout, commit) {
                 return Some(index);
@@ -441,7 +440,9 @@ impl GitGraphNodePaintReceipt<'_> {
 
         while let Some(commit) = self.layout.commits.get(*cursor) {
             let index = *cursor;
-            *cursor += 1;
+
+            match (1, &mut *cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let kind = GitGraphCommitKind::from_layout(commit);
 
             if kind == GitGraphCommitKind::Highlight
@@ -464,8 +465,8 @@ impl GitGraphNodePaintReceipt<'_> {
 
         if slot < GITGRAPH_PALETTE_SLOT_COUNT {
             if outer {
-                self.consume(self.css.outers[0][slot] | self.css.outers[1][slot]);
-            } else if !self.palette_fill_masked[0][slot] || !self.palette_stroke_masked[0][slot] {
+                self.consume((*match &self.css.outers { [element, ..] => element })[slot] | (*match &self.css.outers { [_, element, ..] => element })[slot]);
+            } else if !(*match &self.palette_fill_masked { [element, ..] => element })[slot] || !(*match &self.palette_stroke_masked { [element, ..] => element })[slot] {
                 self.consume(self.css.state);
             }
         }
@@ -475,11 +476,14 @@ impl GitGraphNodePaintReceipt<'_> {
         while let Some(commit) = self.layout.commits.get(self.tag_commit) {
             if self.next_tag < commit.tags.len() {
                 let event = (self.tag_commit, self.next_tag);
-                self.next_tag += 1;
+
+                match (1, &mut self.next_tag) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Some(event);
             }
 
-            self.tag_commit += 1;
+            match (1, &mut self.tag_commit) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.next_tag = 0;
         }
 

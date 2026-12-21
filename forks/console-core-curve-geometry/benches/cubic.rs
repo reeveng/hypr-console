@@ -1,9 +1,7 @@
-// Copyright 2022 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Benchmarks of the cubic equation solver.
-
-#![allow(missing_docs, reason = "criterion emits undocumented functions")]
+//!
+//! Copyright 2022 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;

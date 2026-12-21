@@ -1,9 +1,9 @@
-// Copyright 2022 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Test case showing simplification of a Bézier path. In this case, the
 //! source path is a simple mathematical function, but it should work for
 //! more general cases as well.
+//!
+//! Copyright 2022 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use kurbo::{BezPath, Point};
 

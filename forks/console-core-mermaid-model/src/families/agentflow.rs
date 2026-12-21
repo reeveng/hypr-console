@@ -16,7 +16,6 @@ pub use presentation::{
     AgentflowDiagramRenderModel, AgentflowRenderLabelSources, AgentflowVisuals,
 };
 
-/// Semantic kind derived from the authored shape or declaration keyword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentflowVertexKind {
@@ -45,7 +44,6 @@ impl AgentflowVertexKind {
     }
 }
 
-/// The three operators admitted by Mermaid 12 Agentflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentflowEdgeSemantic {
@@ -138,11 +136,9 @@ pub struct AgentflowDiagnosticPosition {
     pub end_index: usize,
 }
 
-/// Authored Agentflow graph, including CSS, links, and label interpretation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentflowDiagramModel {
-    /// Source-ordered style, interaction, and label facts; no computed DOM identifiers.
     #[serde(default)]
     pub authored: AgentflowAuthoredStyles,
     pub direction: String,
@@ -167,14 +163,13 @@ pub struct AgentflowDiagramModel {
 }
 
 impl AgentflowDiagramModel {
-    /// Derives containment warnings without changing authored membership or source positions.
     #[must_use]
     pub fn containment_diagnostics(&self) -> Vec<AgentflowDiagnostic> {
         self.containment().diagnostics
     }
 
-    // Mirror agentflowDb.getData: resolve collapse first, then admit parents in reverse
-    // completion order. Keep the authored membership in the semantic model unchanged.
+
+
     #[must_use]
     fn containment(&self) -> AgentflowContainment<'_> {
         let by_id: HashMap<_, _> = self
@@ -200,12 +195,12 @@ impl AgentflowDiagramModel {
             let mut visited = HashSet::from([graph.id.as_str()]);
             let mut pending: Vec<_> = graph.nodes.iter().rev().map(String::as_str).collect();
 
-            while let Some(id) = pending.pop() {
+            'inner_while_2: while let Some(id) = pending.pop() {
                 match {
                     ::core::primitive::bool::then_some(!visited.insert(id), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        continue;
+                        continue 'inner_while_2;
                     },
                     ::core::option::Option::None => {},
                 }
@@ -238,12 +233,12 @@ impl AgentflowDiagramModel {
             for child in &graph.nodes {
                 let mut ancestor = Some(graph.id.as_str());
 
-                while let Some(id) = ancestor {
+                'inner_while_3: while let Some(id) = ancestor {
                     match {
                         ::core::primitive::bool::then_some(id == child, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            break;
+                            break 'inner_while_3;
                         },
                         ::core::option::Option::None => {},
                     }
@@ -254,7 +249,7 @@ impl AgentflowDiagramModel {
                 match ancestor {
                     ::core::option::Option::Some(_) => {
                         result.diagnostics.push(AgentflowDiagnostic {
-                            id: "CONTAINMENT_VIOLATION".into(), severity: "warning".into(),
+                            id: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("CONTAINMENT_VIOLATION"), severity: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("warning"),
                             message: format!("Container \"{}\" cannot contain \"{}\" because \"{}\" already contains it. The nesting that would close the loop is dropped.", graph.id, child, child),
                             node_id: child.clone(),
                             position: None,
@@ -334,15 +329,15 @@ impl<'a> AgentflowContainment<'a> {
 
             {
                 match children.get(id) {
-                    Some(children) => {
-                        pending.extend(children.iter().rev().copied());
+                    Some(children_2) => {
+                        pending.extend(children_2.iter().rev().copied());
                     },
                     ::core::option::Option::None => {},
                 };
             }
         }
 
-        // getData emits containers in reverse completion order; unreachable ones follow.
+
         for graph in graphs.iter().rev() {
             match {
                 ::core::primitive::bool::then_some(seen.insert(&graph.id), ())
@@ -358,7 +353,6 @@ impl<'a> AgentflowContainment<'a> {
     }
 }
 
-/// Shapes supported by the Agentflow domain and its shared flow adapter.
 pub const ALLOWED_SHAPES: &[&str] = &[
     "roundedRect",
     "subroutine",
@@ -379,13 +373,12 @@ pub const ALLOWED_SHAPES: &[&str] = &[
 #[must_use]
 fn normalized_render_shape(shape: Option<&str>) -> &str {
     match shape {
-        Some(shape) if ALLOWED_SHAPES.contains(&shape) => shape,
-        _ => "roundedRect",
+        Some(shape_2) if ALLOWED_SHAPES.contains(&shape_2) => shape_2,
+        ::core::option::Option::None | ::core::option::Option::Some(_) => "roundedRect",
     }
 }
 
 impl AgentflowDiagnostic {
-    /// Returns the stable model warning rule for this diagnostic.
     #[must_use]
     pub fn rule_id(&self) -> &'static str {
         match self.id.as_str() {

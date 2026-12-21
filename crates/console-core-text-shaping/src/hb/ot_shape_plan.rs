@@ -13,7 +13,14 @@ use super::ot_shape::*;
 use super::ot_shaper::*;
 use super::{Direction, Feature, Language, Script, Shaper, hb_mask_t};
 
-/// A reusable plan for shaping a text buffer.
+#[doc = " A reusable plan for shaping a text buffer."]
+#[cfg_attr(
+  dylint_lib = "explicit048_no_unreal_state",
+  expect(
+    explicit048_no_unreal_state,
+    reason = "Script, language and shaper data are optional independently of feature masks, glyph classes, mark processing and substitution support"
+  )
+)]
 pub struct ShapePlan {
   pub(crate) direction: Direction,
   pub(crate) script: Option<Script>,
@@ -38,10 +45,7 @@ pub struct ShapePlan {
   pub(crate) fallback_mark_positioning: bool,
   pub(crate) adjust_mark_positioning_when_zeroing: bool,
 
-  pub(crate) apply_gpos: bool,
-  pub(crate) apply_fallback_kern: bool,
-  pub(crate) apply_kern: bool,
-  pub(crate) apply_kerx: bool,
+  pub(crate) positioning: Positioning,
   pub(crate) apply_morx: bool,
   pub(crate) tracking: Tracking,
 
@@ -68,55 +72,66 @@ impl AnyFont for crate::font::FontInstance {
   where
     F: FnOnce(Option<&Shaper>) -> R,
   {
-    let hb_font = Shaper::from_font(self);
+    let Ok(hb_font) = Shaper::from_font(self);
     f(hb_font.as_ref())
   }
 }
 
 impl ShapePlan {
-  /// Returns a plan that can be used for shaping any buffer with the
-  /// provided properties.
+  #[doc = " Returns a plan that can be used for shaping any buffer with the"]
+  #[doc = " provided properties."]
   pub fn new(
     font: &impl AnyFont,
     direction: Direction,
     script: Option<Script>,
     language: Option<&Language>,
     user_features: &[Feature],
-  ) -> Self {
-    assert_ne!(
-      direction,
-      Direction::Invalid,
-      "Direction must not be Invalid"
-    );
-    font.with_font(|font| {
-      let font = font.expect("font should be available for shaping");
-      let mut planner = hb_ot_shape_planner_t::new(font, direction, script, language);
-      planner.collect_features(user_features);
-      planner.compile(user_features)
+  ) -> Result<Self, crate::BufferLimit> {
+    match direction {
+      Direction::Invalid => return Err(crate::BufferLimit::InvalidPlan),
+      Direction::LeftToRight
+      | Direction::RightToLeft
+      | Direction::TopToBottom
+      | Direction::BottomToTop => {}
+    }
+
+    font.with_font(|candidate| {
+      let shaper = candidate.ok_or(crate::BufferLimit::InvalidPlan)?;
+      let Ok(mut planner) = hb_ot_shape_planner_t::new(shaper, direction, script, language);
+      let Ok(()) = planner.collect_features(user_features);
+      let Ok(plan) = planner.compile(user_features);
+      Ok(plan)
     })
   }
 
-  pub(crate) fn data<T: 'static>(&self) -> &T {
-    self.data.as_ref().unwrap().downcast_ref().unwrap()
+  pub(crate) fn data<T: 'static>(&self) -> Result<&T, crate::BufferLimit> {
+    self
+      .data
+      .as_ref()
+      .and_then(|value| value.downcast_ref())
+      .ok_or(crate::BufferLimit::InvalidPlan)
   }
 
-  /// The direction of the text.
-  pub fn direction(&self) -> Direction {
-    self.direction
+  #[doc = " The direction of the text."]
+  #[must_use]
+  pub fn direction(&self) -> core::result::Result<Direction, console_core_never::Never> {
+    Ok(self.direction)
   }
 
-  /// The script of the text.
-  pub fn script(&self) -> Option<Script> {
-    self.script
+  #[doc = " The script of the text."]
+  #[must_use]
+  pub fn script(&self) -> core::result::Result<Option<Script>, console_core_never::Never> {
+    Ok(self.script)
   }
 
-  /// The language of the text.
-  pub fn language(&self) -> Option<&Language> {
-    self.language.as_ref()
+  #[doc = " The language of the text."]
+  #[must_use]
+  pub fn language(&self) -> core::result::Result<Option<&Language>, console_core_never::Never> {
+    Ok(self.language.as_ref())
   }
 }
 
-/// A key used for selecting a shape plan.
+#[doc = " A key used for selecting a shape plan."]
 pub struct ShapePlanKey<'a> {
   script: Option<Script>,
   direction: Direction,
@@ -126,67 +141,117 @@ pub struct ShapePlanKey<'a> {
 }
 
 impl<'a> ShapePlanKey<'a> {
-  /// Creates a new shape plan key with the given script and direction.
-  pub fn new(script: Option<Script>, direction: Direction) -> Self {
-    Self {
+  #[doc = " Creates a new shape plan key with the given script and direction."]
+  #[must_use]
+  pub fn new(
+    script: Option<Script>,
+    direction: Direction,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self {
       script,
       direction,
       language: None,
       feature_variations: [None; 2],
       features: &[],
-    }
+    })
   }
 
-  /// Sets the language to use for this shape plan key.
-  pub fn language(mut self, language: Option<&'a Language>) -> Self {
+  #[doc = " Sets the language to use for this shape plan key."]
+  #[must_use]
+  pub fn language(
+    mut self,
+    language: Option<&'a Language>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.language = language;
-    self
+
+    Ok(self)
   }
 
-  /// Sets the instance to use for this shape plan key.
-  pub fn instance(mut self, instance: Option<&ShaperInstance>) -> Self {
-    self.feature_variations = instance
-      .map(|instance| instance.feature_variations)
-      .unwrap_or_default();
-    self
+  #[doc = " Sets the instance to use for this shape plan key."]
+  #[must_use]
+  pub fn instance(
+    mut self,
+    instance: Option<&ShaperInstance>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    self.feature_variations = match instance.map(|instance_2| instance_2.feature_variations) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => [::core::option::Option::None; 2],
+    };
+
+    Ok(self)
   }
 
-  /// Sets the features to use for this shape plan key.
-  pub fn features(mut self, features: &'a [Feature]) -> Self {
+  #[doc = " Sets the features to use for this shape plan key."]
+  #[must_use]
+  pub fn features(
+    mut self,
+    features: &'a [Feature],
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.features = features;
-    self
+
+    Ok(self)
   }
 
-  /// Returns true if this key is a match for the given shape plan.
-  pub fn matches(&self, plan: &ShapePlan) -> bool {
-    self.script == plan.script
-      && self.direction == plan.direction
-      && self.language == plan.language.as_ref()
-      && self.feature_variations == *plan.ot_map.feature_variations()
-      && features_equivalent(self.features, &plan.user_features)
+  #[doc = " Returns true if this key is a match for the given shape plan."]
+  #[must_use]
+  pub fn matches(
+    &self,
+    plan: &ShapePlan,
+  ) -> core::result::Result<crate::explicit_answers::GlyphMatch, console_core_never::Never> {
+    Ok(crate::explicit_answers::GlyphMatch::from(
+      self.script == plan.script
+        && self.direction == plan.direction
+        && self.language == plan.language.as_ref()
+        && self.feature_variations
+          == *({
+            let Ok(explicit_value) = plan.ot_map.feature_variations();
+            explicit_value
+          })
+        && matches!(
+          {
+            let Ok(explicit_value) = features_equivalent(self.features, &plan.user_features);
+            explicit_value
+          },
+          crate::explicit_answers::FeatureComparison::Equivalent
+        ),
+    ))
   }
 }
 
-fn features_equivalent(features_a: &[Feature], features_b: &[Feature]) -> bool {
-  match features_a.len() != features_b.len() {
-    true => {
-      return false;
+#[must_use]
+fn features_equivalent(
+  features_a: &[Feature],
+  features_b: &[Feature],
+) -> core::result::Result<crate::explicit_answers::FeatureComparison, console_core_never::Never> {
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(features_a.len());
+
+  match console_core_computer_concepts::Equality::from(
+    fixed_index == {
+      let Ok(length) = console_core_number_conversion::fixed_index(features_b.len());
+      length
+    },
+  ) {
+    console_core_computer_concepts::Equality::Unequal => {
+      return Ok(crate::explicit_answers::FeatureComparison::from(false));
     }
-    false => {}
+    console_core_computer_concepts::Equality::Equal => {}
   }
+
   for (a, b) in features_a.iter().zip(features_b) {
-    match a.tag != b.tag
-      || a.value != b.value
-      || (a.start == HB_FEATURE_GLOBAL_START && a.end == HB_FEATURE_GLOBAL_END)
-        != (b.start == HB_FEATURE_GLOBAL_START && b.end == HB_FEATURE_GLOBAL_END)
-    {
-      true => {
-        return false;
+    match crate::explicit_answers::Alternatives::from(
+      a.tag != b.tag
+        || a.value != b.value
+        || (a.start == HB_FEATURE_GLOBAL_START && a.end == HB_FEATURE_GLOBAL_END)
+          != (b.start == HB_FEATURE_GLOBAL_START && b.end == HB_FEATURE_GLOBAL_END),
+    ) {
+      crate::explicit_answers::Alternatives::Any => {
+        return Ok(crate::explicit_answers::FeatureComparison::from(false));
       }
-      false => {}
+      crate::explicit_answers::Alternatives::None => {}
     }
   }
-  true
+
+  Ok(crate::explicit_answers::FeatureComparison::from(true))
 }
 
 #[cfg(test)]
@@ -195,7 +260,12 @@ mod tests {
 
   #[test]
   fn test_shape_plan_is_send_and_sync() {
-    fn ensure_send_and_sync<T: Send + Sync>() {}
-    ensure_send_and_sync::<ShapePlan>();
+    fn ensure_send_and_sync<T: Send + Sync>(
+      _: core::marker::PhantomData<T>,
+    ) -> Result<(), console_core_never::Never> {
+      Ok(())
+    }
+
+    let Ok(()) = ensure_send_and_sync(core::marker::PhantomData::<ShapePlan>);
   }
 }

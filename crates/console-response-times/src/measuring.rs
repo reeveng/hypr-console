@@ -58,7 +58,7 @@ pub fn read(said: Option<&str>) -> Result<Measuring, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Store>() -> impl Effect<Measuring, Never, Dependency> {
   |defaults: &mut Dependency| {
     let Ok(told) = console_defaults::setting(SETTING).run(defaults);
@@ -67,7 +67,7 @@ pub fn current<Dependency: Store>() -> impl Effect<Measuring, Never, Dependency>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(chosen: Measuring) -> impl Effect<(), Never, Dependency> {
   let Ok(key) = chosen.key();
 

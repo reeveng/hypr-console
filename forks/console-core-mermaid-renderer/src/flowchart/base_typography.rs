@@ -49,10 +49,6 @@ struct FlowchartBaseTypographyPlanInner {
     terminal_receipt: Mutex<FlowchartBaseTypographyReceipt>,
 }
 
-/// One family-local winner shared by Flowchart/Swimlane layout, SVG emission, and evidence.
-///
-/// The module deliberately owns only family-wide `FontStack` and `FontSize`. Label-local source
-/// styles and typed target rules retain their existing, more specific winner paths.
 #[derive(Debug, Clone)]
 pub(crate) struct FlowchartBaseTypographyPlan {
     inner: Arc<FlowchartBaseTypographyPlanInner>,
@@ -66,7 +62,6 @@ pub(crate) struct FlowchartBaseTypographyStyles {
     pub(crate) html_label_text_style: TextStyle,
 }
 
-/// One concrete visible-label emission observed by the Flowchart SVG writer.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FlowchartBaseTypographyLabelEmission {
     owner: Option<FlowchartBaseTypographyOccurrence>,

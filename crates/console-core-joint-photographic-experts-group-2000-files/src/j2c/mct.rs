@@ -31,7 +31,7 @@ pub(crate) fn apply_inverse(
     && s0.container.len() == s1.container.len()
     && s1.container.len() == s2.container.len())
   .then_some(())
-  .ok_or_else(|| crate::DecodeError::Color(ColorError::Mct))?;
+  .ok_or(crate::DecodeError::Color(ColorError::Mct))?;
 
   let Ok(first) = s0.container.samples_mut();
   let Ok(second) = s1.container.samples_mut();

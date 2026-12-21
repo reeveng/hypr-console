@@ -10,14 +10,6 @@ use merman_model::runtime::OperationContext;
 #[cfg(feature = "svg")]
 use merman_render::diagram_theme::DiagramTheme;
 
-/// A successfully parsed source with frozen semantics, configuration and parse-time runtime facts.
-///
-/// Cloning shares immutable canonical data. Cancellation and output ledgers are never retained.
-/// Parse-affecting changes require a new preparation; completed outputs own their public data.
-///
-/// ```compile_fail
-/// let prepared = merman::PreparedSource::from_json(serde_json::json!({"type": "info"}));
-/// ```
 #[derive(Debug, Clone)]
 pub struct PreparedSource {
     state: Arc<PreparedSourceState>,
@@ -35,6 +27,7 @@ struct PreparedSourceState {
 }
 
 impl PreparedSource {
+    #[must_use]
     pub(crate) fn new(
         parsed: ParsedDiagramRender,
         parse_context: OperationContext,
@@ -56,38 +49,53 @@ impl PreparedSource {
         }
     }
 
+    #[must_use]
     pub fn metadata(&self) -> &PresentationMetadata {
         self.state.parsed.metadata()
     }
+
+    #[must_use]
     pub fn semantic_kind(&self) -> &'static str {
         self.state.parsed.model().kind()
     }
+
+    #[must_use]
     pub fn family_id(&self) -> Option<merman_model::family::DiagramFamilyId> {
         self.state.parsed.family_id()
     }
-    /// Returns the real operation context used to produce the frozen semantic facts.
+
+    #[must_use]
     pub fn parse_context(&self) -> &OperationContext {
         &self.state.parse_context
     }
+
+    #[must_use]
     pub fn parse_options(&self) -> ParseOptions {
         self.state.parse_options
     }
+
+    #[must_use]
     pub fn source_bytes(&self) -> usize {
         self.state.source_bytes
     }
+
+    #[must_use]
     pub(crate) fn model_complexity(&self) -> ModelComplexity {
         self.state.complexity
     }
+
     #[cfg(feature = "svg")]
+    #[must_use]
     pub(crate) fn theme(&self) -> Option<&DiagramTheme> {
         self.state.theme.as_ref()
     }
+
+    #[must_use]
     pub(crate) fn parsed(&self) -> &PresentationDiagram {
         self.state.parsed.presentation()
     }
 }
 
-/// Parse-affecting settings for one immutable source preparation.
 #[derive(Debug, Clone)]
 pub struct PrepareSourceRequest<'a> {
     source: &'a str,
@@ -99,6 +107,7 @@ pub struct PrepareSourceRequest<'a> {
 }
 
 impl<'a> PrepareSourceRequest<'a> {
+    #[must_use]
     pub fn new(source: &'a str, control: OperationControl) -> Self {
         Self {
             source,
@@ -109,15 +118,21 @@ impl<'a> PrepareSourceRequest<'a> {
             theme: None,
         }
     }
+
+    #[must_use]
     pub fn with_parse_options(mut self, options: ParseOptions) -> Self {
         self.parse_options = Some(options);
         self
     }
+
+    #[must_use]
     pub fn with_resource_policy(mut self, resources: InputResourcePolicy) -> Self {
         self.resources = Some(resources);
         self
     }
+
     #[cfg(feature = "svg")]
+    #[must_use]
     pub fn with_theme(mut self, theme: DiagramTheme) -> Self {
         self.theme = Some(theme);
         self
@@ -125,7 +140,6 @@ impl<'a> PrepareSourceRequest<'a> {
 }
 
 impl Renderer {
-    /// Parses once using current engine defaults and any explicit preparation overrides.
     pub fn prepare_source(
         &self,
         request: PrepareSourceRequest<'_>,
@@ -143,10 +157,6 @@ impl Renderer {
         Ok(semantic.map(PresentationArtifact::into_prepared_source))
     }
 
-    /// Renders frozen semantics under a fresh operation, using this renderer's current policy.
-    ///
-    /// The target's graphical input defaults apply unless this renderer has an explicit policy.
-    /// The renderer's parse defaults and configuration cannot mutate an existing snapshot.
     pub fn render_prepared(
         &self,
         prepared: &PreparedSource,
@@ -161,7 +171,6 @@ impl Renderer {
         self.render_prepared_with_resource_policy(prepared, target, control, resources)
     }
 
-    /// Renders a prepared source to SVG bytes without constructing unrequested output metadata.
     #[cfg(feature = "svg")]
     pub fn render_prepared_svg_data(
         &self,
@@ -181,13 +190,14 @@ impl Renderer {
             control,
             resources,
         )?;
-        let RenderTarget::Svg(request) = semantic.admit_target(target)? else {
+
+        let RenderTarget::Svg(request_2) = semantic.admit_target(target)? else {
             unreachable!("prepared SVG retains its admitted target");
         };
-        super::render_svg_data_target(semantic, request)
+
+        super::render_svg_data_target(semantic, request_2)
     }
 
-    /// Overrides source/model admission for this output without changing its frozen parse facts.
     pub fn render_prepared_with_resource_policy(
         &self,
         prepared: &PreparedSource,
@@ -195,12 +205,14 @@ impl Renderer {
         control: OperationControl,
         resources: InputResourcePolicy,
     ) -> Result<RenderOutput, RenderError> {
-        Operation::resume_prepared(
+        let resume_prepared = Operation::resume_prepared(
             self.presentation_engine().runtime_policy(),
             prepared,
             control,
             resources,
-        )?
+        )?;
+
+        resume_prepared
         .render(target)
     }
 }

@@ -203,7 +203,7 @@ impl Feedback {
 }
 
 impl Frames {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn shown<Dependency: TimingSources>(who: &str) -> impl Effect<Frames, Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(since) = services.monotonic();
@@ -232,7 +232,7 @@ impl Frames {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn painting<Dependency: TimingSources>(&self) -> impl Effect<Painting, Never, Dependency> {
     |services: &mut Dependency| {
       let Ok(now) = services.monotonic();
@@ -263,7 +263,7 @@ impl Frames {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn handled_input<Dependency: TimingSources>(
     &mut self,
   ) -> impl Effect<(), Never, Dependency> {
@@ -298,7 +298,7 @@ impl Frames {
   }
 
   #[doc = "Record input feedback when the surface has sent its dismissal to the compositor."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn dismissed<Dependency: TimingSources>(&mut self) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| {
       let input = self.input.map_or(InputState::None, InputState::Pending);
@@ -340,7 +340,7 @@ impl Frames {
     Ok(input)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn committed<Dependency: TimingSources>(
     &mut self,
     painting: Painting,
@@ -387,7 +387,7 @@ impl Frames {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn presented<Dependency: TimingSources + Journal>(
     &mut self,
     committed: Committed,
@@ -492,7 +492,7 @@ impl Frames {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn finish<Dependency: TimingSources + Journal>(self) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| self.finish_with(services)
   }

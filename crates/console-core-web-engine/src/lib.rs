@@ -277,11 +277,10 @@ pub fn decoded_request(line: &str) -> Result<Option<Request>, Never> {
     ("upload", payload) => payload.split_once(' ').and_then(|(chooser, location)| {
       Some(Request::Upload {
         chooser: {
-          let checked_value = match chooser.parse() {
+          match chooser.parse() {
             ::core::result::Result::Ok(value) => ::core::option::Option::Some(value),
             ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None,
-          }?;
-          checked_value
+          }?
         },
         location: location.to_string(),
       })

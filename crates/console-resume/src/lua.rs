@@ -29,7 +29,7 @@ pub fn exec(start: &Start<'_>) -> Result<DispatchResult, Never> {
   console_compositor::LocalCompositor::run(launching(start))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn launching<Dependency: console_compositor::socket::Connection>(
   start: &Start<'_>,
 ) -> impl console_core_time::Effect<DispatchResult, Never, Dependency> {

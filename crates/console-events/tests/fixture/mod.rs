@@ -1,5 +1,6 @@
 //! A fake compositor and real relay in their own runtime directory.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_time::Duration;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -26,28 +27,24 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 const SIGNATURE: &str = "benchmark";
 
 pub struct Runtime {
-  directory: PathBuf,
+  directory: TemporaryPath,
 }
 
 impl Runtime {
   pub fn named(name: &str) -> Result<Self, Failure> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(name),
     )?;
+
+    let Ok(directory) = TemporaryPath::directory(path, |_, fault| {
+      eprintln!("removing event test directory: {fault}")
+    });
 
     Ok(Self { directory })
   }
 
   pub fn directory(&self) -> Result<&Path, Never> {
     Ok(&self.directory)
-  }
-}
-
-impl Drop for Runtime {
-  fn drop(&mut self) {
-    let _cleaned = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.directory),
-    );
   }
 }
 
@@ -206,7 +203,7 @@ impl Fixture {
 
   pub fn watch(&self) -> Result<(Client, UnixStream, u64), Failure> {
     let mut watch =
-      console_events::ipc::LocalEvents::run(Client::at(&self.socket, Trace::Quiet))?;
+      console_events::ipc::LocalEvents::run(Client::at(&self.socket, Trace::Disabled))?;
     let initial = console_events::ipc::Effect::run(
       console_events::ipc::Client::call(Request::WatchWorkspace, TIMEOUT),
       &mut watch,
@@ -219,7 +216,7 @@ impl Fixture {
 
         Ok((watch, upstream, generation))
       }
-      Reply::Workspace(Workspace::Fresh { .. }) | Reply::Pong | Reply::Fault(_) => {
+      Reply::Workspace(Workspace::Fresh { .. }) | Reply::Pong | Reply::Failure(_) => {
         Err(Failure::from("the fixture relay did not start stale"))
       }
     }

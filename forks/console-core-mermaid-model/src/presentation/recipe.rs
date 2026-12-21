@@ -10,7 +10,6 @@ const MAX_THEME_COMPATIBILITY_IDENTIFIER_BYTES: usize = 128;
 const MAX_THEME_COMPATIBILITY_STRING_BYTES: usize = 1024;
 const MAX_THEME_COMPATIBILITY_NUMBER_ABS: f64 = 1_000_000_000.0;
 
-/// Invalid bounded Mermaid compatibility input for a compiled theme recipe.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ThemeCompatibilityRecipeError {
     #[error("theme compatibility config must be an object")]
@@ -23,10 +22,6 @@ pub enum ThemeCompatibilityRecipeError {
     LimitExceeded { field: &'static str },
 }
 
-/// A compiled recipe identity paired with its complete normalized Mermaid compatibility input.
-///
-/// Equality includes both the identity and normalized values. This is declared data, not proof
-/// that a parser or theme evaluator produced a presentation value.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ThemeCompatibilityRecipe {
     recipe_identity: [u8; 32],
@@ -43,7 +38,6 @@ impl fmt::Debug for ThemeCompatibilityRecipe {
 }
 
 impl ThemeCompatibilityRecipe {
-    /// Validates and normalizes the bounded compatibility subset without evaluating a theme.
     pub fn try_new(
         recipe_identity: [u8; 32],
         compatibility_config: MermaidConfig,
@@ -89,13 +83,13 @@ fn normalize_theme_compatibility_config(
 
     match root.get("theme") {
         Some(theme) => {
-            let Value::String(theme) = theme else {
+            let Value::String(theme_2) = theme else {
                 return Err(ThemeCompatibilityRecipeError::InvalidValue { field: "theme" });
             };
 
             normalized.insert(
                 "theme".to_string(),
-                Value::String({ let checked_value = normalize_theme_compatibility_identifier(theme, "theme")?; checked_value }),
+                Value::String({ let checked_value = normalize_theme_compatibility_identifier(theme_2, "theme")?; checked_value }),
             );
         },
         ::core::option::Option::None => {},
@@ -104,7 +98,7 @@ fn normalize_theme_compatibility_config(
     let root_dark_mode = root
         .get("darkMode")
         .map(|value| match value {
-            Value::Bool(value) => Ok(*value),
+            Value::Bool(value_2) => Ok(*value_2),
             _ => Err(ThemeCompatibilityRecipeError::InvalidValue { field: "darkMode" }),
         })
         .transpose()?;
@@ -113,7 +107,7 @@ fn normalize_theme_compatibility_config(
 
     match root.get("themeVariables") {
         Some(raw_variables) => {
-            let Value::Object(raw_variables) = raw_variables else {
+            let Value::Object(raw_variables_2) = raw_variables else {
                 return Err(ThemeCompatibilityRecipeError::InvalidValue {
                     field: "themeVariables",
                 });
@@ -121,7 +115,7 @@ fn normalize_theme_compatibility_config(
 
             let mut variable_count = 0usize;
 
-            for (raw_key, raw_value) in raw_variables {
+            for (raw_key, raw_value) in raw_variables_2 {
                 let key = normalize_theme_compatibility_identifier(raw_key, "themeVariables.key")?;
 
                 match {
@@ -171,7 +165,7 @@ fn normalize_theme_compatibility_config(
     }
 
     let dark_mode = match (root_dark_mode, variable_dark_mode) {
-        (Some(root), Some(variable)) if root != variable => {
+        (Some(root_2), Some(variable)) if root_2 != variable => {
             return Err(ThemeCompatibilityRecipeError::InvalidValue { field: "darkMode" });
         }
         (Some(value), _) | (_, Some(value)) => Some(value),
@@ -179,9 +173,9 @@ fn normalize_theme_compatibility_config(
     };
 
     match dark_mode {
-        Some(dark_mode) => {
-            normalized.insert("darkMode".to_string(), Value::Bool(dark_mode));
-            variables.insert("darkMode".to_string(), Value::Bool(dark_mode));
+        Some(dark_mode_2) => {
+            normalized.insert("darkMode".to_string(), Value::Bool(dark_mode_2));
+            variables.insert("darkMode".to_string(), Value::Bool(dark_mode_2));
         },
         ::core::option::Option::None => {},
     }
@@ -233,8 +227,8 @@ fn normalize_theme_compatibility_scalar(
     value: &Value,
 ) -> Result<Value, ThemeCompatibilityRecipeError> {
     match value {
-        Value::String(value) => {
-            let normalized = value.trim();
+        Value::String(value_2) => {
+            let normalized = value_2.trim();
 
             match {
                 ::core::primitive::bool::then_some(normalized.is_empty() || normalized.len() > MAX_THEME_COMPATIBILITY_STRING_BYTES, ())
@@ -249,15 +243,15 @@ fn normalize_theme_compatibility_scalar(
 
             Ok(Value::String(normalized.to_string()))
         }
-        Value::Number(value) => {
-            let value = value
+        Value::Number(value_3) => {
+            let value_4 = value_3
                 .as_f64()
                 .ok_or(ThemeCompatibilityRecipeError::InvalidValue {
                     field: "themeVariables.value",
                 })?;
 
             match {
-                ::core::primitive::bool::then_some(!value.is_finite() || value.abs() > MAX_THEME_COMPATIBILITY_NUMBER_ABS, ())
+                ::core::primitive::bool::then_some(!value_4.is_finite() || value_4.abs() > MAX_THEME_COMPATIBILITY_NUMBER_ABS, ())
             } {
                 ::core::option::Option::Some(()) => {
                     return Err(ThemeCompatibilityRecipeError::InvalidValue {
@@ -267,19 +261,19 @@ fn normalize_theme_compatibility_scalar(
                 ::core::option::Option::None => {},
             }
 
-            let value = match {
-                ::core::primitive::bool::then_some(value == 0.0, ())
+            let value_5 = match {
+                ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(value_4), ::core::num::FpCategory::Zero), ())
             } {
                 ::core::option::Option::Some(()) => { 0.0 },
-                ::core::option::Option::None => { value },
+                ::core::option::Option::None => { value_4 },
             };
-            serde_json::Number::from_f64(value)
+            serde_json::Number::from_f64(value_5)
                 .map(Value::Number)
                 .ok_or(ThemeCompatibilityRecipeError::InvalidValue {
                     field: "themeVariables.value",
                 })
         }
-        Value::Bool(value) => Ok(Value::Bool(*value)),
+        Value::Bool(value_6) => Ok(Value::Bool(*value_6)),
         Value::Null | Value::Array(_) | Value::Object(_) => {
             Err(ThemeCompatibilityRecipeError::InvalidValue {
                 field: "themeVariables.value",

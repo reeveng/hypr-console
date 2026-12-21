@@ -217,7 +217,7 @@ fn render_resolved_icon_inner(
 
 
 
-    let requested_growth = sanitizer_ceiling - projected_svg_bytes;
+    let requested_growth = ::core::primitive::usize::wrapping_sub(sanitizer_ceiling, projected_svg_bytes);
     let growth_reservation = request
         .work_meter
         .reserve_svg_bytes_up_to(requested_growth)?;
@@ -735,7 +735,7 @@ fn transformed_icon(icon: &ResolvedIcon) -> crate::Result<TransformedIcon> {
 
     if icon.h_flip {
         if icon.v_flip {
-            rotation += 2;
+            rotation = ::core::primitive::i32::wrapping_add(rotation, 2);
         } else {
             transformations.push(format!(
                 "translate({} {})",

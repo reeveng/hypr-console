@@ -55,7 +55,7 @@ pub(crate) fn supply_at(at: &Path, files: &mut impl FileSystem) -> Result<Supply
   let Ok(reported) = reading(at, Attribute::Type, files);
   let kind = match reported {
     Reading::Value(kind) => kind,
-    Reading::Absent | Reading::Unreadable => return Ok(Supply::Other),
+    Reading::Absent | Reading::Invalid => return Ok(Supply::Other),
   };
 
   Ok(match kind.as_str() {
@@ -85,7 +85,7 @@ enum ExternalPower {
   Online,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn source_at<Files: FileSystem>(
   supplies: &Path,
 ) -> impl Effect<PowerSource, Never, Files> {
@@ -149,7 +149,7 @@ fn observe_external_power(
   let Ok(online) = reading(at, Attribute::Online, files);
   let reported = match online {
     Reading::Value(reported) => reported.parse::<u8>(),
-    Reading::Absent | Reading::Unreadable => return Ok(previous),
+    Reading::Absent | Reading::Invalid => return Ok(previous),
   };
 
   Ok(match (reported, previous) {
@@ -200,14 +200,14 @@ enum Attribute {
 enum Reading {
   Value(String),
   Absent,
-  Unreadable,
+  Invalid,
 }
 
 impl Reading {
   fn text(self) -> Result<Option<String>, Never> {
     Ok(match self {
       Self::Value(text) => Some(text),
-      Self::Absent | Self::Unreadable => None,
+      Self::Absent | Self::Invalid => None,
     })
   }
 }
@@ -225,7 +225,7 @@ fn reading(at: &Path, which: Attribute, files: &mut impl FileSystem) -> Result<R
     Ok(text) => Reading::Value(text.trim().to_owned()),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
       Ordering::Equal => Reading::Absent,
-      Ordering::Less | Ordering::Greater => Reading::Unreadable,
+      Ordering::Less | Ordering::Greater => Reading::Invalid,
     },
   })
 }
@@ -393,9 +393,18 @@ mod tests {
     capacity: &[u8],
   ) -> Result<(), Box<dyn std::error::Error>> {
     LocalFiles::run(filesystem::create_directory(supply))?;
-    LocalFiles::run(console_core_atomic_writes::whole(&supply.join("type"), b"Battery\n"))?;
-    LocalFiles::run(console_core_atomic_writes::whole(&supply.join("capacity"), capacity))?;
-    LocalFiles::run(console_core_atomic_writes::whole(&supply.join("status"), b"Discharging\n"))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &supply.join("type"),
+      b"Battery\n",
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &supply.join("capacity"),
+      capacity,
+    ))?;
+    LocalFiles::run(console_core_atomic_writes::whole(
+      &supply.join("status"),
+      b"Discharging\n",
+    ))?;
 
     Ok(())
   }

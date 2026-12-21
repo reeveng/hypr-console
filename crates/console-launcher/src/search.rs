@@ -207,20 +207,15 @@ struct Ticket {
   revision: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 enum Progress<Value> {
+  #[default]
   Idle,
   Pending {
     ticket: Ticket,
     previous: Option<Completed<Value>>,
   },
   Finished(Completed<Value>),
-}
-
-impl<Value> Default for Progress<Value> {
-  fn default() -> Self {
-    Self::Idle
-  }
 }
 
 #[derive(Clone)]
@@ -234,7 +229,7 @@ pub(super) enum SearchWork {
   Current,
 }
 
-pub(super) enum Job {
+pub(super) enum Task {
   Settings,
   Paths(u64),
 }
@@ -341,16 +336,16 @@ impl Results {
     Ok(())
   }
 
-  pub(super) fn request(&mut self, job: Job) -> Result<SearchWork, Never> {
+  pub(super) fn request(&mut self, job: Task) -> Result<SearchWork, Never> {
     self.sequence = self.sequence.wrapping_add(1);
     let sequence = self.sequence;
 
     match job {
-      Job::Settings => self.settings.request(Ticket {
+      Task::Settings => self.settings.request(Ticket {
         sequence,
         revision: 0,
       }),
-      Job::Paths(revision) => self.paths.request(Ticket { sequence, revision }),
+      Task::Paths(revision) => self.paths.request(Ticket { sequence, revision }),
     }
   }
 
@@ -575,7 +570,7 @@ mod tests {
   fn a_late_result_cannot_return_to_a_cleared_query() -> Result<(), MissingTicket> {
     let mut results = Results::default();
     assert!(matches!(
-      results.request(Job::Settings),
+      results.request(Task::Settings),
       Ok(SearchWork::Find)
     ));
     let Ok(pending) = results.in_flight(Source::Settings);
@@ -594,13 +589,13 @@ mod tests {
   fn a_failure_is_applied_only_to_the_request_that_produced_it() -> Result<(), MissingTicket> {
     let mut results = Results::default();
     assert!(matches!(
-      results.request(Job::Paths(1)),
+      results.request(Task::Paths(1)),
       Ok(SearchWork::Find)
     ));
     let Ok(first) = results.in_flight(Source::Paths);
     let old = first.ok_or(MissingTicket)?;
     assert!(matches!(
-      results.request(Job::Paths(2)),
+      results.request(Task::Paths(2)),
       Ok(SearchWork::Find)
     ));
     let Ok(replacement) = results.in_flight(Source::Paths);
@@ -617,7 +612,7 @@ mod tests {
     assert!(matches!(results.apply(stale), Ok(Reply::Stale)));
     assert!(matches!(results.apply(failed), Ok(Reply::Applied)));
     assert!(matches!(
-      results.request(Job::Paths(2)),
+      results.request(Task::Paths(2)),
       Ok(SearchWork::Current)
     ));
     assert!(matches!(

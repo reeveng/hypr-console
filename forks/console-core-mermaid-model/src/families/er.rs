@@ -97,7 +97,6 @@ pub struct ErEntity {
 }
 
 impl ErEntity {
-    /// Returns the visible entity label source selected by Mermaid's ER renderer.
     #[cfg(feature = "presentation-data")]
     #[must_use]
     pub fn label_source_for_render(&self) -> &str {

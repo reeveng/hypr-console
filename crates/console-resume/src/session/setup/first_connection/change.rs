@@ -20,7 +20,7 @@ pub(super) enum State {
 
 pub(super) enum Reply {
   Applied(Result<(), Unresumed>),
-  Settled(Result<Option<Live>, Unresumed>),
+  Ready(Result<Option<Live>, Unresumed>),
 }
 
 pub(super) enum Effect {
@@ -59,17 +59,17 @@ impl SingleEffectMachine for ModeChange {
         state: State::Verifying,
         effect: Some(Effect::VerifyPreferred),
       },
-      (State::Verifying, Reply::Settled(Ok(Some(live)))) => return finished(Ok(Some(live))),
+      (State::Verifying, Reply::Ready(Ok(Some(live)))) => return finished(Ok(Some(live))),
       (State::Applying, Reply::Applied(Err(Unresumed::DisplaysChanged)))
-      | (State::Verifying, Reply::Settled(Err(Unresumed::DisplaysChanged))) => {
+      | (State::Verifying, Reply::Ready(Err(Unresumed::DisplaysChanged))) => {
         return finished(Err(Unresumed::DisplaysChanged));
       }
       (State::Applying, Reply::Applied(Err(fault)))
-      | (State::Verifying, Reply::Settled(Err(fault))) => SingleTransition {
+      | (State::Verifying, Reply::Ready(Err(fault))) => SingleTransition {
         state: State::Restoring,
         effect: Some(Effect::Restore(Some(fault))),
       },
-      (State::Verifying, Reply::Settled(Ok(None))) => SingleTransition {
+      (State::Verifying, Reply::Ready(Ok(None))) => SingleTransition {
         state: State::Restoring,
         effect: Some(Effect::Restore(None)),
       },
@@ -78,9 +78,9 @@ impl SingleEffectMachine for ModeChange {
         effect: Some(Effect::VerifyRestore),
       },
       (State::Restoring, Reply::Applied(Err(fault)))
-      | (State::VerifyingRestore, Reply::Settled(Err(fault))) => return finished(Err(fault)),
-      (State::VerifyingRestore, Reply::Settled(Ok(Some(_)))) => return finished(Ok(None)),
-      (State::VerifyingRestore, Reply::Settled(Ok(None))) => {
+      | (State::VerifyingRestore, Reply::Ready(Err(fault))) => return finished(Err(fault)),
+      (State::VerifyingRestore, Reply::Ready(Ok(Some(_)))) => return finished(Ok(None)),
+      (State::VerifyingRestore, Reply::Ready(Ok(None))) => {
         return finished(Err(Unresumed::ApplyingSetup(
           "could not restore the display's original mode".to_owned(),
         )));
@@ -112,12 +112,12 @@ mod tests {
     assert!(matches!(started.effect, Some(Effect::ApplyPreferred)));
     let Ok(applied) = ModeChange::handle(started.state, Reply::Applied(Ok(())));
     assert!(matches!(applied.effect, Some(Effect::VerifyPreferred)));
-    let Ok(timed_out) = ModeChange::handle(applied.state, Reply::Settled(Ok(None)));
+    let Ok(timed_out) = ModeChange::handle(applied.state, Reply::Ready(Ok(None)));
     assert!(matches!(timed_out.effect, Some(Effect::Restore(None))));
     let Ok(restored) = ModeChange::handle(timed_out.state, Reply::Applied(Ok(())));
     assert!(matches!(restored.effect, Some(Effect::VerifyRestore)));
     let Ok(live) = Live::from_outputs(Vec::new());
-    let Ok(confirmed) = ModeChange::handle(restored.state, Reply::Settled(Ok(Some(live))));
+    let Ok(confirmed) = ModeChange::handle(restored.state, Reply::Ready(Ok(Some(live))));
     assert!(matches!(confirmed.state, State::Finished(Ok(None))));
     assert!(confirmed.effect.is_none());
   }
@@ -125,10 +125,8 @@ mod tests {
   #[test]
   fn a_changed_display_set_stops_the_transaction_before_rollback() {
     let Ok(applied) = ModeChange::handle(State::Applying, Reply::Applied(Ok(())));
-    let Ok(changed) = ModeChange::handle(
-      applied.state,
-      Reply::Settled(Err(Unresumed::DisplaysChanged)),
-    );
+    let Ok(changed) =
+      ModeChange::handle(applied.state, Reply::Ready(Err(Unresumed::DisplaysChanged)));
     assert!(matches!(
       changed.state,
       State::Finished(Err(Unresumed::DisplaysChanged))

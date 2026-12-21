@@ -1,10 +1,9 @@
-// Copyright 2018 Google LLC
-//
-// Use of this source code is governed by an MIT-style
-// license that can be found in the LICENSE file or at
-// https://opensource.org/licenses/MIT.
-
 //! A Vec-based container for a tree structure.
+//!
+//! Copyright 2018 Google LLC
+//! Use of this source code is governed by an MIT-style
+//! license that can be found in the LICENSE file or at
+//! https://opensource.org/licenses/MIT.
 
 use std::num::NonZeroUsize;
 use std::ops::{Add, Sub};
@@ -30,7 +29,7 @@ impl Add<usize> for TreeIndex {
     type Output = TreeIndex;
 
     fn add(self, rhs: usize) -> Self {
-        let inner = self.0.get() + rhs;
+        let inner = (::core::num::Wrapping(self.0.get()) + ::core::num::Wrapping(rhs)).0;
         TreeIndex::new(inner)
     }
 }
@@ -51,7 +50,6 @@ pub(crate) struct Node<T> {
     pub item: T,
 }
 
-/// A tree abstraction, intended for fast building as a preorder traversal.
 #[derive(Clone)]
 pub(crate) struct Tree<T> {
     nodes: Vec<Node<T>>,
@@ -78,13 +76,11 @@ impl<T: Default> Tree<T> {
         }
     }
 
-    /// Returns the index of the element currently in focus.
     #[must_use]
     pub(crate) fn cur(&self) -> Option<TreeIndex> {
         self.cur
     }
 
-    /// Append one item to the current position in the tree.
     pub(crate) fn append(&mut self, item: T) -> TreeIndex {
         let ix = self.create_node(item);
         let this = Some(ix);
@@ -105,7 +101,6 @@ impl<T: Default> Tree<T> {
         ix
     }
 
-    /// Create an isolated node.
     pub(crate) fn create_node(&mut self, item: T) -> TreeIndex {
         let this = self.nodes.len();
         self.nodes.push(Node {
@@ -116,8 +111,6 @@ impl<T: Default> Tree<T> {
         TreeIndex::new(this)
     }
 
-    /// Push down one level, so that new items become children of the current node.
-    /// The new focus index is returned.
     pub(crate) fn push(&mut self) -> TreeIndex {
         let cur_ix = self.cur.unwrap();
         self.spine.push(cur_ix);
@@ -125,7 +118,6 @@ impl<T: Default> Tree<T> {
         cur_ix
     }
 
-    /// Pop back up a level.
     pub(crate) fn pop(&mut self) -> Option<TreeIndex> {
         let checked_value = self.spine.pop()?;
         let ix = Some(checked_value);
@@ -133,7 +125,6 @@ impl<T: Default> Tree<T> {
         ix
     }
 
-    /// Remove the last node, as `pop` but removing it.
     pub(crate) fn remove_node(&mut self) -> Option<TreeIndex> {
         let ix = self.spine.pop()?;
         self.cur = Some(ix);
@@ -142,13 +133,11 @@ impl<T: Default> Tree<T> {
         Some(ix)
     }
 
-    /// Look at the parent node.
     #[must_use]
     pub(crate) fn peek_up(&self) -> Option<TreeIndex> {
         self.spine.last().copied()
     }
 
-    /// Look at grandparent node.
     #[must_use]
     pub(crate) fn peek_grandparent(&self) -> Option<TreeIndex> {
         match {
@@ -156,7 +145,7 @@ impl<T: Default> Tree<T> {
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                Some(self.spine[self.spine.len() - 2])
+                Some(self.spine[self.spine.len().wrapping_sub(2)])
             },
             ::core::option::Option::None => {
                 None
@@ -164,20 +153,16 @@ impl<T: Default> Tree<T> {
         }
     }
 
-    /// Returns true when there are no nodes other than the root node
-    /// in the tree, false otherwise.
     #[must_use]
     pub(crate) fn is_empty(&self) -> bool {
         self.nodes.len() <= 1
     }
 
-    /// Returns the length of the spine.
     #[must_use]
     pub(crate) fn spine_len(&self) -> usize {
         self.spine.len()
     }
 
-    /// Resets the focus to the first node added to the tree, if it exists.
     pub(crate) fn reset(&mut self) {
         self.cur = match {
             let _explicit_decision = ::core::primitive::bool::then_some(self.is_empty(), ());
@@ -193,13 +178,11 @@ impl<T: Default> Tree<T> {
         self.spine.clear();
     }
 
-    /// Walks the spine from a root node up to, but not including, the current node.
     #[must_use]
     pub(crate) fn walk_spine(&self) -> impl std::iter::DoubleEndedIterator<Item = &TreeIndex> {
         self.spine.iter()
     }
 
-    /// Moves focus to the next sibling of the given node.
     pub(crate) fn next_sibling(&mut self, cur_ix: TreeIndex) -> Option<TreeIndex> {
         self.cur = self[cur_ix].next;
         self.cur
@@ -231,8 +214,6 @@ impl<T: Default> Tree<T> {
 }
 
 impl Tree<Item> {
-    /// Truncates the preceding siblings to the given end position,
-    /// and returns the new current node.
     pub(crate) fn truncate_siblings(&mut self, end_byte_ix: usize) {
         let parent_ix = self.peek_up().unwrap();
         let mut next_child_ix = self[parent_ix].child;
@@ -276,7 +257,7 @@ impl Tree<Item> {
                             match ::core::primitive::bool::then_some(is_previous_char_backslash_escape, ()) {
                                 ::core::option::Option::Some(()) => {
 
-                                    let last_byte_ix = end_byte_ix - 1;
+                                    let last_byte_ix = (::core::num::Wrapping(end_byte_ix) - ::core::num::Wrapping(1)).0;
                                     self[child_ix].item.start = last_byte_ix;
                                     self[child_ix].item.end = end_byte_ix;
                                     self.cur = Some(child_ix);
@@ -336,7 +317,7 @@ where
 
             match tree[cur].child {
                 Some(child_ix) => {
-                    debug_tree(tree, child_ix, indent + 1, f)?;
+                    debug_tree(tree, child_ix, (::core::num::Wrapping(indent) + ::core::num::Wrapping(1)).0, f)?;
                 },
                 ::core::option::Option::None => {},
             }

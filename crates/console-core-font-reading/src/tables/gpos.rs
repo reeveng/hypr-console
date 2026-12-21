@@ -356,9 +356,7 @@ mod tests {
         | crate::tables::gpos::ExtensionSubtable::MarkToMark(..)
         | crate::tables::gpos::ExtensionSubtable::Contextual(..)
         | crate::tables::gpos::ExtensionSubtable::ChainContextual(..) => {
-          return Err(crate::test_support::Failure::from(alloc::format!(
-            "this is quite bad"
-          )));
+          return Err(crate::test_support::Failure::from("this is quite bad"));
         }
       }
     };

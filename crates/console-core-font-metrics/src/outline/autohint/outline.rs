@@ -1,5 +1,12 @@
 //! Outline representation and helpers for autohinting.
 
+use crate::explicit_answers::{
+  AxisComparison, CornerShape, Flag, LowerBound, Maximum, Minimum, PatternMatch, Requirements,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use super::{
   super::{
     DrawError, LocationRef, OutlineGlyph, OutlinePen, path,
@@ -10,140 +17,166 @@ use super::{
   metrics::Scale,
 };
 use alloc::vec::Vec;
-use core::ops::Range;
 use console_core_font_reading::{
   tables::glyf::{PointFlags, PointMarker},
   types::{F2Dot14, F26Dot6},
 };
+use core::ops::Range;
 
-/// Hinting directions.
-///
-/// The values are such that `dir1 + dir2 == 0` when the directions are
-/// opposite.
-///
-
+#[doc = " Hinting directions."]
+#[doc = ""]
+#[doc = " The values are such that `dir1 + dir2 == 0` when the directions are"]
+#[doc = " opposite."]
+#[doc = ""]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 #[repr(i8)]
 pub enum Direction {
-  /// Undetermined direction.
+  #[doc = " Undetermined direction."]
   #[default]
-  None = 4,
-  /// Toward the right.
-  Right = 1,
-  /// Toward the left.
-  Left = -1,
-  /// Toward the top.
-  Up = 2,
-  /// Toward the bottom.
-  Down = -2,
+  None,
+  #[doc = " Toward the right."]
+  Right,
+  #[doc = " Toward the left."]
+  Left,
+  #[doc = " Toward the top."]
+  Up,
+  #[doc = " Toward the bottom."]
+  Down,
 }
 
 impl Direction {
-  /// Computes a direction from a vector.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L751>
-  pub fn new(dx: i32, dy: i32) -> Self {
-    let (dir, long_arm, short_arm) = match dy >= dx {
-      true => match dy >= -dx {
-        true => (Direction::Up, dy, dx),
-        false => (Direction::Left, -dx, dy),
-      },
-      false => match dy >= -dx {
-        true => (Direction::Right, dx, dy),
-        false => (Direction::Down, -dy, dx),
+  #[doc = " Computes a direction from a vector."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L751>"]
+  #[must_use]
+  pub fn new(
+    crate::arguments::DirectionVector { dx, dy }: crate::arguments::DirectionVector,
+  ) -> Result<Self, Never> {
+    let (dir, long_arm, short_arm) = match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(dy),
+      &::core::convert::identity(dx),
+    ) {
+      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+        match Minimum::from(dy >= (dx).wrapping_neg()) {
+          Minimum::Reached => (Direction::Up, dy, dx),
+          Minimum::NotReached => (Direction::Left, (dx).wrapping_neg(), dy),
+        }
+      }
+      ::core::cmp::Ordering::Less => match Minimum::from(dy >= (dx).wrapping_neg()) {
+        Minimum::Reached => (Direction::Right, dx, dy),
+        Minimum::NotReached => (Direction::Down, (dy).wrapping_neg(), dx),
       },
     };
 
-    match long_arm <= 14 * short_arm.abs() {
-      true => Direction::None,
-      false => dir,
-    }
+    Ok(
+      match Maximum::from(long_arm <= i32::wrapping_mul(14, short_arm.abs())) {
+        Maximum::Within => Direction::None,
+        Maximum::Outside => dir,
+      },
+    )
   }
 
-  pub fn is_opposite(self, other: Self) -> bool {
-    self as i8 + other as i8 == 0
+  #[must_use]
+  pub fn is_opposite(
+    self,
+    other: Self,
+  ) -> Result<crate::explicit_answers::DirectionRelation, Never> {
+    use crate::explicit_answers::DirectionRelation;
+    Ok(match (self, other) {
+      (Self::Left, Self::Right)
+      | (Self::Right, Self::Left)
+      | (Self::Up, Self::Down)
+      | (Self::Down, Self::Up) => DirectionRelation::Opposite,
+      _ => DirectionRelation::Other,
+    })
   }
 
-  pub fn is_same_axis(self, other: Self) -> bool {
-    (self as i8).abs() == (other as i8).abs()
+  #[must_use]
+  pub fn is_same_axis(self, other: Self) -> Result<AxisComparison, Never> {
+    let Ok(first) = self.normalize();
+    let Ok(second) = other.normalize();
+    Ok(AxisComparison::from(first == second))
   }
 
-  pub(crate) fn normalize(self) -> Self {
-    match self {
+  #[must_use]
+  pub(crate) fn normalize(self) -> Result<Self, Never> {
+    Ok(match self {
       Self::Left => Self::Right,
       Self::Down => Self::Up,
-      _ => self,
-    }
+      Self::Right | Self::Up | Self::None => self,
+    })
   }
 }
 
-/// The overall orientation of an outline.
+#[doc = " The overall orientation of an outline."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Orientation {
   Clockwise,
   CounterClockwise,
 }
 
-/// Outline point with a lot of context for hinting.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.h#L239>
+#[doc = " Outline point with a lot of context for hinting."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.h#L239>"]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Point {
-  /// Describes the type and hinting state of the point.
+  #[doc = " Describes the type and hinting state of the point."]
   pub flags: PointFlags,
-  /// X coordinate in font units.
+  #[doc = " X coordinate in font units."]
   pub fx: i32,
-  /// Y coordinate in font units.
+  #[doc = " Y coordinate in font units."]
   pub fy: i32,
-  /// Scaled X coordinate.
+  #[doc = " Scaled X coordinate."]
   pub ox: i32,
-  /// Scaled Y coordinate.
+  #[doc = " Scaled Y coordinate."]
   pub oy: i32,
-  /// Hinted X coordinate.
+  #[doc = " Hinted X coordinate."]
   pub x: i32,
-  /// Hinted Y coordinate.
+  #[doc = " Hinted Y coordinate."]
   pub y: i32,
-  /// Direction of inwards vector.
+  #[doc = " Direction of inwards vector."]
   pub in_dir: Direction,
-  /// Direction of outwards vector.
+  #[doc = " Direction of outwards vector."]
   pub out_dir: Direction,
-  /// Context dependent coordinate.
+  #[doc = " Context dependent coordinate."]
   pub u: i32,
-  /// Context dependent coordinate.
+  #[doc = " Context dependent coordinate."]
   pub v: i32,
-  /// Index of next point in contour.
+  #[doc = " Index of next point in contour."]
   pub next_ix: u16,
-  /// Index of previous point in contour.
+  #[doc = " Index of previous point in contour."]
   pub prev_ix: u16,
 }
 
 impl Point {
-  pub fn is_on_curve(&self) -> bool {
-    matches!(
+  #[must_use]
+  pub fn is_on_curve(&self) -> Result<crate::explicit_answers::CurvePosition, Never> {
+    Ok(crate::explicit_answers::CurvePosition::from(matches!(
       self.flags.curve_membership(),
       console_core_font_reading::tables::glyf::CurveMembership::OnCurve
-    )
+    )))
   }
 
-  /// Returns the index of the next point in the contour.
-  pub fn next(&self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.next_ix);
-      migrated_value
-    })
+  #[doc = " Returns the index of the next point in the contour."]
+  #[must_use]
+  pub fn next(&self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.next_ix);
+
+    Ok(migrated_value)
   }
 
-  /// Returns the index of the previous point in the contour.
-  pub fn prev(&self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.prev_ix);
-      migrated_value
-    })
+  #[doc = " Returns the index of the previous point in the contour."]
+  #[must_use]
+  pub fn prev(&self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.prev_ix);
+
+    Ok(migrated_value)
   }
 
   #[inline(always)]
-  fn as_contour_point(&self) -> path::ContourPoint<F26Dot6> {
-    path::ContourPoint {
+  #[must_use]
+  fn as_contour_point(&self) -> Result<path::ContourPoint<F26Dot6>, Never> {
+    Ok(path::ContourPoint {
       x: ({
         let Ok(value) = F26Dot6::from_bits(self.x);
         value
@@ -153,7 +186,7 @@ impl Point {
         value
       }),
       flags: self.flags,
-    }
+    })
   }
 }
 
@@ -167,58 +200,116 @@ pub(crate) struct Outline {
 }
 
 impl Outline {
-  /// Fills the outline from the given glyph.
+  #[doc = " Fills the outline from the given glyph."]
   pub fn fill(
     &mut self,
     glyph: &OutlineGlyph,
     coords: &[F2Dot14],
     quirks: QuirksMode,
   ) -> Result<(), DrawError> {
-    self.clear();
-    let advance = glyph.draw_unscaled(LocationRef::new(coords), None, self)?;
+    let Ok(()) = self.clear();
+    let advance = glyph.draw_unscaled(
+      {
+        let Ok(explicit_value) = LocationRef::new(coords);
+        explicit_value
+      },
+      None,
+      self,
+    )?;
     self.advance = advance;
-    self.units_per_em = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, i32>((glyph.units_per_em()));
+    self.units_per_em = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+        let Ok(explicit_value) = glyph.units_per_em();
+        explicit_value
+      });
       migrated_value
-    });
+    };
 
-    let near_limit = 20 * self.units_per_em / 2048;
-    self.link_points();
-    self.mark_near_points(near_limit);
-    self.compute_directions(near_limit);
-    self.simplify_topology();
-    match quirks == QuirksMode::Aot {
-      true => {
-        self.check_remaining_weak_points(is_corner_flat_aot);
+    let near_limit = i32::wrapping_div(i32::wrapping_mul(20, self.units_per_em), 2048);
+    let Ok(()) = self.link_points();
+    let Ok(()) = self.mark_near_points(near_limit);
+    let Ok(()) = self.compute_directions(near_limit);
+    let Ok(()) = self.simplify_topology();
+
+    match Equality::from(quirks == QuirksMode::Aot) {
+      Equality::Equal => {
+        let Ok(()) = self.check_remaining_weak_points(
+          |explicit_argument_0, explicit_argument_1, explicit_argument_2, explicit_argument_3| {
+            matches!(
+              {
+                let Ok(explicit_value) = is_corner_flat_aot(crate::arguments::CornerVectors {
+                  in_x: explicit_argument_0,
+                  in_y: explicit_argument_1,
+                  out_x: explicit_argument_2,
+                  out_y: explicit_argument_3,
+                });
+                explicit_value
+              },
+              CornerShape::Flat
+            )
+          },
+        );
       }
-      false => {
-        self.check_remaining_weak_points(is_corner_flat_jit);
+      Equality::Unequal => {
+        let Ok(()) = self.check_remaining_weak_points(
+          |explicit_argument_0, explicit_argument_1, explicit_argument_2, explicit_argument_3| {
+            matches!(
+              {
+                let Ok(explicit_value) = is_corner_flat_jit(crate::arguments::CornerVectors {
+                  in_x: explicit_argument_0,
+                  in_y: explicit_argument_1,
+                  out_x: explicit_argument_2,
+                  out_y: explicit_argument_3,
+                });
+                explicit_value
+              },
+              CornerShape::Flat
+            )
+          },
+        );
       }
     }
-    self.compute_orientation();
+
+    let Ok(()) = self.compute_orientation();
     Ok(())
   }
 
-  /// Applies dimension specific scaling factors and deltas to each
-  /// point in the outline.
-  pub fn scale(&mut self, scale: &Scale) {
+  #[doc = " Applies dimension specific scaling factors and deltas to each"]
+  #[doc = " point in the outline."]
+  pub fn scale(&mut self, scale: &Scale) -> Result<(), Never> {
     use super::metrics::fixed_mul;
+
     for point in &mut self.points {
-      let x = fixed_mul(point.fx, scale.x_scale) + scale.x_delta;
-      let y = fixed_mul(point.fy, scale.y_scale) + scale.y_delta;
+      let x = i32::wrapping_add(
+        {
+          let Ok(explicit_value) = fixed_mul(point.fx, scale.x_scale);
+          explicit_value
+        },
+        scale.x_delta,
+      );
+      let y = i32::wrapping_add(
+        {
+          let Ok(explicit_value) = fixed_mul(point.fy, scale.y_scale);
+          explicit_value
+        },
+        scale.y_delta,
+      );
       point.ox = x;
       point.x = x;
       point.oy = y;
       point.y = y;
     }
+
+    Ok(())
   }
 
-  pub fn clear(&mut self) {
+  pub fn clear(&mut self) -> Result<(), Never> {
     self.units_per_em = 0;
     self.points.clear();
     self.contours.clear();
     self.advance = 0;
+
+    Ok(())
   }
 
   pub fn to_path(
@@ -227,330 +318,303 @@ impl Outline {
     pen: &mut impl OutlinePen,
   ) -> Result<(), path::ToPathError> {
     for contour in &self.contours {
-      let points = match (self.points.get(contour.range())) {
+      let Ok(indices) = console_core_number_conversion::indices({
+        let Ok(explicit_value) = contour.range();
+        explicit_value
+      });
+      let points = match self.points.get(indices) {
         Some(points) => points,
-        None => {
-          continue;
-        }
+        None => continue,
       };
-      if let (Some(first_point), Some(last_point)) = (
-        points.first().map(Point::as_contour_point),
-        points.last().map(Point::as_contour_point),
+
+      match (
+        points.first().map(|explicit_argument_0| {
+          let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+          explicit_value
+        }),
+        points.last().map(|explicit_argument_0| {
+          let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+          explicit_value
+        }),
       ) {
-        path::contour_to_path(
-          points.iter().map(Point::as_contour_point),
-          first_point,
-          last_point,
-          style,
-          pen,
-        )?;
+        (Some(first_point), Some(last_point)) => {
+          path::contour_to_path(
+            points.iter().map(|explicit_argument_0| {
+              let Ok(explicit_value) = Point::as_contour_point(explicit_argument_0);
+              explicit_value
+            }),
+            first_point,
+            last_point,
+            style,
+            pen,
+          )?;
+        }
+        (None, _) | (_, None) => {}
       }
     }
+
     Ok(())
   }
 }
 
 impl Outline {
-  /// Sets next and previous indices for each point.
-  fn link_points(&mut self) {
+  #[doc = " Sets next and previous indices for each point."]
+  fn link_points(&mut self) -> Result<(), Never> {
     let points = self.points.as_mut_slice();
+
     for contour in &self.contours {
-      let points = match points.get_mut(contour.range()) {
-        Some(points) => points,
-        None => {
-          continue;
-        }
+      let Ok(indices) = console_core_number_conversion::indices({
+        let Ok(explicit_value) = contour.range();
+        explicit_value
+      });
+      let points_3 = match points.get_mut(indices) {
+        Some(points_2) => points_2,
+        None => continue,
       };
-      let first_ix = ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(contour.first());
-        migrated_value
+      let Ok(first_ix) = console_core_number_conversion::wrapped::<_, u16>({
+        let Ok(explicit_value) = contour.first();
+        explicit_value
       });
-      let mut prev_ix = ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(contour.last());
-        migrated_value
+      let Ok(mut prev_ix) = console_core_number_conversion::wrapped::<_, u16>({
+        let Ok(explicit_value) = contour.last();
+        explicit_value
       });
-      for (ix, point) in points.iter_mut().enumerate() {
-        let ix = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ix);
-          migrated_value
-        }) + first_ix;
+
+      for (ix, point) in points_3.iter_mut().enumerate() {
+        let ix_2 = u16::wrapping_add(
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ix);
+            migrated_value
+          },
+          first_ix,
+        );
         point.prev_ix = prev_ix;
-        prev_ix = ix;
-        point.next_ix = ix + 1;
+        prev_ix = ix_2;
+        point.next_ix = u16::wrapping_add(ix_2, 1);
       }
-      points.last_mut().unwrap().next_ix = first_ix;
+
+      match points_3.last_mut() {
+        Some(last) => last.next_ix = first_ix,
+        None => continue,
+      }
     }
+
+    Ok(())
   }
 
-  /// Computes the near flag for each contour.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1017>
-  fn mark_near_points(&mut self, near_limit: i32) {
+  #[doc = " Computes the near flag for each contour."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1017>"]
+  fn mark_near_points(&mut self, near_limit: i32) -> Result<(), Never> {
     let points = self.points.as_mut_slice();
-    for contour in &self.contours {
-      let mut prev_ix = contour.last();
-      for ix in contour.range() {
-        let point = points[ix];
-        let prev = &mut points[prev_ix];
 
-        let out_x = point.fx - prev.fx;
-        let out_y = point.fy - prev.fy;
-        match out_x.abs() + out_y.abs() < near_limit {
-          true => {
+    for contour in &self.contours {
+      let Ok(mut prev_ix) = contour.last();
+
+      for ix in {
+        let Ok(explicit_value) = contour.range();
+        explicit_value
+      } {
+        let point = *match points.font_record(ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+        let prev = match points.font_record_mut(prev_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+
+        let out_x = i32::wrapping_sub(point.fx, prev.fx);
+        let out_y = i32::wrapping_sub(point.fy, prev.fy);
+
+        match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
+          LowerBound::Below => {
             prev.flags.set_marker(PointMarker::NEAR);
           }
-          false => {}
+          LowerBound::NotBelow => {}
         }
+
         prev_ix = ix;
       }
     }
+
+    Ok(())
   }
 
-  /// Compute directions of in and out vectors.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1064>
-  fn compute_directions(&mut self, near_limit: i32) {
-    let near_limit2 = 2 * near_limit - 1;
+  #[doc = " Compute directions of in and out vectors."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1064>"]
+  fn compute_directions(&mut self, near_limit: i32) -> Result<(), Never> {
     let points = self.points.as_mut_slice();
+
     for contour in &self.contours {
-      let mut first_ix = contour.first();
-      let mut ix = first_ix;
-      let mut prev_ix = contour.prev(first_ix);
-      let mut point = points[first_ix];
-      while prev_ix != first_ix {
-        let prev = points[prev_ix];
-        let out_x = point.fx - prev.fx;
-        let out_y = point.fy - prev.fy;
-
-        match out_x.abs() + out_y.abs() >= near_limit2 {
-          true => {
-            break;
-          }
-          false => {}
-        }
-        point = prev;
-        ix = prev_ix;
-        prev_ix = contour.prev(prev_ix);
-      }
-      first_ix = ix;
-
-      let first = &mut points[first_ix];
-      first.u = ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(first_ix);
-        migrated_value
-      });
-      first.v = ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(first_ix);
-        migrated_value
-      });
-      let mut next_ix = first_ix;
-      let mut ix = first_ix;
-
-      let mut out_x = 0;
-      let mut out_y = 0;
-      loop {
-        let point_ix = next_ix;
-        next_ix = contour.next(point_ix);
-        let point = points[point_ix];
-        let next = &mut points[next_ix];
-
-        out_x += next.fx - point.fx;
-        out_y += next.fy - point.fy;
-        match out_x.abs() + out_y.abs() < near_limit {
-          true => {
-            next.flags.set_marker(PointMarker::WEAK_INTERPOLATION);
-
-            match next_ix == first_ix {
-              true => {
-                break;
-              }
-              false => {}
-            }
-            continue;
-          }
-          false => {}
-        }
-        let out_dir = Direction::new(out_x, out_y);
-        next.in_dir = out_dir;
-        next.v = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(ix);
-          migrated_value
-        });
-        let cur = &mut points[ix];
-        cur.u = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(next_ix);
-          migrated_value
-        });
-        cur.out_dir = out_dir;
-
-        let mut inter_ix = contour.next(ix);
-        while inter_ix != next_ix {
-          let point = &mut points[inter_ix];
-          point.in_dir = out_dir;
-          point.out_dir = out_dir;
-          inter_ix = contour.next(inter_ix);
-        }
-        ix = next_ix;
-        points[ix].u = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(first_ix);
-          migrated_value
-        });
-        points[first_ix].v = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(ix);
-          migrated_value
-        });
-        out_x = 0;
-        out_y = 0;
-        match next_ix == first_ix {
-          true => {
-            break;
-          }
-          false => {}
-        }
+      match contour_directions(contour, points, near_limit) {
+        Ok(()) => {}
+        Err(_out_of_bounds) => return Ok(()),
       }
     }
+
+    Ok(())
   }
 
-  /// Simplify so that we can identify local extrema more reliably.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1181>
-  fn simplify_topology(&mut self) {
+  #[doc = " Simplify so that we can identify local extrema more reliably."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1181>"]
+  fn simplify_topology(&mut self) -> Result<(), Never> {
     let points = self.points.as_mut_slice();
-    for i in 0..points.len() {
-      let point = points[i];
+
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(points.len());
+
+    for i in 0..fixed_index {
+      let point = *match points.font_record(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+
       match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
         console_core_font_reading::Presence::Present => continue,
         console_core_font_reading::Presence::Absent => {}
       }
-      match point.in_dir == Direction::None && point.out_dir == Direction::None {
-        true => {
-          let u_index = ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(point.u);
-            migrated_value
-          });
-          let v_index = ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(point.v);
-            migrated_value
-          });
-          let next_u = points[u_index];
-          let prev_v = points[v_index];
-          let in_x = point.fx - prev_v.fx;
-          let in_y = point.fy - prev_v.fy;
-          let out_x = next_u.fx - point.fx;
-          let out_y = next_u.fy - point.fy;
-          match (in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0 {
-            true => {
-              points[i].flags.set_marker(PointMarker::WEAK_INTERPOLATION);
-              points[v_index].u = ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(u_index);
-                migrated_value
-              });
-              points[u_index].v = ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(v_index);
-                migrated_value
-              });
-            }
-            false => {}
-          }
-        }
-        false => {}
-      }
-    }
-  }
 
-  /// Check for remaining weak points.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1226>
-  fn check_remaining_weak_points(&mut self, is_corner_flat: impl Fn(i32, i32, i32, i32) -> bool) {
-    let points = self.points.as_mut_slice();
-    for i in 0..points.len() {
-      let point = points[i];
-      let mut make_weak = false;
-      match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
-        console_core_font_reading::Presence::Present => continue,
-        console_core_font_reading::Presence::Absent => {}
-      }
-      match !matches!(
-        point.flags.curve_membership(),
-        console_core_font_reading::tables::glyf::CurveMembership::OnCurve
+      match Requirements::from(
+        point.in_dir == Direction::None && point.out_dir == Direction::None,
       ) {
-        true => {
-          make_weak = true;
-        }
-        false => match point.out_dir == point.in_dir {
-          true => match point.out_dir != Direction::None {
-            true => {
-              make_weak = true;
-            }
-            false => {
-              let u_index = ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped_index(point.u);
-                migrated_value
-              });
-              let v_index = ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped_index(point.v);
-                migrated_value
-              });
-              let next_u = points[u_index];
-              let prev_v = points[v_index];
-              match is_corner_flat(
-                point.fx - prev_v.fx,
-                point.fy - prev_v.fy,
-                next_u.fx - point.fx,
-                next_u.fy - point.fy,
-              ) {
-                true => {
-                  make_weak = true;
-                  points[v_index].u = ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(u_index);
-                    migrated_value
-                  });
-                  points[u_index].v = ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(v_index);
-                    migrated_value
-                  });
-                }
-                false => {}
-              }
-            }
-          },
-          false => match point.in_dir.is_opposite(point.out_dir) {
-            true => {
-              make_weak = true;
-            }
-            false => {}
-          },
-        },
+        Requirements::Unmet => continue,
+        Requirements::Met => {}
       }
-      match make_weak {
-        true => {
-          points[i].flags.set_marker(PointMarker::WEAK_INTERPOLATION);
-        }
-        false => {}
+
+      let u_index = {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(point.u);
+        migrated_value
+      };
+      let v_index = {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(point.v);
+        migrated_value
+      };
+      let next_u = *match points.font_record(u_index) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+      let prev_v = *match points.font_record(v_index) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+      let in_x = i32::wrapping_sub(point.fx, prev_v.fx);
+      let in_y = i32::wrapping_sub(point.fy, prev_v.fy);
+      let out_x = i32::wrapping_sub(next_u.fx, point.fx);
+      let out_y = i32::wrapping_sub(next_u.fy, point.fy);
+
+      match Requirements::from((in_x ^ out_x) >= 0 && (in_y ^ out_y) >= 0) {
+        Requirements::Unmet => continue,
+        Requirements::Met => {}
       }
+
+      match points.font_record_mut(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      }
+      .flags
+      .set_marker(PointMarker::WEAK_INTERPOLATION);
+      match points.font_record_mut(v_index) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      }
+      .u = {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(u_index);
+        migrated_value
+      };
+      match points.font_record_mut(u_index) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      }
+      .v = {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(v_index);
+        migrated_value
+      };
     }
+
+    Ok(())
   }
 
-  /// Computes the overall winding order of the outline.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftoutln.c#L1049>
-  fn compute_orientation(&mut self) {
+  #[doc = " Check for remaining weak points."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L1226>"]
+  fn check_remaining_weak_points(
+    &mut self,
+    is_corner_flat: impl Fn(i32, i32, i32, i32) -> bool,
+  ) -> Result<(), Never> {
+    let points = self.points.as_mut_slice();
+
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(points.len());
+
+    for i in 0..fixed_index {
+      let point = *match points.font_record(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+
+      match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
+        console_core_font_reading::Presence::Present => continue,
+        console_core_font_reading::Presence::Absent => {}
+      }
+
+      let make_weak = match (point.flags.curve_membership(), point.in_dir, point.out_dir) {
+        (
+          console_core_font_reading::tables::glyf::CurveMembership::OnCurve,
+          Direction::None,
+          Direction::None,
+        ) => match flatten_corner(points, &point, &is_corner_flat) {
+          Ok(flag) => flag,
+          Err(_out_of_bounds) => return Ok(()),
+        },
+        (
+          console_core_font_reading::tables::glyf::CurveMembership::OnCurve,
+          incoming,
+          outgoing,
+        ) => {
+          let Ok(relation) = incoming.is_opposite(outgoing);
+          Flag::from(
+            incoming == outgoing
+              || matches!(
+                relation,
+                crate::explicit_answers::DirectionRelation::Opposite
+              ),
+          )
+        }
+        (console_core_font_reading::tables::glyf::CurveMembership::OffCurve, _, _) => Flag::Set,
+      };
+
+      match make_weak {
+        Flag::Set => {
+          match points.font_record_mut(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(()),
+          }
+          .flags
+          .set_marker(PointMarker::WEAK_INTERPOLATION);
+        }
+        Flag::Clear => {}
+      }
+    }
+
+    Ok(())
+  }
+
+  #[doc = " Computes the overall winding order of the outline."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftoutln.c#L1049>"]
+  fn compute_orientation(&mut self) -> Result<(), Never> {
     self.orientation = None;
     let points = self.points.as_slice();
-    match points.is_empty() {
-      true => {
-        return;
-      }
-      false => {}
+
+    match points {
+      [] => return Ok(()),
+      [_, ..] => {}
     }
-    fn point_to_i64(point: &Point) -> (i64, i64) {
-      (
+
+    #[must_use]
+    fn point_to_i64(point: &Point) -> Result<(i64, i64), Never> {
+      Ok((
         ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(point.fx);
           migrated_value
@@ -559,53 +623,127 @@ impl Outline {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(point.fy);
           migrated_value
         }),
-      )
+      ))
     }
+
     let mut area = 0i64;
+
     for contour in &self.contours {
-      let last_ix = contour.last();
-      let first_ix = contour.first();
-      let (mut prev_x, mut prev_y) = point_to_i64(&points[last_ix]);
-      for point in &points[first_ix..=last_ix] {
-        let (x, y) = point_to_i64(point);
-        area += (y - prev_y) * (x + prev_x);
+      let last_ix = {
+        let Ok(explicit_value) = contour.last();
+        explicit_value
+      };
+      let first_ix = {
+        let Ok(explicit_value) = contour.first();
+        explicit_value
+      };
+      let (mut prev_x, mut prev_y) = {
+        let Ok(explicit_value) = point_to_i64(match points.font_record(last_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        });
+        explicit_value
+      };
+
+      let Ok(indices_inclusive) =
+        console_core_number_conversion::indices_inclusive(first_ix..=last_ix);
+
+      for point in match points.get(indices_inclusive) {
+        Some(element) => element,
+        None => return Ok(()),
+      } {
+        let (x, y) = {
+          let Ok(explicit_value) = point_to_i64(point);
+          explicit_value
+        };
+
+        {
+          let amount =
+            i64::wrapping_mul(i64::wrapping_sub(y, prev_y), i64::wrapping_add(x, prev_x));
+          area = i64::wrapping_add(area, amount);
+        };
+
         (prev_x, prev_y) = (x, y);
       }
     }
+
     use core::cmp::Ordering;
     self.orientation = match area.cmp(&0) {
       Ordering::Less => Some(Orientation::CounterClockwise),
       Ordering::Greater => Some(Orientation::Clockwise),
       Ordering::Equal => None,
     };
+
+    Ok(())
   }
 }
 
-/// Offline or "ahead of time" version from ttfautohint.
-fn is_corner_flat_aot(in_x: i32, in_y: i32, out_x: i32, out_y: i32) -> bool {
-  let d_in = in_x.abs() + in_y.abs();
-  let d_out = out_x.abs() + out_y.abs();
-  let d_corner = (in_x + out_x).abs() + (in_y + out_y).abs();
-  (d_in + d_out - d_corner) < (d_corner >> 4)
+#[doc = " Offline or \"ahead of time\" version from ttfautohint."]
+#[must_use]
+fn is_corner_flat_aot(
+  crate::arguments::CornerVectors {
+    in_x,
+    in_y,
+    out_x,
+    out_y,
+  }: crate::arguments::CornerVectors,
+) -> Result<CornerShape, Never> {
+  let d_in = i32::wrapping_add(in_x.abs(), in_y.abs());
+  let d_out = i32::wrapping_add(out_x.abs(), out_y.abs());
+  let d_corner = i32::wrapping_add(
+    i32::wrapping_add(in_x, out_x).abs(),
+    i32::wrapping_add(in_y, out_y).abs(),
+  );
+
+  Ok(CornerShape::from(
+    i32::wrapping_sub(i32::wrapping_add(d_in, d_out), d_corner)
+      < i32::wrapping_shr(d_corner, 4_u32),
+  ))
 }
 
-/// Runtime or "just in time" hinted version from FT.
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftcalc.c#L1026>
-fn is_corner_flat_jit(in_x: i32, in_y: i32, out_x: i32, out_y: i32) -> bool {
-  let ax = in_x + out_x;
-  let ay = in_y + out_y;
-  fn hypot(x: i32, y: i32) -> i32 {
-    let x = x.abs();
-    let y = y.abs();
-    match x > y {
-      true => x + ((3 * y) >> 3),
-      false => y + ((3 * x) >> 3),
-    }
+#[doc = " Runtime or \"just in time\" hinted version from FT."]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftcalc.c#L1026>"]
+#[must_use]
+fn is_corner_flat_jit(
+  crate::arguments::CornerVectors {
+    in_x,
+    in_y,
+    out_x,
+    out_y,
+  }: crate::arguments::CornerVectors,
+) -> Result<CornerShape, Never> {
+  let ax = i32::wrapping_add(in_x, out_x);
+  let ay = i32::wrapping_add(in_y, out_y);
+
+  #[must_use]
+  fn hypot(
+    console_core_font_reading::types::Point { x, y }: console_core_font_reading::types::Point<
+      i32,
+    >,
+  ) -> Result<i32, Never> {
+    let abs_x = x.abs();
+    let abs_y = y.abs();
+
+    Ok(
+      match crate::explicit_answers::UpperBound::from(abs_x > abs_y) {
+        crate::explicit_answers::UpperBound::Above => {
+          i32::wrapping_add(abs_x, i32::wrapping_shr(i32::wrapping_mul(3, abs_y), 3_u32))
+        }
+        crate::explicit_answers::UpperBound::NotAbove => {
+          i32::wrapping_add(abs_y, i32::wrapping_shr(i32::wrapping_mul(3, abs_x), 3_u32))
+        }
+      },
+    )
   }
-  let d_in = hypot(in_x, in_y);
-  let d_out = hypot(out_x, out_y);
-  let d_hypot = hypot(ax, ay);
-  (d_in + d_out - d_hypot) < (d_hypot >> 4)
+
+  let Ok(d_in) = hypot(console_core_font_reading::types::Point { x: in_x, y: in_y });
+  let Ok(d_out) = hypot(console_core_font_reading::types::Point { x: out_x, y: out_y });
+  let Ok(d_hypot) = hypot(console_core_font_reading::types::Point { x: ax, y: ay });
+
+  Ok(CornerShape::from(
+    i32::wrapping_sub(i32::wrapping_add(d_in, d_out), d_hypot)
+      < i32::wrapping_shr(d_hypot, 4_u32),
+  ))
 }
 
 #[derive(Copy, Clone, Default, Debug)]
@@ -615,62 +753,83 @@ pub(crate) struct Contour {
 }
 
 impl Contour {
-  pub fn first(self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.first_ix);
-      migrated_value
-    })
+  #[must_use]
+  pub fn first(self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.first_ix);
+
+    Ok(migrated_value)
   }
 
-  pub fn last(self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.last_ix);
-      migrated_value
-    })
+  #[must_use]
+  pub fn last(self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.last_ix);
+
+    Ok(migrated_value)
   }
 
-  pub fn next(self, index: usize) -> usize {
-    match index
-      >= ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.last_ix);
-        migrated_value
-      }) {
-      true => {
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.first_ix);
+  #[must_use]
+  pub fn next(self, index: u64) -> Result<u64, Never> {
+    Ok(
+      match Minimum::from(
+        index
+          >= ({
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, u64>(self.last_ix);
+            migrated_value
+          }),
+      ) {
+        Minimum::Reached => {
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(self.first_ix);
           migrated_value
-        })
-      }
-      false => index + 1,
-    }
+        }
+        Minimum::NotReached => index.wrapping_add(1),
+      },
+    )
   }
 
-  pub fn prev(self, index: usize) -> usize {
-    match index
-      <= ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.first_ix);
-        migrated_value
-      }) {
-      true => {
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.last_ix);
+  #[must_use]
+  pub fn prev(self, index: u64) -> Result<u64, Never> {
+    Ok(
+      match Maximum::from(
+        index
+          <= ({
+            let Ok(migrated_value) =
+              console_core_number_conversion::wrapped::<_, u64>(self.first_ix);
+            migrated_value
+          }),
+      ) {
+        Maximum::Within => {
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(self.last_ix);
           migrated_value
-        })
-      }
-      false => index - 1,
-    }
+        }
+        Maximum::Outside => index.wrapping_sub(1),
+      },
+    )
   }
 
-  pub fn range(self) -> Range<usize> {
-    self.first()..self.last() + 1
+  #[must_use]
+  pub fn range(self) -> Result<Range<u64>, Never> {
+    Ok(
+      ({
+        let Ok(explicit_value) = self.first();
+        explicit_value
+      })..({
+        let Ok(explicit_value) = self.last();
+        explicit_value
+      })
+      .wrapping_add(1),
+    )
   }
 }
 
 impl UnscaledOutlineSink for Outline {
-  fn try_reserve(&mut self, additional: usize) -> Result<(), DrawError> {
+  fn try_reserve(&mut self, additional: u64) -> Result<(), DrawError> {
+    let Ok(count) = console_core_number_conversion::index(additional);
     self
       .points
-      .try_reserve(additional)
+      .try_reserve(count.min(65_536))
       .map_err(|_| DrawError::InsufficientMemory)
   }
 
@@ -687,21 +846,21 @@ impl UnscaledOutlineSink for Outline {
       }),
       ..Default::default()
     };
-    let new_point_ix: u16 = self
-      .points
-      .len()
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(self.points.len());
+    let new_point_ix: u16 = fixed_index
       .try_into()
       .map_err(|_| DrawError::InsufficientMemory)?;
-    match point.is_contour_start {
-      true => {
+
+    match Flag::from(point.is_contour_start) {
+      Flag::Set => {
         self.contours.push(Contour {
           first_ix: new_point_ix,
           last_ix: new_point_ix,
         });
       }
-      false => match self.contours.last_mut() {
+      Flag::Clear => match self.contours.last_mut() {
         Some(last_contour) => {
-          last_contour.last_ix += 1;
+          last_contour.last_ix = u16::wrapping_add(last_contour.last_ix, 1);
         }
         None => {
           self.contours.push(Contour {
@@ -711,9 +870,169 @@ impl UnscaledOutlineSink for Outline {
         }
       },
     }
+
     self.points.push(new_point);
     Ok(())
   }
+}
+
+fn direction_start(
+  contour: &Contour,
+  points: &[Point],
+  near_limit2: i32,
+) -> Result<u64, console_core_font_reading::ReadError> {
+  let Ok(first_ix) = contour.first();
+  let mut ix = first_ix;
+  let Ok(mut prev_ix) = contour.prev(first_ix);
+  let checked_value = points.font_record(first_ix)?;
+  let mut point = *checked_value;
+
+  let Ok(contour_steps) = console_core_number_conversion::fixed_index(points.len());
+
+  for _previous in 0..contour_steps {
+    match prev_ix.cmp(&first_ix) {
+      core::cmp::Ordering::Equal => break,
+      core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
+    }
+
+    let prev = ::core::result::Result::<&_, _>::copied(points.font_record(prev_ix))?;
+    let out_x = i32::wrapping_sub(point.fx, prev.fx);
+    let out_y = i32::wrapping_sub(point.fy, prev.fy);
+
+    match Minimum::from(i32::wrapping_add(out_x.abs(), out_y.abs()) >= near_limit2) {
+      Minimum::Reached => break,
+      Minimum::NotReached => {}
+    }
+
+    point = prev;
+    ix = prev_ix;
+    let Ok(contour_prev) = contour.prev(prev_ix);
+    prev_ix = contour_prev;
+  }
+
+  Ok(ix)
+}
+
+fn flatten_corner(
+  points: &mut [Point],
+  point: &Point,
+  is_corner_flat: &impl Fn(i32, i32, i32, i32) -> bool,
+) -> Result<Flag, console_core_font_reading::ReadError> {
+  let Ok(u_index) = console_core_number_conversion::wrapped::<_, u64>(point.u);
+  let Ok(v_index) = console_core_number_conversion::wrapped::<_, u64>(point.v);
+  let next_u = ::core::result::Result::<&_, _>::copied(points.font_record(u_index))?;
+  let prev_v = ::core::result::Result::<&_, _>::copied(points.font_record(v_index))?;
+
+  match PatternMatch::from(is_corner_flat(
+    i32::wrapping_sub(point.fx, prev_v.fx),
+    i32::wrapping_sub(point.fy, prev_v.fy),
+    i32::wrapping_sub(next_u.fx, point.fx),
+    i32::wrapping_sub(next_u.fy, point.fy),
+  )) {
+    PatternMatch::Matched => {
+      let Ok(u_index_i32) = console_core_number_conversion::wrapped::<_, i32>(u_index);
+      let previous_point_target = points.font_record_mut(v_index)?;
+      previous_point_target.u = u_index_i32;
+      let Ok(v_index_i32) = console_core_number_conversion::wrapped::<_, i32>(v_index);
+      let next_point_target = points.font_record_mut(u_index)?;
+      next_point_target.v = v_index_i32;
+    }
+    PatternMatch::Mismatched => return Ok(Flag::Clear),
+  }
+
+  Ok(Flag::Set)
+}
+
+fn contour_directions(
+  contour: &Contour,
+  points: &mut [Point],
+  near_limit: i32,
+) -> Result<(), console_core_font_reading::ReadError> {
+  let near_limit2 = i32::wrapping_sub(i32::wrapping_mul(2, near_limit), 1);
+  let first_ix = direction_start(contour, points, near_limit2)?;
+
+  let first = points.font_record_mut(first_ix)?;
+  let Ok(first_ix_i32) = console_core_number_conversion::wrapped::<_, i32>(first_ix);
+  first.u = first_ix_i32;
+
+  first.v = first_ix_i32;
+  let mut next_ix = first_ix;
+  let mut ix_2 = first_ix;
+
+  let mut out_x = 0;
+  let mut out_y = 0;
+
+  let Ok(contour_steps_next) = console_core_number_conversion::fixed_index(points.len());
+
+  'inner_loop_2: for _step in 0..=contour_steps_next {
+    let point_ix = next_ix;
+    let Ok(contour_item) = contour.next(point_ix);
+    next_ix = contour_item;
+    let point_2 = ::core::result::Result::<&_, _>::copied(points.font_record(point_ix))?;
+    let next = points.font_record_mut(next_ix)?;
+
+    out_x = i32::wrapping_add(out_x, next.fx.wrapping_sub(point_2.fx));
+
+    out_y = i32::wrapping_add(out_y, next.fy.wrapping_sub(point_2.fy));
+
+    match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
+      LowerBound::Below => {
+        next.flags.set_marker(PointMarker::WEAK_INTERPOLATION);
+
+        match Equality::from(next_ix == first_ix) {
+          Equality::Equal => break 'inner_loop_2,
+          Equality::Unequal => continue 'inner_loop_2,
+        }
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(out_dir) = Direction::new(crate::arguments::DirectionVector {
+      dx: out_x,
+      dy: out_y,
+    });
+    next.in_dir = out_dir;
+    let Ok(ix_2_i32) = console_core_number_conversion::wrapped::<_, i32>(ix_2);
+    next.v = ix_2_i32;
+    let cur = points.font_record_mut(ix_2)?;
+    let Ok(next_ix_i32) = console_core_number_conversion::wrapped::<_, i32>(next_ix);
+    cur.u = next_ix_i32;
+    cur.out_dir = out_dir;
+
+    let Ok(mut inter_ix) = contour.next(ix_2);
+
+    let Ok(contour_steps_next_next) = console_core_number_conversion::fixed_index(points.len());
+
+    'intermediate: for _between in 0..contour_steps_next_next {
+      match inter_ix.cmp(&next_ix) {
+        core::cmp::Ordering::Equal => break 'intermediate,
+        core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {}
+      }
+
+      let point_3 = points.font_record_mut(inter_ix)?;
+      point_3.in_dir = out_dir;
+      point_3.out_dir = out_dir;
+      let Ok(contour_item_2) = contour.next(inter_ix);
+      inter_ix = contour_item_2;
+    }
+
+    ix_2 = next_ix;
+
+    let current_point_target = points.font_record_mut(ix_2)?;
+    current_point_target.u = first_ix_i32;
+    let Ok(ix_2_i32_2) = console_core_number_conversion::wrapped::<_, i32>(ix_2);
+    let first_point_target = points.font_record_mut(first_ix)?;
+    first_point_target.v = ix_2_i32_2;
+    out_x = 0;
+    out_y = 0;
+
+    match Equality::from(next_ix == first_ix) {
+      Equality::Equal => break 'inner_loop_2,
+      Equality::Unequal => {}
+    }
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -725,13 +1044,55 @@ mod tests {
 
   #[test]
   fn direction_from_vectors() {
-    assert_eq!(Direction::new(-100, 0), Direction::Left);
-    assert_eq!(Direction::new(100, 0), Direction::Right);
-    assert_eq!(Direction::new(0, -100), Direction::Down);
-    assert_eq!(Direction::new(0, 100), Direction::Up);
-    assert_eq!(Direction::new(7, 100), Direction::Up);
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: -100, dy: 0 });
+        explicit_value
+      }),
+      Direction::Left
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: 100, dy: 0 });
+        explicit_value
+      }),
+      Direction::Right
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: 0, dy: -100 });
+        explicit_value
+      }),
+      Direction::Down
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: 0, dy: 100 });
+        explicit_value
+      }),
+      Direction::Up
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: 7, dy: 100 });
+        explicit_value
+      }),
+      Direction::Up
+    );
 
-    assert_eq!(Direction::new(8, 100), Direction::None);
+    assert_eq!(
+      ({
+        let Ok(explicit_value) =
+          Direction::new(crate::arguments::DirectionVector { dx: 8, dy: 100 });
+        explicit_value
+      }),
+      Direction::None
+    );
   }
 
   #[test]
@@ -739,32 +1100,60 @@ mod tests {
     use Direction::*;
     let hori = [Left, Right];
     let vert = [Up, Down];
+
     for h in hori {
       for h2 in hori {
-        assert!(h.is_same_axis(h2));
-        match h != h2 {
-          true => {
-            assert!(h.is_opposite(h2));
+        let Ok(is_same_axis) = h.is_same_axis(h2);
+        assert!(matches!(is_same_axis, AxisComparison::Same));
+
+        match Equality::from(h == h2) {
+          Equality::Unequal => {
+            let Ok(is_opposite) = h.is_opposite(h2);
+            assert!(matches!(
+              is_opposite,
+              crate::explicit_answers::DirectionRelation::Opposite
+            ));
           }
-          false => {
-            assert!(!h.is_opposite(h2));
+          Equality::Equal => {
+            let Ok(is_opposite) = h.is_opposite(h2);
+            assert!(!matches!(
+              is_opposite,
+              crate::explicit_answers::DirectionRelation::Opposite
+            ));
           }
         }
       }
+
       for v in vert {
-        assert!(!h.is_same_axis(v));
-        assert!(!h.is_opposite(v));
+        let Ok(is_same_axis) = h.is_same_axis(v);
+        assert!(!matches!(is_same_axis, AxisComparison::Same));
+        let Ok(is_opposite) = h.is_opposite(v);
+        assert!(!matches!(
+          is_opposite,
+          crate::explicit_answers::DirectionRelation::Opposite
+        ));
       }
     }
+
     for v in vert {
       for v2 in vert {
-        assert!(v.is_same_axis(v2));
-        match v != v2 {
-          true => {
-            assert!(v.is_opposite(v2));
+        let Ok(is_same_axis) = v.is_same_axis(v2);
+        assert!(matches!(is_same_axis, AxisComparison::Same));
+
+        match Equality::from(v == v2) {
+          Equality::Unequal => {
+            let Ok(is_opposite) = v.is_opposite(v2);
+            assert!(matches!(
+              is_opposite,
+              crate::explicit_answers::DirectionRelation::Opposite
+            ));
           }
-          false => {
-            assert!(!v.is_opposite(v2));
+          Equality::Equal => {
+            let Ok(is_opposite) = v.is_opposite(v2);
+            assert!(!matches!(
+              is_opposite,
+              crate::explicit_answers::DirectionRelation::Opposite
+            ));
           }
         }
       }
@@ -772,8 +1161,11 @@ mod tests {
   }
 
   #[test]
-  fn fill_outline() {
-    let outline = make_outline(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
+  fn fill_outline() -> Result<(), crate::outline::error::DrawError> {
+    let outline = make_outline(
+      console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
+      8,
+    )?;
     use Direction::*;
     let expected = &[
       (107, 0, Left, Left, 3),
@@ -825,131 +1217,178 @@ mod tests {
       (470, 0, None, Left, 2),
       (436, 0, Left, Left, 3),
     ];
-    let points = outline
-      .points
-      .iter()
-      .map(|point| {
-        (
-          point.fx,
-          point.fy,
-          point.in_dir,
-          point.out_dir,
-          point.flags.to_bits(),
-        )
-      })
-      .collect::<Vec<_>>();
-    assert_eq!(&points, expected);
+    assert_eq!(outline.points.len(), expected.len());
+
+    for (point, &(x, y, incoming, outgoing, flags)) in outline.points.iter().zip(expected) {
+      assert_eq!((point.fx, point.fy), (x, y));
+      assert_eq!((point.in_dir, point.out_dir), (incoming, outgoing));
+      assert_eq!(point.flags.to_bits(), flags);
+    }
+
+    Ok(())
   }
 
   #[test]
-  fn orientation() {
-    let tt_outline = make_outline(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS, 8);
+  fn orientation() -> Result<(), crate::outline::error::DrawError> {
+    let tt_outline = make_outline(
+      console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
+      8,
+    )?;
 
     assert_eq!(tt_outline.orientation, Some(Orientation::CounterClockwise));
-    let ps_outline = make_outline(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 4);
+    let ps_outline = make_outline(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 4)?;
 
     assert_eq!(ps_outline.orientation, Some(Orientation::Clockwise));
+    Ok(())
   }
 
-  fn make_outline(font_data: &[u8], glyph_id: u32) -> Outline {
-    let font = FontRef::new(font_data).unwrap();
+  fn make_outline(
+    font_data: &[u8],
+    glyph_id: u32,
+  ) -> Result<Outline, crate::outline::error::DrawError> {
+    let font = FontRef::new(font_data)?;
     let glyphs = font.outline_glyphs();
-    let glyph = glyphs.get(GlyphId::from(glyph_id)).unwrap();
+    let glyph = ({
+      let Ok(explicit_value) = glyphs.get(GlyphId::from(glyph_id));
+      explicit_value
+    })
+    .ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing fixture glyph",
+    ))?;
     let mut outline = Outline::default();
-    outline.fill(&glyph, &[], Default::default()).unwrap();
-    outline
+    outline.fill(&glyph, &[], Default::default())?;
+
+    Ok(outline)
   }
 
   #[test]
-  fn mostly_off_curve_to_path_scan_backward() {
-    compare_path_conversion(console_core_font_fixtures::MOSTLY_OFF_CURVE, PathStyle::FreeType);
+  fn mostly_off_curve_to_path_scan_backward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::MOSTLY_OFF_CURVE,
+      PathStyle::FreeType,
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn mostly_off_curve_to_path_scan_forward() {
-    compare_path_conversion(console_core_font_fixtures::MOSTLY_OFF_CURVE, PathStyle::HarfBuzz);
+  fn mostly_off_curve_to_path_scan_forward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::MOSTLY_OFF_CURVE,
+      PathStyle::HarfBuzz,
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn starting_off_curve_to_path_scan_backward() {
-    compare_path_conversion(console_core_font_fixtures::STARTING_OFF_CURVE, PathStyle::FreeType);
+  fn starting_off_curve_to_path_scan_backward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::STARTING_OFF_CURVE,
+      PathStyle::FreeType,
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn starting_off_curve_to_path_scan_forward() {
-    compare_path_conversion(console_core_font_fixtures::STARTING_OFF_CURVE, PathStyle::HarfBuzz);
+  fn starting_off_curve_to_path_scan_forward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::STARTING_OFF_CURVE,
+      PathStyle::HarfBuzz,
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn cubic_to_path_scan_backward() {
-    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::FreeType);
+  fn cubic_to_path_scan_backward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::FreeType)?;
+    Ok(())
   }
 
   #[test]
-  fn cubic_to_path_scan_forward() {
-    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::HarfBuzz);
+  fn cubic_to_path_scan_forward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(console_core_font_fixtures::CUBIC_GLYF, PathStyle::HarfBuzz)?;
+    Ok(())
   }
 
   #[test]
-  fn cff_to_path_scan_backward() {
-    compare_path_conversion(console_core_font_fixtures::CANTARELL_VF_TRIMMED, PathStyle::FreeType);
+  fn cff_to_path_scan_backward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED,
+      PathStyle::FreeType,
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn cff_to_path_scan_forward() {
-    compare_path_conversion(console_core_font_fixtures::CANTARELL_VF_TRIMMED, PathStyle::HarfBuzz);
+  fn cff_to_path_scan_forward() -> Result<(), crate::outline::error::DrawError> {
+    compare_path_conversion(
+      console_core_font_fixtures::CANTARELL_VF_TRIMMED,
+      PathStyle::HarfBuzz,
+    )?;
+    Ok(())
   }
 
-  /// Ensures autohint path conversion matches the base scaler path
-  /// conversion for all glyphs in the given font with a certain
-  /// path style.
-  fn compare_path_conversion(font_data: &[u8], path_style: PathStyle) {
-    let font = FontRef::new(font_data).unwrap();
-    let glyph_count = ({
-      let Ok(value) = font.maxp().unwrap().num_glyphs();
-      value
-    });
+  #[doc = " Ensures autohint path conversion matches the base scaler path"]
+  #[doc = " conversion for all glyphs in the given font with a certain"]
+  #[doc = " path style."]
+  fn compare_path_conversion(
+    font_data: &[u8],
+    path_style: PathStyle,
+  ) -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(font_data)?;
+    let maxp = font.maxp()?;
+    let Ok(glyph_count) = maxp.num_glyphs();
     let glyphs = font.outline_glyphs();
     let mut results = Vec::new();
 
     for gid in 0..glyph_count {
-      let glyph = glyphs.get(GlyphId::from(gid)).unwrap();
+      let glyph = ({
+        let Ok(explicit_value) = glyphs.get(GlyphId::from(gid));
+        explicit_value
+      })
+      .ok_or(console_core_font_reading::ReadError::MalformedData(
+        "missing fixture glyph",
+      ))?;
 
       let mut base_svg = SvgPen::default();
-      let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default())
-        .with_path_style(path_style);
-      glyph.draw(settings, &mut base_svg).unwrap();
-      let base_svg = base_svg.to_string();
+      let Ok(settings) = ({
+        let Ok(explicit_value) = DrawSettings::unhinted(
+          {
+            let Ok(explicit_value) = Size::unscaled();
+            explicit_value
+          },
+          LocationRef::default(),
+        );
+        explicit_value
+      })
+      .with_path_style(path_style);
+      glyph.draw(settings, &mut base_svg)?;
+      let base_svg_2 = base_svg.to_string();
 
       let mut outline = Outline::default();
-      outline.fill(&glyph, &[], Default::default()).unwrap();
+      outline.fill(&glyph, &[], Default::default())?;
 
       for point in &mut outline.points {
-        point.x = point.fx << 6;
-        point.y = point.fy << 6;
+        point.x = i32::wrapping_shl(point.fx, 6_u32);
+        point.y = i32::wrapping_shl(point.fy, 6_u32);
       }
+
       let mut autohint_svg = SvgPen::default();
-      outline.to_path(path_style, &mut autohint_svg).unwrap();
-      let autohint_svg = autohint_svg.to_string();
-      match base_svg != autohint_svg {
-        true => {
-          results.push((gid, base_svg, autohint_svg));
+      outline.to_path(path_style, &mut autohint_svg)?;
+      let autohint_svg_2 = autohint_svg.to_string();
+
+      match Equality::from(base_svg_2 == autohint_svg_2) {
+        Equality::Unequal => {
+          results.push((gid, base_svg_2, autohint_svg_2));
         }
-        false => {}
+        Equality::Equal => {}
       }
     }
-    match !results.is_empty() {
-      true => {
-        let report: String = results
-          .into_iter()
-          .map(|(gid, expected, got)| {
-            format!("[glyph {gid}]\nexpected: {expected}\n     got: {got}")
-          })
-          .collect::<Vec<_>>()
-          .join("\n");
-        panic!("outline to path comparison failed:\n{report}");
-      }
-      false => {}
-    }
+
+    assert!(
+      results.is_empty(),
+      "outline comparisons (glyph, expected, actual): {results:#?}"
+    );
+
+    Ok(())
   }
 }

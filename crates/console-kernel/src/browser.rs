@@ -8,7 +8,7 @@ mod page;
 use alloc::string::String;
 use core::{fmt, str};
 
-use console_browser_site_isolation::{
+use console_kernel_site_isolation::{
   Browser, Opening, Parent, Permission, Sandbox, Site, SiteIsolationError, Tab,
 };
 use console_core_computer_concepts::Equality;
@@ -269,7 +269,7 @@ fn exercise_sandbox(
   (kernel.replace_as_executable(renderer.process, allocation, resource)
     == Err(HandleError::DeniedByPolicy(Condition::ReplaceAsExecutable)))
   .then_some(())
-  .ok_or_else(|| BAD_STATE)?;
+  .ok_or(BAD_STATE)?;
 
   kernel.close(renderer.process, allocation)?;
   log(format_args!(
@@ -284,7 +284,7 @@ fn exercise_sandbox(
   (browser.send(kernel, site, reload.as_bytes())
     == Err(SiteIsolationError::Kernel(HandleError::ChannelFull)))
   .then_some(())
-  .ok_or_else(|| BAD_STATE)?;
+  .ok_or(BAD_STATE)?;
 
   log(format_args!(
     "the renderer read nothing, and the browser was stopped after {WAITING_MESSAGES_LIMIT} messages: the channel holds no more"
@@ -293,7 +293,7 @@ fn exercise_sandbox(
 
   (kernel.create_memory(browser_process, BROWSER_SHARE) == Err(HandleError::OverBudget))
     .then_some(())
-    .ok_or_else(|| BAD_STATE)?;
+    .ok_or(BAD_STATE)?;
 
   log(format_args!(
     "the browser asked for as much memory as its whole job was given, and was refused",
@@ -513,13 +513,13 @@ fn frame_pixels<'a>(
 
   (event == Some(Event::Frame(expected)))
     .then_some(())
-    .ok_or_else(|| HandleError::BadState)?;
+    .ok_or(HandleError::BadState)?;
 
   let actual = kernel.handle_rights(process, frame)?;
 
   (actual == readable)
     .then_some(())
-    .ok_or_else(|| HandleError::BadState)?;
+    .ok_or(HandleError::BadState)?;
 
   let pixels = kernel.read_memory(process, frame)?;
   FrameLayout::rgba(expected)

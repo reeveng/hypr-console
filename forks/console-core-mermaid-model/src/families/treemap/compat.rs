@@ -8,9 +8,9 @@ use crate::presentation::compat::{CompatJsonMetadata, CompatProjectionError};
 use crate::{OperationControl, OperationControlResult};
 use serde_json::{Map, Value, json};
 
-// The compatibility shape contains both a nested `root` tree and a flattened `nodes` array. Keep a
-// hard cap on the complete serialized shape so model limits cannot be bypassed by that duplication
-// or by cloning the effective config into the output.
+
+
+
 pub const TREEMAP_COMPATIBILITY_OUTPUT_BUDGET_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn project(
@@ -29,16 +29,14 @@ pub fn project_controlled(
 ) -> OperationControlResult<Result<ManagedJson, CompatProjectionError>> {
     control.checkpoint()?;
 
-    match PreparedProjection::new_controlled(model, meta, control)? {
+    let prepared_projection = PreparedProjection::new_controlled(model, meta, control)?;
+
+    match prepared_projection {
         Ok(projection) => projection.project_controlled(control),
         Err(error) => Ok(Err(error)),
     }
 }
 
-/// Preflight-checked immutable inputs for one family projection.
-///
-/// Private fields bind validation to these borrowed values. Source adapters can prepare before
-/// their editor-fact handoff and project afterward without rebuilding or repeating preflight.
 #[derive(Debug)]
 pub struct PreparedProjection<'a> {
     model: &'a TreemapDiagramRenderModel,
@@ -94,11 +92,13 @@ fn project_prepared_controlled(
         }
     };
     let mut nodes = ManagedJson::from_value(Value::Array(Vec::with_capacity(model.nodes.len())));
-    let mut stack = model
+    let mut stack = match model
         .root
         .children
-        .as_deref()
-        .unwrap_or_default()
+        .as_deref() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+    }
         .iter()
         .rev()
         .map(|&id| (id, 0_i64))
@@ -117,7 +117,7 @@ fn project_prepared_controlled(
             .as_value_mut()
             .as_object_mut()
             .expect("node projection is an object")
-            .insert("level".to_string(), Value::Number(level.into()));
+            .insert("level".to_string(), Value::Number(<::serde_json::Number as ::core::convert::From<::core::primitive::i64>>::from(level)));
         nodes
             .as_value_mut()
             .as_array_mut()
@@ -136,10 +136,11 @@ fn project_prepared_controlled(
     }
 
     let classes = render_classes_to_value(&model.classes, control)?;
-    let config = ManagedJson::from_value(crate::json::clone_value_nonrecursive_with_control(
+    let clone_value_nonrecursive_with_control = crate::json::clone_value_nonrecursive_with_control(
         meta.config.as_value(),
         control,
-    )?);
+    )?;
+    let config = ManagedJson::from_value(clone_value_nonrecursive_with_control);
     let mut out = Map::new();
     out.insert(
         "type".to_string(),
@@ -152,16 +153,11 @@ fn project_prepared_controlled(
     out.insert("nodes".to_string(), nodes.into_unmanaged_value());
     out.insert("classes".to_string(), classes);
     out.insert("config".to_string(), config.into_unmanaged_value());
-    let out = ManagedJson::from_value(Value::Object(out));
+    let out_2 = ManagedJson::from_value(Value::Object(out));
     control.checkpoint()?;
-    Ok(Ok(out))
+    Ok(Ok(out_2))
 }
 
-/// Estimates the complete compatibility JSON shape before allocating its output `Value` tree.
-/// The estimate includes the nested and flattened node representations, class definitions, source
-/// values, and effective config. It is deliberately conservative around JSON punctuation and
-/// escaping so a later projection cannot bypass the hard output cap. Cancellation remains on the
-/// outer [`OperationControlResult`] channel.
 fn treemap_compatibility_output_preflight(
     model: &TreemapDiagramRenderModel,
     meta: &CompatJsonMetadata<'_>,
@@ -178,7 +174,9 @@ fn treemap_compatibility_output_preflight(
         ::core::option::Option::None => {},
     }
 
-    match model.validate_child_relationships_controlled(control)? {
+    let validate_child_relationships_controlled = model.validate_child_relationships_controlled(control)?;
+
+    match validate_child_relationships_controlled {
         Err(message) => {
             return Ok(Err(CompatProjectionError::invalid_model(
                 meta.diagram_type,
@@ -213,7 +211,7 @@ fn estimate_compatibility_json_bytes(
     class_style_bytes: &std::collections::HashMap<&str, usize>,
     control: &OperationControl,
 ) -> OperationControlResult<usize> {
-    let mut total = 2usize; // top-level object braces
+    let mut total = 2usize;
     let field_count = 8usize;
 
     total = total.saturating_add(json_field_bytes(
@@ -287,7 +285,7 @@ fn estimate_nested_node_tree_bytes(
                     children
                         .iter()
                         .rev()
-                        .map(|&id| (&model.nodes[id], Some(id))),
+                        .map(|&id_2| (&model.nodes[id_2], Some(id_2))),
                 );
             },
             ::core::option::Option::None => {},
@@ -303,8 +301,11 @@ fn estimate_flat_node_array_bytes(
     class_style_bytes: &std::collections::HashMap<&str, usize>,
     control: &OperationControl,
 ) -> OperationControlResult<usize> {
-    let children = model.root.children.as_deref().unwrap_or_default();
-    let mut total = 2usize; // array brackets; commas are added per emitted item
+    let children = match model.root.children.as_deref() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+    };
+    let mut total = 2usize;
     let mut stack = children
         .iter()
         .rev()
@@ -343,12 +344,12 @@ fn estimate_flat_node_array_bytes(
         )?);
 
         match node.children.as_ref() {
-            Some(children) => {
+            Some(children_2) => {
                 stack.extend(
-                    children
+                    children_2
                         .iter()
                         .rev()
-                        .map(|&id| (id, level.saturating_add(1))),
+                        .map(|&id_2| (id_2, level.saturating_add(1))),
                 );
             },
             ::core::option::Option::None => {},
@@ -367,8 +368,8 @@ fn estimate_node_map_bytes(
     class_style_bytes: &std::collections::HashMap<&str, usize>,
     control: &OperationControl,
 ) -> OperationControlResult<usize> {
-    let mut total = 2usize; // object braces
-    let mut fields = 1usize; // name
+    let mut total = 2usize;
+    let mut fields = 1usize;
     total = total.saturating_add(json_field_bytes(
         "name",
         json_string_serialized_bytes(&node.name),
@@ -418,9 +419,9 @@ fn estimate_node_map_bytes(
     }
 
     match level {
-        Some(level) => {
+        Some(level_2) => {
             fields = fields.saturating_add(1);
-            total = total.saturating_add(json_field_bytes("level", level.to_string().len()));
+            total = total.saturating_add(json_field_bytes("level", level_2.to_string().len()));
         },
         ::core::option::Option::None => {},
     }
@@ -478,7 +479,7 @@ fn estimate_classes_value_bytes(
             ::core::option::Option::None => {},
         }
 
-        let mut class_total = 2usize; // class definition object braces
+        let mut class_total = 2usize;
         class_total = class_total.saturating_add(json_field_bytes(
             "id",
             json_string_serialized_bytes(&class_def.id),
@@ -491,9 +492,9 @@ fn estimate_classes_value_bytes(
             "textStyles",
             estimate_string_array_bytes(&class_def.text_styles, control)?,
         ));
-        class_total = class_total.saturating_add(2); // three class fields
+        class_total = class_total.saturating_add(2);
         total = total.saturating_add(json_string_serialized_bytes(name));
-        total = total.saturating_add(1); // map entry colon
+        total = total.saturating_add(1);
         total = total.saturating_add(class_total);
     }
 
@@ -585,19 +586,19 @@ fn json_value_serialized_bytes(
         visited = visited.saturating_add(1);
 
         match task {
-            Task::Value(value) => match value {
+            Task::Value(value_2) => match value_2 {
                 Value::Null => total = total.saturating_add(4),
-                Value::Bool(value) => {
+                Value::Bool(value_3) => {
                     total = total.saturating_add(match {
-                        ::core::primitive::bool::then_some(*value, ())
+                        ::core::primitive::bool::then_some(*value_3, ())
                     } {
                         ::core::option::Option::Some(()) => { 4 },
                         ::core::option::Option::None => { 5 },
                     });
                 }
-                Value::Number(value) => total = total.saturating_add(value.to_string().len()),
-                Value::String(value) => {
-                    total = total.saturating_add(json_string_serialized_bytes(value));
+                Value::Number(value_4) => total = total.saturating_add(value_4.to_string().len()),
+                Value::String(value_5) => {
+                    total = total.saturating_add(json_string_serialized_bytes(value_5));
                 }
                 Value::Array(values) => {
                     total = total.saturating_add(json_array_overhead(values.len()));
@@ -614,12 +615,12 @@ fn json_value_serialized_bytes(
             Task::Array { values, index } => {
                 {
                     match values.get(index) {
-                        Some(value) => {
+                        Some(value_6) => {
                             tasks.push(Task::Array {
                                 values,
                                 index: index.saturating_add(1),
                             });
-                            tasks.push(Task::Value(value));
+                            tasks.push(Task::Value(value_6));
                         },
                         ::core::option::Option::None => {},
                     };
@@ -630,7 +631,7 @@ fn json_value_serialized_bytes(
                 remaining,
             } => {
                 if remaining != 0
-                    && let Some((key, value)) = entries.next()
+                    && let Some((key, value_7)) = entries.next()
                 {
                     total = total
                         .saturating_add(json_string_serialized_bytes(key))
@@ -639,7 +640,7 @@ fn json_value_serialized_bytes(
                         entries,
                         remaining: remaining.saturating_sub(1),
                     });
-                    tasks.push(Task::Value(value));
+                    tasks.push(Task::Value(value_7));
                 }
             }
         }
@@ -761,8 +762,8 @@ fn project_root_controlled(
     control: &OperationControl,
 ) -> OperationControlResult<std::result::Result<ManagedJson, &'static str>> {
     let root_id = model.nodes.len();
-    let mut completed = vec![None::<ManagedJson>; root_id + 1];
-    let mut seen = vec![false; root_id + 1];
+    let mut completed = vec![None::<ManagedJson>; root_id.wrapping_add(1)];
+    let mut seen = vec![false; root_id.wrapping_add(1)];
     let mut stack = vec![(root_id, false)];
 
     while let Some((id, expanded)) = stack.pop() {
@@ -793,8 +794,13 @@ fn project_root_controlled(
                         for &child in ids {
                             control.checkpoint()?;
 
-                            let Some(value) = completed[child].take() else {
-                                return Ok(Err("invalid treemap child relationship"));
+                            let value = {
+                                let optional_value = completed[child].take();
+
+                                match optional_value {
+                                    Some(matched_value) => matched_value,
+                                    ::core::option::Option::None => return Ok(Err("invalid treemap child relationship")),
+                                }
                             };
 
                             children.as_mut().expect("children slot exists").push(value);
@@ -804,7 +810,7 @@ fn project_root_controlled(
                 }
 
                 match children {
-                    Some(children) => {
+                    Some(children_2) => {
                         projected
                             .as_value_mut()
                             .as_object_mut()
@@ -812,7 +818,7 @@ fn project_root_controlled(
                             .insert(
                                 "children".to_string(),
                                 Value::Array(
-                                    children
+                                    children_2
                                         .into_iter()
                                         .map(ManagedJson::into_unmanaged_value)
                                         .collect(),

@@ -140,7 +140,7 @@ impl NotificationServices for LocalNotifications {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn notify<DeliveryService: Delivery>(
   application: Application,
   summary: &str,
@@ -181,7 +181,7 @@ impl<DeliveryService: Delivery> LiveNotification<DeliveryService> {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn update(summary: &str) -> impl Effect<(), Never, Self> {
     move |notice: &mut Self| {
       let options = notification::Options {
@@ -229,7 +229,7 @@ impl<DeliveryService: Delivery> Drop for LiveNotification<DeliveryService> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn report<Services: NotificationServices>(
   application: Application,
   kind: &str,
@@ -408,7 +408,7 @@ pub fn for_the_journal(kind: &str, said: Content<'_>) -> Result<String, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn under<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
   |locations: &mut LocationService| {
     let Ok(runtime) = console_core_places::runtime_or_user().run(locations);
@@ -428,7 +428,7 @@ impl AsRef<Path> for StateName<'_> {
 pub struct StatePath(Option<PathBuf>);
 
 impl StatePath {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<LocationService: Locations>(
     name: &str,
   ) -> impl Effect<Self, Never, LocationService> {
@@ -439,7 +439,7 @@ impl StatePath {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn counting<LocationService: Locations>(
     kind: &str,
   ) -> impl Effect<Self, Never, LocationService> {
@@ -465,7 +465,7 @@ impl StatePath {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<FileReader: Reader>(&self) -> impl Effect<Option<u32>, Never, FileReader> {
     move |files: &mut FileReader| match &self.0 {
       Some(at) => console_core_atomic_writes::number(at).run(files),
@@ -473,7 +473,7 @@ impl StatePath {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn write<FileWriter: Writer>(&self, number: u32) -> impl Effect<(), Never, FileWriter> {
     move |files: &mut FileWriter| {
       let at = match &self.0 {
@@ -494,7 +494,7 @@ impl StatePath {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn forget<FileWriter: Writer>(&self) -> impl Effect<(), Never, FileWriter> {
     move |files: &mut FileWriter| {
       let at = match &self.0 {
@@ -513,7 +513,7 @@ impl StatePath {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn again<FileReader: Reader + Writer>(&self) -> impl Effect<u32, Never, FileReader> {
     move |files: &mut FileReader| {
       let Ok(read) = self.read().run(files);
@@ -534,7 +534,7 @@ impl StatePath {
 
 const WAITING: Duration = Duration::from_secs(2);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn raise<DeliveryService: Delivery>(
   notification: &Notification,
 ) -> impl Effect<Option<u32>, Never, DeliveryService> {
@@ -588,7 +588,7 @@ fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn raise_kept<Services: NotificationServices>(
   notification: Notification,
   kept: &StatePath,
@@ -620,7 +620,7 @@ pub fn closing(number: u32) -> Result<Vec<String>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn withdraw<Services: NotificationServices>(
   kept: &StatePath,
 ) -> impl Effect<(), Never, Services> {
@@ -640,7 +640,7 @@ pub fn withdraw<Services: NotificationServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn journal<DeliveryService: Delivery>(said: &str) -> impl Effect<(), Never, DeliveryService> {
   move |delivery: &mut DeliveryService| {
     let Ok(logger) = Program::Logger.name();

@@ -66,8 +66,6 @@ pub(crate) struct ParsePipeline<'a> {
     source: ParseSource<'a>,
 }
 
-/// Owns the configuration through detection, appearance selection, and paint input freezing.
-/// Snapshots remain local to the phases that need their values or mutation provenance.
 struct OperationConfigBuilder {
     effective: SourcePresentationConfig,
     source: MermaidConfig,
@@ -649,11 +647,6 @@ impl<'a> ParsePipeline<'a> {
             .map_err(Error::from)?
     }
 
-    /// Parses a typed render model while observing one caller-owned operation control.
-    ///
-    /// The existing render parser implementations remain family-owned. This seam checks the
-    /// shared control before and after each parser-owned stage, then returns cancellation through
-    /// the outer operation result instead of converting it into a Mermaid parse error.
     pub(crate) fn parse_render_model_controlled(
         &self,
         operation: &OperationControl,
@@ -665,11 +658,6 @@ impl<'a> ParsePipeline<'a> {
         self.parse_render_model_controlled_in_context(operation, &operation_context)
     }
 
-    /// Parses a render model inside a caller-owned runtime context and operation.
-    ///
-    /// This is the composition seam for higher-level render facades. It deliberately does not
-    /// begin another runtime operation, so deterministic time, randomness, and timezone values
-    /// remain shared across parsing and every downstream target adapter.
     pub(crate) fn parse_render_model_controlled_in_context(
         &self,
         operation: &OperationControl,
@@ -805,7 +793,8 @@ impl<'a> ParsePipeline<'a> {
                     }
 
                     let finalization = operation.for_phase(OperationPhase::Semantic);
-                    let meta_3 = match meta.freeze_controlled(&finalization)? {
+                    let freeze_controlled = meta.freeze_controlled(&finalization)?;
+                    let meta_3 = match freeze_controlled {
                         Ok(meta_2) => meta_2,
                         Err(error) => return Ok(Err(error)),
                     };
@@ -822,7 +811,8 @@ impl<'a> ParsePipeline<'a> {
             };
 
             let finalization = operation.for_phase(OperationPhase::Semantic);
-            let meta_5 = match meta.freeze_controlled(&finalization)? {
+            let freeze_controlled = meta.freeze_controlled(&finalization)?;
+            let meta_5 = match freeze_controlled {
                 Ok(meta_4) => meta_4,
                 Err(error) => return Ok(Err(error)),
             };
@@ -1165,7 +1155,8 @@ impl<'a> ParsePipeline<'a> {
             return Ok(Err(Error::MalformedFrontMatter));
         }
 
-        let mut config = match OperationConfigBuilder::new(self.engine, &pre.config, control)? {
+        let operation_config_builder = OperationConfigBuilder::new(self.engine, &pre.config, control)?;
+        let mut config = match operation_config_builder {
             Ok(config) => config,
             Err(error) => return Ok(Err(error)),
         };
@@ -1174,11 +1165,13 @@ impl<'a> ParsePipeline<'a> {
             None => {
                 config.detector_checkpoint = Some(DetectorConfigCheckpoint::new(&config.effective));
 
-                match self.engine.registry.detect_type_precleaned_controlled(
+                let detect_type_precleaned_controlled = self.engine.registry.detect_type_precleaned_controlled(
                     pre.code(),
                     &mut config.effective,
                     control,
-                )? {
+                )?;
+
+                match detect_type_precleaned_controlled {
                     Ok(diagram_type) => diagram_type.to_owned(),
                     Err(error) => return Ok(Err(error)),
                 }
@@ -1204,7 +1197,8 @@ impl<'a> ParsePipeline<'a> {
         };
         let source_config =
             crate::config::authored_source_overrides(authored_authority, pre.config, control)?;
-        let effective_config = match config.finalize(self.engine, &diagram_type, control)? {
+        let finalize = config.finalize(self.engine, &diagram_type, control)?;
+        let effective_config = match finalize {
             Ok(config) => config,
             Err(error) => return Ok(Err(error)),
         };

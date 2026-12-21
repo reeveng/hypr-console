@@ -582,7 +582,8 @@ fn parse_treemap_outcome_controlled(
                     ::core::option::Option::None => {},
                 }
 
-                offset += parsed.consumed;
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -599,7 +600,7 @@ fn parse_treemap_outcome_controlled(
 
         if visible.trim().is_empty() {
             if saw_statement && !visible.is_empty() {
-                trailing_whitespace_span = Some(SourceSpan::new(offset, offset + line.len()));
+                trailing_whitespace_span = Some(SourceSpan::new(offset, offset.wrapping_add(line.len())));
             }
 
             offset = next_offset;
@@ -611,8 +612,8 @@ fn parse_treemap_outcome_controlled(
 
         let (indent, rest_with_trailing) = split_ascii_indent(visible);
         let rest = rest_with_trailing.trim_end();
-        let statement_start = offset + visible.len().saturating_sub(rest_with_trailing.len());
-        let statement_span = SourceSpan::new(statement_start, statement_start + rest.len());
+        let statement_start = offset.wrapping_add(visible.len().saturating_sub(rest_with_trailing.len()));
+        let statement_span = SourceSpan::new(statement_start, statement_start.wrapping_add(rest.len()));
 
         match parse_class_def(rest, statement_start) {
             Ok(Some(class_def)) => {
@@ -691,7 +692,7 @@ fn treemap_body_start_controlled(
         }
 
         let leading = visible.len().saturating_sub(visible.trim_start().len());
-        let span = SourceSpan::new(offset + leading, offset + leading + trimmed.len());
+        let span = SourceSpan::new(offset.wrapping_add(leading), offset.wrapping_add(leading).wrapping_add(trimmed.len()));
 
         if !is_treemap_header(trimmed) {
             return Ok(Err(TreemapParseIssue {
@@ -847,7 +848,7 @@ fn build_hierarchy_controlled(
         if stack.is_empty() {
             roots.push(idx);
         } else {
-            let parent_idx = stack[stack.len() - 1].0;
+            let parent_idx = stack[stack.len().wrapping_sub(1)].0;
             let parent = &mut arena.nodes[parent_idx];
 
             match parent.children.as_mut() {
@@ -1024,15 +1025,15 @@ fn parse_class_def(
     let (class_name, tail) =
         parse_id2(class_input).ok_or_else(|| "expected class name".to_string())?;
     let class_name_span = SourceSpan::new(
-        line_start + class_start,
-        line_start + class_start + class_name.len(),
+        (::core::num::Wrapping(line_start) + ::core::num::Wrapping(class_start)).0,
+        (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(class_start)).0) + ::core::num::Wrapping(class_name.len())).0,
     );
 
     let style_input = tail.trim_start();
     let style_input_start = line.len().saturating_sub(style_input.len());
     let semicolon = style_input.find(';');
     let (style_raw, trailing) = match semicolon {
-        Some(semi) => (&style_input[..semi], &style_input[semi + 1..]),
+        Some(semi) => (&style_input[..semi], &style_input[::core::primitive::usize::wrapping_add(semi, 1)..]),
         None => (style_input, ""),
     };
     let style = style_raw.trim();
@@ -1040,10 +1041,10 @@ fn parse_class_def(
         None
     } else {
         let leading = leading_whitespace_len(style_raw);
-        let start = line_start + style_input_start + leading;
+        let start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(style_input_start)).0) + ::core::num::Wrapping(leading)).0;
         Some(SpannedText {
             text: style.to_string(),
-            span: SourceSpan::new(start, start + style.len()),
+            span: SourceSpan::new(start, start.wrapping_add(style.len())),
         })
     };
 
@@ -1084,8 +1085,8 @@ fn parse_item_row(
     let name = SpannedText {
         text: name_text,
         span: SourceSpan::new(
-            line_start + name_token_start + quote_len,
-            line_start + name_token_end.saturating_sub(quote_len),
+            ::core::primitive::usize::wrapping_add((::core::num::Wrapping(line_start) + ::core::num::Wrapping(name_token_start)).0, quote_len),
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(name_token_end.saturating_sub(quote_len))).0,
         ),
     };
     p.skip_ws();
@@ -1095,10 +1096,12 @@ fn parse_item_row(
         p.skip_ws();
         let selector_start = p.pos;
         let (cls, _) = parse_id2(p.rest()).ok_or_else(|| "expected class selector".to_string())?;
-        p.pos += cls.len();
+
+        match (cls.len(), &mut p.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let selector_span = SourceSpan::new(
-            line_start + selector_start,
-            line_start + selector_start + cls.len(),
+            (::core::num::Wrapping(line_start) + ::core::num::Wrapping(selector_start)).0,
+            (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(selector_start)).0) + ::core::num::Wrapping(cls.len())).0,
         );
         p.skip_ws();
 
@@ -1151,10 +1154,12 @@ fn parse_item_row(
             let selector_start = p.pos;
             let (cls, _) =
                 parse_id2(p.rest()).ok_or_else(|| "expected class selector".to_string())?;
-            p.pos += cls.len();
+
+            match (cls.len(), &mut p.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let selector_span = SourceSpan::new(
-                line_start + selector_start,
-                line_start + selector_start + cls.len(),
+                (::core::num::Wrapping(line_start) + ::core::num::Wrapping(selector_start)).0,
+                (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(selector_start)).0) + ::core::num::Wrapping(cls.len())).0,
             );
             class_selector = Some(SpannedText {
                 span: selector_span,
@@ -1213,7 +1218,7 @@ fn parse_id2(input: &str) -> Option<(String, &str)> {
 
     for ch in chars {
         if ch.is_ascii_alphanumeric() || ch == '_' {
-            idx += ch.len_utf8();
+            match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             break;
         }
@@ -1230,13 +1235,14 @@ fn parse_number2_value(token: &str) -> Option<Value> {
 
     for ch in no_commas.chars() {
         if ch.is_ascii_digit() {
-            cut += ch.len_utf8();
+            match (ch.len_utf8(), &mut cut) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if ch == '.' && !saw_dot {
             saw_dot = true;
-            cut += 1;
+            cut = cut.wrapping_add(1);
             continue;
         }
 
@@ -1294,7 +1300,8 @@ impl<'a> Parser<'a> {
     fn skip_ws(&mut self) {
         while let Some(ch) = self.rest().chars().next() {
             if ch.is_whitespace() {
-                self.pos += ch.len_utf8();
+                match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -1304,7 +1311,8 @@ impl<'a> Parser<'a> {
 
     fn try_consume(&mut self, ch: char) -> bool {
         if self.rest().starts_with(ch) {
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -1313,7 +1321,8 @@ impl<'a> Parser<'a> {
 
     fn try_consume_str(&mut self, s: &str) -> bool {
         if self.rest().starts_with(s) {
-            self.pos += s.len();
+            match (s.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -1331,11 +1340,13 @@ impl<'a> Parser<'a> {
         let mut idx = 1usize;
 
         for ch in rest[1..].chars() {
-            idx += ch.len_utf8();
+            match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if ch == quote {
-                let inner = &rest[1..idx - 1];
-                self.pos += idx;
+                let inner = &rest[1..idx.wrapping_sub(1)];
+
+                match (idx, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Some(inner.to_string());
             }
         }
@@ -1348,7 +1359,8 @@ impl<'a> Parser<'a> {
 
         for ch in self.rest().chars() {
             if ch.is_ascii_digit() || ch == '_' || ch == '.' || ch == ',' {
-                idx += ch.len_utf8();
+                match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -1363,7 +1375,9 @@ impl<'a> Parser<'a> {
         }
 
         let token = &self.rest()[..idx];
-        self.pos += idx;
+
+        match (idx, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(token.to_string())
     }
 }

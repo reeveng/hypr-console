@@ -43,27 +43,39 @@ impl<F: Float + Trig + FromPrimitive> DotFiller<F> {
 
     fn dots_on_line(lines: Vec<Line<F>>, o: &mut Options) -> Vec<crate::core::Op<F>> {
         let mut ops = vec![];
-        let mut gap = o.hachure_gap.map(_c::<F>).unwrap_or_else(|| _c::<F>(-1.0));
+        let mut gap = match o.hachure_gap.map(_c::<F>) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c::<F>(-1.0),
+        };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(gap < F::zero(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                gap = o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c::<F>(1.0)) * _c::<F>(4.0);
+                gap = (match o.stroke_width.map(_c::<F>) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c::<F>(1.0),
+                }) * _c::<F>(4.0);
             },
             ::core::option::Option::None => {},
         }
 
         gap = gap.max(_c::<F>(0.1));
-        let mut fweight = o.fill_weight.map(_c::<F>).unwrap_or_else(|| _c::<F>(-1.0));
+        let mut fweight = match o.fill_weight.map(_c::<F>) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c::<F>(-1.0),
+        };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(fweight < F::zero(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                fweight = o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c::<F>(1.0)) / _c::<F>(2.0);
+                fweight = (match o.stroke_width.map(_c::<F>) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c::<F>(1.0),
+                }) / _c::<F>(2.0);
             },
             ::core::option::Option::None => {},
         }

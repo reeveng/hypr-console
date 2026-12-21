@@ -12,11 +12,12 @@ portable = true
 console-concurrency = { path = "../console-concurrency", default-features = false }
 console-core-effect.workspace = true
 console-core-iteration.workspace = true
-console-core-networking = { path = "../../forks/console-core-networking" }
+console-core-networking.workspace = true
+console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [dev-dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
+console-core-number-conversion.workspace = true
 
 [lints]
 workspace = true

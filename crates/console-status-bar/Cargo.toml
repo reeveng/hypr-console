@@ -50,6 +50,7 @@ console-core-effect = { workspace = true, features = ["host"] }
 console-core-external-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-walking.workspace = true
+console-input-alphabets.workspace = true
 console-input-event-devices.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true

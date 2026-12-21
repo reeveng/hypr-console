@@ -94,9 +94,11 @@ use console_input_bindings::bound::{Binding, Fits, Input};
 use console_input_bindings::moved::Tasks;
 use console_onscreen::PadInput;
 
-use crate::effect::{CompositorAction, RequestedDirection, Effect, Output, Payload, WorkspaceTarget};
-pub use console_compositor::native::{LockBehavior, RepeatMode};
+use crate::effect::{
+  CompositorAction, Effect, Output, Payload, RequestedDirection, WorkspaceTarget,
+};
 use crate::mode::Mode;
+pub use console_compositor::native::{LockBehavior, RepeatMode};
 use console_compositor::{TileChange, TileColumn, TileEdge};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -963,8 +965,12 @@ impl Action {
       Action::Focus(RequestedDirection::Right) => "switch to the window on the right",
       Action::Focus(RequestedDirection::Up) => "switch to the window above",
       Action::Focus(RequestedDirection::Down) => "switch to the window below",
-      Action::Tile(TileChange::Swap(RequestedDirection::Left)) => "swap with the window on the left",
-      Action::Tile(TileChange::Swap(RequestedDirection::Right)) => "swap with the window on the right",
+      Action::Tile(TileChange::Swap(RequestedDirection::Left)) => {
+        "swap with the window on the left"
+      }
+      Action::Tile(TileChange::Swap(RequestedDirection::Right)) => {
+        "swap with the window on the right"
+      }
       Action::Tile(TileChange::Swap(RequestedDirection::Up)) => "swap with the window above",
       Action::Tile(TileChange::Swap(RequestedDirection::Down)) => "swap with the window below",
       Action::Tile(TileChange::Resize(RequestedDirection::Left)) => "make the window narrower",

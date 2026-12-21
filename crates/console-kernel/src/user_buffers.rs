@@ -38,7 +38,7 @@ impl<'table> UserWindow<'table> {
       || base & PAGE.saturating_sub(1) != 0
       || base > USER_END.saturating_sub(PAGE.saturating_mul(2))))
     .then_some(())
-    .ok_or_else(|| BufferError::Range)?;
+    .ok_or(BufferError::Range)?;
 
     Ok(Self { base, entries })
   }
@@ -54,7 +54,7 @@ impl<'table> UserWindow<'table> {
 
     (!(length == 0 || start < self.base || end > middle.saturating_add(PAGE)))
       .then_some(())
-      .ok_or_else(|| BufferError::Range)?;
+      .ok_or(BufferError::Range)?;
 
     let [first, second] = *self.entries;
     let Ok(low) = user_access(first, access);
@@ -62,7 +62,7 @@ impl<'table> UserWindow<'table> {
 
     (!((start < middle && low == Access::Denied) || (end > middle && high == Access::Denied)))
       .then_some(())
-      .ok_or_else(|| BufferError::Permission)?;
+      .ok_or(BufferError::Permission)?;
 
     Ok(UserBuffer {
       start,
@@ -80,7 +80,7 @@ impl UserBuffer<'_> {
   ) -> Result<(), BufferError> {
     (!(u64::try_from(N) != Ok(self.end.saturating_sub(self.start))))
       .then_some(())
-      .ok_or_else(|| BufferError::Length)?;
+      .ok_or(BufferError::Length)?;
 
     let mut staged = [0; N];
 

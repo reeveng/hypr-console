@@ -36,6 +36,12 @@ use crate::copying::{self, Copying};
 use crate::history::{Capture, Contents, Format, History, OWN_OFFER, PNG, format};
 use crate::ipc::{self, Effect, LocalClipboard, Peer, Reply, Request};
 
+#[doc = "Uses no services."]
+mod session;
+#[doc = "Uses no services."]
+mod transfer;
+use console_core_state_machine::SingleEffectMachine;
+use session::{Session, Watcher};
 const TRANSFER_TIME: Duration = Duration::from_secs(2);
 const PASTE_TIME: Duration = Duration::from_millis(150);
 const MAX_WRITES: u32 = 8;
@@ -44,7 +50,7 @@ struct Incoming {
   fd: OwnedFd,
   format: Format,
   bytes: Vec<u8>,
-  until: Instant,
+  state: transfer::State,
 }
 
 enum Received {
@@ -56,8 +62,7 @@ enum Received {
 struct Outgoing {
   fd: OwnedFd,
   source: ObjectId,
-  written: u32,
-  until: Instant,
+  state: transfer::State,
 }
 
 enum Sent {
@@ -73,11 +78,6 @@ struct Published {
 enum SourceStatus {
   Active,
   Cancelled,
-}
-
-enum Session {
-  Connected,
-  Disconnected,
 }
 
 enum Readiness {
@@ -156,58 +156,56 @@ fn receive_mime(
   pipes.io().configure_nonblocking(read.as_fd())?;
   offer.receive(mime.to_string(), write.as_fd());
 
+  let Ok(room) = kind.limit();
   Ok(Incoming {
     fd: read,
     format: kind,
     bytes: Vec::new(),
-    until,
+    state: transfer::State::Reading { until, room },
+  })
+}
+
+fn progress(result: Result<u32, Errno>) -> Result<transfer::Request, Never> {
+  Ok(match result {
+    Ok(count) => transfer::Request::Progress(count),
+    Err(Errno::AGAIN | Errno::INTR) => transfer::Request::Blocked,
+    Err(fault) => {
+      console_core_logging::debug!("clipboard transfer stopped: {fault}");
+      transfer::Request::Failed
+    }
   })
 }
 
 impl Incoming {
-  fn read(self, now: Instant, pipes: &mut dyn PipeService) -> Result<Received, Never> {
-    match self.until.cmp(&now) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(Received::Discarded),
-      std::cmp::Ordering::Greater => {}
+  fn read(mut self, now: Instant, pipes: &mut dyn PipeService) -> Result<Received, Never> {
+    let Ok(work) = self.state.update(transfer::Request::Ready(now));
+
+    match work {
+      Some(transfer::Work::Read) => {}
+      None | Some(transfer::Work::Write(_)) => return Ok(Received::Discarded),
     }
 
     let mut buffer = [0_u8; 64 * 1024];
-
-    Ok(match pipes.read(self.fd.as_fd(), &mut buffer) {
-      Ok(0) => Received::Complete(Contents {
+    let Ok(reply) = progress(pipes.read(self.fd.as_fd(), &mut buffer));
+    let chunk: Option<&[u8]> = match reply {
+      transfer::Request::Progress(count) => {
+        let Ok(end) = index(count);
+        buffer.get(..end)
+      }
+      transfer::Request::Blocked => Some(&[]),
+      transfer::Request::Failed | transfer::Request::Ready(_) => None,
+    };
+    let Ok(_) = self.state.update(reply);
+    Ok(match (self.state, chunk) {
+      (transfer::State::Complete, _) => Received::Complete(Contents {
         format: self.format,
         bytes: Bytes::from(self.bytes),
       }),
-      Ok(count) => {
-        let Ok(end) = index(count);
-        let Ok(filled) = self.append(buffer.get(..end));
-        filled
-      }
-      Err(Errno::AGAIN | Errno::INTR) => Received::Pending(self),
-      Err(fault) => {
-        console_core_logging::debug!("clipboard read stopped: {fault}");
-        Received::Discarded
-      }
-    })
-  }
-
-  fn append(mut self, bytes: Option<&[u8]>) -> Result<Received, Never> {
-    let Ok(written) = fitted::<_, u32>(self.bytes.len());
-    let Ok(limit) = self.format.limit();
-    let remaining = limit.saturating_sub(written);
-
-    let chunk = match bytes {
-      Some(chunk) => chunk,
-      None => return Ok(Received::Discarded),
-    };
-    let Ok(count) = fitted::<_, u32>(chunk.len());
-
-    Ok(match count.cmp(&remaining) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {
-        self.bytes.extend_from_slice(chunk);
+      (transfer::State::Reading { .. }, Some(part)) => {
+        self.bytes.extend_from_slice(part);
         Received::Pending(self)
       }
-      std::cmp::Ordering::Greater => Received::Discarded,
+      _ => Received::Discarded,
     })
   }
 }
@@ -219,33 +217,23 @@ impl Outgoing {
     contents: &Contents,
     pipes: &mut dyn PipeService,
   ) -> Result<Sent, Never> {
-    match self.until.cmp(&now) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Equal => return Ok(Sent::Finished),
-      std::cmp::Ordering::Greater => {}
-    }
-
-    let Ok(offset) = index(self.written);
-
+    let Ok(work) = self.state.update(transfer::Request::Ready(now));
+    let written = match work {
+      Some(transfer::Work::Write(count)) => count,
+      Some(transfer::Work::Read) | None => return Ok(Sent::Finished),
+    };
+    let Ok(offset) = index(written);
     let remaining = match contents.bytes.get(offset..) {
       Some(bytes) => bytes,
       None => return Ok(Sent::Finished),
     };
-
-    Ok(match pipes.write(self.fd.as_fd(), remaining) {
-      Ok(count) => {
-        self.written = self.written.saturating_add(count);
-        let Ok(length) = contents.length();
-
-        match self.written.cmp(&length) {
-          std::cmp::Ordering::Less => Sent::Pending,
-          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Sent::Finished,
-        }
-      }
-      Err(Errno::AGAIN | Errno::INTR) => Sent::Pending,
-      Err(fault) => {
-        console_core_logging::debug!("clipboard write stopped: {fault}");
-        Sent::Finished
-      }
+    let Ok(reply) = progress(pipes.write(self.fd.as_fd(), remaining));
+    let Ok(_) = self.state.update(reply);
+    Ok(match self.state {
+      transfer::State::Writing { .. } => Sent::Pending,
+      transfer::State::Complete
+      | transfer::State::Discarded
+      | transfer::State::Reading { .. } => Sent::Finished,
     })
   }
 }
@@ -377,11 +365,15 @@ impl Clipboard {
 
     self.pipes.io().configure_nonblocking(fd.as_fd())?;
     let until = deadline(self.now)?;
+    let Ok(length) = published.length();
     self.outgoing.push(Outgoing {
       fd,
       source: id,
-      written: 0,
-      until,
+      state: transfer::State::Writing {
+        offset: 0,
+        length,
+        until,
+      },
     });
 
     Ok(())
@@ -633,7 +625,7 @@ impl Clipboard {
 
 type WatchError = Box<dyn std::error::Error>;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_system_text<Dependency: SelectionServices>(
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
 ) -> impl Effect<Option<String>, WatchError, Dependency> {
@@ -725,7 +717,7 @@ impl WatchServices for LocalClipboard {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn watch<Dependency: WatchServices>(
   seed: u64,
   clock: &impl console_core_time::MonotonicClock<Instant = Instant>,
@@ -823,9 +815,11 @@ impl Service<'_> {
     });
     queue.dispatch_pending(clipboard)?;
 
-    match clipboard.session {
-      Session::Disconnected => return Ok(()),
-      Session::Connected => {}
+    let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Transfers);
+
+    match turn.effect {
+      Some(session::Work::Transfer) => {}
+      None | Some(session::Work::HandlePeers | session::Work::Destroy) => return Ok(()),
     }
 
     let Ok(()) = clipboard.ingest();
@@ -851,13 +845,20 @@ impl Service<'_> {
       Readiness::Ready => {
         read_events(read.read().map(|_count| ()))?;
         queue.dispatch_pending(clipboard)?;
-        let Ok(()) = clipboard.ingest();
       }
       Readiness::Waiting => drop(read),
     }
 
-    match clipboard.session {
-      Session::Connected => {
+    let Ok(turn_2) = Watcher::handle(clipboard.session, session::Request::Peers);
+
+    match turn_2.effect {
+      None | Some(session::Work::Transfer | session::Work::Destroy) => return Ok(()),
+      Some(session::Work::HandlePeers) => {
+        match ready.wayland {
+          Readiness::Ready => clipboard.ingest()?,
+          Readiness::Waiting => {}
+        }
+
         let Ok(()) = self.advance_peer(
           ready.peer,
           peers,
@@ -868,7 +869,6 @@ impl Service<'_> {
         );
         let Ok(()) = self.accept_peer(ready.listener, peers, clipboard.now, services);
       }
-      Session::Disconnected => {}
     }
 
     Ok(())
@@ -1124,8 +1124,13 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Clipboard {
         let Ok(()) = clipboard.retire_offer(previous);
       }
       ext_data_control_device_v1::Event::Finished => {
-        clipboard.session = Session::Disconnected;
-        device.destroy();
+        let Ok(turn) = Watcher::handle(clipboard.session, session::Request::Finished);
+        clipboard.session = turn.state;
+
+        match turn.effect {
+          Some(session::Work::Destroy) => device.destroy(),
+          None | Some(session::Work::Transfer | session::Work::HandlePeers) => {}
+        }
       }
       ext_data_control_device_v1::Event::DataOffer { .. } => {}
       _newer_protocol_event => {}

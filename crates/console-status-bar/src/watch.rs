@@ -65,8 +65,9 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use console_compositor::events::CompositorEvent;
 use console_core_never::Never;
+use console_core_state_machine::portable::Effect;
 use console_events::again::{self, Worth, Worthwhile, about, always, layers};
-use console_events::subscription::Subscriptions;
+use console_events::subscription::{CallbackService, Subscriptions};
 use console_program_contract::EventGroup;
 
 use crate::reading::StatusItem;
@@ -90,30 +91,50 @@ pub fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never
   })
 }
 
-pub fn subscribe(item: StatusItem, say: SyncSender<()>) -> Result<Subscriptions, Never> {
-  let Ok((event_group, worth)) = change_source(item);
+#[must_use = "this effect does nothing until it is run"]
+pub fn subscribe<SubscriptionsHost: CallbackService>(
+  item: StatusItem,
+  say: SyncSender<()>,
+) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
+  move |service: &mut SubscriptionsHost| {
+    let Ok((event_group, worth)) = change_source(item);
 
-  about(&event_group, worth, say)
+    about(&event_group, worth, say).run(service)
+  }
 }
 
-pub fn watch(item: StatusItem) -> Result<([Subscriptions; 2], Receiver<()>), Never> {
-  let (say, heard) = sync_channel(1);
-  let Ok(surface) = layers(say.clone());
-  let Ok(reading) = subscribe(item, say);
+#[must_use = "this effect does nothing until it is run"]
+pub fn watch<SubscriptionsHost: CallbackService>(
+  item: StatusItem,
+) -> impl Effect<([Subscriptions; 2], Receiver<()>), Never, SubscriptionsHost> {
+  move |service: &mut SubscriptionsHost| {
+    let (say, heard) = sync_channel(1);
+    let Ok(surface) = layers(say.clone()).run(service);
+    let Ok(reading) = subscribe(item, say).run(service);
 
-  Ok(([surface, reading], heard))
+    Ok(([surface, reading], heard))
+  }
 }
 
-pub fn telling_notifications(say: SyncSender<()>) -> Result<Subscriptions, Never> {
-  about(&EventGroup::Notifications, again::notifications, say)
+#[must_use = "this effect does nothing until it is run"]
+pub fn telling_notifications<SubscriptionsHost: CallbackService>(
+  say: SyncSender<()>,
+) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
+  move |service: &mut SubscriptionsHost| {
+    about(&EventGroup::Notifications, again::notifications, say).run(service)
+  }
 }
 
-pub fn watching_notifications() -> Result<([Subscriptions; 2], Receiver<()>), Never> {
-  let (say, heard) = sync_channel(1);
-  let Ok(surface) = layers(say.clone());
-  let Ok(notifications) = telling_notifications(say);
+#[must_use = "this effect does nothing until it is run"]
+pub fn watching_notifications<SubscriptionsHost: CallbackService>()
+-> impl Effect<([Subscriptions; 2], Receiver<()>), Never, SubscriptionsHost> {
+  move |service: &mut SubscriptionsHost| {
+    let (say, heard) = sync_channel(1);
+    let Ok(surface) = layers(say.clone()).run(service);
+    let Ok(notifications) = telling_notifications(say).run(service);
 
-  Ok(([surface, notifications], heard))
+    Ok(([surface, notifications], heard))
+  }
 }
 
 pub fn surface_worth_asking_after(line: &str) -> Result<Worth, Never> {
@@ -137,8 +158,13 @@ pub fn surface_worth_asking_after(line: &str) -> Result<Worth, Never> {
   })
 }
 
-pub fn telling_surfaces(say: SyncSender<()>) -> Result<Subscriptions, Never> {
-  about(&EventGroup::Compositor, surface_worth_asking_after, say)
+#[must_use = "this effect does nothing until it is run"]
+pub fn telling_surfaces<SubscriptionsHost: CallbackService>(
+  say: SyncSender<()>,
+) -> impl Effect<Subscriptions, Never, SubscriptionsHost> {
+  move |service: &mut SubscriptionsHost| {
+    about(&EventGroup::Compositor, surface_worth_asking_after, say).run(service)
+  }
 }
 
 #[cfg(test)]

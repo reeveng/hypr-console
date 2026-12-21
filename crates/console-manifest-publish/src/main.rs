@@ -160,14 +160,14 @@ fn run(publication: Publication) -> Result<ExitCode, Unpublished> {
 const KEPT: [&str; 2] = [".git", "target"];
 
 enum EntryDisposition {
-  Kept,
+  Retained,
   Exported,
 }
 
 impl From<bool> for EntryDisposition {
   fn from(kept: bool) -> Self {
     match kept {
-      true => Self::Kept,
+      true => Self::Retained,
       false => Self::Exported,
     }
   }
@@ -187,7 +187,7 @@ fn clear_directory(where_: &Path) -> Result<(), Unpublished> {
     let kept = KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name);
 
     match EntryDisposition::from(kept) {
-      EntryDisposition::Kept => continue,
+      EntryDisposition::Retained => continue,
       EntryDisposition::Exported => {}
     }
 
@@ -391,7 +391,7 @@ fn files_naming(
           .is_some_and(|name| KEPT.iter().any(|keep| std::ffi::OsStr::new(keep) == name));
 
       match EntryDisposition::from(kept) {
-        EntryDisposition::Kept => Descend::Past,
+        EntryDisposition::Retained => Descend::Past,
         EntryDisposition::Exported => Descend::Into,
       }
     }),
@@ -464,6 +464,20 @@ fn write(path: &Path, body: &str) -> Result<(), Unpublished> {
   .map_err(Unpublished::Unwritten)
 }
 
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -525,19 +539,5 @@ mod tests {
     ))?;
 
     Ok(())
-  }
-}
-
-enum DirectoryKind {
-  Directory,
-  Other,
-}
-
-impl ::core::convert::From<bool> for DirectoryKind {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::Other,
-    }
   }
 }

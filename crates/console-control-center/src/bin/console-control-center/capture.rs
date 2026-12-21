@@ -84,7 +84,7 @@ impl Services for Local {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn worker<Host: Services + Send + 'static, Threads: threads::ThreadService>(
   mut host: Host,
 ) -> impl Effect<SyncSender<Request>, io::Error, Threads> {
@@ -232,7 +232,7 @@ fn copy(text: &str, host: &mut impl Services) -> io::Result<()> {
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn notify<Host: Services>(message: &str) -> impl Effect<(), Never, Host> {
   move |host: &mut Host| notify_with(message, host)
 }

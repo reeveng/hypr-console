@@ -43,6 +43,10 @@ pub struct Nested {
   frame: NestedFrame,
 }
 
+#[allow(
+  clippy::large_enum_variant,
+  reason = "the compositor reuses the scene in place between frames and only switches variants at session lock"
+)]
 enum NestedFrame {
   Scene(nested_scene::Scene),
   Lock(LockFrame),
@@ -72,7 +76,7 @@ pub enum InputDelivery {
 }
 
 impl Nested {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<Dependency: Connections>()
   -> core::result::Result<impl Effect<Self, SurfaceError, Dependency>, console_core_never::Never>
   {
@@ -422,7 +426,12 @@ fn apply_gains_to_damage(
 
   let bounds = match clip {
     Some(damage) => damage,
-    None => Bounds { x0: 0, y0: 0, x1: layout.extent.width, y1: layout.extent.height },
+    None => Bounds {
+      x0: 0,
+      y0: 0,
+      x1: layout.extent.width,
+      y1: layout.extent.height,
+    },
   };
   let Ok(pitch) = index(layout.pitch);
   let Ok(first) = index(bounds.y0);
@@ -1065,9 +1074,18 @@ mod tests {
     use criterion::Criterion;
     use std::hint::black_box;
 
-    let nested = Size { width: 800, height: 480 };
-    let panel = Size { width: 1600, height: 2560 };
-    let icon = Size { width: 64, height: 64 };
+    let nested = Size {
+      width: 800,
+      height: 480,
+    };
+    let panel = Size {
+      width: 1600,
+      height: 2560,
+    };
+    let icon = Size {
+      width: 64,
+      height: 64,
+    };
     let mut runner = Criterion::default()
       .without_plots()
       .sample_size(30)
@@ -1083,12 +1101,22 @@ mod tests {
     ] {
       let mut pixels = frame_pixels(size)?;
       pixels.as_chunks_mut::<4>().0.fill([0x50, 0x14, 0x25, 0x80]);
-      let frame = Frame { pixels, size, format };
-      let layout = FrameLayout { extent, pitch: extent.width.saturating_mul(PIXEL_BYTES) };
+      let frame = Frame {
+        pixels,
+        size,
+        format,
+      };
+      let layout = FrameLayout {
+        extent,
+        pitch: extent.width.saturating_mul(PIXEL_BYTES),
+      };
       let Ok(projection) = Projection::full(layout, extent);
       let Ok(width) = fitted(extent.width);
       let Ok(height) = fitted(extent.height);
-      let tile = Rectangle { origin: Point::default(), size: Size { width, height } };
+      let tile = Rectangle {
+        origin: Point::default(),
+        size: Size { width, height },
+      };
       let mut target = frame_pixels(extent)?;
 
       let _measured = group.bench_function(name, |bench| {
@@ -1330,8 +1358,15 @@ mod tests {
 
   #[test]
   fn clear_survives_partial_transparent_and_empty_scenes() -> Result<(), RowLayoutError> {
-    let extent = Size { width: 2, height: 1 };
-    let target = Target { pixels: extent, logical: extent, clip: None };
+    let extent = Size {
+      width: 2,
+      height: 1,
+    };
+    let target = Target {
+      pixels: extent,
+      logical: extent,
+      clip: None,
+    };
     let background = [3, 2, 1, 255];
     let image = [0, 0, 0, 255];
     let mut pixels = [0xa5; 8];
@@ -1343,7 +1378,10 @@ mod tests {
     ] {
       pixels.fill(0xa5);
       let frame = Frame {
-        size: Size { width: 1, height: 1 },
+        size: Size {
+          width: 1,
+          height: 1,
+        },
         pixels: vec![0; 4],
         format,
       };
@@ -1359,14 +1397,21 @@ mod tests {
           transform: PictureTransform::NORMAL,
           crop: None,
         }),
-      ].into_iter();
-      let mut renderer = SoftwareRenderer { bytes: &mut pixels, pitch: 8 };
+      ]
+      .into_iter();
+      let mut renderer = SoftwareRenderer {
+        bytes: &mut pixels,
+        pitch: 8,
+      };
       renderer.render(target, &mut commands)?;
       assert_eq!(pixels, expected.as_flattened());
     }
 
     pixels.fill(0xa5);
-    let mut renderer = SoftwareRenderer { bytes: &mut pixels, pitch: 8 };
+    let mut renderer = SoftwareRenderer {
+      bytes: &mut pixels,
+      pitch: 8,
+    };
     renderer.render(target, &mut [Draw::Clear([1, 2, 3])].into_iter())?;
     assert_eq!(pixels, [background, background].as_flattened());
     Ok(())
@@ -1499,9 +1544,7 @@ mod tests {
     let mut cropped = [0x25; 60];
 
     paint_window_samples(
-      &mut reference,
-      &mut partial,
-      &mut cropped,
+      (&mut reference, &mut partial, &mut cropped),
       (full, clip, compact),
       tile,
       &frame,
@@ -1515,9 +1558,7 @@ mod tests {
   }
 
   fn paint_window_samples(
-    reference: &mut [u8],
-    partial: &mut [u8],
-    cropped: &mut [u8],
+    (reference, partial, cropped): (&mut [u8], &mut [u8], &mut [u8]),
     (full, clip, compact): (Projection, Bounds<u32>, Projection),
     tile: Rectangle<i32>,
     frame: &Frame,

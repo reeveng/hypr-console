@@ -168,12 +168,10 @@ fn from_its_command_line(window: &Window) -> Result<String, Unresumed> {
     }?;
     let Ok(arguments_3) =
       LocalSessions::run(console_core_places::session::arguments(pid_2, application));
+    let remaining_arguments = arguments_3?;
     Some(
       std::iter::once(executable.to_owned())
-        .chain({
-          let checked_value = arguments_3?;
-          checked_value
-        })
+        .chain(remaining_arguments)
         .collect(),
     )
   };

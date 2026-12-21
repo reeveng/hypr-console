@@ -3,9 +3,9 @@
 use crate::font::TableOrder;
 use crate::table_ref::MinByteRange;
 use crate::{FontData, FontRead, Presence, ReadError};
+use console_core_font_types::{BigEndian, Compatibility, Compatible, FixedSize, MajorMinor, Tag};
 use console_core_never::Never;
 use core::ops::Range;
-use console_core_font_types::{BigEndian, Compatibility, Compatible, FixedSize, MajorMinor, Tag};
 
 #[derive(Clone, Copy, Debug, Default, bytemuck::AnyBitPattern)]
 #[repr(C)]

@@ -773,7 +773,7 @@ fn build(
         acc_description: draft.acc_description.clone(),
     };
 
-    let targets = target_index(&model);
+    let ::core::result::Result::Ok(targets) = target_index(&model);
 
     for assignment in &draft.classes {
         for (id, span) in &assignment.targets {
@@ -792,8 +792,7 @@ fn build(
     Ok(model)
 }
 
-#[must_use]
-fn target_index(model: &UsecaseDiagramModel) -> HashMap<String, (Kind, usize)> {
+fn target_index(model: &UsecaseDiagramModel) -> ::core::result::Result<HashMap<String, (Kind, usize)>, ::core::convert::Infallible> {
     let mut targets: HashMap<_, _> = model
         .nodes
         .iter()
@@ -822,7 +821,7 @@ fn target_index(model: &UsecaseDiagramModel) -> HashMap<String, (Kind, usize)> {
             .filter(|(_, edge)| edge.explicit_id)
             .map(|(index, edge)| (edge.id.clone(), (Kind::Edge, index))),
     );
-    targets
+    ::core::result::Result::Ok(targets)
 }
 
 fn stylable<'a>(

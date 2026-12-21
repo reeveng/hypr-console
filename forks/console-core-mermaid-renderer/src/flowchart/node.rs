@@ -1231,7 +1231,7 @@ fn node_render_dimensions(
             }
 
             let mut all_points: Vec<(f64, f64)> =
-                Vec::with_capacity(points.len() + rect_points.len());
+                Vec::with_capacity(points.len().wrapping_add(rect_points.len()));
             all_points.extend(points);
             all_points.extend(rect_points);
             let (min_x, min_y, max_x, max_y) =
@@ -1422,8 +1422,6 @@ pub(crate) fn flowchart_node_render_dimensions(
     node_render_dimensions(layout_shape, metrics, padding, look_is_neo)
 }
 
-/// Shared image geometry for layout and SVG painting. Asset dimensions retain the headless
-/// fallback used by the renderer; width constraints follow Mermaid's `imageSquare.ts`.
 pub(crate) struct ImageSquareGeometry {
     pub(crate) image_width: f64,
     pub(crate) image_height: f64,

@@ -79,7 +79,7 @@ mod declaration_scan {
                 in_value = true;
             } else if !in_value && !ch.is_whitespace() {
                 property_start.get_or_insert(index);
-                property_end = index + ch.len_utf8();
+                property_end = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
             }
         }
 
@@ -104,8 +104,10 @@ mod declaration_scan {
             checked_styles.push(raw);
         }
 
+        let root_dependent_font_size = crate::mermaid_style::root_dependent_font_size(checked_styles, control)?;
+
         Ok(
-            crate::mermaid_style::root_dependent_font_size(checked_styles, control)?
+            root_dependent_font_size
                 .map(|_| "font-size (rem requires a document-root font size)".to_owned()),
         )
     }
@@ -227,7 +229,6 @@ mod declaration_scan {
     }
 }
 
-/// Inspects the paired canonical declarations used by the selected family renderer.
 pub fn unsupported_native_text_style(
     parsed: &PresentationDiagram,
     control: &OperationControl,
@@ -247,7 +248,9 @@ pub fn unsupported_native_text_style(
             let (_, styles) = context.effective_subgraph_css(ordinal, subgraph);
 
             {
-                match declaration_scan::style_lists([styles], &control)? {
+                let style_lists = declaration_scan::style_lists([styles], &control)?;
+
+                match style_lists {
                     Some(property) => {
                         return Ok(Some(property));
                     },
@@ -288,7 +291,9 @@ fn unsupported_native_model_text_style(
         RenderSemanticModel::State(model) => {
             for node in &model.nodes {
                 {
-                    match declaration_scan::declarations([node.label_style.as_str()], &control)? {
+                    let declarations = declaration_scan::declarations([node.label_style.as_str()], &control)?;
+
+                    match declarations {
                         Some(property) => {
                             return Ok(Some(property));
                         },
@@ -337,7 +342,9 @@ fn unsupported_native_model_text_style(
 
                 for member in class.members.iter().chain(&class.methods) {
                     {
-                        match declaration_scan::declarations([member.css_style.as_str()], &control)? {
+                        let declarations = declaration_scan::declarations([member.css_style.as_str()], &control)?;
+
+                        match declarations {
                             Some(property) => {
                                 return Ok(Some(property));
                             },
@@ -497,7 +504,6 @@ fn unsupported_native_model_text_style(
     }
 }
 
-/// Inspects only the inline HTML labels that the selected family actually renders as HTML.
 pub fn unsupported_native_html_style(
     parsed: &PresentationDiagram,
     control: &OperationControl,

@@ -135,9 +135,6 @@ impl<'a> FlowchartRenderModelRef<'a> {
     }
 }
 
-/// Projects a logical Flowchart edge through Mermaid's collapsed-subgraph view. The typed model
-/// remains lossless; render/layout callers use this helper to hide fully internal edges and route
-/// boundary edges to the visible collapsed node.
 #[must_use]
 pub(crate) fn project_flowchart_edge_endpoints<'a>(
     edge: &'a FlowEdge,

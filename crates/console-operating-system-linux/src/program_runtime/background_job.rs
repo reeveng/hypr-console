@@ -1,6 +1,7 @@
 //! Systemd owns named background jobs. The runtime keeps the last outcome for
 //! each name after systemd removes the active run's directory.
 
+pub mod queue;
 mod records;
 
 use std::cmp::Ordering;
@@ -12,7 +13,7 @@ use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
 use console_core_places::{APPLICATION, Base, application_runtime};
-use console_program_contract::background_job::{Action, Activity, Name, Status};
+use console_program_contract::background_job::{Action, Activity, Id, Key, Name, Status};
 use console_program_contract::{Command, EventGroup, ExitStatus};
 use console_program_runtime::Effect;
 use console_program_runtime::background_job::Platform;
@@ -32,66 +33,12 @@ impl Platform for BackgroundJobs {
   type Error = io::Error;
 
   fn apply(&self, action: &Action) -> io::Result<()> {
-    let target = match action {
-      Action::Start { job, .. } | Action::Stop(job) | Action::StopRun { job, .. } => *job,
-    };
-    let name = validated(target.0)?;
-    let records = Records::open(name)?;
-    let _locked = records.lock()?;
-    let Ok(mut platform) = Linux::new(Timing::Background);
-    let (command, accepted) = match action {
-      Action::Start { job, command } => {
-        let invocation = commands::resolve(command).run(&mut platform)?;
-        let launched = service(&invocation, WaitFor::Start(*job))?;
-
-        (launched, Activity::Running)
-      }
-      Action::Stop(job) => {
-        let current = records.active_id()?;
-
-        match current {
-          Some(active) => records.cancel(active)?,
-          None => {}
-        }
-
-        let stopped = stop(*job)?;
-
-        (stopped, Activity::Idle)
-      }
-      Action::StopRun { job, id } => {
-        let current = records.active_id()?;
-        let active = match current {
-          Some(active) => active,
-          None => return Ok(()),
-        };
-
-        match active.0.cmp(&id.0) {
-          Ordering::Equal => records.cancel(active)?,
-          Ordering::Less | Ordering::Greater => return Ok(()),
-        }
-
-        let stopped = stop(*job)?;
-
-        (stopped, Activity::Idle)
-      }
-    };
-    let answer = commands::run(&command, Streams::COLLECT).run(&mut platform)?;
-
-    match answer.status {
-      ExitStatus::Success => Ok(()),
-      ExitStatus::Failure(_) | ExitStatus::Interrupt => match self.activity(target) {
-        Ok(activity) => match (activity, accepted) {
-          (Activity::Running, Activity::Running) | (Activity::Idle, Activity::Idle) => Ok(()),
-          (Activity::Running, Activity::Idle) | (Activity::Idle, Activity::Running) => {
-            Err(io::Error::other(answer.error_output.trim()))
-          }
-        },
-        Err(fault) => {
-          console_core_logging::warn!("checking background job {target:?}: {fault}");
-
-          Err(io::Error::other(answer.error_output.trim()))
-        }
-      },
+    match action {
+      Action::Batch(items) => queue::batch(items),
+      Action::Pausable(effect) => effect.run(&mut BackgroundJobs),
+      Action::Start { job, command } => operate(job.0, Operation::Start(command, None)),
+      Action::Stop(job) => operate(job.0, Operation::Stop(None)),
+      Action::StopRun { job, id } => operate(job.0, Operation::Stop(Some(*id))),
     }
   }
 
@@ -119,6 +66,57 @@ impl Platform for BackgroundJobs {
   }
 }
 
+enum Operation<'a> {
+  Start(&'a Command, Option<Key>),
+  Stop(Option<Id>),
+}
+
+fn operate(target: &str, operation: Operation<'_>) -> io::Result<()> {
+  let name = validated(target)?;
+  let records = Records::open(name)?;
+  let _locked = records.lock()?;
+  let Ok(mut platform) = Linux::new(Timing::Background);
+  let command = match operation {
+    Operation::Start(command, key) => {
+      let invocation = commands::resolve(command).run(&mut platform)?;
+
+      service(&invocation, WaitFor::Start(name, key))?
+    }
+    Operation::Stop(expected) => {
+      let current = records.active_id()?;
+
+      match (expected, current) {
+        (Some(id), Some(active)) => match active.0.cmp(&id.0) {
+          Ordering::Equal => records.cancel(active)?,
+          Ordering::Less | Ordering::Greater => return Ok(()),
+        },
+        (Some(_), None) => return Ok(()),
+        (None, Some(active)) => records.cancel(active)?,
+        (None, None) => {}
+      }
+
+      stop(name)?
+    }
+  };
+  let answer = commands::run(&command, Streams::COLLECT).run(&mut platform)?;
+
+  match answer.status {
+    ExitStatus::Success => Ok(()),
+    ExitStatus::Failure(_) | ExitStatus::Interrupt => {
+      let status = records.status()?;
+
+      match (operation, status) {
+        (Operation::Start(..), Status::Running(_))
+        | (Operation::Stop(_), Status::Idle | Status::Finished { .. }) => Ok(()),
+        (Operation::Start(..), Status::Idle | Status::Finished { .. })
+        | (Operation::Stop(_), Status::Running(_)) => {
+          Err(io::Error::other(answer.error_output.trim()))
+        }
+      }
+    }
+  }
+}
+
 pub fn changes() -> Result<Option<EventGroup>, Never> {
   let Ok(root) = LocalPlaces::run(application_runtime());
 
@@ -127,7 +125,7 @@ pub fn changes() -> Result<Option<EventGroup>, Never> {
 
 pub enum DirectoryChange<'a> {
   Runtime,
-  Job(&'a str),
+  Task(&'a str),
   Unrelated,
 }
 
@@ -135,7 +133,7 @@ pub fn changed(at: &Path) -> Result<DirectoryChange<'_>, Never> {
   Ok(match at.file_name().and_then(|name| name.to_str()) {
     Some(APPLICATION) => DirectoryChange::Runtime,
     Some(name) => match name.strip_prefix(DIRECTORY_PREFIX) {
-      Some(job) => DirectoryChange::Job(job),
+      Some(job) => DirectoryChange::Task(job),
       None => DirectoryChange::Unrelated,
     },
     None => DirectoryChange::Unrelated,
@@ -160,12 +158,15 @@ pub fn command_waiting_for_completion(command: &Command) -> io::Result<Command> 
   service(&invocation, WaitFor::Exit)
 }
 
-enum WaitFor {
-  Start(Name),
+enum WaitFor<'a> {
+  Start(&'a str, Option<Key>),
   Exit,
 }
 
-fn service(invocation: &Invocation<std::path::PathBuf>, waiting: WaitFor) -> io::Result<Command> {
+fn service(
+  invocation: &Invocation<std::path::PathBuf>,
+  waiting: WaitFor<'_>,
+) -> io::Result<Command> {
   let executable = invocation.program.to_str().ok_or_else(|| {
     io::Error::new(
       io::ErrorKind::InvalidInput,
@@ -198,8 +199,12 @@ fn service(invocation: &Invocation<std::path::PathBuf>, waiting: WaitFor) -> io:
 
   match waiting {
     WaitFor::Exit => words.push("--wait"),
-    WaitFor::Start(job) => {
-      let name = validated(job.0)?;
+    WaitFor::Start(target, scheduled) => {
+      let name = validated(target)?;
+      let suffix = match scheduled {
+        Some(Key(key)) => format!(" {key:032x}"),
+        None => String::new(),
+      };
       let Ok(helper_path) =
         LocalInternalPrograms::run(InternalProgram::BackgroundJobOutcome.at());
       let helper = helper_path
@@ -213,7 +218,7 @@ fn service(invocation: &Invocation<std::path::PathBuf>, waiting: WaitFor) -> io:
         format!("--unit={name}.service"),
         format!("--property=RuntimeDirectory={APPLICATION}/{DIRECTORY_PREFIX}{name}"),
         format!("--property=ExecStartPre=\"{quoted}\" start {name}"),
-        format!("--property=ExecStopPost=\"{quoted}\" finish {name}"),
+        format!("--property=ExecStopPost=\"{quoted}\" finish {name}{suffix}"),
       ];
       words.extend(properties.iter().map(String::as_str));
       words.extend([
@@ -232,10 +237,51 @@ fn service(invocation: &Invocation<std::path::PathBuf>, waiting: WaitFor) -> io:
   Ok(command)
 }
 
-fn stop(job: Name) -> io::Result<Command> {
-  let name = validated(job.0)?;
+fn stop(name: &str) -> io::Result<Command> {
   let unit = format!("{name}.service");
   let Ok(command) = Command::external(Program::Systemctl, &["--user", "stop", "--", &unit]);
 
   Ok(command)
+}
+
+#[doc = "Include running jobs from older clients and jobs without a restart policy."]
+pub fn active_names() -> io::Result<Vec<String>> {
+  use console_core_atomic_writes::{LocalFiles, filesystem};
+
+  let Ok(root) = LocalPlaces::run(application_runtime());
+  let folder = match root {
+    Some(folder) => folder,
+    None => return Ok(Vec::new()),
+  };
+  let files = match LocalFiles::run(filesystem::read_directory(folder)) {
+    Ok(files) => files,
+    Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+      Ordering::Equal => return Ok(Vec::new()),
+      Ordering::Less | Ordering::Greater => return Err(fault),
+    },
+  };
+  let mut names = Vec::new();
+
+  for file in files {
+    let entry = file?;
+    let path = entry.path();
+    let Ok(change) = changed(&path);
+
+    match change {
+      DirectoryChange::Task(name) => {
+        let metadata = match LocalFiles::run(filesystem::link_metadata(&path)) {
+          Ok(metadata) => metadata,
+          Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
+            Ordering::Equal => continue,
+            Ordering::Less | Ordering::Greater => return Err(fault),
+          },
+        };
+        names.extend(metadata.is_dir().then(|| name.to_owned()));
+      }
+      DirectoryChange::Runtime | DirectoryChange::Unrelated => {}
+    }
+  }
+
+  names.sort();
+  Ok(names)
 }

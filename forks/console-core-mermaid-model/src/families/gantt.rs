@@ -108,11 +108,6 @@ impl std::ops::DerefMut for GanttDiagramRenderModel {
 
 #[cfg(feature = "presentation-data")]
 impl GanttDiagramRenderModel {
-    /// Constructs full data with an explicitly declared compatibility output shape.
-    ///
-    /// Producers must retain this fact even when no JSON projection is requested. The declaration
-    /// does not authenticate source admission; a manually built or deserialized model defaults to
-    /// `GanttOutputData::Model`.
     #[must_use]
     pub fn from_output_data(
         model: GanttDiagramModel<GanttRenderTask>,
@@ -126,7 +121,6 @@ impl GanttDiagramRenderModel {
         }
     }
 
-    /// Returns the declared compatibility output shape, independently of serializer selection.
     #[must_use]
     pub fn output_data(&self) -> GanttOutputData {
         self.output_data
@@ -192,11 +186,6 @@ impl std::ops::DerefMut for GanttRenderTask {
     }
 }
 
-/// The compatibility output shape retained by a full Gantt producer.
-///
-/// Empty input and a header-only diagram can have identical default task data while requiring
-/// different compatibility output. Keep this declaration with presentation data, rather than
-/// deriving it from serialized values or gating its capture on a JSON feature.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GanttOutputData {
@@ -244,7 +233,6 @@ pub struct GanttTask {
     pub start_ms: i64,
     #[serde(rename = "endTime")]
     pub end_ms: i64,
-    /// The visible end retained by the same excludes-adjustment pass as `end_ms`.
     #[serde(skip)]
     pub render_end_ms: Option<i64>,
 }
@@ -281,10 +269,6 @@ pub struct GanttTaskEnd {
     pub data: String,
 }
 
-/// The authored rule that determines a task's start instant.
-///
-/// This is independent of `GanttTask::prev_task_id`, which remains part of Mermaid's
-/// compatibility model but is not sufficient to represent explicit multi-task dependencies.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GanttTaskStartConstraint {
@@ -313,7 +297,6 @@ impl Default for GanttTaskStartConstraint {
     }
 }
 
-/// The authored rule that determines a task's end instant.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum GanttTaskEndConstraint {

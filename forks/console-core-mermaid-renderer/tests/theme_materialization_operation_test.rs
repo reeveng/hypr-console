@@ -180,7 +180,6 @@ fn shared_value_amplification_is_stopped_before_later_consumers_are_resolved() {
     let mut rules = (0..100)
         .map(|_| json!({"target":"node","style":{"fill":{"ref":"gradient"}}}))
         .collect::<Vec<_>>();
-    // Resolving the whole document before admission would reach this missing value instead.
     rules.push(json!({"target":"node","style":{"fill":{"ref":"missing"}}}));
     let design = decode(json!({"tokens":{
         "ink":{"type":"color","value":color},

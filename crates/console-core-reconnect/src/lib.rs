@@ -27,7 +27,7 @@
 #![cfg_attr(not(any(feature = "host", test)), no_std)]
 
 use console_core_never::Never;
-use console_core_schedules::{Decision, Elapsed, Schedule};
+use console_core_schedules::{GapPolicy, Recovery, Schedule};
 use console_core_time::Duration;
 use core::ops::ControlFlow;
 
@@ -114,9 +114,8 @@ pub fn retry_scheduled<Context, A, E>(
   mut elapsed: impl FnMut() -> Result<Duration, Never>,
   mut wait: impl FnMut(&mut Context, Duration) -> ControlFlow<Result<A, E>>,
 ) -> Result<A, E> {
-  let Ok(mut driver) = schedule.driver();
   let Ok(started) = elapsed();
-  let mut began = started;
+  let Ok(mut attempt) = schedule.start(started);
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -132,28 +131,28 @@ pub fn retry_scheduled<Context, A, E>(
     };
 
     let Ok(ended) = elapsed();
-    let Ok(decided) = driver.next(Elapsed {
-      total: ended.saturating_sub(started),
-      this_try: ended.saturating_sub(began),
-    });
-    let again = match decided {
-      Decision::Continue(again) => again,
-      Decision::Finished => return Err(failure),
+    let Ok(recovery) = attempt.retry(ended, GapPolicy::FullInterval);
+    let (gap, backoff) = match recovery {
+      Recovery::Pause { gap, backoff } => (gap, backoff),
+      Recovery::Exhausted => return Err(failure),
     };
 
-    match wait(context, again) {
+    match wait(context, gap) {
       ControlFlow::Continue(()) => {}
       ControlFlow::Break(exit) => return exit,
     }
 
     let Ok(after_the_gap) = elapsed();
-    began = after_the_gap;
+    let Ok(next) = backoff.begin_attempt(after_the_gap);
+    attempt = next;
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  use console_core_schedules::{Decision, Elapsed};
 
   const FELL_OVER: Elapsed = Elapsed {
     total: Duration::ZERO,

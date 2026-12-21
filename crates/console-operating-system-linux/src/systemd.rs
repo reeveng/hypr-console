@@ -1,7 +1,12 @@
 //! Child process trees owned by systemd user scopes.
+//!
+//! Each launcher reuses its successful manager probe while the private
+//! socket is unchanged. Missing sockets and failed probes always retry.
+//! Other scope operations continue to probe independently.
 
 mod user_installation;
 
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_external_programs::LocalPrograms;
 use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
@@ -9,6 +14,7 @@ use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::process::{Command, ExitStatus};
@@ -30,15 +36,25 @@ pub trait Service {
   fn installed(&mut self, program: Program) -> Result<Installed, Never>;
 
   fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
+
+  fn application_scopes(&mut self) -> Result<Scopes, Never>
+  where
+    Self: Sized,
+  {
+    available(self)
+  }
 }
 
-pub struct LocalSystemd;
+#[derive(Default)]
+pub struct LocalSystemd {
+  verified: Option<ManagerSocket>,
+}
 
 impl LocalSystemd {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.run(&mut Self)
+    effect.run(&mut Self::default())
   }
 }
 
@@ -68,10 +84,62 @@ impl Service for LocalSystemd {
   fn status(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
     command_status(USER_SYSTEMD_TIMEOUT).run(command)
   }
+
+  fn application_scopes(&mut self) -> Result<Scopes, Never> {
+    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+    let manager = runtime.and_then(|directory| {
+      let at = directory.join("systemd/private");
+      let metadata = match LocalFiles::run(filesystem::metadata(at)) {
+        Ok(metadata) => metadata,
+        Err(_socket_unavailable) => return None,
+      };
+
+      metadata.file_type().is_socket().then_some(ManagerSocket {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+      })
+    });
+    let Ok(installed) = self.installed(Program::SystemdRun);
+
+    application_scopes(self, manager, installed, probe)
+  }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ManagerSocket {
+  device: u64,
+  inode: u64,
+  changed: (i64, i64),
+}
+
+fn application_scopes(
+  service: &mut LocalSystemd,
+  manager: Option<ManagerSocket>,
+  found: Installed,
+  check: impl FnOnce(&mut LocalSystemd) -> Result<Scopes, Never>,
+) -> Result<Scopes, Never> {
+  match found {
+    Installed::No => return Ok(Scopes::Unavailable),
+    Installed::Yes => {}
+  }
+
+  match manager.filter(|socket| service.verified == Some(*socket)) {
+    Some(_verified_manager) => return Ok(Scopes::Available),
+    None => {}
+  }
+
+  let Ok(answer) = check(service);
+  service.verified = match answer {
+    Scopes::Available => manager,
+    Scopes::Unavailable => None,
+  };
+
+  Ok(answer)
 }
 
 #[doc = "The stop socket for one service invocation, in its systemd runtime directory."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stop_socket_path<ServiceProvider: Service>(
   process: Pid,
 ) -> impl Effect<PathBuf, io::Error, ServiceProvider> {
@@ -117,7 +185,7 @@ pub enum Wrapped {
   AsItWasHandedIn,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn in_a_scope_of_its_own<ServiceProvider: Service>(
   named: Option<&str>,
   arguments: &[String],
@@ -136,14 +204,14 @@ pub fn in_a_scope_of_its_own<ServiceProvider: Service>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn command_in_a_scope_of_its_own<ServiceProvider: Service>(
   named: Option<&str>,
   program: &OsStr,
   arguments: &[String],
 ) -> impl Effect<(Wrapped, Command), Never, ServiceProvider> {
   move |service: &mut ServiceProvider| {
-    let Ok(available) = scopes().run(service);
+    let Ok(available) = service.application_scopes();
 
     scoped_command(available, named, program, arguments)
   }
@@ -193,7 +261,7 @@ where
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn nothing_left_in<ServiceProvider: Service>(
   named: &str,
 ) -> impl Effect<(), Never, ServiceProvider> {
@@ -225,7 +293,7 @@ pub enum Scopes {
   Unavailable,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn scopes<ServiceProvider: Service>() -> impl Effect<Scopes, Never, ServiceProvider> {
   available::<ServiceProvider>
 }
@@ -238,6 +306,10 @@ fn available<S: Service>(service: &mut S) -> Result<Scopes, Never> {
     Installed::Yes => {}
   }
 
+  probe(service)
+}
+
+fn probe(service: &mut impl Service) -> Result<Scopes, Never> {
   let Ok(mut asking) = Program::Systemctl.command();
   asking
     .args(["--user", "show", "-p", "Version"])
@@ -257,6 +329,61 @@ fn available<S: Service>(service: &mut S) -> Result<Scopes, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn application_launches_only_reuse_a_success_for_the_same_manager() {
+    let mut service = LocalSystemd::default();
+    let socket = ManagerSocket {
+      device: 1,
+      inode: 2,
+      changed: (3, 4),
+    };
+    let replacement = ManagerSocket { inode: 5, ..socket };
+    let unavailable = |_: &mut LocalSystemd| Ok(Scopes::Unavailable);
+    let available = |_: &mut LocalSystemd| Ok(Scopes::Available);
+    assert_eq!(
+      application_scopes(&mut service, Some(socket), Installed::Yes, unavailable),
+      Ok(Scopes::Unavailable)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(socket), Installed::Yes, available),
+      Ok(Scopes::Available)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(socket), Installed::Yes, unavailable),
+      Ok(Scopes::Available)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(socket), Installed::No, available),
+      Ok(Scopes::Unavailable)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(replacement), Installed::Yes, unavailable),
+      Ok(Scopes::Unavailable)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(replacement), Installed::Yes, available),
+      Ok(Scopes::Available)
+    );
+    assert_eq!(
+      application_scopes(&mut service, Some(replacement), Installed::Yes, unavailable),
+      Ok(Scopes::Available)
+    );
+    let mut separate = LocalSystemd::default();
+    assert_eq!(
+      application_scopes(
+        &mut separate,
+        Some(replacement),
+        Installed::Yes,
+        unavailable
+      ),
+      Ok(Scopes::Unavailable)
+    );
+    assert_eq!(
+      application_scopes(&mut service, None, Installed::Yes, unavailable),
+      Ok(Scopes::Unavailable)
+    );
+  }
 
   #[test]
   fn scope_arguments_preserve_non_utf8_paths_and_literal_arguments() {

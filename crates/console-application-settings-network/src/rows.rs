@@ -6,14 +6,16 @@ use console_bluetooth_client::agent::{LONGEST_PIN, PinCode};
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_pairing_agent::agent::{self, PinEntry};
 use console_bluetooth_pairing_agent::cards;
-use console_bluetooth_pairing_agent::command::{self, Action, Once};
+use console_bluetooth_pairing_agent::command::{Action, Once};
 use console_core_controls::Switch;
+#[cfg(test)]
 use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::page::{
   ActionOutcome, AnswerError, Aside, Handler, NOW, Row, Showing, Subject, YET, validated_answer,
 };
 use console_panel_user_interface::tasks::Task;
+#[cfg(test)]
 use console_program_contract::Command;
 use std::collections::BTreeSet;
 
@@ -28,9 +30,21 @@ pub fn wifi_rows<Share: Chosen>(
   join: impl Fn(wifi::Network, wifi::Known) -> Result<Handler, Never>,
   share: impl Fn(wifi::Network) -> Result<Share, Never>,
 ) -> Result<Vec<Row>, Never> {
+  wifi_rows_with::<console_application_settings_controls::Linux, _>(
+    on, networks, known, join, share,
+  )
+}
+
+pub fn wifi_rows_with<P: crate::WifiSettings, Share: Chosen>(
+  on: wifi::Radio,
+  networks: Vec<wifi::Network>,
+  known: &[String],
+  join: impl Fn(wifi::Network, wifi::Known) -> Result<Handler, Never>,
+  share: impl Fn(wifi::Network) -> Result<Share, Never>,
+) -> Result<Vec<Row>, Never> {
   match on {
     wifi::Radio::Off => {
-      let Ok(turning_on) = Command::external(Program::Nmcli, &["radio", "wifi", "on"]);
+      let Ok(turning_on) = P::radio(wifi::Radio::On);
       let Ok(row) = turned_by(WIFI, Switch::Off, turning_on.clone());
       let Ok(row_4) = row.while_running(&turning_on, TURNING_ON.0);
 
@@ -39,7 +53,7 @@ pub fn wifi_rows<Share: Chosen>(
     wifi::Radio::On => {}
   }
 
-  let Ok(turning_off) = Command::external(Program::Nmcli, &["radio", "wifi", "off"]);
+  let Ok(turning_off) = P::radio(wifi::Radio::Off);
   let Ok(off) = turned_by(WIFI, Switch::On, turning_off.clone());
   let Ok(off_2) = off.while_running(&turning_off, TURNING_OFF.0);
   let mut rows = vec![off_2];
@@ -76,7 +90,7 @@ pub fn wifi_rows<Share: Chosen>(
       Membership::Included => wifi::Known::Yes,
       Membership::Excluded => wifi::Known::No,
     };
-    let Ok(plain) = wifi::joining(&network.name, already);
+    let Ok(plain) = P::connect(&network.name, already);
     let Ok(joins) = join(network, already);
     let Ok(row) = Row::new(&says, Aside(&aside), joins);
     let Ok(row_3) = row.while_running(&plain, &format!("{} {says}", JOINING.0));
@@ -130,8 +144,8 @@ const JOINING: Underway<'static> = Underway("Joining");
 
 const TURNING_OFF: Underway<'static> = Underway("Turning Off");
 
-fn bluetooth_task(action: &Action) -> Result<Task, Never> {
-  let Ok(command) = command::of(action);
+fn bluetooth_task<P: crate::BluetoothSettings>(action: &Action) -> Result<Task, Never> {
+  let Ok(command) = P::bluetooth_action(action);
   let Ok(task) = Task::of(command);
   let Ok(attributed) = task.from_application(console_notifications::Application("Settings"));
   let Ok(answered) = attributed.then(cards::told);
@@ -142,14 +156,14 @@ fn bluetooth_task(action: &Action) -> Result<Task, Never> {
   }
 }
 
-fn bluetooth_switch(
+fn bluetooth_switch<P: crate::BluetoothSettings>(
   says: &str,
   state: Aside<'_>,
   action: &Action,
   underway: Underway<'_>,
 ) -> Result<Row, Never> {
-  let Ok(command) = command::of(action);
-  let Ok(task) = bluetooth_task(action);
+  let Ok(command) = P::bluetooth_action(action);
+  let Ok(task) = bluetooth_task::<P>(action);
   let Ok(runs) = Handler::and_stay(move |showing| showing.run(task.clone()));
   let Ok(row) = Row::new(says, state, runs);
 
@@ -186,9 +200,20 @@ pub fn bluetooth_rows(
   shown: Vec<Device>,
   open: impl Opens,
 ) -> Result<Vec<Row>, Never> {
+  bluetooth_rows_with::<console_application_settings_controls::Linux>(
+    power, discovery, shown, open,
+  )
+}
+
+pub fn bluetooth_rows_with<P: crate::BluetoothSettings>(
+  power: Power,
+  discovery: Discovery,
+  shown: Vec<Device>,
+  open: impl Opens,
+) -> Result<Vec<Row>, Never> {
   match power {
     Power::Off => {
-      let Ok(row) = bluetooth_switch(
+      let Ok(row) = bluetooth_switch::<P>(
         BLUETOOTH,
         Aside(""),
         &Action::Once(Once::Power(Power::On)),
@@ -201,7 +226,7 @@ pub fn bluetooth_rows(
     Power::On => {}
   }
 
-  let Ok(off) = bluetooth_switch(
+  let Ok(off) = bluetooth_switch::<P>(
     BLUETOOTH,
     Aside(""),
     &Action::Once(Once::Power(Power::Off)),
@@ -214,7 +239,7 @@ pub fn bluetooth_rows(
   for (from, device) in ordered.into_iter().enumerate() {
     let Ok(from_2) = console_core_number_conversion::fitted::<_, u32>(from);
     let at = from_2.saturating_add(RADIO);
-    let Ok(row) = device_row(device, at, &open);
+    let Ok(row) = device_row::<P>(device, at, &open);
 
     rows.push(row);
   }
@@ -222,7 +247,7 @@ pub fn bluetooth_rows(
   let Ok(last) = match discovery {
     Discovery::Searching => Row::text(LOOKING, Aside(YET)),
     Discovery::NotSearching => {
-      bluetooth_switch(LOOK, Aside(""), &Action::Search, Underway(LOOKING))
+      bluetooth_switch::<P>(LOOK, Aside(""), &Action::Search, Underway(LOOKING))
     }
   };
 
@@ -241,7 +266,11 @@ fn heard_aside(device: &Device) -> Result<String, Never> {
   strength(share)
 }
 
-fn device_row(device: Device, at: u32, open: &impl Opens) -> Result<Row, Never> {
+fn device_row<P: crate::BluetoothSettings>(
+  device: Device,
+  at: u32,
+  open: &impl Opens,
+) -> Result<Row, Never> {
   match device.pairing {
     Pairing::NotPaired => {
       let opening = open.clone();
@@ -257,7 +286,7 @@ fn device_row(device: Device, at: u32, open: &impl Opens) -> Result<Row, Never> 
         Connection::NotConnected => "",
       };
       let Ok(change) = connection_change(&device);
-      let Ok(mut row) = bluetooth_switch(
+      let Ok(mut row) = bluetooth_switch::<P>(
         &device.alias,
         Aside(""),
         &change.action,
@@ -279,23 +308,31 @@ fn device_row(device: Device, at: u32, open: &impl Opens) -> Result<Row, Never> 
 }
 
 pub fn meeting_rows(device: &Device, back: impl Chosen) -> Result<Vec<Row>, Never> {
+  meeting_rows_with::<console_application_settings_controls::Linux>(device, back)
+}
+
+pub fn meeting_rows_with<P: crate::BluetoothSettings>(
+  device: &Device,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(way_back) = Row::back(&device.alias, move |showing| leaving(showing));
   let mut rows = vec![way_back];
 
   match device.pairing {
     Pairing::NotPaired => {
-      let Ok(row) = pair_row(device);
+      let Ok(row) = pair_row::<P>(device);
 
       rows.push(row);
     }
     Pairing::Paired => {
       let Ok(change) = connection_change(device);
-      let Ok(row) = bluetooth_switch(change.offered, Aside(""), &change.action, change.underway);
+      let Ok(row) =
+        bluetooth_switch::<P>(change.offered, Aside(""), &change.action, change.underway);
 
       rows.push(row);
 
-      let Ok(forget) = forget_row(device, back);
+      let Ok(forget) = forget_row::<P>(device, back);
 
       rows.push(forget);
     }
@@ -306,15 +343,15 @@ pub fn meeting_rows(device: &Device, back: impl Chosen) -> Result<Vec<Row>, Neve
 
 const PAIRING_PROMPT: &str = "Bluetooth PIN";
 
-fn pair_row(device: &Device) -> Result<Row, Never> {
+fn pair_row<P: crate::BluetoothSettings>(device: &Device) -> Result<Row, Never> {
   let Ok(entry) = agent::pin_entry(device);
   let address = device.address;
   let introducing = Action::Introduce { address, pin: None };
 
   match entry {
-    PinEntry::NotTyped => bluetooth_switch(PAIR, Aside(""), &introducing, PAIRING),
+    PinEntry::NotTyped => bluetooth_switch::<P>(PAIR, Aside(""), &introducing, PAIRING),
     PinEntry::Typed => {
-      let Ok(plain) = command::of(&introducing);
+      let Ok(plain) = P::bluetooth_action(&introducing);
       let Ok(asks) = Handler::and_stay(move |showing| {
         let Ok(respond) = validated_answer(move |answered, written| {
           let Ok(read) = PinCode::read(written);
@@ -326,7 +363,7 @@ fn pair_row(device: &Device) -> Result<Row, Never> {
               )));
             }
           };
-          let Ok(task) = bluetooth_task(&Action::Introduce {
+          let Ok(task) = bluetooth_task::<P>(&Action::Introduce {
             address,
             pin: Some(pin),
           });
@@ -345,8 +382,11 @@ fn pair_row(device: &Device) -> Result<Row, Never> {
   }
 }
 
-fn forget_row(device: &Device, back: impl Chosen) -> Result<Row, Never> {
-  let Ok(task) = bluetooth_task(&Action::Once(Once::Forget(device.address)));
+fn forget_row<P: crate::BluetoothSettings>(
+  device: &Device,
+  back: impl Chosen,
+) -> Result<Row, Never> {
+  let Ok(task) = bluetooth_task::<P>(&Action::Once(Once::Forget(device.address)));
   let name = device.alias.clone();
 
   let Ok(forgets) = Handler::and_stay(move |showing| {
@@ -368,12 +408,19 @@ fn forget_row(device: &Device, back: impl Chosen) -> Result<Row, Never> {
 }
 
 pub fn join(network: wifi::Network, known: wifi::Known) -> Result<Handler, Never> {
+  join_with::<console_application_settings_controls::Linux>(network, known)
+}
+
+pub fn join_with<P: crate::WifiSettings>(
+  network: wifi::Network,
+  known: wifi::Known,
+) -> Result<Handler, Never> {
   Handler::and_stay(move |showing| {
     let name = network.name.clone();
 
     match (known, network.security) {
       (wifi::Known::Yes, _) | (wifi::Known::No, wifi::Security::Open) => {
-        let Ok(plain) = wifi::joining(&name, known);
+        let Ok(plain) = P::connect(&name, known);
         let Ok(joins) = joining(&name, plain);
 
         showing.run(joins);
@@ -382,7 +429,7 @@ pub fn join(network: wifi::Network, known: wifi::Known) -> Result<Handler, Never
         let asking = name.clone();
 
         let Ok(respond) = answer(move |showing_2, word| {
-          let Ok(typed) = wifi::joining_with(&asking, wifi::Password(word));
+          let Ok(typed) = P::connect_with(&asking, wifi::Password(word));
           let Ok(joins) = joining(&asking, typed);
 
           showing_2.run(joins);
@@ -405,11 +452,26 @@ fn joining(name: &str, command: console_program_contract::Command) -> Result<Tas
   })
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::bluetooth::room::{FRIEND, JOINED, STRANGER, device, named, quiet};
   use console_bluetooth_client::device::PairingMethod;
+  use console_bluetooth_pairing_agent::command;
   use console_core_number_conversion::fitted;
   use console_panel_user_interface::page::{Active, Control, Nowhere};
   use console_panel_user_interface::tasks::{self, Running, Speaks, Started};
@@ -1086,7 +1148,6 @@ mod tests {
     let Ok(started) = Started::of(command.clone(), row.clone());
     let running = Running {
       started: vec![started],
-      ..Running::default()
     };
 
     tasks::shown(rows, &running)
@@ -1204,19 +1265,5 @@ mod tests {
     assert!(turning_off_row.does.is_none());
 
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

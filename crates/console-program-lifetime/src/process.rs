@@ -80,7 +80,7 @@ pub struct Detached {
   child: Child,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn let_go() -> impl crate::Effect<Detached, io::Error, Command> {
   |command: &mut Command| {
     let child = command.spawn()?;
@@ -102,31 +102,31 @@ impl Detached {
     Ok(self.child.stderr.take())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn still<Dependency: Children>(&mut self) -> impl Effect<Still, Never, Dependency> {
     move |children: &mut Dependency| still(children.try_wait(&mut self.child))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn try_wait<Dependency: Children>(
     &mut self,
   ) -> impl Effect<Option<ExitStatus>, io::Error, Dependency> {
     move |children: &mut Dependency| children.try_wait(&mut self.child)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait<Dependency: Children>(&mut self) -> impl Effect<ExitStatus, io::Error, Dependency> {
     move |children: &mut Dependency| children.wait(&mut self.child)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_with_output<Dependency: Children>(
     self,
   ) -> impl Effect<Output, io::Error, Dependency> {
     move |children: &mut Dependency| children.collect(self.child)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn kill<Dependency: Children>(&mut self) -> impl Effect<(), io::Error, Dependency> {
     move |children: &mut Dependency| children.kill(&mut self.child)
   }
@@ -136,7 +136,7 @@ impl Detached {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reap<Dependency: Children>(
   started: Vec<Detached>,
 ) -> impl Effect<Vec<Detached>, Never, Dependency> {

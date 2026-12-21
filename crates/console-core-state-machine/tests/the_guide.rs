@@ -9,8 +9,8 @@
 
 use console_core_bytes::Bytes;
 use console_core_state_machine::{
-  Decoder, EffectDependencies, Encoder, Machine, Never, ParseError, Queue, Serializable,
-  SerializableMachine, Service, Version, restore, run, snapshot,
+  Decoder, EffectDependencies, Encoder, Machine, Never, Observation, ParseError, Queue,
+  Serializable, SerializableMachine, Service, Version, restore, run, snapshot, verify,
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -163,6 +163,39 @@ impl Machine for ButtonGuide {
 
 impl SerializableMachine for ButtonGuide {
   const VERSION: Version = Version(1);
+}
+
+#[test]
+fn verification_includes_quiet_turns_and_stops_at_the_first_violation() {
+  let presses = [
+    ButtonPress::Down,
+    ButtonPress::GuideButton,
+    ButtonPress::Back,
+  ];
+  let initial = verify::<ButtonGuide, _>(&(), &presses, |turn| match turn {
+    Observation::Initialized { state, effects } => {
+      assert!(effects.is_empty());
+      Err(*state)
+    }
+    Observation::Handled { .. } => Ok(()),
+  });
+  assert_eq!(initial, Err(Mode::Closed));
+
+  let result = verify::<ButtonGuide, _>(&(), &presses, |turn| match turn {
+    Observation::Initialized { .. } => Ok(()),
+    Observation::Handled {
+      before,
+      after,
+      effects,
+      request,
+    } => {
+      assert_eq!(*before, Mode::Closed);
+      assert_eq!(*after, Mode::Closed);
+      assert!(effects.is_empty());
+      Err(*request)
+    }
+  });
+  assert_eq!(result, Err(ButtonPress::Down));
 }
 
 struct LaterGuide;
@@ -385,4 +418,21 @@ fn a_state_of_lists_paths_and_names_comes_back_whole() -> Result<(), Failure> {
   assert_eq!(read, shelf);
 
   Ok(())
+}
+
+#[test]
+fn one_wrong_row_denies_the_entire_display_batch() {
+  let Ok(turn) = console_core_state_machine::Transition::new(
+    Mode::Open(Row::First),
+    vec![Effect::ShowGuide, Effect::Highlight(Row::Second)],
+  );
+  let allowed = turn.authorize(|mode, effect| match (mode, effect) {
+    (Mode::Open(_), Effect::ShowGuide) | (Mode::Closed, Effect::HideGuide) => Ok(()),
+    (Mode::Open(current), Effect::Highlight(row)) => {
+      (current == row).then_some(()).ok_or(*effect)
+    }
+    _ => Err(*effect),
+  });
+
+  assert_eq!(allowed, Err(Effect::Highlight(Row::Second)));
 }

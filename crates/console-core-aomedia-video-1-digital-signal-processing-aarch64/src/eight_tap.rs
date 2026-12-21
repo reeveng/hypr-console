@@ -2,7 +2,7 @@
 
 use archmage::intrinsics::aarch64;
 use archmage::{Arm64, SimdToken, arcane};
-use console_core_aomedia_video_1_digital_signal_processing::{
+use console_core_aomedia_video_1_digital_signal_processing_scalar::{
   MotionCompensation, MotionScratch, Prediction, RowFilters, SCRATCH_COLUMNS, VerticalInput,
   apply, copy_pixels, copy_predictors, scalar_vertical_put,
 };
@@ -687,7 +687,7 @@ the host (x86) cross-compiles but cannot execute it."###]
     use archmage::{Arm64, SimdToken};
 
     let token = Arm64::summon().expect("NEON always available on aarch64");
-    use console_core_aomedia_video_1_digital_signal_processing::{TapTable, taps};
+    use console_core_aomedia_video_1_digital_signal_processing_scalar::{TapTable, taps};
 
     let filters = [
       (TapTable::Regular, 1),

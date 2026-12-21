@@ -70,7 +70,7 @@ impl<'a> ClassRenderLookups<'a> {
         relation_index_by_id.reserve(model.relations().len());
 
         for (idx, r) in model.relations().enumerate() {
-            relation_index_by_id.insert(r.source.id.as_str(), idx + 1);
+            relation_index_by_id.insert(r.source.id.as_str(), idx.wrapping_add(1));
         }
 
         let mut note_by_id: FixedMap<&str, ClassSvgNote<'_>> = FixedMap::default();

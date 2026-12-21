@@ -62,25 +62,30 @@ pub fn always(_every_line_is_a_reason: &str) -> Result<Worth, Never> {
   Ok(Worth::Querying)
 }
 
-pub fn layers(say: SyncSender<()>) -> Result<Subscriptions, Never> {
+#[must_use = "this effect does nothing until it is run"]
+pub fn layers<Dependency: CallbackService>(
+  say: SyncSender<()>,
+) -> impl Effect<Subscriptions, Never, Dependency> {
   about(&EventGroup::Compositor, surfaces, say)
 }
 
-pub fn layers_with(
+#[must_use = "this effect does nothing until it is run"]
+pub fn layers_with<Dependency: CallbackService>(
   refresh: impl Fn() -> Delivery + Send + Sync + 'static,
-) -> Result<Subscriptions, Never> {
+) -> impl Effect<Subscriptions, Never, Dependency> {
   about_with(&EventGroup::Compositor, surfaces, refresh)
 }
 
-pub fn about(
+#[must_use = "this effect does nothing until it is run"]
+pub fn about<Dependency: CallbackService>(
   event_group: &EventGroup,
   worth: Worthwhile,
   say: SyncSender<()>,
-) -> Result<Subscriptions, Never> {
-  subscription::LocalSubscriptions::run(subscribe(event_group, worth, say))
+) -> impl Effect<Subscriptions, Never, Dependency> {
+  subscribe(event_group, worth, say)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn subscribe<Dependency: CallbackService>(
   event_group: &EventGroup,
   worth: Worthwhile,
@@ -93,15 +98,16 @@ pub fn subscribe<Dependency: CallbackService>(
 }
 
 #[doc = "Deliver each refresh request directly to a nonblocking recipient."]
-pub fn about_with(
+#[must_use = "this effect does nothing until it is run"]
+pub fn about_with<Dependency: CallbackService>(
   event_group: &EventGroup,
   worth: Worthwhile,
   refresh: impl Fn() -> Delivery + Send + Sync + 'static,
-) -> Result<Subscriptions, Never> {
-  subscription::LocalSubscriptions::run(refresh_on(event_group, worth, refresh))
+) -> impl Effect<Subscriptions, Never, Dependency> {
+  refresh_on(event_group, worth, refresh)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[doc = "Subscribe to refresh requests and deliver them to a nonblocking recipient."]
 pub fn refresh_on<Dependency: CallbackService>(
   event_group: &EventGroup,
@@ -136,6 +142,10 @@ pub fn sound(line: &str) -> Result<Worth, Never> {
 
 pub fn playback(line: &str) -> Result<Worth, Never> {
   sound_about(line, &["sink", "server", "sink-input"])
+}
+
+pub fn mixer(line: &str) -> Result<Worth, Never> {
+  sound_about(line, &["sink", "server", "sink-input", "source"])
 }
 
 fn sound_about(line: &str, objects: &[&str]) -> Result<Worth, Never> {

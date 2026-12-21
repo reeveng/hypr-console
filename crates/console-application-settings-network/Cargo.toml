@@ -23,6 +23,7 @@ console-core-number-conversion.workspace = true
 console-core-places.workspace = true
 console-core-quick-response-codes.workspace = true
 console-notifications.workspace = true
+console-events.workspace = true
 console-panel-user-interface.workspace = true
 console-pictures.workspace = true
 console-program-contract.workspace = true

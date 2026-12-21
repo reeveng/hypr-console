@@ -9,14 +9,10 @@ use super::{
     SvgPostprocessExecution, final_validation,
 };
 
-/// Native compatibility of the exact selected standalone SVG bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StandaloneSvgTerminalStatus {
-    /// Native compatibility was not requested.
     Unverified,
-    /// The selected bytes passed native structural and resource admission.
     Compatible,
-    /// The selected bytes do not satisfy native compatibility.
     ValidationFailed,
 }
 
@@ -31,7 +27,6 @@ impl StandaloneSvgTerminalStatus {
     }
 }
 
-/// Immutable SVG output, with native admission only when it was requested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandaloneSvgArtifact {
     inner: StandaloneSvgArtifactKind,
@@ -125,7 +120,6 @@ impl StandaloneSvgArtifact {
         }
     }
 
-    /// Returns the exact selected SVG bytes.
     #[must_use]
     pub fn native_export_svg(&self) -> &str {
         self.as_str()

@@ -111,11 +111,11 @@ impl<'a, W: fmt::Write> StyleEndEscaper<'a, W> {
                         return Ok(());
                     };
 
-                    let next = cursor + relative;
+                    let next = cursor.wrapping_add(relative);
                     self.output.write_str(&value[cursor..next])?;
                     *{ let [_explicit_part, ..] = &mut self.pending; _explicit_part } = b'<';
                     self.pending_len = 1;
-                    cursor = next + 1;
+                    cursor = next.wrapping_add(1);
                     continue;
                 },
                 _ => {},
@@ -125,8 +125,10 @@ impl<'a, W: fmt::Write> StyleEndEscaper<'a, W> {
 
             if byte == STYLE_END_ESCAPE_PATTERN[self.pending_len] {
                 self.pending[self.pending_len] = byte;
-                self.pending_len += 1;
-                cursor += 1;
+
+                match (1, &mut self.pending_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                cursor = cursor.wrapping_add(1);
 
                 if self.pending_len == STYLE_END_ESCAPE_PATTERN.len() {
                     self.output.write_str(STYLE_END_ESCAPE_REPLACEMENT)?;
@@ -819,7 +821,7 @@ fn consume_attribute_qualifiers<'a>(
             } else if character == '/' && chars.peek().is_some_and(|(_, next)| *next == '*') {
                 return Ok(None);
             } else if character == ']' {
-                end = Some(index + character.len_utf8());
+                end = Some((::core::num::Wrapping(index) + ::core::num::Wrapping(character.len_utf8())).0);
                 break 'inner_while_2;
             }
         }
@@ -863,7 +865,7 @@ fn trim_css_whitespace<'a>(value: &'a str, cadence: &mut ScopedCssCadence<'_>) -
         cadence.tick()?;
 
         if !is_css_whitespace(character) {
-            end = start + index + character.len_utf8();
+            end = start.wrapping_add(index).wrapping_add(character.len_utf8());
             break;
         }
     }

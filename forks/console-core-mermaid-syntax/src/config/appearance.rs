@@ -12,7 +12,6 @@ struct AppearanceWinner<'a> {
     origin: AppearanceOrigin,
 }
 
-/// A pure selection from authored layers. Applying it never re-reads or collapses those layers.
 pub(crate) struct AppearanceDecision<'a> {
     section: &'a str,
     winners: [Option<AppearanceWinner<'a>>; 3],
@@ -58,7 +57,7 @@ impl<'a> AppearanceDecision<'a> {
         current_theme: Option<&str>,
         site_theme: Option<&str>,
     ) -> MaterializationPlan {
-        let resolved_theme = self.winners[0]
+        let resolved_theme = (*match &self.winners { [element, ..] => element })
             .as_ref()
             .and_then(|winner| winner.value.as_str())
             .or(current_theme);
@@ -82,7 +81,7 @@ impl<'a> AppearanceDecision<'a> {
         &self,
         effective: &mut super::presentation::SourcePresentationConfig,
     ) {
-        effective.set_source_theme_palette(self.winners[0].as_ref().is_some_and(|winner| {
+        effective.set_source_theme_palette((*match &self.winners { [element, ..] => element }).as_ref().is_some_and(|winner| {
             matches!(winner.origin, AppearanceOrigin::Source)
                 && winner.value.as_str().is_some_and(|name| name != "null")
         }));

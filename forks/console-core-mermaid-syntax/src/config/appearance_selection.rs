@@ -49,7 +49,6 @@ pub(super) fn select_appearance_value<'a>(
     })
 }
 
-/// Selects the identifiers used by semantic consumers without evaluating a theme.
 pub(crate) fn resolve_semantic_appearance(
     diagram_type: &str,
     source: &MermaidConfig,

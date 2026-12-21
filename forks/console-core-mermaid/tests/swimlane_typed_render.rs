@@ -105,8 +105,6 @@ fn swimlane_edge_label_uses_html(svg: &str) -> bool {
 fn line_hop_work_budget_is_reported_by_the_typed_render_operation() {
     let without_line_hops =
         format!("---\nconfig:\n  swimlane:\n    lineHops: false\n---\n{DOCS_BASIC}");
-    // Probe the exact full-SVG baseline without line hops. Layout JSON intentionally does not pay
-    // for SVG-only hierarchy and emission work, so its boundary cannot isolate line-hop work.
     let svg_boundary = (90..=512)
         .find(|&max_layout_work_units| {
             let resources = RenderResourcePolicy::unbounded_for_trusted_input()

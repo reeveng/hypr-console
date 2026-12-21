@@ -19,7 +19,7 @@ pub(crate) fn svg_bbox_round_px_ties_to_even(v: f64) -> f64 {
         floor
     } else if frac > 0.5 {
         floor + 1.0
-    } else if ::core::primitive::i64::wrapping_rem((floor as i64), 2) == 0 {
+    } else if ::core::primitive::i64::wrapping_rem(floor as i64, 2) == 0 {
         floor
     } else {
         floor + 1.0

@@ -73,7 +73,6 @@ pub(super) struct SequenceLayoutGraph {
 struct OpenSequenceBlockLayout {
     id: String,
     start_y: f64,
-    /// Position of this control block in Mermaid's active `sequenceItems` stack.
     sequence_item_index: usize,
     start_x: Option<f64>,
     stop_x: Option<f64>,

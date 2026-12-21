@@ -943,7 +943,6 @@ fn class_cardinality_metrics_are_independent_of_class_member_font_size() {
 #[cfg(feature = "layout-elk")]
 #[test]
 fn class_elk_cardinalities_clear_namespace_frames_and_endpoint_boxes() {
-    // The crossNamespacesDiagram terminalLabels.spec.ts case, also nested one level deeper.
     for nested in [false, true] {
         let groups = "namespace Shop {\nclass Order\n}\nnamespace Catalog {\nclass Product\n}\n";
         let body = if nested {
@@ -1019,8 +1018,6 @@ fn class_dagre_terminal_fallback_uses_centered_end_coordinates() {
     );
     let start = edge.start_label_right.as_ref().unwrap();
     let end = edge.end_label_left.as_ref().unwrap();
-    // utils.calcTerminalLabelPosition samples 25 + 10px along the route, takes its
-    // midpoint with the endpoint, and offsets 10 + 10/2px normal to the route.
     assert!((start.x - first.x - 17.5).abs() < 1e-6);
     assert!((start.y - first.y - 15.0).abs() < 1e-6);
     assert!(

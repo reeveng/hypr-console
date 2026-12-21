@@ -17,12 +17,14 @@ use console_wayland::scale::Scale;
 
 use super::KeyboardState;
 
+type KeyboardGeometry = ((u32, u32), Scale);
+
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) fn geometry(
   screen: Option<console_screen::Screen>,
   height: u32,
-) -> Result<Option<((u32, u32), Scale)>, Never> {
+) -> Result<Option<KeyboardGeometry>, Never> {
   let held = match screen {
     Some(output) => output,
     None => return Ok(None),
@@ -52,7 +54,7 @@ pub(super) struct PaintOpening {
 }
 
 impl Opening {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(super) fn start<Dependency: Workers>(
     configuration: &Configuration,
     view: KeyboardState,
@@ -120,7 +122,7 @@ impl Opening {
 }
 
 impl PaintOpening {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(super) fn paint<Dependency: FontEnvironment>(
     self,
   ) -> impl Effect<Ready, io::Error, Dependency> {

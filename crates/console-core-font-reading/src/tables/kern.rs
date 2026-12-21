@@ -30,7 +30,7 @@ impl<'a> FontRead<'a> for Kern<'a> {
 }
 
 impl<'a> Kern<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -97,13 +97,12 @@ impl<'a> Iterator for Subtables<'a> {
       (_, crate::Emptiness::NonEmpty) => {}
     }
 
-    match (1, &mut self.n_tables) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_sub(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.n_tables);
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_sub(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let len = match self.format {
@@ -472,16 +471,12 @@ impl<'a> FontReadWithArgs<'a> for Subtable2<'a> {
     .ok_or(ReadError::OutOfBounds)?;
     let Ok(value_3) = data.slice(left_offset..);
 
-    let left_offset_table = Subtable2ClassTable::read({
-      let left_class_data = value_3.ok_or(ReadError::OutOfBounds)?;
-      left_class_data
-    })?;
+    let left_data = value_3.ok_or(ReadError::OutOfBounds)?;
+    let left_offset_table = Subtable2ClassTable::read(left_data)?;
     let Ok(value_4) = data.slice(right_offset..);
 
-    let right_offset_table = Subtable2ClassTable::read({
-      let right_class_data = value_4.ok_or(ReadError::OutOfBounds)?;
-      right_class_data
-    })?;
+    let right_data = value_4.ok_or(ReadError::OutOfBounds)?;
+    let right_offset_table = Subtable2ClassTable::read(right_data)?;
     Ok(Self {
       data,
       header_len,
@@ -503,27 +498,25 @@ impl Subtable2<'_> {
   )]
   pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
     let left_offset = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match {
-          let Ok(explicit_value) = self.left_offset_table.value(left);
-          explicit_value
-        } {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>({
+        let Ok(explicit_value) = self.left_offset_table.value(left);
+
+        match explicit_value {
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0,
-        },
-      );
+        }
+      });
       migrated_value
     };
     let right_offset = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        match {
-          let Ok(explicit_value) = self.right_offset_table.value(right);
-          explicit_value
-        } {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>({
+        let Ok(explicit_value) = self.right_offset_table.value(right);
+
+        match explicit_value {
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0,
-        },
-      );
+        }
+      });
       migrated_value
     };
 
@@ -695,9 +688,9 @@ mod tests {
     let ot_kern = match &kern {
       Kern::Ot(matched_ot_kern) => matched_ot_kern,
       crate::tables::kern::Kern::Aat(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Should be an OpenType kerning table"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "Should be an OpenType kerning table",
+        ));
       }
     };
 
@@ -712,9 +705,9 @@ mod tests {
     let ot_subtable = match subtable {
       Subtable::Ot(matched_ot_subtable) => matched_ot_subtable,
       crate::tables::kern::Subtable::Aat(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Should be an OpenType subtable"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "Should be an OpenType subtable",
+        ));
       }
     };
 
@@ -754,9 +747,9 @@ mod tests {
     let aat_kern = match &kern {
       Kern::Aat(matched_aat_kern) => matched_aat_kern,
       crate::tables::kern::Kern::Ot(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Should be an AAT kerning table"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "Should be an AAT kerning table",
+        ));
       }
     };
 
@@ -771,9 +764,9 @@ mod tests {
     let aat_subtable = match subtable {
       Subtable::Aat(matched_aat_subtable) => matched_aat_subtable,
       crate::tables::kern::Subtable::Ot(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "Should be an AAT subtable"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "Should be an AAT subtable",
+        ));
       }
     };
 
@@ -858,7 +851,7 @@ mod tests {
     assert_eq!(subtables.len(), 3);
 
     check_format_2(
-      &*match <[_]>::get(&subtables, 1) {
+      match <[_]>::get(&subtables, 1) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds)?;
@@ -905,7 +898,7 @@ mod tests {
       ],
     )?;
     check_format_2(
-      &*match <[_]>::get(&subtables, 2) {
+      match <[_]>::get(&subtables, 2) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds)?;

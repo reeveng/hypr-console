@@ -124,7 +124,7 @@ pub fn under(
   Ok(searched.found)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn search<'search>(
   here: &'search Path,
   word: &'search str,
@@ -222,7 +222,7 @@ fn run_search(
   };
 
   Ok(match state {
-    SearchState::Done(searched) => searched,
+    SearchState::Finished(searched) => searched,
     SearchState::Reading(walked) => walked.searched,
   })
 }
@@ -273,7 +273,7 @@ struct Search;
 
 enum SearchState {
   Reading(Walked),
-  Done(Searched),
+  Finished(Searched),
 }
 
 struct Walked {
@@ -343,8 +343,8 @@ impl SingleEffectMachine for Search {
 
         walked.next()
       }
-      SearchState::Done(found) => Ok(SingleTransition {
-        state: SearchState::Done(found),
+      SearchState::Finished(found) => Ok(SingleTransition {
+        state: SearchState::Finished(found),
         effect: None,
       }),
     }
@@ -372,7 +372,7 @@ impl Walked {
 
     match (count, enough) {
       (0, _) | (_, Answers::Yes) => Ok(SingleTransition {
-        state: SearchState::Done(self.searched),
+        state: SearchState::Finished(self.searched),
         effect: None,
       }),
       (_, Answers::No) => {

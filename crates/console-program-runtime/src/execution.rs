@@ -36,6 +36,9 @@ use console_program_contract::{
 use crate::jobs::{StartError, Tasks};
 use crate::{Invocation, ReplyStatus, Subscribed};
 
+type RunResult<State, PlatformError, TransitionError> =
+  Result<Completed<State>, ExecutionError<PlatformError, TransitionError>>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wake<E> {
   Event(Event<E>),
@@ -212,7 +215,7 @@ struct Execution<'a, S, P: Platform> {
 type Turn<'a, S, P, T> =
   Result<Step<Execution<'a, S, P>, Completed<S>>, ExecutionError<<P as Platform>::Error, T>>;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn execute<MachineDriver, ProgramPlatform>(
   input: &MachineDriver::Input,
   limit: Limit,
@@ -236,7 +239,7 @@ pub struct Services<'dependency, ProgramPlatform, TransitionRunner> {
   pub transitions: &'dependency mut TransitionRunner,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn execute_with<'dependency, MachineDriver, ProgramPlatform, TransitionRunner>(
   input: &MachineDriver::Input,
   limit: Limit,
@@ -266,7 +269,7 @@ fn drive<M, P, X>(
   platform: &mut P,
   limit: Limit,
   transitions: &mut X,
-) -> Result<Completed<M::State>, ExecutionError<P::Error, X::Error>>
+) -> RunResult<M::State, P::Error, X::Error>
 where
   P: Platform,
   M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
@@ -293,7 +296,7 @@ fn run_loop<M, P, X>(
   jobs: &mut Tasks,
   limit: Limit,
   transitions: &mut X,
-) -> Result<Completed<M::State>, ExecutionError<P::Error, X::Error>>
+) -> RunResult<M::State, P::Error, X::Error>
 where
   P: Platform,
   M: Machine<Request = Event<P::Event>, Effect = Effect<P::Effect>>,
@@ -553,11 +556,10 @@ impl<S, P: Platform> Execution<'_, S, P> {
           None
         }
         Effect::Fork(fork) => Some({
-          let checked_value = self.jobs.start(fork.job).map_err(|fault| match fault {
+          self.jobs.start(fork.job).map_err(|fault| match fault {
             StartError::Active(job) => ExecutionError::DuplicateJob(job),
             StartError::Exhausted => ExecutionError::JobInvocationsExhausted,
-          })?;
-          checked_value
+          })?
         }),
         Effect::Run(_)
         | Effect::Stream(_)

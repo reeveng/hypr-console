@@ -401,8 +401,6 @@ fn controlled_layout_rejects_cumulative_rank_span_overflow_transactionally() {
                 from,
                 to,
                 EdgeLabel {
-                    // The label-spacing pass doubles each edge to 2_147_483_646. Either edge
-                    // fits i32 independently, but the complete rank path does not.
                     minlen: 1_073_741_823,
                     ..Default::default()
                 },
@@ -1180,9 +1178,6 @@ fn layout_can_layout_a_self_loop() {
 
 #[test]
 fn layout_non_square_self_loop_matches_pinned_dagre_phase_order() {
-    // Generated from repo-ref/dagre-d3-es-7.0.14 at
-    // 4b95ad0a0bca6ce4cfa4cb83dfa9be19ca740e8f. The non-square label makes an
-    // insertSelfEdges/coordinateSystem phase inversion observable for LR/RL.
     let cases = [
         (
             RankDir::TB,
@@ -1287,7 +1282,6 @@ fn layout_can_layout_a_graph_with_subgraphs() {
     g.set_parent("a", "sg1");
     layout(&mut g).unwrap();
 
-    // The canonical Dagre pipeline derives and publishes compound-node geometry from border nodes.
     assert!(g.has_node("sg1"));
     let sg = g.node("sg1").unwrap();
     assert!(sg.x.is_some_and(f64::is_finite));
@@ -1325,8 +1319,6 @@ fn layout_matches_mermaid_for_state_recursive_regions_with_implicit_parent_order
         ..Default::default()
     });
 
-    // The source declares REGION after r1-r3. Interleaved setParent calls insert the unseen parent
-    // immediately after r1, matching Mermaid's State graph construction.
     for (id, width, height, parent) in [
         (ROOT_START, 14.0, 14.0, None),
         (RUNNING, 1.0, 1.0, None),
@@ -1425,7 +1417,6 @@ fn layout_minimizes_the_height_of_subgraphs() {
         );
     }
 
-    // setPath(["a", "b", "c", "d"])
     g.set_edge("a", "b");
     g.set_edge("b", "c");
     g.set_edge("c", "d");

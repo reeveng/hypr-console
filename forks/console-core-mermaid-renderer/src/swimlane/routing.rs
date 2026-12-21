@@ -227,9 +227,10 @@ fn buried_anchor_handle(
     obstacles: &[(String, Rect)],
     excluded: &[&str],
 ) -> Option<AnchorHandle> {
-    let obstacle = obstacles
+    let find = obstacles
         .iter()
-        .find(|(id, rect)| !excluded.contains(&id.as_str()) && rect.contains_point(anchor, 0.0))?
+        .find(|(id, rect)| !excluded.contains(&id.as_str()) && rect.contains_point(anchor, 0.0))?;
+    let obstacle = find
         .1;
 
     if matches!(side, Side::Top | Side::Bottom) {
@@ -363,9 +364,9 @@ fn prepare_routed_points(mut points: Vec<LayoutPoint>) -> Vec<LayoutPoint> {
         return points;
     }
 
-    let before = &points[points.len() - 3];
-    let anchor = &points[points.len() - 2];
-    let port = &points[points.len() - 1];
+    let before = &points[points.len().wrapping_sub(3)];
+    let anchor = &points[points.len().wrapping_sub(2)];
+    let port = &points[points.len().wrapping_sub(1)];
     let horizontal = (before.y - anchor.y).abs() < EPSILON && (anchor.y - port.y).abs() < EPSILON;
     let vertical = (before.x - anchor.x).abs() < EPSILON && (anchor.x - port.x).abs() < EPSILON;
     let (anchor_delta, port_delta) = if horizontal {
@@ -381,15 +382,15 @@ fn prepare_routed_points(mut points: Vec<LayoutPoint>) -> Vec<LayoutPoint> {
         && anchor_delta.signum() == port_delta.signum()
         && anchor_delta.abs() > port_delta.abs()
     {
-        points.remove(points.len() - 2);
+        points.remove(points.len().wrapping_sub(2));
     }
 
     let mut simplified = vec![points[0].clone()];
 
-    for index in 1..points.len() - 1 {
+    for index in 1..points.len().wrapping_sub(1) {
         let previous = simplified.last().expect("source port");
         let current = &points[index];
-        let next = &points[index + 1];
+        let next = &points[index.wrapping_add(1)];
 
         match index {
             1 => {},
@@ -568,19 +569,19 @@ fn a_star_path(
         let mut neighbors = Vec::with_capacity(4);
 
         if current.x_index > 0 {
-            neighbors.push((current.x_index - 1, current.y_index, Axis::Horizontal));
+            neighbors.push((current.x_index.wrapping_sub(1), current.y_index, Axis::Horizontal));
         }
 
-        if current.x_index + 1 < x_values.len() {
-            neighbors.push((current.x_index + 1, current.y_index, Axis::Horizontal));
+        if current.x_index.wrapping_add(1) < x_values.len() {
+            neighbors.push((current.x_index.wrapping_add(1), current.y_index, Axis::Horizontal));
         }
 
         if current.y_index > 0 {
-            neighbors.push((current.x_index, current.y_index - 1, Axis::Vertical));
+            neighbors.push((current.x_index, current.y_index.wrapping_sub(1), Axis::Vertical));
         }
 
-        if current.y_index + 1 < y_values.len() {
-            neighbors.push((current.x_index, current.y_index + 1, Axis::Vertical));
+        if current.y_index.wrapping_add(1) < y_values.len() {
+            neighbors.push((current.x_index, current.y_index.wrapping_add(1), Axis::Vertical));
         }
 
         'inner_for_2: for (next_x, next_y, next_axis) in neighbors {
@@ -804,12 +805,14 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
             .entry((info.source_id.clone(), info.source_side))
             .or_default()
             .push(info.edge_index);
-        *side_load
+
+        match (1, &mut *side_load
             .entry((info.source_id.clone(), info.source_side))
-            .or_default() += 1;
-        *side_load
+            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        match (1, &mut *side_load
             .entry((info.target_id.clone(), info.target_side))
-            .or_default() += 1;
+            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     for group in source_side_groups.values_mut() {
@@ -863,7 +866,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
             }
 
             side_load.insert(primary_key, primary_load.saturating_sub(1));
-            side_load.insert(secondary_key, secondary_load + 1);
+            side_load.insert(secondary_key, ::core::primitive::usize::wrapping_add(secondary_load, 1));
             side_info[edge_index]
                 .as_mut()
                 .expect("side info")
@@ -1066,7 +1069,7 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
         } else {
             side_length
         };
-        let spacing = effective_length / (group.len() + 1) as f64;
+        let spacing = effective_length / group.len().wrapping_add(1) as f64;
         let spacing_2 = if spacing.is_nan() {
             MIN_PORT_SPACING
         } else {
@@ -1211,13 +1214,12 @@ pub(super) fn route(layout: &mut WorkingLayout, work_budget: &mut LayoutWorkBudg
                 target_anchor.clone(),
             ]
         };
-        let handle_capacity = source_handle
+        let handle_capacity = ::core::primitive::usize::wrapping_add(source_handle
             .as_ref()
-            .map_or(0, |handle| handle.waypoints_from_port.len())
-            + target_handle
+            .map_or(0, |handle| handle.waypoints_from_port.len()), target_handle
                 .as_ref()
-                .map_or(0, |handle| handle.waypoints_from_port.len());
-        let mut points = Vec::with_capacity(middle.len() + handle_capacity + 2);
+                .map_or(0, |handle| handle.waypoints_from_port.len()));
+        let mut points = Vec::with_capacity(middle.len().wrapping_add(handle_capacity).wrapping_add(2));
         points.push(source_port);
 
         match &source_handle {

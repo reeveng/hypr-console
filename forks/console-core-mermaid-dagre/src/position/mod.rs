@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 pub mod bk;
 
 pub fn position(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
-    // Upstream dagre positions a non-compound view of the graph.
-    // We mimic that by ignoring cluster nodes (nodes with children).
+
+
     let leaf_ids: Vec<String> = g
         .node_ids()
         .into_iter()
@@ -36,7 +36,7 @@ pub fn position(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
         ranks.entry(rank).or_default().push(id.clone());
     }
 
-    // Within each rank, order by `order` if present, otherwise keep insertion order.
+
     for ids in ranks.values_mut() {
         ids.sort_by_key(|id| match g.node(id).and_then(|n| n.order) {
             ::core::option::Option::Some(option_value) => option_value,
@@ -75,7 +75,7 @@ pub fn position(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
         prev_y += max_h + rank_sep;
     }
 
-    // Minimal x positioning that matches upstream tests that only assert nodesep behavior.
+
     let node_sep = g.graph().nodesep;
 
     for ids in ranks.values() {

@@ -38,13 +38,6 @@ impl<'a> BlockLayoutEdgeIndex<'a> {
     }
 }
 
-/// Returns a conservative radius for one of the marker instances emitted by the shared Mermaid
-/// marker set.
-///
-/// Marker definitions live in `markers.rs` and use `userSpaceOnUse`.  The generic SVG bounds
-/// scanner intentionally ignores `<defs>`, so Block has to account for the referenced marker at
-/// its path endpoint.  These values mirror the source geometry and marker viewport attributes;
-/// the result is a geometric bound, not a tuned padding constant.
 #[must_use]
 fn block_marker_extent_radius(marker: &str) -> Option<f64> {
     enum Shape<'a> {
@@ -233,13 +226,10 @@ fn move_point_towards(point: &LayoutPoint, target: &LayoutPoint, distance: f64) 
 }
 
 struct BlockEdgePoints {
-    /// Points before marker insets, matching Mermaid's `data-points` payload.
     data_points: Vec<LayoutPoint>,
-    /// Points after marker insets, matching the emitted path and marker anchors.
     rendered_points: Vec<LayoutPoint>,
 }
 
-/// Determine visible edge paint from the same geometry consumed by the SVG writer.
 #[must_use]
 pub(crate) fn block_edge_is_visible(
     edge: &merman_model::families::block::BlockEdge,
@@ -300,10 +290,10 @@ fn block_render_edge_points(
         let end_inset = block_edge_end_marker_inset(edge.arrow_type_end.as_deref());
 
         if end_inset > 0.0 {
-            let last = rendered_points.len() - 1;
+            let last = rendered_points.len().wrapping_sub(1);
             rendered_points[last] = move_point_towards(
                 &rendered_points[last],
-                &rendered_points[last - 1],
+                &rendered_points[last.wrapping_sub(1)],
                 end_inset,
             );
         }

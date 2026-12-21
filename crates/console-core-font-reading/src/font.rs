@@ -4,9 +4,11 @@
 //! search; unsorted directories preserve their record order and use a scan.
 
 use crate::{Emptiness, FontData, FontRead, ReadError, TTCHeader, TableDirectory, TableRecord};
+use console_core_font_types::{
+  CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag,
+};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_font_types::{CFF_SFNT_VERSION, TRUE_SFNT_VERSION, TT_SFNT_VERSION, TTC_HEADER_TAG, Tag};
 
 #[derive(Clone)]
 pub enum FileRef<'a> {
@@ -70,6 +72,10 @@ impl<'a> CollectionRef<'a> {
     }
   }
 
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> Result<u32, Never> {
     self.header.num_fonts()
   }
@@ -228,7 +234,7 @@ impl<'a> FontRef<'a> {
 
     ([TT_SFNT_VERSION, CFF_SFNT_VERSION, TRUE_SFNT_VERSION].contains(&version))
       .then_some(())
-      .ok_or_else(|| ReadError::InvalidSfnt(version))?;
+      .ok_or(ReadError::InvalidSfnt(version))?;
 
     let Ok(order) = table_directory.order();
 

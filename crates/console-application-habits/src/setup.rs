@@ -84,7 +84,7 @@ impl RecorderLauncher for LocalLauncher {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn executable<Dependency: RecorderLauncher>() -> impl Effect<PathBuf, io::Error, Dependency> {
   RecorderLauncher::current_executable
 }
@@ -162,7 +162,7 @@ fn start_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> Result
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Launcher: RecorderLauncher, Dashboard: DashboardServices>(
   paths: &Paths,
 ) -> impl Effect<(), Failure, (Launcher, Dashboard)> {

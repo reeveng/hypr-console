@@ -47,8 +47,8 @@ pub(crate) fn source_value_span(source: &str, span: SourceSpan, value: &str) -> 
     let slice = source.get(span.start..span.end)?;
     let relative_start = slice.find(value)?;
     Some(SourceSpan::new(
-        span.start + relative_start,
-        span.start + relative_start + value.len(),
+        span.start.wrapping_add(relative_start),
+        span.start.wrapping_add(relative_start).wrapping_add(value.len()),
     ))
 }
 
@@ -87,13 +87,13 @@ pub(crate) fn keyword_value_span(
         .take_while(|ch| ch.is_whitespace())
         .map(char::len_utf8)
         .sum::<usize>();
-    let value_start = statement_start + leading + keyword.len() + whitespace;
+    let value_start = (::core::num::Wrapping((::core::num::Wrapping(statement_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(keyword.len())).0.wrapping_add(whitespace);
     let value_len = after_keyword[whitespace..]
         .chars()
         .take_while(|ch| !ch.is_whitespace())
         .map(char::len_utf8)
         .sum::<usize>();
-    Some(SourceSpan::new(value_start, value_start + value_len))
+    Some(SourceSpan::new(value_start, value_start.wrapping_add(value_len)))
 }
 
 #[cfg(all(

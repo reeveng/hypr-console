@@ -76,8 +76,8 @@
     "tiling": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "inset": { "$ref": "#/$defs/byte" },
-        "border_width": { "$ref": "#/$defs/byte" },
+        "inset": { "$ref": "#/$defs/byte", "default": 3 },
+        "border_width": { "$ref": "#/$defs/byte", "default": 3 },
         "active_border": { "$ref": "#/$defs/rgb" },
         "inactive_border": { "$ref": "#/$defs/rgb" }
       }

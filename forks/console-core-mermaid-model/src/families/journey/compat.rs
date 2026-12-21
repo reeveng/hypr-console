@@ -26,8 +26,8 @@ pub fn project(
         .expect("Journey tasks must serialize to an array")
     {
         match task.as_object_mut() {
-            Some(task) => {
-                task.remove("sectionIndex");
+            Some(task_2) => {
+                task_2.remove("sectionIndex");
             },
             ::core::option::Option::None => {},
         }

@@ -18,9 +18,6 @@ use crate::model::{
 };
 use crate::resources::OperationWorkMeter;
 
-/// Text.fill historically feeds point labels, axis labels, and the title, in author order
-/// with the Axis/Title rules. Axis stroke (or its fill fallback) feeds the borders.
-/// Quadrant captions have separate Mermaid color channels.
 #[derive(Debug, Default)]
 pub(crate) struct QuadrantChartPaintPlan {
     terminals: Arc<[(Box<str>, Box<str>)]>,
@@ -180,10 +177,11 @@ impl QuadrantChartPaintPlan {
                     continue 'over_label_2;
                 }
 
-                ordinal += 1;
+                ordinal = ::core::primitive::usize::wrapping_add(ordinal, 1);
                 let role_ordinal = role_ordinals.entry(target).or_default();
 
-                *role_ordinal += 1;
+                match (1, &mut *role_ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 if observed_static && !has_ordinal {
                     continue 'over_label_2;
                 }
@@ -346,7 +344,7 @@ impl QuadrantChartPaintPlan {
                 dynamic_style = { let checked_value_2 = theme_2.style_with_work_meter(
                     ThemeTarget::Axis,
                     ThemeVariant::Default,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work_meter,
                 )?; checked_value_2 };
                 &dynamic_style
@@ -461,7 +459,7 @@ impl QuadrantChartPaintPlan {
 
             if let Some(reason) = observation.residual {
                 plan.evidence.mark_residual(key, reason);
-            } else if observation.incomplete { /* Winning sibling facets remain incomplete. */
+            } else if observation.incomplete {
             } else if !observation.pending.is_empty() {
                 plan.pending.insert((target, index), observation.pending);
             } else {

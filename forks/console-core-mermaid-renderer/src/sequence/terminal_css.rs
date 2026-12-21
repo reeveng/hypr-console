@@ -10,7 +10,6 @@ pub(crate) struct SequencePreparedTextCssGroup {
     pub(crate) surfaces: Vec<SequenceTextSurface>,
 }
 
-/// Sequence CSS values that require formatting or grouping during preparation.
 #[derive(Debug, Clone)]
 pub(crate) struct SequencePreparedCss {
     pub(crate) typed_font: bool,

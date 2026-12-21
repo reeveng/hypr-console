@@ -91,8 +91,6 @@ fn flowchart_title_host_extents_expand_the_viewport_without_moving_the_title() {
     for backend in ["dagre", "elk"] {
         let (deterministic_svg, _) = render(RenderEnvironment::deterministic(), backend);
         let (original_anchor, original_viewbox) = title_anchor_and_viewbox(&deterministic_svg);
-        // Deliberately asymmetric glyph extents exercise both sides independently.
-        // These are test host responses, not padding added by the renderer.
         let host = Arc::new(TitleMeasurementHost {
             requests: Mutex::new(Vec::new()),
             left: 600.25,

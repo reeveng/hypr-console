@@ -69,7 +69,9 @@ fn er_color_indices(
 ) -> std::collections::HashMap<String, usize> {
     #[must_use]
     fn insertion_index(id: &str) -> Option<usize> {
-        match id.rsplit_once('-')?.1.parse() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }
+        let rsplit_once = id.rsplit_once('-')?;
+
+        match rsplit_once.1.parse() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }
     }
 
     let mut entities: Vec<_> = model.entities.values().collect();
@@ -527,7 +529,7 @@ pub(crate) fn render_er_diagram_svg_model(
                 break;
             }
 
-            digits_len += ch.len_utf8();
+            match (ch.len_utf8(), &mut digits_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         match digits_len {
@@ -573,7 +575,7 @@ pub(crate) fn render_er_diagram_svg_model(
 
                 if let Some(label) = &mut edge.label {
                     let first = &edge.points[0];
-                    let last = &edge.points[edge.points.len() - 1];
+                    let last = &edge.points[edge.points.len().wrapping_sub(1)];
                     label.x = (first.x + last.x) / 2.0;
                     label.y = (first.y + last.y) / 2.0;
                 }
@@ -1807,7 +1809,7 @@ pub(crate) fn render_er_diagram_svg_model(
         let name_w = measure.label_html_width.max(0.0);
         let name_x = -name_w / 2.0;
         let name_y = oy + name_row_h / 2.0 - line_h / 2.0;
-        let name_mw_px = measure.label_text_width_px + 100;
+        let name_mw_px = ::core::primitive::i64::wrapping_add(measure.label_text_width_px, 100);
         let entity_name_style_attr = ErTextStyleAttr {
             source_style: &source_label_style,
             typed_style: entity_name_terminal_style,

@@ -1,14 +1,9 @@
-/// Parser behavior switches shared by semantic and presentation model facades.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ParseOptions {
-    /// Return an `error` diagram model when a detected diagram's parser fails.
-    ///
-    /// Preprocessing failures remain errors. An unrecognized source produces no diagram.
     pub suppress_errors: bool,
 }
 
 impl ParseOptions {
-    /// Strict parsing: return detection and diagram-parser failures.
     #[must_use]
     pub fn strict() -> Self {
         Self {
@@ -16,7 +11,6 @@ impl ParseOptions {
         }
     }
 
-    /// Lenient model parsing: retain detected parser failures as `error` diagrams.
     #[must_use]
     pub fn lenient() -> Self {
         Self {

@@ -16,8 +16,8 @@ use crate::{
   },
   tables::{cff, cff2, variations::ItemVariationStore},
 };
-use core::ops::Range;
 use console_core_font_types::{BoundingBox, F2Dot14, Fixed, GlyphId};
+use core::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlyphIndexing {
@@ -260,14 +260,13 @@ impl<'a> CffFontRef<'a> {
   pub fn charset(&self) -> Option<Charset<'a>> {
     let Ok(value_30) = self.top_dict.charset_offset.get();
 
+    let offset = value_30?;
+
     match Charset::new(
       <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
         self.data,
       ),
-      {
-        let checked_value_2 = value_30?;
-        checked_value_2
-      },
+      offset,
       self.top_dict.charstrings.count(),
     ) {
       ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
@@ -287,10 +286,8 @@ impl<'a> CffFontRef<'a> {
     let charset = self.charset()?;
     let Ok(value_31) = self.top_dict.encoding_offset.get();
 
-    let encoding = match super::encoding::Encoding::new(self.data, {
-      let checked_value_2 = value_31?;
-      checked_value_2
-    }) {
+    let operand = value_31?;
+    let encoding = match super::encoding::Encoding::new(self.data, operand) {
       ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
       ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
     }?;
@@ -1155,68 +1152,69 @@ impl FontDict {
     let mut matrix = None;
 
     for entry in dict::entries(dict_data, None) {
-      match {
-        let checked_value_3 = entry?;
-        checked_value_3
-      } {
-        dict::Entry::PrivateDictRange(dict_range) => {
-          range = Some(dict_range);
+      {
+        let match_value = { entry? };
+
+        match match_value {
+          dict::Entry::PrivateDictRange(dict_range) => {
+            range = Some(dict_range);
+          }
+          dict::Entry::FontMatrix(font_matrix) => {
+            matrix = Some(font_matrix);
+          }
+          dict::Entry::Version(_)
+          | dict::Entry::Notice(_)
+          | dict::Entry::FullName(_)
+          | dict::Entry::FamilyName(_)
+          | dict::Entry::Weight(_)
+          | dict::Entry::FontBbox(_)
+          | dict::Entry::CharstringsOffset(_)
+          | dict::Entry::VariationStoreOffset(_)
+          | dict::Entry::Copyright(_)
+          | dict::Entry::IsFixedPitch(_)
+          | dict::Entry::ItalicAngle(_)
+          | dict::Entry::UnderlinePosition(_)
+          | dict::Entry::UnderlineThickness(_)
+          | dict::Entry::PaintType(_)
+          | dict::Entry::CharstringType(_)
+          | dict::Entry::StrokeWidth(_)
+          | dict::Entry::FdArrayOffset(_)
+          | dict::Entry::FdSelectOffset(_)
+          | dict::Entry::BlueValues(_)
+          | dict::Entry::OtherBlues(_)
+          | dict::Entry::FamilyBlues(_)
+          | dict::Entry::FamilyOtherBlues(_)
+          | dict::Entry::SubrsOffset(_)
+          | dict::Entry::VariationStoreIndex(_)
+          | dict::Entry::BlueScale(_)
+          | dict::Entry::BlueShift(_)
+          | dict::Entry::BlueFuzz(_)
+          | dict::Entry::LanguageGroup(_)
+          | dict::Entry::ExpansionFactor(_)
+          | dict::Entry::Encoding(_)
+          | dict::Entry::Charset(_)
+          | dict::Entry::UniqueId(_)
+          | dict::Entry::Xuid
+          | dict::Entry::SyntheticBase(_)
+          | dict::Entry::PostScript(_)
+          | dict::Entry::BaseFontName(_)
+          | dict::Entry::BaseFontBlend
+          | dict::Entry::Ros { .. }
+          | dict::Entry::CidFontVersion(_)
+          | dict::Entry::CidFontRevision(_)
+          | dict::Entry::CidFontType(_)
+          | dict::Entry::CidCount(_)
+          | dict::Entry::UidBase(_)
+          | dict::Entry::FontName(_)
+          | dict::Entry::StdHw(_)
+          | dict::Entry::StdVw(_)
+          | dict::Entry::DefaultWidthX(_)
+          | dict::Entry::NominalWidthX(_)
+          | dict::Entry::StemSnapH(_)
+          | dict::Entry::StemSnapV(_)
+          | dict::Entry::ForceBold(_)
+          | dict::Entry::InitialRandomSeed(_) => {}
         }
-        dict::Entry::FontMatrix(font_matrix) => {
-          matrix = Some(font_matrix);
-        }
-        dict::Entry::Version(_)
-        | dict::Entry::Notice(_)
-        | dict::Entry::FullName(_)
-        | dict::Entry::FamilyName(_)
-        | dict::Entry::Weight(_)
-        | dict::Entry::FontBbox(_)
-        | dict::Entry::CharstringsOffset(_)
-        | dict::Entry::VariationStoreOffset(_)
-        | dict::Entry::Copyright(_)
-        | dict::Entry::IsFixedPitch(_)
-        | dict::Entry::ItalicAngle(_)
-        | dict::Entry::UnderlinePosition(_)
-        | dict::Entry::UnderlineThickness(_)
-        | dict::Entry::PaintType(_)
-        | dict::Entry::CharstringType(_)
-        | dict::Entry::StrokeWidth(_)
-        | dict::Entry::FdArrayOffset(_)
-        | dict::Entry::FdSelectOffset(_)
-        | dict::Entry::BlueValues(_)
-        | dict::Entry::OtherBlues(_)
-        | dict::Entry::FamilyBlues(_)
-        | dict::Entry::FamilyOtherBlues(_)
-        | dict::Entry::SubrsOffset(_)
-        | dict::Entry::VariationStoreIndex(_)
-        | dict::Entry::BlueScale(_)
-        | dict::Entry::BlueShift(_)
-        | dict::Entry::BlueFuzz(_)
-        | dict::Entry::LanguageGroup(_)
-        | dict::Entry::ExpansionFactor(_)
-        | dict::Entry::Encoding(_)
-        | dict::Entry::Charset(_)
-        | dict::Entry::UniqueId(_)
-        | dict::Entry::Xuid
-        | dict::Entry::SyntheticBase(_)
-        | dict::Entry::PostScript(_)
-        | dict::Entry::BaseFontName(_)
-        | dict::Entry::BaseFontBlend
-        | dict::Entry::Ros { .. }
-        | dict::Entry::CidFontVersion(_)
-        | dict::Entry::CidFontRevision(_)
-        | dict::Entry::CidFontType(_)
-        | dict::Entry::CidCount(_)
-        | dict::Entry::UidBase(_)
-        | dict::Entry::FontName(_)
-        | dict::Entry::StdHw(_)
-        | dict::Entry::StdVw(_)
-        | dict::Entry::DefaultWidthX(_)
-        | dict::Entry::NominalWidthX(_)
-        | dict::Entry::StemSnapH(_)
-        | dict::Entry::StemSnapV(_)
-        | dict::Entry::ForceBold(_)
-        | dict::Entry::InitialRandomSeed(_) => {}
       }
     }
 
@@ -1539,9 +1537,7 @@ mod tests {
       } => matched_private_dict,
       crate::ps::cff::font::CffFontKind::Cid { .. }
       | crate::ps::cff::font::CffFontKind::Cff2 { .. } => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "this is an SID font"
-        )));
+        return Err(crate::test_support::Failure::from("this is an SID font"));
       }
     };
 
@@ -1643,9 +1639,7 @@ mod tests {
       } => matched_fd_array,
       crate::ps::cff::font::CffFontKind::Sid { .. }
       | crate::ps::cff::font::CffFontKind::Cid { .. } => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "this is a CFF2 font"
-        )));
+        return Err(crate::test_support::Failure::from("this is a CFF2 font"));
       }
     };
 
@@ -1676,9 +1670,7 @@ mod tests {
       } => matched_fd_array,
       crate::ps::cff::font::CffFontKind::Sid { .. }
       | crate::ps::cff::font::CffFontKind::Cid { .. } => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "this is a CFF2 font"
-        )));
+        return Err(crate::test_support::Failure::from("this is a CFF2 font"));
       }
     };
 
@@ -1745,7 +1737,8 @@ mod tests {
 
   #[test]
   fn subrs_offset_overflow() {
-    let private_dict = console_core_font_fixtures::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
+    let private_dict =
+      console_core_font_fixtures::be_buffer! { (0u32), (29u8), (-1i32), (19u8) }.to_vec();
 
     assert!(
       (match &(Subfont::new(
@@ -1793,9 +1786,7 @@ mod tests {
       } => matched_private_dict,
       crate::ps::cff::font::CffFontKind::Cid { .. }
       | crate::ps::cff::font::CffFontKind::Cff2 { .. } => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "this is an SID font"
-        )));
+        return Err(crate::test_support::Failure::from("this is an SID font"));
       }
     };
 
@@ -2169,22 +2160,26 @@ mod tests {
     let fixture_value = crate::test_support::fixture_value(
       CffFontRef::new(
         {
-          let Ok(explicit_value) = match match FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)
-          {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) =
+            match match FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED) {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
-          }
-          .cff2()
-          {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+            .cff2()
+            {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
-          }
-          .offset_data()
-          .as_bytes();
+            .offset_data()
+            .as_bytes();
           explicit_value
         },
         0,
@@ -2196,37 +2191,37 @@ mod tests {
 
     assert_eq!(
       {
-        let matrix_fixture_font = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           CffFontRef::new(
             {
-              let Ok(explicit_value) =
-                match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX) {
-                  ::core::result::Result::Ok(read_value) => read_value,
-                  ::core::result::Result::Err(read_error) => {
-                    return ::core::result::Result::Err(crate::test_support::Failure::from(
-                      read_error,
-                    ));
-                  }
+              let Ok(explicit_value) = match match FontRef::new(
+                console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX,
+              ) {
+                ::core::result::Result::Ok(read_value) => read_value,
+                ::core::result::Result::Err(read_error) => {
+                  return ::core::result::Result::Err(crate::test_support::Failure::from(
+                    read_error,
+                  ));
                 }
-                .cff()
-                {
-                  ::core::result::Result::Ok(read_value) => read_value,
-                  ::core::result::Result::Err(read_error) => {
-                    return ::core::result::Result::Err(crate::test_support::Failure::from(
-                      read_error,
-                    ));
-                  }
+              }
+              .cff()
+              {
+                ::core::result::Result::Ok(read_value) => read_value,
+                ::core::result::Result::Err(read_error) => {
+                  return ::core::result::Result::Err(crate::test_support::Failure::from(
+                    read_error,
+                  ));
                 }
-                .offset_data()
-                .as_bytes();
+              }
+              .offset_data()
+              .as_bytes();
               explicit_value
             },
             0,
             None,
           ),
           "fixture value",
-        )?;
-        matrix_fixture_font
+        )?
       }
       .version(),
       1

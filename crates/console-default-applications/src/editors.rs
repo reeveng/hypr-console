@@ -96,7 +96,7 @@ impl Kind {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn preferred<'applications, SettingsStore: Store>(
     self,
     mime: &MimeType,
@@ -127,7 +127,7 @@ impl Kind {
     }))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn choose<SettingsStore: Store>(
     self,
     application: &str,
@@ -167,7 +167,7 @@ impl From<bool> for WindowClassSource {
 }
 
 impl Application {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: Programs>(
     path: &Path,
     held: &str,
@@ -296,7 +296,7 @@ impl Application {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed<Services: DesktopPreferences>() -> impl Effect<Vec<Application>, Never, Services>
 {
   |services: &mut Services| installed_with(services)
@@ -323,7 +323,7 @@ fn installed_with(services: &mut impl DesktopPreferences) -> Result<Vec<Applicat
   Ok(apps)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choices<Services: DesktopPreferences>(
   mime: &MimeType,
 ) -> impl Effect<Vec<Application>, Never, Services> {

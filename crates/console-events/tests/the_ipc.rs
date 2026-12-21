@@ -98,7 +98,7 @@ fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result
   let at = socket("v0-compatible")?;
   let source = serve_at(&at)?;
   let mut old = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   old.set_read_timeout(Some(BEFORE_LONG))?;
   old.write_all(b"subscribe sound\n")?;
@@ -113,7 +113,7 @@ fn version_zero_subscribers_keep_their_wire_format_on_the_new_server() -> Result
   assert_eq!(arrived, Some(b"publish sound sink 1 at 40%".as_slice()));
 
   let mut new =
-    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Disabled))?;
   let reply = console_events::ipc::Effect::run(
     console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
     &mut new,
@@ -132,7 +132,7 @@ fn fragmented_and_pipelined_requests_are_answered_in_order() -> Result<(), Failu
   let at = socket("ipc-fragmented")?;
   let _source = serve_at(&at)?;
   let mut client = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   client.set_read_timeout(Some(BEFORE_LONG))?;
   client.write_all(b"ipc 1 1 1")?;
@@ -171,7 +171,7 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
   let at = socket("ipc-oversized")?;
   let _source = serve_at(&at)?;
   let mut too_long = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   too_long.set_read_timeout(Some(BEFORE_LONG))?;
   let full = [b'x'; 16 << 10];
@@ -185,7 +185,7 @@ fn an_oversized_unterminated_request_only_closes_its_own_connection() -> Result<
   assert_eq!(read, Ok(0));
 
   let mut new =
-    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Disabled))?;
   let call = console_events::ipc::Effect::run(
     console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
     &mut new,
@@ -204,12 +204,12 @@ fn a_partial_request_expires_without_stalling_healthy_peers() -> Result<(), Fail
   let at = socket("partial-deadline")?;
   let _source = serve_at(&at)?;
   let mut partial = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   partial.set_read_timeout(Some(BEFORE_LONG))?;
   partial.write_all(b"ipc 1 1 1 ")?;
   let mut healthy =
-    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Quiet))?;
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(&at, Trace::Disabled))?;
   let reply = console_events::ipc::Effect::run(
     console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
     &mut healthy,
@@ -253,7 +253,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
 
           Ok(Subscribed::Yes)
         },
-        Trace::Quiet,
+        Trace::Disabled,
         &TestClock::default(),
         stop.waiting.as_fd(),
       )) {
@@ -263,7 +263,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     }))?;
   up(&at)?;
   let mut subscriber = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   subscriber.write_all(b"subscribe sound\n")?;
   let publisher = handed.recv_timeout(BEFORE_LONG)?;
@@ -293,7 +293,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
     move || match serving::LocalRelay::run(serving::serve_until(
       &restart_at,
       |_, _| Ok(Subscribed::No),
-      Trace::Quiet,
+      Trace::Disabled,
       &TestClock::default(),
       new_stop.waiting.as_fd(),
     )) {
@@ -314,7 +314,7 @@ fn stopping_with_a_full_queue_closes_publishers_and_releases_the_socket() -> Res
 
 fn ping(at: &Path) -> Result<Reply, Failure> {
   let mut client =
-    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(at, Trace::Quiet))?;
+    console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(at, Trace::Disabled))?;
   let reply = console_events::ipc::Effect::run(
     console_events::ipc::Client::call(console_events::ipc::Request::Ping, BEFORE_LONG),
     &mut client,
@@ -357,7 +357,7 @@ fn a_workspace_watch_gets_stale_then_a_fresh_generation_after_reconnect() -> Res
   assert!(generation > previous);
   let mut reader = console_events::ipc::LocalEvents::run(console_events::ipc::Client::at(
     &relay.socket,
-    Trace::Quiet,
+    Trace::Disabled,
   ))?;
   let request = console_events::ipc::Request::GetWorkspace { max_age_ms: 5_000 };
   let current = console_events::ipc::Effect::run(

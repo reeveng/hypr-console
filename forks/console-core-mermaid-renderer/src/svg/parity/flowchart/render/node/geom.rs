@@ -6,11 +6,6 @@ pub(super) use crate::svg::parity::roughjs_common::{
     closed_path_d_from_points as path_from_points, mermaid_arc_points as arc_points,
 };
 
-/// Builds a bounded polygonal approximation of a rounded rectangle.
-///
-/// RoughJS accepts arbitrary SVG paths, but its path flattener recursively expands arc segments.
-/// Flowchart object shapes are user-controlled, so keeping this hand-drawn input as a finite
-/// polygon avoids an unbounded recursion path while preserving the rounded silhouette.
 #[must_use]
 pub(super) fn rounded_rect_points(
     x: f64,
@@ -32,7 +27,7 @@ pub(super) fn rounded_rect_points(
         ];
     }
 
-    let mut points = Vec::with_capacity(4 * (ARC_SEGMENTS + 1));
+    let mut points = Vec::with_capacity(ARC_SEGMENTS.wrapping_add(1).wrapping_mul(4));
     let append_arc = |points_2: &mut Vec<(f64, f64)>, cx: f64, cy: f64, start: f64, end: f64| {
         for step in 0..=ARC_SEGMENTS {
             if !points_2.is_empty() && step == 0 {

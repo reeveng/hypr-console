@@ -104,7 +104,7 @@ pub struct BackgroundScan {
 }
 
 impl BackgroundScan {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Services: LoudnessServices>() -> impl Effect<Self, io::Error, Services> {
     |services: &mut Services| {
       let Ok(configured) = directory(services.places());
@@ -151,7 +151,7 @@ enum ScanActivity {
   Running,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn index_in_background<Services: LoudnessServices>(
   song: &Path,
 ) -> impl Effect<(), io::Error, Services> {
@@ -166,7 +166,7 @@ pub fn index_in_background<Services: LoudnessServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prune_removed<Services: LoudnessServices>() -> impl Effect<(), io::Error, Services> {
   |services: &mut Services| {
     let Ok(cache) = directory(services.places());
@@ -178,7 +178,7 @@ pub fn prune_removed<Services: LoudnessServices>() -> impl Effect<(), io::Error,
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prune_old_revisions<Services: LoudnessServices>(
   removed: &BTreeSet<FileId>,
   retained: &BTreeSet<FileId>,
@@ -193,7 +193,7 @@ pub fn prune_old_revisions<Services: LoudnessServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn before_playback<Services: LoudnessServices>(
   song: &Path,
   wanted: impl Fn() -> Request,
@@ -519,7 +519,7 @@ fn read_pipe<State>(
   take: impl Fn(&mut State, &[u8]) -> io::Result<()>,
   pipes: &mut impl PipeService,
 ) -> io::Result<State> {
-  let reading = iterate(
+  iterate(
     (initial, [0; 4096], pipes),
     |(mut state, mut buffer, pipe_service)| {
       match wanted() {
@@ -558,9 +558,7 @@ fn read_pipe<State>(
       })
     },
   )
-  .map_err(io::Error::other)?;
-
-  reading
+  .map_err(io::Error::other)?
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -573,7 +571,7 @@ fn read_pipe<State>(
 )]
 pub struct AlbumGain(pub(crate) f64);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn album_gain<Services: LoudnessServices>(
   tracks: &[PathBuf],
 ) -> impl Effect<Option<AlbumGain>, Never, Services> {

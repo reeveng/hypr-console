@@ -16,7 +16,6 @@ impl std::fmt::Display for SankeyScopedId<'_> {
     }
 }
 
-/// Writer-local generated IDs retain last-ID ownership for duplicate node occurrences.
 struct SankeyTerminalNodeIndex {
     by_id: std::collections::HashMap<String, String>,
 }
@@ -74,7 +73,7 @@ fn write_sankey_nodes(
                     message: format!(
                         "Sankey node palette has no paint for node {} at ordinal {}",
                         node.id,
-                        node_index + 1
+                        ::core::primitive::usize::wrapping_add(node_index, 1)
                     ),
                 })?;
         let stroke = node_palette.stroke_for(node_index, &node.id);
@@ -98,7 +97,7 @@ fn write_sankey_nodes(
                 node_palette,
                 node_index,
                 &node.id,
-                node_index + 1,
+                node_index.wrapping_add(1),
                 (Some(fill), stroke),
             );
         }
@@ -119,7 +118,7 @@ fn write_sankey_links(
             node_palette
                 .terminal_link(link_index)
                 .ok_or_else(|| Error::InvalidModel {
-                    message: format!("Sankey has no prepared link at ordinal {}", link_index + 1),
+                    message: format!("Sankey has no prepared link at ordinal {}", ::core::primitive::usize::wrapping_add(link_index, 1)),
                 })?;
         let source = &layout.nodes[prepared.source_layout_index];
         let target = &layout.nodes[prepared.target_layout_index];
@@ -309,7 +308,7 @@ pub(crate) fn render_sankey_diagram_svg(
 
     let mut uid_count: usize = 0;
     let mut next_generated_id = |prefix_2: &str| -> String {
-        uid_count += 1;
+        uid_count = (::core::num::Wrapping(uid_count) + ::core::num::Wrapping(1)).0;
         format!("{prefix}{uid_count}", prefix = prefix_2)
     };
 

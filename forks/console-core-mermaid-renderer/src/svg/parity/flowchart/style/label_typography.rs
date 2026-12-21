@@ -58,8 +58,6 @@ pub(in crate::svg::parity::flowchart) fn html_label_typography_receipt(
         .with_local_font_source_ownership(stack_source, size_source)
 }
 
-/// Count runs that inherit the outer family except for HTML code's intrinsic monospace.
-/// Other descendant declarations remain owned by the shared visible-run facts.
 #[must_use]
 fn intrinsic_code_family_runs(html: &str) -> usize {
     if !super::contains_ascii_case_insensitive(html, b"<code") {
@@ -124,7 +122,7 @@ fn intrinsic_code_family_runs(html: &str) -> usize {
                 !crate::text::trim_html_collapsible_ascii_whitespace(text).is_empty()
             })
         {
-            code_runs += 1;
+            code_runs = ::core::primitive::usize::wrapping_add(code_runs, 1);
         }
     }
 

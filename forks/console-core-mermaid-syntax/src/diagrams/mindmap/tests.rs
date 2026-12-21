@@ -794,7 +794,6 @@ fn mindmap_projection_cancels_after_deep_completed_subtree_child() {
             let control = crate::OperationControl::new();
             let node_count = DEPTH + 2;
             let edge_count = DEPTH + 1;
-            // Cancel at the second root-child transfer; the first deep child is in a managed vector.
             let checkpoints = node_count.div_ceil(128)
                 + 2
                 + edge_count.div_ceil(128)
@@ -920,7 +919,6 @@ root
     }
 }
 
-// Mermaid 12.2 mindmapColors.spec.ts deliberately uses an indented root and irregular columns.
 const MERMAID_12_2_COLOR_DIAGRAM: &str = r#"mindmap
     root((Root))
           ownerA{{Owner A}}

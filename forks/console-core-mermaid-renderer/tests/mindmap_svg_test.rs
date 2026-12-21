@@ -85,7 +85,6 @@ fn mindmap_root_viewport_consumes_effective_padding_and_use_max_width() {
             let layout: MindmapDiagramLayout =
                 serde_json::from_value(projection["layout"]["MindmapDiagram"].clone()).unwrap();
             assert_eq!(layout.nodes.len(), 1);
-            // Mermaid fixes rectangle node padding independently of the root viewBox margin.
             let node = &layout.nodes[0];
             let expected = [
                 node.x - node.width / 2.0 - padding,
@@ -153,7 +152,6 @@ fn mindmap_root_viewport_defaults_match_explicit_mermaid_defaults() {
 
 #[test]
 fn mindmap_html_entity_depth_and_attributes_share_terminal_geometry() {
-    // Mermaid 12.2 createText restores references before innerHTML consumes the fragment.
     for (label, visible, reference, title) in [
         ("A#60;B", "A<B", "A&lt;B", None),
         (
@@ -2949,9 +2947,6 @@ fn mindmap_typed_layout_handles_deep_chain() {
         .expect("diagram detected")
         .into_presentation();
 
-    // Exercise the public JSON projection as well as its ordinary destruction. The semantic
-    // projection contains the same deeply nested rootNode tree even though the typed model and
-    // layout are flat.
     let layout = layout_mindmap_typed(&parsed, session);
 
     assert_eq!(layout.nodes.len(), DEPTH);

@@ -126,7 +126,6 @@ fn label_clearance_for(
     }
 }
 
-/// Replaces an eligible four-point sibling detour with a clear straight route.
 pub(super) fn straighten_collinear_sibling_detours(
     layout: &mut WorkingLayout,
     work_budget: &mut LayoutWorkBudget,

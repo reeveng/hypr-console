@@ -74,6 +74,10 @@
 //! would not open, a press overtaken by the next one --
 //! writes nothing, because no one waited for a sound that never came.
 //!
+//! Losing the output checkpoints the same position as a pause and releases
+//! the sleep inhibitor. Each retry belongs to the original playback turn.
+//! A new track, pause, seek or shutdown wakes the worker out of backoff.
+//!
 //! The thread decides nothing about music. It is told a song and an offset, and
 //! it carries samples until someone says otherwise or the song ends. When a
 //! song ends it says so and stops there, and each whole second it carries it
@@ -81,6 +85,9 @@
 //! can see moving: what plays next is the playlist's business, the playlist belongs to the main thread, and a thread that reached
 //! across to it would be the shape of fault kew had -- one list walked by
 //! whoever got there first.
+
+#[doc = "Uses no services."]
+mod output;
 
 use crate::Seconds;
 use crate::decoding::{self, Block, Decoding, Format};
@@ -96,8 +103,11 @@ use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
 use console_core_time::Duration;
 use console_response_times::{LocalTiming, Wait, Waiting};
+use console_waiting::clock::{Clock, LiveClock};
+use output::{Observation, Output, Work};
 use std::cmp::Ordering;
 use std::io::{self, ErrorKind};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -109,6 +119,8 @@ const LATENCY: Duration = Duration::from_millis(50);
 const AHEAD: Seconds = Seconds(0.383);
 
 const PIPE_WAIT: Duration = Duration::from_millis(100);
+
+const STALLED: Duration = Duration::from_secs(3);
 
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
@@ -186,13 +198,14 @@ struct Task {
   turn: u64,
 }
 
+#[doc = "Lock rank 1."]
 #[derive(Debug)]
 struct State {
   job: Task,
   wanted: Wanted,
+  output: Output,
   rate: u32,
   written: u64,
-  ended: Option<u64>,
   lifetime: Lifetime,
 }
 
@@ -208,15 +221,21 @@ impl Default for State {
     State {
       job: Task::default(),
       wanted: Wanted::default(),
+      output: Output::Available,
       rate: UNTOLD,
       written: 0,
-      ended: None,
       lifetime: Lifetime::Running,
     }
   }
 }
 
+#[doc = "Lock rank 2."]
+struct SleepInhibitor {
+  active: Option<Staying>,
+}
+
 struct Playback {
+  awake: Mutex<SleepInhibitor>,
   state: Mutex<State>,
   woken: Condvar,
 }
@@ -230,7 +249,6 @@ struct Playback {
 )]
 pub struct Sounding {
   telling: Arc<Playback>,
-  awake: Mutex<Option<Staying>>,
   worker: Option<Worker>,
 }
 
@@ -297,7 +315,7 @@ impl PositionReader {
 }
 
 impl Sounding {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: Workers, TellProgress>(
     telling_progress: TellProgress,
   ) -> impl Effect<Sounding, Never, Dependency>
@@ -307,7 +325,7 @@ impl Sounding {
     Self::for_app(PlaybackApp::Music, telling_progress)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn for_app<Dependency: Workers, TellProgress>(
     app: PlaybackApp,
     telling_progress: TellProgress,
@@ -336,6 +354,7 @@ impl Sounding {
     let telling = Arc::new(Playback {
       state: Mutex::new(State::default()),
       woken: Condvar::new(),
+      awake: Mutex::new(SleepInhibitor { active: None }),
     });
     let carrying = Arc::clone(&telling);
 
@@ -364,12 +383,11 @@ impl Sounding {
 
     Ok(Sounding {
       telling,
-      awake: Mutex::new(None),
       worker: worker_2,
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn play<Dependency: Inhibitor, Position>(
     &self,
     song: &Path,
@@ -381,7 +399,7 @@ impl Sounding {
     self.play_at(song, from, Tempo::default())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn play_at<Dependency: Inhibitor, Position>(
     &self,
     song: &Path,
@@ -401,13 +419,11 @@ impl Sounding {
         inhibitor,
       );
 
-      self.telling.woken.notify_all();
-
       Ok(())
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn ready<Dependency: Inhibitor, Position>(
     &self,
     song: &Path,
@@ -419,7 +435,7 @@ impl Sounding {
     self.ready_with_gain(song, Seconds::from(from), None)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn play_album_track<Dependency: Inhibitor>(
     &self,
     song: &Path,
@@ -435,13 +451,11 @@ impl Sounding {
         gain,
         inhibitor,
       );
-      self.telling.woken.notify_all();
-
       Ok(())
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn ready_with_gain<Dependency: Inhibitor>(
     &self,
     song: &Path,
@@ -475,15 +489,16 @@ impl Sounding {
       turn: state.job.turn.saturating_add(1),
     };
     state.wanted = wanted;
+    state.output = Output::Available;
     state.written = 0;
-    state.ended = None;
 
     drop(state);
 
-    self.minding(inhibitor)
+    self.telling.woken.notify_all();
+    self.telling.minding(inhibitor)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn seek<Dependency: Inhibitor, Position>(
     &self,
     to: Position,
@@ -508,7 +523,7 @@ impl Sounding {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wanting<Dependency: Inhibitor>(
     &self,
     wanted: Wanted,
@@ -521,47 +536,8 @@ impl Sounding {
       drop(state);
       self.telling.woken.notify_all();
 
-      self.minding(inhibitor)
+      self.telling.minding(inhibitor)
     }
-  }
-
-  fn minding(&self, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
-    let Ok(state) = lock(&self.telling.state);
-    let Ok(mut awake) = lock(&self.awake);
-
-    match (state.wanted, awake.is_some()) {
-      (Wanted::Playing, true) => return Ok(()),
-      (Wanted::Paused | Wanted::Stopped, _) => {
-        let no_longer_needed = awake.take();
-
-        drop(awake);
-        drop(state);
-        drop(no_longer_needed);
-
-        return Ok(());
-      }
-      (Wanted::Playing, false) => {}
-    }
-
-    drop(awake);
-    drop(state);
-
-    let Ok(asked) = console_awake::inhibit(InhibitReason::FromSleeping).run(inhibitor);
-
-    match asked {
-      InhibitResult::Acquired(staying) => {
-        let Ok(now) = lock(&self.telling.state);
-        let Ok(mut current_lock) = lock(&self.awake);
-
-        match (now.wanted, current_lock.is_none()) {
-          (Wanted::Playing, true) => *current_lock = Some(staying),
-          _no_lock_is_needed => {}
-        }
-      }
-      InhibitResult::Failed(said) => console_core_logging::warn!("{said}"),
-    }
-
-    Ok(())
   }
 
   pub fn desired(&self) -> Result<Wanted, Never> {
@@ -598,8 +574,8 @@ impl Sounding {
   pub fn completed(&self) -> Result<Completion, Never> {
     let Ok(state) = lock(&self.telling.state);
 
-    Ok(match (state.wanted, state.ended == Some(state.job.turn)) {
-      (Wanted::Playing, true) => Completion::Ended,
+    Ok(match (state.wanted, state.output) {
+      (Wanted::Playing, Output::Ended) => Completion::Ended,
       _still_active => Completion::Pending,
     })
   }
@@ -611,7 +587,98 @@ pub enum Completion {
   Pending,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Sleep {
+  Inhibit,
+  Allow,
+}
+
+impl State {
+  #[doc = "The audio client can accept buffered samples before connecting."]
+  fn output_progress(&mut self) -> Result<Option<Work>, Never> {
+    match self.output {
+      Output::Available | Output::Ended => Ok(None),
+      Output::Recovering => {
+        let Ok(heard) = played_position(self, AHEAD);
+
+        match heard.0.partial_cmp(&self.job.from.0) {
+          Some(Ordering::Greater) => self.output.observe(Observation::Audio),
+          Some(Ordering::Equal | Ordering::Less) | None => Ok(None),
+        }
+      }
+    }
+  }
+
+  fn sleep(&self) -> Result<Sleep, Never> {
+    let Ok(playable) = ready(self);
+
+    Ok(match (self.lifetime, playable, self.output) {
+      (Lifetime::Running, Ready::Yes, Output::Available) => Sleep::Inhibit,
+      (Lifetime::Closing | Lifetime::Closed, _, _)
+      | (_, Ready::No, _)
+      | (_, _, Output::Recovering | Output::Ended) => Sleep::Allow,
+    })
+  }
+}
+
 impl Playback {
+  fn perform(&self, work: Option<Work>) -> Result<(), Never> {
+    match work {
+      Some(Work::UpdateSleep) => self.minding(&mut LocalInhibitor),
+      None => Ok(()),
+    }
+  }
+
+  #[cfg_attr(
+    dylint_lib = "explicit057_no_unbounded_wait",
+    expect(
+      explicit057_no_unbounded_wait,
+      reason = "playback state precedes the inhibitor slot and both locks are released before requesting or releasing an inhibitor"
+    )
+  )]
+  fn minding(&self, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
+    let Ok(state) = lock(&self.state);
+    let Ok(mut awake) = recovered(self.awake.lock());
+
+    let Ok(sleep) = state.sleep();
+
+    match (sleep, awake.active.is_some()) {
+      (Sleep::Inhibit, true) => return Ok(()),
+      (Sleep::Allow, _) => {
+        let no_longer_needed = awake.active.take();
+
+        drop(awake);
+        drop(state);
+        drop(no_longer_needed);
+
+        return Ok(());
+      }
+      (Sleep::Inhibit, false) => {}
+    }
+
+    drop(awake);
+    drop(state);
+
+    let Ok(asked) = console_awake::inhibit(InhibitReason::FromSleeping).run(inhibitor);
+
+    match asked {
+      InhibitResult::Acquired(staying) => {
+        let Ok(now) = lock(&self.state);
+        let Ok(mut current_lock) = recovered(self.awake.lock());
+
+        let Ok(next) = now.sleep();
+
+        match (next, current_lock.active.is_none()) {
+          (Sleep::Inhibit, true) => current_lock.active = Some(staying),
+          _no_lock_is_needed => {}
+        }
+      }
+      InhibitResult::Failed(said) => console_core_logging::warn!("{said}"),
+    }
+
+    Ok(())
+  }
+
   fn position(&self) -> Result<Seconds, Never> {
     let Ok(state) = lock(&self.state);
     position_of(&state)
@@ -627,11 +694,17 @@ fn position_of(state: &State) -> Result<Seconds, Never> {
   played_position(state, latency)
 }
 
-impl Drop for Sounding {
-  fn drop(&mut self) {
+impl Sounding {
+  #[doc = "Signal the audio worker and join it through the executor once it acknowledges shutdown."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn close<Executor: Workers>(mut self) -> impl Effect<(), Never, Executor> {
+    move |workers: &mut Executor| self.stop_output(workers)
+  }
+
+  fn stop_output(&mut self, workers: &impl Workers) -> Result<(), Never> {
     let worker = match self.worker.take() {
       Some(worker) => worker,
-      None => return,
+      None => return Ok(()),
     };
     let Ok(mut state) = lock(&self.telling.state);
 
@@ -648,16 +721,14 @@ impl Drop for Sounding {
       .wait_timeout_while(state, SHUTDOWN_WAIT, |current| {
         current.lifetime != Lifetime::Closed
       });
-    let (state_2, _elapsed) = match stopped {
-      Ok(held) => held,
-      Err(poisoned) => poisoned.into_inner(),
-    };
+    let Ok((state_2, _elapsed)) = recovered(stopped);
     let lifetime = state_2.lifetime;
 
     drop(state_2);
+    let Ok(()) = self.telling.minding(&mut LocalInhibitor);
 
     match lifetime {
-      Lifetime::Closed => match HostWorkers.join(worker) {
+      Lifetime::Closed => match workers.join(worker) {
         Ok(()) => {}
         Err(_panicked) => console_core_logging::warn!("the audio worker failed during shutdown"),
       },
@@ -667,6 +738,18 @@ impl Drop for Sounding {
         );
       }
     }
+
+    Ok(())
+  }
+}
+
+impl Drop for Sounding {
+  fn drop(&mut self) {
+    let Ok(()) = console_core_state_machine::portable::run_on_drop(
+      |player: &mut Self| player.stop_output(&HostWorkers),
+      self,
+      "an abandoned player must signal closure and wait for acknowledgement before joining the stopped worker",
+    );
   }
 }
 
@@ -676,12 +759,15 @@ fn request(state: &mut State, wanted: Wanted) -> Result<(), Never> {
       let Ok(()) = rebase_position(state);
 
       state.job.turn = state.job.turn.saturating_add(1);
-      state.ended = None;
+      state.output = match state.output {
+        Output::Ended | Output::Available => Output::Available,
+        Output::Recovering => Output::Recovering,
+      };
     }
     (_, Wanted::Stopped) => {
       state.job.song = None;
       state.job.turn = state.job.turn.saturating_add(1);
-      state.ended = None;
+      state.output = Output::Available;
     }
     _same_job => {}
   }
@@ -708,7 +794,11 @@ fn played_position(state: &State, Seconds(ahead): Seconds) -> Result<Seconds, Ne
   )
 )]
 fn lock<T>(what: &Mutex<T>) -> Result<MutexGuard<'_, T>, Never> {
-  Ok(match what.lock() {
+  recovered(what.lock())
+}
+
+fn recovered<T>(guard: std::sync::LockResult<T>) -> Result<T, Never> {
+  Ok(match guard {
     Ok(held) => held,
     Err(poisoned) => poisoned.into_inner(),
   })
@@ -721,30 +811,35 @@ fn pumping(
 ) -> Result<(), Never> {
   let pumped = console_core_iteration::iterate((), |()| {
     let Ok(job) = wait_for_task(telling);
-    let current = match job {
+    let mut current = match job {
       Some(current) => current,
       None => return Ok(Step::Halt(())),
     };
+    let turn = current.turn;
+    let Ok(clock) = LiveClock::started();
+    let Ok(reached) = with_output(
+      telling,
+      &mut current,
+      |attempt| match attempt.song.as_deref() {
+        Some(song) => one(telling, attempt, song, app, progress),
+        None => Ok(Reached::Requested),
+      },
+      || clock.elapsed(),
+      |gap| wait_for_output(telling, turn, gap),
+    );
 
-    match current.song.as_deref() {
-      None => {}
-      Some(song) => {
-        let Ok(reached) = one(telling, &current, song, app, progress);
+    match reached {
+      Reached::End => {
+        let Ok(completed) = mark_ended(telling, turn);
 
-        match reached {
-          Reached::End => {
-            let Ok(completed) = mark_ended(telling, current.turn);
-
-            match completed {
-              Completion::Ended => {
-                let Ok(()) = progress(Progress::Ended);
-              }
-              Completion::Pending => {}
-            }
+        match completed {
+          Completion::Ended => {
+            let Ok(()) = progress(Progress::Ended);
           }
-          Reached::Requested => {}
+          Completion::Pending => {}
         }
       }
+      Reached::Requested => {}
     }
 
     Ok(Step::Again(()))
@@ -755,6 +850,72 @@ fn pumping(
   }
 }
 
+fn with_output(
+  telling: &Playback,
+  current: &mut Task,
+  play: impl Fn(&Task) -> io::Result<Reached>,
+  elapsed: impl FnMut() -> Result<Duration, Never>,
+  wait: impl Fn(Duration) -> Result<(), Never>,
+) -> Result<Reached, Never> {
+  let Ok(reached) = console_core_reconnect::retry_with(
+    current,
+    |job| match play(job) {
+      Ok(done) => ControlFlow::Break(done),
+      Err(fault) => {
+        let Ok(mut state) = lock(&telling.state);
+        let Ok(payload) = carry(&state, job.turn);
+
+        match payload {
+          Payload::Hold | Payload::Stop => return ControlFlow::Break(Reached::Requested),
+          Payload::On => {}
+        }
+
+        let Ok(work) = state.output.observe(Observation::Lost);
+        let Ok(()) = rebase_position(&mut state);
+        job.from = state.job.from;
+        job.gain = state.job.gain;
+        drop(state);
+
+        match work {
+          Some(Work::UpdateSleep) => {
+            console_core_logging::warn!("audio output interrupted: {fault}, retrying");
+          }
+          None => {}
+        }
+
+        let Ok(()) = telling.perform(work);
+        ControlFlow::Continue(())
+      }
+    },
+    elapsed,
+    |job, gap| {
+      let Ok(()) = wait(gap);
+      let Ok(payload) = carrying_on(telling, job.turn);
+
+      match payload {
+        Payload::On => ControlFlow::Continue(()),
+        Payload::Hold | Payload::Stop => ControlFlow::Break(Reached::Requested),
+      }
+    },
+  );
+
+  Ok(match reached {
+    Some(done) => done,
+    None => Reached::Requested,
+  })
+}
+
+fn wait_for_output(telling: &Playback, turn: u64, gap: Duration) -> Result<(), Never> {
+  let Ok(state) = lock(&telling.state);
+  let waited = telling.woken.wait_timeout_while(state, gap, |current| {
+    let Ok(payload) = carry(current, turn);
+    payload == Payload::On
+  });
+  let Ok((_state, _elapsed)) = recovered(waited);
+
+  Ok(())
+}
+
 fn wait_for_task(telling: &Playback) -> Result<Option<Task>, Never> {
   let Ok(state) = lock(&telling.state);
   let ready_to_run = telling.woken.wait_while(state, |current| {
@@ -762,10 +923,7 @@ fn wait_for_task(telling: &Playback) -> Result<Option<Task>, Never> {
 
     current.lifetime == Lifetime::Running && available == Ready::No
   });
-  let held = match ready_to_run {
-    Ok(held) => held,
-    Err(poisoned) => poisoned.into_inner(),
-  };
+  let Ok(held) = recovered(ready_to_run);
 
   Ok(match held.lifetime {
     Lifetime::Running => Some(held.job.clone()),
@@ -777,9 +935,9 @@ fn ready(state: &State) -> Result<Ready, Never> {
   Ok(match state.job.song {
     None => Ready::No,
     Some(ref _song) => match state.wanted {
-      Wanted::Playing => match state.ended.cmp(&Some(state.job.turn)) {
-        Ordering::Equal => Ready::No,
-        Ordering::Less | Ordering::Greater => Ready::Yes,
+      Wanted::Playing => match state.output {
+        Output::Ended => Ready::No,
+        Output::Available | Output::Recovering => Ready::Yes,
       },
       Wanted::Paused | Wanted::Stopped => Ready::No,
     },
@@ -801,7 +959,9 @@ fn mark_ended(telling: &Playback, turn: u64) -> Result<Completion, Never> {
 
   match carrying {
     Payload::On => {
-      state.ended = Some(turn);
+      let Ok(work) = state.output.observe(Observation::End);
+      drop(state);
+      let Ok(()) = telling.perform(work);
 
       Ok(Completion::Ended)
     }
@@ -815,7 +975,7 @@ fn one(
   song: &Path,
   app: PlaybackApp,
   progress: &dyn Fn(Progress) -> Result<(), Never>,
-) -> Result<Reached, Never> {
+) -> io::Result<Reached> {
   let Ok(mut waiting) = LocalTiming::run(Waiting::here(Wait {
     who: "music-player",
     what: "sounding",
@@ -853,14 +1013,7 @@ fn one(
     Payload::Hold | Payload::Stop => return Ok(Reached::Requested),
   }
 
-  let input = match sink(first_3.format, app, indexed_gain) {
-    Ok(input) => input,
-    Err(fault) => {
-      console_core_logging::warn!("nothing to play through: {fault}");
-
-      return Ok(Reached::Requested);
-    }
-  };
+  let input = sink(first_3.format, app, indexed_gain)?;
 
   let Ok(()) = LocalTiming::run(waiting.mark("sink"));
   let Ok(stretching) = stretching(&first_3, job.tempo);
@@ -878,10 +1031,10 @@ fn one(
     poured(telling, job.turn, progress, pouring_2)
   });
 
-  Ok(match poured {
+  match poured {
     Ok(reached) => reached,
-    Err(_endless) => Reached::Requested,
-  })
+    Err(_endless) => Ok(Reached::Requested),
+  }
 }
 
 fn choose_gain(telling: &Playback, job: &Task, song: &Path) -> Result<TrackGain, Never> {
@@ -975,11 +1128,11 @@ fn poured(
   turn: u64,
   progress: &dyn Fn(Progress) -> Result<(), Never>,
   mut pouring: Pouring,
-) -> Result<Step<Pouring, Reached>, Never> {
+) -> Result<Step<Pouring, io::Result<Reached>>, Never> {
   let Ok(carry) = carrying_on(telling, turn);
 
   match carry {
-    Payload::Hold | Payload::Stop => return Ok(Step::Halt(Reached::Requested)),
+    Payload::Hold | Payload::Stop => return Ok(Step::Halt(Ok(Reached::Requested))),
     Payload::On => {}
   }
 
@@ -987,18 +1140,22 @@ fn poured(
 
   let samples = match heard {
     Some(samples) => samples,
-    None => return Ok(Step::Halt(Reached::End)),
+    None => return Ok(Step::Halt(Ok(Reached::End))),
   };
   let bytes: Vec<u8> = samples
     .iter()
     .flat_map(|sample| sample.to_le_bytes())
     .collect();
 
-  let Ok(delivered) = write_samples(telling, turn, &pouring.into, &bytes);
-
-  match delivered {
-    Delivered::Yes => {}
-    Delivered::Interrupted => return Ok(Step::Halt(Reached::Requested)),
+  match write_samples(telling, turn, &bytes, |pending| {
+    run_shared(
+      PlaybackStream::write_some(pending, PIPE_WAIT),
+      &pouring.into,
+    )
+  }) {
+    Ok(Delivered::Yes) => {}
+    Ok(Delivered::Interrupted) => return Ok(Step::Halt(Ok(Reached::Requested))),
+    Err(fault) => return Ok(Step::Halt(Err(fault))),
   }
 
   let Ok(written) = console_core_number_conversion::fitted::<_, u64>(samples.len());
@@ -1037,49 +1194,50 @@ enum Delivered {
 fn write_samples(
   telling: &Playback,
   turn: u64,
-  into: &PlaybackStream,
   bytes: &[u8],
-) -> Result<Delivered, Never> {
-  let written = console_core_iteration::iterate(bytes, |pending| {
+  write: impl Fn(&[u8]) -> io::Result<u32>,
+) -> io::Result<Delivered> {
+  let written = console_core_iteration::iterate((bytes, Duration::ZERO), |(pending, stalled)| {
     let Ok(carrying) = carrying_on(telling, turn);
 
     match (carrying, pending) {
-      (Payload::Hold | Payload::Stop, _) => return Ok(Step::Halt(Delivered::Interrupted)),
-      (Payload::On, []) => return Ok(Step::Halt(Delivered::Yes)),
+      (Payload::Hold | Payload::Stop, _) => return Ok(Step::Halt(Ok(Delivered::Interrupted))),
+      (Payload::On, []) => return Ok(Step::Halt(Ok(Delivered::Yes))),
       (Payload::On, [_, ..]) => {}
     }
 
-    Ok(
-      match run_shared(PlaybackStream::write_some(pending, PIPE_WAIT), into) {
-        Ok(0) => Step::Halt(Delivered::Interrupted),
-        Ok(count) => {
-          let Ok(length) = index(count);
+    Ok(match write(pending) {
+      Ok(0) => Step::Halt(Err(io::Error::from(ErrorKind::WriteZero))),
+      Ok(count) => {
+        let Ok(length) = index(count);
 
-          match pending.get(length..) {
-            Some(rest) => Step::Again(rest),
-            None => Step::Halt(Delivered::Interrupted),
+        match pending.get(length..) {
+          Some(rest) => Step::Again((rest, Duration::ZERO)),
+          None => Step::Halt(Err(io::Error::from(ErrorKind::InvalidData))),
+        }
+      }
+      Err(fault) => match (
+        fault.kind() == ErrorKind::TimedOut,
+        matches!(fault.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock),
+      ) {
+        (_, true) => Step::Again((pending, stalled)),
+        (true, false) => {
+          let waited = stalled.saturating_add(PIPE_WAIT);
+
+          match waited.cmp(&STALLED) {
+            Ordering::Less => Step::Again((pending, waited)),
+            Ordering::Equal | Ordering::Greater => Step::Halt(Err(fault)),
           }
         }
-        Err(fault) => match (!matches!(
-          fault.kind(),
-          ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::TimedOut
-        ))
-        .then_some(fault)
-        {
-          Some(failure) => {
-            console_core_logging::warn!("could not write audio samples: {failure}");
-            Step::Halt(Delivered::Interrupted)
-          }
-          None => Step::Again(pending),
-        },
+        (false, false) => Step::Halt(Err(fault)),
       },
-    )
+    })
   });
 
-  Ok(match written {
+  match written {
     Ok(delivered) => delivered,
-    Err(_endless) => Delivered::Interrupted,
-  })
+    Err(_endless) => Ok(Delivered::Interrupted),
+  }
 }
 
 struct Frames(u64);
@@ -1098,10 +1256,16 @@ fn wrote(telling: &Playback, turn: u64, Frames(frames): Frames) -> Result<Crosse
 
   state.written = state.written.saturating_add(frames);
 
-  Ok(match before.cmp(&state.written.checked_div(a_second)) {
+  let crossed = match before.cmp(&state.written.checked_div(a_second)) {
     Ordering::Equal => Crossed::None,
     Ordering::Less | Ordering::Greater => Crossed::ASecond,
-  })
+  };
+  let Ok(restored) = state.output_progress();
+  drop(state);
+
+  let Ok(()) = telling.perform(restored);
+
+  Ok(crossed)
 }
 
 fn carrying_on(telling: &Playback, turn: u64) -> Result<Payload, Never> {
@@ -1117,10 +1281,10 @@ fn carry(state: &State, turn: u64) -> Result<Payload, Never> {
     | (Lifetime::Closing | Lifetime::Closed, _) => return Ok(Payload::Stop),
   }
 
-  Ok(match state.wanted {
-    Wanted::Stopped => Payload::Stop,
-    Wanted::Playing => Payload::On,
-    Wanted::Paused => Payload::Hold,
+  Ok(match (state.wanted, state.output) {
+    (Wanted::Stopped, _) | (_, Output::Ended) => Payload::Stop,
+    (Wanted::Playing, Output::Available | Output::Recovering) => Payload::On,
+    (Wanted::Paused, _) => Payload::Hold,
   })
 }
 
@@ -1162,13 +1326,179 @@ mod tests {
           turn: 1,
         },
         wanted,
+        output: Output::Available,
         rate: RATE,
         written,
-        ended: None,
         lifetime: Lifetime::Running,
       }),
       woken: Condvar::new(),
+      awake: Mutex::new(SleepInhibitor { active: None }),
     })
+  }
+
+  #[test]
+  fn a_lost_output_reopens_at_the_heard_position_and_backs_off_until_it_recovers() {
+    let Ok(telling) = at(Seconds(30.0), Wanted::Playing, A_SECOND.saturating_mul(10));
+    let Ok(current) = lock(&telling.state);
+    let mut task = current.job.clone();
+    drop(current);
+    let attempts = std::cell::Cell::new(Vec::new());
+    let gaps = std::cell::Cell::new(Vec::new());
+    let Ok(reached) = with_output(
+      &telling,
+      &mut task,
+      |job| {
+        let mut history = attempts.take();
+        history.push(job.from);
+        let Ok(count) = console_core_number_conversion::fitted::<_, u32>(history.len());
+        attempts.set(history);
+
+        match count {
+          1 => {
+            let _ = write_samples(&telling, job.turn, &[1], |_| {
+              Err(io::Error::from(ErrorKind::BrokenPipe))
+            })?;
+            Ok(Reached::End)
+          }
+          2 => Err(io::Error::from(ErrorKind::ConnectionRefused)),
+          _ => Ok(Reached::End),
+        }
+      },
+      || Ok(Duration::ZERO),
+      |gap| {
+        let Ok(held) = lock(&telling.state);
+        assert_eq!(held.sleep(), Ok(Sleep::Allow));
+        assert_eq!(held.written, 0);
+        assert_eq!(held.output, Output::Recovering);
+        let mut delays = gaps.take();
+        delays.push(gap);
+        gaps.set(delays);
+        Ok(())
+      },
+    );
+
+    assert_eq!(reached, Reached::End);
+    let heard = Seconds(30.0 + (10.0 - AHEAD.0));
+    assert_eq!(attempts.into_inner(), [Seconds(30.0), heard, heard]);
+    assert_eq!(
+      gaps.into_inner(),
+      [Duration::from_secs(1), Duration::from_secs(2)]
+    );
+  }
+
+  #[test]
+  fn completion_allows_sleep_even_before_the_playlist_reacts() {
+    let Ok(telling) = at(Seconds(0.0), Wanted::Playing, A_SECOND);
+    assert_eq!(mark_ended(&telling, 1), Ok(Completion::Ended));
+    assert_eq!(wrote(&telling, 1, Frames(A_SECOND)), Ok(Crossed::None));
+    assert_eq!(mark_ended(&telling, 1), Ok(Completion::Pending));
+    let Ok(held) = lock(&telling.state);
+    assert_eq!(held.output, Output::Ended);
+    assert_eq!(held.sleep(), Ok(Sleep::Allow));
+    assert_eq!(held.written, A_SECOND);
+    assert_eq!(ready(&held), Ok(Ready::No));
+  }
+
+  #[test]
+  fn a_play_request_without_a_song_allows_sleep() {
+    let mut state = State::default();
+    let Ok(()) = request(&mut state, Wanted::Playing);
+    assert_eq!(state.sleep(), Ok(Sleep::Allow));
+  }
+
+  #[test]
+  fn buffered_writes_alone_do_not_prevent_sleep_during_recovery() {
+    let Ok(telling) = at(Seconds(30.0), Wanted::Playing, 1);
+    let Ok(mut state) = lock(&telling.state);
+    state.output = Output::Recovering;
+    assert_eq!(state.output_progress(), Ok(None));
+    assert_eq!(state.sleep(), Ok(Sleep::Allow));
+    state.written = A_SECOND;
+    assert_eq!(state.output_progress(), Ok(Some(Work::UpdateSleep)));
+    assert_eq!(state.sleep(), Ok(Sleep::Inhibit));
+    assert_eq!(state.output_progress(), Ok(None));
+  }
+
+  #[test]
+  fn a_pause_during_recovery_cancels_the_reopen_and_preserves_the_checkpoint() {
+    let Ok(telling) = at(Seconds(5.0), Wanted::Playing, A_SECOND);
+    let Ok(current) = lock(&telling.state);
+    let mut task = current.job.clone();
+    drop(current);
+    let Ok(reached) = with_output(
+      &telling,
+      &mut task,
+      |_| Err(io::Error::from(ErrorKind::BrokenPipe)),
+      || Ok(Duration::ZERO),
+      |_| {
+        let Ok(mut held) = lock(&telling.state);
+        request(&mut held, Wanted::Paused)
+      },
+    );
+
+    assert_eq!(reached, Reached::Requested);
+    assert_eq!(telling.position(), Ok(Seconds(5.0 + (1.0 - AHEAD.0))));
+    assert_eq!(
+      wrote(&telling, task.turn, Frames(A_SECOND)),
+      Ok(Crossed::None)
+    );
+    let Ok(held) = lock(&telling.state);
+    assert_eq!(held.output, Output::Recovering);
+    assert_eq!(held.sleep(), Ok(Sleep::Allow));
+  }
+
+  #[test]
+  fn an_old_output_failure_cannot_rebase_a_seek() {
+    let Ok(telling) = at(Seconds(5.0), Wanted::Playing, A_SECOND);
+    let Ok(current) = lock(&telling.state);
+    let mut task = current.job.clone();
+    drop(current);
+    let waited = std::cell::Cell::new(false);
+    let Ok(reached) = with_output(
+      &telling,
+      &mut task,
+      |_| {
+        let Ok(mut held) = lock(&telling.state);
+        held.job.turn = 2;
+        held.job.from = Seconds(70.0);
+        held.written = 0;
+        Err(io::Error::from(ErrorKind::BrokenPipe))
+      },
+      || Ok(Duration::ZERO),
+      |_| {
+        waited.set(true);
+        Ok(())
+      },
+    );
+    assert!(!waited.get());
+
+    assert_eq!(reached, Reached::Requested);
+    let Ok(held) = lock(&telling.state);
+    assert_eq!(held.job.from, Seconds(70.0));
+    assert_eq!(held.sleep(), Ok(Sleep::Inhibit));
+  }
+
+  #[test]
+  fn short_stalls_are_tolerated_but_a_wedged_output_is_reopened() {
+    let Ok(telling) = at(Seconds(0.0), Wanted::Playing, 0);
+    let attempts = std::cell::Cell::new(0_u32);
+    let stalled = write_samples(&telling, 1, &[1, 2], |pending| {
+      let count = attempts.get().saturating_add(1);
+      attempts.set(count);
+
+      match (count, pending) {
+        (2, [1, 2]) => Ok(1),
+        _ => Err(io::Error::from(ErrorKind::TimedOut)),
+      }
+    });
+    assert_eq!(
+      stalled.map_err(|fault| fault.kind()),
+      Err(ErrorKind::TimedOut)
+    );
+    assert_eq!(
+      PIPE_WAIT.saturating_mul(attempts.take().saturating_sub(2)),
+      STALLED
+    );
   }
 
   #[test]
@@ -1277,7 +1607,29 @@ mod tests {
     let Ok(current) = lock(&telling.state);
 
     assert_eq!(current.written, 0);
-    assert_eq!(current.ended, None);
+    assert_eq!(current.output, Output::Available);
+  }
+
+  #[test]
+  fn closing_an_idle_player_releases_its_callback_when_the_effect_runs() {
+    let (notify, closed) = std::sync::mpsc::sync_channel::<()>(1);
+    let Ok(sounding) = LocalPlayback::run(Sounding::new(move |_progress| {
+      let _held_until_the_worker_exits = &notify;
+
+      Ok(())
+    }));
+
+    assert!(sounding.worker.is_some());
+    let close = sounding.close();
+    assert!(matches!(
+      closed.try_recv(),
+      Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    let Ok(()) = LocalPlayback::run(close);
+    assert!(matches!(
+      closed.try_recv(),
+      Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
   }
 
   #[test]

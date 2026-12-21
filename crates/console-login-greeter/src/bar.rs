@@ -81,7 +81,7 @@ fn told(asked: LockScreenBarEvent) -> Result<GreeterEvent, Never> {
   Ok(GreeterEvent::Bar(asked))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_all<Dependency: GreeterBar>() -> impl Effect<Vec<GreeterEvent>, Never, Dependency> {
   |bar: &mut Dependency| readings(bar)
 }
@@ -101,7 +101,7 @@ fn readings(bar: &mut impl GreeterBar) -> Result<Vec<GreeterEvent>, Never> {
   Ok(read_out)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn again<Dependency: GreeterBar>(
   was: Standing,
 ) -> impl Effect<(Standing, Vec<GreeterEvent>), Never, Dependency> {
@@ -140,7 +140,7 @@ fn ran(mut command: Command, bar: &mut impl GreeterBar) -> Result<(), Never> {
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn carried<Dependency: GreeterBar>(
   effect: LockScreenBarEffect,
 ) -> impl Effect<Vec<GreeterEvent>, Never, Dependency> {

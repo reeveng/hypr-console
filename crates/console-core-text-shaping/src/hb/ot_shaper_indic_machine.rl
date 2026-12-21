@@ -110,7 +110,7 @@ pub fn find_syllables_indic(buffer: &mut hb_buffer_t) {
 
     %%{
         write init;
-        getkey (buffer.info[p].indic_category() as u8);
+        getkey (buffer.info[p].shaper_category as u8);
         write exec;
     }%%
 }
@@ -124,7 +124,7 @@ fn found_syllable(
     buffer: &mut hb_buffer_t,
 ) {
     for i in start..end {
-        buffer.info[i].set_syllable((*syllable_serial << 4) | kind as u8);
+        buffer.info[i].layout.syllable = (*syllable_serial << 4) | kind as u8;
     }
 
     *syllable_serial += 1;

@@ -73,7 +73,7 @@ pub fn under(told: Option<&str>) -> Result<PathBuf, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn at<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
   |locations: &mut LocationService| {
     let Ok(told) = locations.variable_text(WHERE);
@@ -121,7 +121,7 @@ pub fn parse(held: &str) -> Result<Option<Progress>, Never> {
   Ok(progress)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wrote<Dependency>(progress: &Progress) -> impl Effect<(), Never, Dependency>
 where
   Dependency: NotificationServices,
@@ -161,7 +161,7 @@ where
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn clear<Services: NotificationServices>() -> impl Effect<(), Never, Services> {
   |services: &mut Services| {
     let Ok(at) = at().run(services.locations());
@@ -175,7 +175,7 @@ pub fn clear<Services: NotificationServices>() -> impl Effect<(), Never, Service
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn progress<Dependency>() -> impl Effect<Option<Progress>, Never, Dependency>
 where
   Dependency: NotificationServices,

@@ -13,7 +13,6 @@ use crate::family::{
     InheritedFontStackPlan,
 };
 
-/// Final XY Chart typography shared by layout, SVG emission, and evidence.
 #[derive(Debug)]
 pub(crate) struct XyChartTypographyThemePlan {
     inherited_font_stack: InheritedFontStackPlan,
@@ -31,7 +30,6 @@ struct XyChartTypographyTerminalSeal {
     font_family_matches: bool,
 }
 
-/// Writer-owned proof for the final XY Chart font-family CSS and visible text stream.
 #[derive(Debug)]
 pub(crate) struct XyChartTypographyTerminalReceipt {
     expected_font_family: Box<str>,
@@ -294,7 +292,6 @@ impl XyChartTypographyTerminalReceipt {
     }
 }
 
-/// Logical roles stay stable when XY axes change physical orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum XyChartTextRole {
     Title,
@@ -388,12 +385,13 @@ pub(super) fn resolve_text_style(
     let mut style = theme.text_style_with_work_meter(target, ThemeVariant::Default, None, meter)?;
 
     if matches!(target, ThemeTarget::AxisTitle | ThemeTarget::AxisLabel) {
-        style.merge_from(&theme.style_with_work_meter(
+        let style_with_work_meter = theme.style_with_work_meter(
             ThemeTarget::Axis,
             ThemeVariant::Default,
             None,
             meter,
-        )?);
+        )?;
+        style.merge_from(&style_with_work_meter);
     }
 
     Ok(style)

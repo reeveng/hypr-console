@@ -147,7 +147,8 @@ pub fn card_with_format(format: Format) -> Result<Card, Never> {
       rows
     });
     let Ok(page) = Page::new(TITLE, rows);
-    let Ok(fixed) = page.fixed_opening(WHO);
+    let Ok(identity) = format.name();
+    let Ok(fixed) = page.fixed_opening(identity);
     let Ok(ready) = fixed.meanwhile(move || initial.clone());
 
     vec![ready]

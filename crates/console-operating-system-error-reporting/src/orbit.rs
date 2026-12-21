@@ -124,7 +124,7 @@ impl OrbitServices for LocalOrbit {
 }
 
 impl Destination {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn configured<Dependency: OrbitServices>()
   -> impl Effect<Option<Self>, io::Error, Dependency> {
     |services: &mut Dependency| {
@@ -176,7 +176,7 @@ impl Destination {
     ))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn outbox<Dependency: Locations>(&self) -> impl Effect<Option<Outbox>, Never, Dependency> {
     move |places: &mut Dependency| {
       let Ok(state) = Base::State.ours().run(places);
@@ -212,7 +212,7 @@ impl Outbox {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn send_pending<Dependency: OrbitServices>(
     &self,
     send: impl FnMut(&Path) -> io::Result<()>,

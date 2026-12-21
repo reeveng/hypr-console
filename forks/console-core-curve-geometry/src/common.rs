@@ -1,47 +1,24 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Common mathematical operations
-
-#![allow(missing_docs)]
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #[cfg(not(feature = "std"))]
 mod sealed {
-    /// A [sealed trait](https://predr.ag/blog/definitive-guide-to-sealed-traits-in-rust/)
-    /// which stops [`super::FloatFuncs`] from being implemented outside kurbo. This could
-    /// be relaxed in the future if there is are good reasons to allow external impls.
-    /// The benefit from being sealed is that we can add methods without breaking downstream
-    /// implementations.
     pub trait FloatFuncsSealed {}
 }
 
 use console_core_fixed_capacity_vectors::FixedVec;
 
-/// Defines a trait that chooses between libstd or libm implementations of float methods.
-///
-/// Some methods will eventually became available in core by
-/// [`core_float_math`](https://github.com/rust-lang/rust/issues/137578)
 macro_rules! define_float_funcs {
     ($(
         fn $name:ident(self $(,$arg:ident: $arg_ty:ty)*) -> $ret:ty
         => $lname:ident/$lfname:ident;
     )+) => {
-
-        /// Since core doesn't depend upon libm, this provides libm implementations
-        /// of float functions which are typically provided by the std library, when
-        /// the `std` feature is not enabled.
-        ///
-        /// For documentation see the respective functions in the std library.
         #[cfg(not(feature = "std"))]
         pub trait FloatFuncs : Sized + sealed::FloatFuncsSealed {
-            /// For documentation see <https://doc.rust-lang.org/std/primitive.f64.html#method.signum>
-            ///
-            /// Special implementation, because libm doesn't have it.
             fn signum(self) -> Self;
 
-            /// For documentation see <https://doc.rust-lang.org/std/primitive.f64.html#method.rem_euclid>
-            ///
-            /// Special implementation, because libm doesn't have it.
             fn rem_euclid(self, rhs: Self) -> Self;
 
             $(fn $name(self $(,$arg: $arg_ty)*) -> $ret;)+
@@ -137,28 +114,7 @@ define_float_funcs! {
     fn trunc(self) -> Self => trunc/truncf;
 }
 
-/// Adds convenience methods to `f32` and `f64`.
 pub trait FloatExt<T> {
-    /// Rounds to the nearest integer away from zero,
-    /// unless the provided value is already an integer.
-    ///
-    /// It is to `ceil` what `trunc` is to `floor`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::common::FloatExt;
-    ///
-    /// let f = 3.7_f64;
-    /// let g = 3.0_f64;
-    /// let h = -3.7_f64;
-    /// let i = -5.1_f32;
-    ///
-    /// assert_eq!(f.expand(), 4.0);
-    /// assert_eq!(g.expand(), 3.0);
-    /// assert_eq!(h.expand(), -4.0);
-    /// assert_eq!(i.expand(), -6.0);
-    /// ```
     fn expand(&self) -> T;
 }
 
@@ -176,17 +132,7 @@ impl FloatExt<f32> for f32 {
     }
 }
 
-/// Find real roots of cubic equation.
-///
-/// The implementation is not (yet) fully robust, but it does handle the case
-/// where `c3` is zero (in that case, solving the quadratic equation).
-///
-/// See: <https://momentsingraphics.de/CubicRoots.html>
-///
-/// That implementation is in turn based on Jim Blinn's "How to Solve a Cubic
-/// Equation", which is masterful.
-///
-/// Return values of x for which c0 + c1 x + c2 x² + c3 x³ = 0.
+#[must_use]
 pub fn solve_cubic(c0: f64, c1: f64, c2: f64, c3: f64) -> FixedVec<f64, 3> {
     let mut result = FixedVec::new();
     let c3_recip = c3.recip();
@@ -194,88 +140,89 @@ pub fn solve_cubic(c0: f64, c1: f64, c2: f64, c3: f64) -> FixedVec<f64, 3> {
     let scaled_c2 = c2 * (ONETHIRD * c3_recip);
     let scaled_c1 = c1 * (ONETHIRD * c3_recip);
     let scaled_c0 = c0 * c3_recip;
+
     if !(scaled_c0.is_finite() && scaled_c1.is_finite() && scaled_c2.is_finite()) {
-        // cubic coefficient is zero or nearly so.
+
         return solve_quadratic(c0, c1, c2).iter().copied().collect();
     }
-    let (c0, c1, c2) = (scaled_c0, scaled_c1, scaled_c2);
-    // (d0, d1, d2) is called "Delta" in article
-    let d0 = (-c2).mul_add(c2, c1);
-    let d1 = (-c1).mul_add(c2, c0);
-    let d2 = c2 * c0 - c1 * c1;
-    // d is called "Discriminant"
+
+    let (c0_2, c1_2, c2_2) = (scaled_c0, scaled_c1, scaled_c2);
+
+    let d0 = (-c2_2).mul_add(c2_2, c1_2);
+    let d1 = (-c1_2).mul_add(c2_2, c0_2);
+    let d2 = c2_2 * c0_2 - c1_2 * c1_2;
+
     let d = 4.0 * d0 * d2 - d1 * d1;
-    // de is called "Depressed.x", Depressed.y = d0
-    let de = (-2.0 * c2).mul_add(d0, d1);
-    // TODO: handle the cases where these intermediate results overflow.
+
+    let de = (-2.0 * c2_2).mul_add(d0, d1);
+
     if d < 0.0 {
         let sq = (-0.25 * d).sqrt();
         let r = -0.5 * de;
         let t1 = (r + sq).cbrt() + (r - sq).cbrt();
-        result.push(t1 - c2);
-    } else if d == 0.0 {
+        result.push(t1 - c2_2);
+    } else if ::core::matches!(::core::primitive::f64::classify(d), ::core::num::FpCategory::Zero) {
         let t1 = (-d0).sqrt().copysign(de);
-        result.push(t1 - c2);
-        result.push(-2.0 * t1 - c2);
+        result.push(t1 - c2_2);
+        result.push(-2.0 * t1 - c2_2);
     } else {
         let th = d.sqrt().atan2(-de) * ONETHIRD;
-        // (th_cos, th_sin) is called "CubicRoot"
+
         let (th_sin, th_cos) = th.sin_cos();
-        // (r0, r1, r2) is called "Root"
+
         let r0 = th_cos;
         let ss3 = th_sin * 3.0f64.sqrt();
         let r1 = 0.5 * (-th_cos + ss3);
         let r2 = 0.5 * (-th_cos - ss3);
         let t = 2.0 * (-d0).sqrt();
-        result.push(t.mul_add(r0, -c2));
-        result.push(t.mul_add(r1, -c2));
-        result.push(t.mul_add(r2, -c2));
+        result.push(t.mul_add(r0, -c2_2));
+        result.push(t.mul_add(r1, -c2_2));
+        result.push(t.mul_add(r2, -c2_2));
     }
+
     result
 }
 
-/// Find real roots of quadratic equation.
-///
-/// Return values of x for which c0 + c1 x + c2 x² = 0.
-///
-/// This function tries to be quite numerically robust. If the equation
-/// is nearly linear, it will return the root ignoring the quadratic term;
-/// the other root might be out of representable range. In the degenerate
-/// case where all coefficients are zero, so that all values of x satisfy
-/// the equation, a single `0.0` is returned.
+#[must_use]
 pub fn solve_quadratic(c0: f64, c1: f64, c2: f64) -> FixedVec<f64, 2> {
     let mut result = FixedVec::new();
     let sc0 = c0 * c2.recip();
     let sc1 = c1 * c2.recip();
+
     if !sc0.is_finite() || !sc1.is_finite() {
-        // c2 is zero or very small, treat as linear eqn
+
         let root = -c0 / c1;
+
         if root.is_finite() {
             result.push(root);
-        } else if c0 == 0.0 && c1 == 0.0 {
-            // Degenerate case
+        } else if ::core::matches!(::core::primitive::f64::classify(c0), ::core::num::FpCategory::Zero) && ::core::matches!(::core::primitive::f64::classify(c1), ::core::num::FpCategory::Zero) {
+
             result.push(0.0);
         }
+
         return result;
     }
+
     let arg = sc1 * sc1 - 4. * sc0;
     let root1 = if !arg.is_finite() {
-        // Likely, calculation of sc1 * sc1 overflowed. Find one root
-        // using sc1 x + x² = 0, other root as sc0 / root1.
+
+
         -sc1
     } else {
         if arg < 0.0 {
             return result;
-        } else if arg == 0.0 {
+        } else if ::core::matches!(::core::primitive::f64::classify(arg), ::core::num::FpCategory::Zero) {
             result.push(-0.5 * sc1);
             return result;
         }
-        // See https://math.stackexchange.com/questions/866331
+
+
         -0.5 * (sc1 + arg.sqrt().copysign(sc1))
     };
     let root2 = sc0 / root1;
+
     if root2.is_finite() {
-        // Sort just to be friendly and make results deterministic.
+
         if root2 > root1 {
             result.push(root1);
             result.push(root2);
@@ -286,79 +233,82 @@ pub fn solve_quadratic(c0: f64, c1: f64, c2: f64) -> FixedVec<f64, 2> {
     } else {
         result.push(root1);
     }
+
     result
 }
 
-/// Compute epsilon relative to coefficient.
-///
-/// A helper function from the Orellana and De Michele paper.
+#[must_use]
 fn eps_rel(raw: f64, a: f64) -> f64 {
-    if a == 0.0 {
+    if ::core::matches!(::core::primitive::f64::classify(a), ::core::num::FpCategory::Zero) {
         raw.abs()
     } else {
         ((raw - a) / a).abs()
     }
 }
 
-/// Find real roots of a quartic equation.
-///
-/// This is a fairly literal implementation of the method described in:
-/// Algorithm 1010: Boosting Efficiency in Solving Quartic Equations with
-/// No Compromise in Accuracy, Orellana and De Michele, ACM
-/// Transactions on Mathematical Software, Vol. 46, No. 2, May 2020.
+#[must_use]
 pub fn solve_quartic(c0: f64, c1: f64, c2: f64, c3: f64, c4: f64) -> FixedVec<f64, 4> {
-    if c4 == 0.0 {
+    if ::core::matches!(::core::primitive::f64::classify(c4), ::core::num::FpCategory::Zero) {
         return solve_cubic(c0, c1, c2, c3).iter().copied().collect();
     }
-    if c0 == 0.0 {
-        // Note: appends 0 root at end, doesn't sort. We might want to do that.
+
+    if ::core::matches!(::core::primitive::f64::classify(c0), ::core::num::FpCategory::Zero) {
+
         return solve_cubic(c1, c2, c3, c4)
             .iter()
             .copied()
             .chain(Some(0.0))
             .collect();
     }
+
     let a = c3 / c4;
     let b = c2 / c4;
     let c = c1 / c4;
     let d = c0 / c4;
-    if let Some(result) = solve_quartic_inner(a, b, c, d, false) {
-        return result;
+
+    match solve_quartic_inner(a, b, c, d, false) {
+        Some(result) => {
+            return result;
+        },
+        ::core::option::Option::None => {},
     }
-    // Do polynomial rescaling
+
+
     const K_Q: f64 = 7.16e76;
+
     for rescale in [false, true] {
-        if let Some(result) = solve_quartic_inner(
-            a / K_Q,
-            b / K_Q.powi(2),
-            c / K_Q.powi(3),
-            d / K_Q.powi(4),
-            rescale,
-        ) {
-            return result.iter().map(|x| x * K_Q).collect();
+        {
+            match solve_quartic_inner(
+                    a / K_Q,
+                    b / K_Q.powi(2),
+                    c / K_Q.powi(3),
+                    d / K_Q.powi(4),
+                    rescale,
+                ) {
+                Some(result) => {
+                    return result.iter().map(|x| x * K_Q).collect();
+                },
+                ::core::option::Option::None => {},
+            };
         }
     }
-    // Overflow happened, just return no roots.
-    //println!("overflow, no roots returned");
+
+
+
     FixedVec::default()
 }
 
+#[must_use]
 fn solve_quartic_inner(a: f64, b: f64, c: f64, d: f64, rescale: bool) -> Option<FixedVec<f64, 4>> {
     factor_quartic_inner(a, b, c, d, rescale).map(|quadratics| {
         quadratics
             .iter()
-            .flat_map(|(a, b)| solve_quadratic(*b, *a, 1.0))
+            .flat_map(|(a_2, b_2)| solve_quadratic(*b_2, *a_2, 1.0))
             .collect()
     })
 }
 
-/// Factor a quartic into two quadratics.
-///
-/// Attempt to factor a quartic equation into two quadratic equations. Returns `None` either if there
-/// is overflow (in which case rescaling might succeed) or the factorization would result in
-/// complex coefficients.
-///
-/// Discussion question: distinguish the two cases in return value?
+#[must_use]
 pub fn factor_quartic_inner(
     a: f64,
     b: f64,
@@ -386,6 +336,7 @@ pub fn factor_quartic_inner(
     let g_prime;
     let h_prime;
     const K_C: f64 = 3.49e102;
+
     if rescale {
         let a_prime_s = a_prime / K_C;
         let b_prime_s = b_prime / K_C;
@@ -404,15 +355,17 @@ pub fn factor_quartic_inner(
                 - c_prime.powi(2)
                 - a_prime.powi(2) * d_prime;
     }
+
     if !(g_prime.is_finite() && h_prime.is_finite()) {
         return None;
     }
+
     let phi = depressed_cubic_dominant(g_prime, h_prime);
-    let phi = if rescale { phi * K_C } else { phi };
+    let phi_2 = if rescale { phi * K_C } else { phi };
     let l_1 = a * 0.5;
-    let l_3 = (1. / 6.) * b + 0.5 * phi;
+    let l_3 = (1. / 6.) * b + 0.5 * phi_2;
     let delt_2 = c - a * l_3;
-    let d_2_cand_1 = (2. / 3.) * b - phi - l_1 * l_1;
+    let d_2_cand_1 = (2. / 3.) * b - phi_2 - l_1 * l_1;
     let l_2_cand_1 = 0.5 * delt_2 / d_2_cand_1;
     let l_2_cand_2 = 2. * (d - l_3 * l_3) / delt_2;
     let d_2_cand_2 = 0.5 * delt_2 / l_2_cand_2;
@@ -421,6 +374,7 @@ pub fn factor_quartic_inner(
     let mut d_2_best = 0.0;
     let mut l_2_best = 0.0;
     let mut eps_l_best = 0.0;
+
     for (i, (d_2, l_2)) in [
         (d_2_cand_1, l_2_cand_1),
         (d_2_cand_2, l_2_cand_2),
@@ -433,37 +387,42 @@ pub fn factor_quartic_inner(
         let eps_1 = eps_rel(2. * (d_2 * l_2 + l_1 * l_3), c);
         let eps_2 = eps_rel(d_2 * l_2 * l_2 + l_3 * l_3, d);
         let eps_l = eps_0 + eps_1 + eps_2;
+
         if i == 0 || eps_l < eps_l_best {
             d_2_best = *d_2;
             l_2_best = *l_2;
             eps_l_best = eps_l;
         }
     }
+
     let d_2 = d_2_best;
     let l_2 = l_2_best;
     let mut alpha_1;
     let mut beta_1;
     let mut alpha_2;
     let mut beta_2;
-    //println!("phi = {}, d_2 = {}", phi, d_2);
+
     if d_2 < 0.0 {
         let sq = (-d_2).sqrt();
         alpha_1 = l_1 + sq;
         beta_1 = l_3 + sq * l_2;
         alpha_2 = l_1 - sq;
         beta_2 = l_3 - sq * l_2;
+
         if beta_2.abs() < beta_1.abs() {
             beta_2 = d / beta_1;
         } else if beta_2.abs() > beta_1.abs() {
             beta_1 = d / beta_2;
         }
+
         let cands;
-        if alpha_1.abs() != alpha_2.abs() {
+
+        if <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&alpha_1.abs(), &alpha_2.abs()) != ::core::option::Option::Some(::core::cmp::Ordering::Equal) {
             if alpha_1.abs() < alpha_2.abs() {
                 let a1_cand_1 = (c - beta_1 * alpha_2) / beta_2;
                 let a1_cand_2 = (b - beta_2 - beta_1) / alpha_2;
                 let a1_cand_3 = a - alpha_2;
-                // Note: cand 3 is first because it is infallible, simplifying logic
+
                 cands = [
                     (a1_cand_3, alpha_2),
                     (a1_cand_1, alpha_2),
@@ -479,10 +438,13 @@ pub fn factor_quartic_inner(
                     (alpha_1, a2_cand_2),
                 ];
             }
+
             let mut eps_q_best = 0.0;
+
             for (i, (a1, a2)) in cands.iter().enumerate() {
                 if a1.is_finite() && a2.is_finite() {
                     let eps_q = calc_eps_q(*a1, beta_1, *a2, beta_2);
+
                     if i == 0 || eps_q < eps_q_best {
                         alpha_1 = *a1;
                         alpha_2 = *a2;
@@ -491,31 +453,36 @@ pub fn factor_quartic_inner(
                 }
             }
         }
-    } else if d_2 == 0.0 {
+    } else if ::core::matches!(::core::primitive::f64::classify(d_2), ::core::num::FpCategory::Zero) {
         let d_3 = d - l_3 * l_3;
         alpha_1 = l_1;
         beta_1 = l_3 + (-d_3).sqrt();
         alpha_2 = l_1;
         beta_2 = l_3 - (-d_3).sqrt();
+
         if beta_1.abs() > beta_2.abs() {
             beta_2 = d / beta_1;
         } else if beta_2.abs() > beta_1.abs() {
             beta_1 = d / beta_2;
         }
-        // TODO: handle case d_2 is very small?
+
+
     } else {
-        // This case means no real roots; in the most general case we might want
-        // to factor into quadratic equations with complex coefficients.
+
+
         return None;
     }
-    // Newton-Raphson iteration on alpha/beta coeff's.
+
+
     let mut eps_t = calc_eps_t(alpha_1, beta_1, alpha_2, beta_2);
+
     for _ in 0..8 {
-        //println!("a1 {} b1 {} a2 {} b2 {}", alpha_1, beta_1, alpha_2, beta_2);
-        //println!("eps_t = {:e}", eps_t);
-        if eps_t == 0.0 {
+
+
+        if ::core::matches!(::core::primitive::f64::classify(eps_t), ::core::num::FpCategory::Zero) {
             break;
         }
+
         let f_0 = beta_1 * beta_2 - d;
         let f_1 = beta_1 * alpha_2 + alpha_1 * beta_2 - c;
         let f_2 = beta_1 + alpha_1 * alpha_2 + beta_2 - b;
@@ -523,9 +490,11 @@ pub fn factor_quartic_inner(
         let c_1 = alpha_1 - alpha_2;
         let det_j = beta_1 * beta_1 - beta_1 * (alpha_2 * c_1 + 2. * beta_2)
             + beta_2 * (alpha_1 * c_1 + beta_2);
-        if det_j == 0.0 {
+
+        if ::core::matches!(::core::primitive::f64::classify(det_j), ::core::num::FpCategory::Zero) {
             break;
         }
+
         let inv = det_j.recip();
         let c_2 = beta_2 - beta_1;
         let c_3 = beta_1 * alpha_2 - alpha_1 * beta_2;
@@ -544,7 +513,7 @@ pub fn factor_quartic_inner(
         let a2 = alpha_2 - inv * dz_2;
         let b2 = beta_2 - inv * dz_3;
         let new_eps_t = calc_eps_t(a1, b1, a2, b2);
-        // We break if the new eps is equal, paper keeps going
+
         if new_eps_t < eps_t {
             alpha_1 = a1;
             beta_1 = b1;
@@ -552,18 +521,15 @@ pub fn factor_quartic_inner(
             beta_2 = b2;
             eps_t = new_eps_t;
         } else {
-            //println!("new_eps_t got worse: {:e}", new_eps_t);
+
             break;
         }
     }
+
     Some([(alpha_1, beta_1), (alpha_2, beta_2)].into())
 }
 
-/// Dominant root of depressed cubic x^3 + gx + h = 0.
-///
-/// Section 2.2 of Orellana and De Michele.
-// Note: some of the techniques in here might be useful to improve the
-// cubic solver, and vice versa.
+#[must_use]
 fn depressed_cubic_dominant(g: f64, h: f64) -> f64 {
     let q = (-1. / 3.) * g;
     let r = 0.5 * h;
@@ -575,13 +541,14 @@ fn depressed_cubic_dominant(g: f64, h: f64) -> f64 {
     } else {
         Some(q.signum() * ((r / q).powi(2) / q - 1.0))
     };
-    if k.is_some() && r == 0.0 {
+
+    if k.is_some() && ::core::matches!(::core::primitive::f64::classify(r), ::core::num::FpCategory::Zero) {
         if g > 0.0 {
             phi_0 = 0.0;
         } else {
             phi_0 = (-g).sqrt();
         }
-    } else if k.map(|k| k < 0.0).unwrap_or_else(|| r * r < q.powi(3)) {
+    } else if k.map(|k_2| k_2 < 0.0).unwrap_or_else(|| r * r < q.powi(3)) {
         let t = if k.is_some() {
             r / q / q.sqrt()
         } else {
@@ -589,90 +556,60 @@ fn depressed_cubic_dominant(g: f64, h: f64) -> f64 {
         };
         phi_0 = -2. * q.sqrt() * (t.abs().acos() * (1. / 3.)).cos().copysign(t);
     } else {
-        let a = if let Some(k) = k {
-            if q.abs() < r.abs() {
-                -r * (1. + k.sqrt())
-            } else {
-                -r - (q.abs().sqrt() * q * k.sqrt()).copysign(r)
-            }
-        } else {
-            -r - (r * r - q.powi(3)).sqrt().copysign(r)
+        let a = match k {
+            Some(k_3) => {
+                if q.abs() < r.abs() {
+                    -r * (1. + k_3.sqrt())
+                } else {
+                    -r - (q.abs().sqrt() * q * k_3.sqrt()).copysign(r)
+                }
+            },
+            ::core::option::Option::None => {
+                -r - (r * r - q.powi(3)).sqrt().copysign(r)
+            },
         }
         .cbrt();
-        let b = if a == 0.0 { 0.0 } else { q / a };
+        let b = if ::core::matches!(::core::primitive::f64::classify(a), ::core::num::FpCategory::Zero) { 0.0 } else { q / a };
         phi_0 = a + b;
     }
-    // Refine with Newton-Raphson iteration
+
+
     let mut x = phi_0;
     let mut f = (x * x + g) * x + h;
-    //println!("g = {:e}, h = {:e}, x = {:e}, f = {:e}", g, h, x, f);
+
     const EPS_M: f64 = 2.22045e-16;
+
     if f.abs() < EPS_M * x.powi(3).max(g * x).max(h) {
         return x;
     }
+
     for _ in 0..8 {
         let delt_f = 3. * x * x + g;
-        if delt_f == 0.0 {
+
+        if ::core::matches!(::core::primitive::f64::classify(delt_f), ::core::num::FpCategory::Zero) {
             break;
         }
+
         let new_x = x - f / delt_f;
         let new_f = (new_x * new_x + g) * new_x + h;
-        //println!("delt_f = {:e}, new_f = {:e}", delt_f, new_f);
-        if new_f == 0.0 {
+
+        if ::core::matches!(::core::primitive::f64::classify(new_f), ::core::num::FpCategory::Zero) {
             return new_x;
         }
+
         if new_f.abs() >= f.abs() {
             break;
         }
+
         x = new_x;
         f = new_f;
     }
+
     x
 }
 
-/// Solve an arbitrary function for a zero-crossing.
-///
-/// This uses the [ITP method], as described in the paper
-/// [An Enhancement of the Bisection Method Average Performance Preserving Minmax Optimality].
-///
-/// The values of `ya` and `yb` are given as arguments rather than
-/// computed from `f`, as the values may already be known, or they may
-/// be less expensive to compute as special cases.
-///
-/// It is assumed that `ya < 0.0` and `yb > 0.0`, otherwise unexpected
-/// results may occur.
-///
-/// The value of `epsilon` must be larger than 2^-63 times `b - a`,
-/// otherwise integer overflow may occur. The `a` and `b` parameters
-/// represent the lower and upper bounds of the bracket searched for a
-/// solution.
-///
-/// The ITP method has tuning parameters. This implementation hardwires
-/// k2 to 2, both because it avoids an expensive floating point
-/// exponentiation, and because this value has been tested to work well
-/// with curve fitting problems.
-///
-/// The `n0` parameter controls the relative impact of the bisection and
-/// secant components. When it is 0, the number of iterations is
-/// guaranteed to be no more than the number required by bisection (thus,
-/// this method is strictly superior to bisection). However, when the
-/// function is smooth, a value of 1 gives the secant method more of a
-/// chance to engage, so the average number of iterations is likely
-/// lower, though there can be one more iteration than bisection in the
-/// worst case.
-///
-/// The `k1` parameter is harder to characterize, and interested users
-/// are referred to the paper, as well as encouraged to do empirical
-/// testing. To match the paper, a value of `0.2 / (b - a)` is
-/// suggested, and this is confirmed to give good results.
-///
-/// When the function is monotonic, the returned result is guaranteed to
-/// be within `epsilon` of the zero crossing. For more detailed analysis,
-/// again see the paper.
-///
-/// [ITP method]: https://en.wikipedia.org/wiki/ITP_Method
-/// [An Enhancement of the Bisection Method Average Performance Preserving Minmax Optimality]: https://dl.acm.org/doi/10.1145/3423597
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn solve_itp(
     mut f: impl FnMut(f64) -> f64,
     a: f64,
@@ -684,19 +621,14 @@ pub fn solve_itp(
     yb: f64,
 ) -> f64 {
     use core::convert::Infallible;
-    let (a, b) = solve_itp_fallible(|x| Ok::<_, Infallible>(f(x)), a, b, epsilon, n0, k1, ya, yb)
-        .expect("Infallible `f` never returns `Err`");
+    let (a_2, b_2) = match solve_itp_fallible(|x| Ok::<_, Infallible>(f(x)), a, b, epsilon, n0, k1, ya, yb) { ::core::result::Result::Ok(_explicit_value) => _explicit_value, ::core::result::Result::Err(_explicit_error) => match _explicit_error {} };
 
-    // Return the midpoint of the bracket returned by `solve_itp_fallible`. If that found an exact
-    // zero, it returns `(a, a)`, and the following will result in exactly `a` (except for harmless
-    // negative zero subtlety or when `a + b` overflows ~1e308).
-    0.5 * (a + b)
+
+
+
+    0.5 * (a_2 + b_2)
 }
 
-/// A variant ITP solver that allows fallible functions.
-///
-/// Another difference: it returns the bracket that contains the root,
-/// which may be important if the function has a discontinuity.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_itp_fallible<E>(
     mut f: impl FnMut(f64) -> Result<f64, E>,
@@ -709,14 +641,15 @@ pub(crate) fn solve_itp_fallible<E>(
     mut yb: f64,
 ) -> Result<(f64, f64), E> {
     let n1_2 = (((b - a) / epsilon).log2().ceil() - 1.0).max(0.0) as usize;
-    let nmax = n0 + n1_2;
+    let nmax = (::core::num::Wrapping(n0) + ::core::num::Wrapping(n1_2)).0;
     let mut scaled_epsilon = epsilon * (1u64 << nmax) as f64;
+
     while b - a > 2.0 * epsilon {
         let x1_2 = 0.5 * (a + b);
         let r = scaled_epsilon - 0.5 * (b - a);
         let xf = (yb * a - ya * b) / (yb - ya);
         let sigma = x1_2 - xf;
-        // This has k2 = 2 hardwired for efficiency.
+
         let delta = k1 * (b - a).powi(2);
         let xt = if delta <= (x1_2 - xf).abs() {
             xf + delta.copysign(sigma)
@@ -729,6 +662,7 @@ pub(crate) fn solve_itp_fallible<E>(
             x1_2 - r.copysign(sigma)
         };
         let yitp = f(xitp)?;
+
         if yitp > 0.0 {
             b = xitp;
             yb = yitp;
@@ -738,13 +672,15 @@ pub(crate) fn solve_itp_fallible<E>(
         } else {
             return Ok((xitp, xitp));
         }
+
         scaled_epsilon *= 0.5;
     }
+
     Ok((a, b))
 }
 
-// Tables of Legendre-Gauss quadrature coefficients, adapted from:
-// <https://pomax.github.io/bezierinfo/legendre-gauss.html>
+
+
 
 pub const GAUSS_LEGENDRE_COEFFS_3: &[(f64, f64)] = &[
     (0.8888888888888888, 0.0000000000000000),
@@ -849,7 +785,7 @@ pub const GAUSS_LEGENDRE_COEFFS_16: &[(f64, f64)] = &[
     (0.0271524594117541, 0.9894009349916499),
 ];
 
-// Just the positive x_i values.
+
 pub const GAUSS_LEGENDRE_COEFFS_16_HALF: &[(f64, f64)] = &[
     (0.1894506104550685, 0.0950125098376374),
     (0.1826034150449236, 0.2816035507792589),
@@ -1002,9 +938,9 @@ mod tests {
 
     #[test]
     fn test_solve_quartic() {
-        // These test cases are taken from Orellana and De Michele paper (Table 1).
+
         fn test_with_roots(coeffs: [f64; 4], roots: &[f64], rel_err: f64) {
-            // Note: in paper, coefficients are in decreasing order.
+
             let mut actual = solve_quartic(coeffs[3], coeffs[2], coeffs[1], coeffs[0], 1.0);
             actual.sort_by(f64::total_cmp);
             assert_eq!(actual.len(), roots.len());
@@ -1031,57 +967,57 @@ mod tests {
             test_vieta_roots(x1, x2, x3, x4, &[x1, x2, x3, x4], rel_err);
         }
 
-        // case 1
+
         test_vieta(1., 1e3, 1e6, 1e9, 1e-16);
-        // case 2
+
         test_vieta(2., 2.001, 2.002, 2.003, 1e-6);
-        // case 3
+
         test_vieta(1e47, 1e49, 1e50, 1e53, 2e-16);
-        // case 4
+
         test_vieta(-1., 1., 2., 1e14, 1e-16);
-        // case 5
+
         test_vieta(-2e7, -1., 1., 1e7, 1e-16);
-        // case 6
+
         test_with_roots(
             [-9000002.0, -9999981999998.0, 19999982e6, -2e13],
             &[-1e6, 1e7],
             1e-16,
         );
-        // case 7
+
         test_with_roots(
             [2000011.0, 1010022000028.0, 11110056e6, 2828e10],
             &[-7., -4.],
             1e-16,
         );
-        // case 8
+
         test_with_roots(
             [-100002011.0, 201101022001.0, -102200111000011.0, 11000011e8],
             &[11., 1e8],
             1e-16,
         );
-        // cases 9-13 have no real roots
-        // case 14
+
+
         test_vieta_roots(1000., 1000., 1000., 1000., &[1000., 1000.], 1e-16);
-        // case 15
+
         test_vieta_roots(1e-15, 1000., 1000., 1000., &[1e-15, 1000., 1000.], 1e-15);
-        // case 16 no real roots
-        // case 17
+
+
         test_vieta(10000., 10001., 10010., 10100., 1e-6);
-        // case 19
+
         test_vieta_roots(1., 1e30, 1e30, 1e44, &[1., 1e30, 1e44], 1e-16);
-        // case 20
-        // FAILS, error too big
+
+
         test_vieta(1., 1e7, 1e7, 1e14, 1e-7);
-        // case 21 doesn't pick up double root
-        // case 22
+
+
         test_vieta(1., 10., 1e152, 1e154, 3e-16);
-        // case 23
+
         test_with_roots(
             [1., 1., 3. / 8., 1e-3],
             &[-0.497314148060048, -0.00268585193995149],
             2e-15,
         );
-        // case 24
+
         const S: f64 = 1e30;
         test_with_roots(
             [-(1. + 1. / S), 1. / S - S * S, S * S + S, -S],

@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::path::PathBuf;
 
 use console_core_never::Never;
 use console_input_controller::clock::{Instant, Seconds};
@@ -27,16 +26,7 @@ pub type Go = LegionGo<World, TestClock>;
 
 pub type Failure = Box<dyn Error>;
 
-pub fn root() -> Result<PathBuf, Never> {
-  let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&from),
-  ) {
-    Ok(found) => Ok(found),
-    Err(_not_there) => Ok(from),
-  }
-}
+pub use super::workspace::root;
 
 pub fn go(profile: &str) -> Result<Go, Failure> {
   let seen = load_capture()?;

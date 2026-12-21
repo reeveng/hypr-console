@@ -88,7 +88,7 @@ impl From<Mounted> for Orientation {
 }
 
 enum Placement {
-  Corner,
+  Frame,
   Center,
 }
 
@@ -160,7 +160,7 @@ impl Screen<'static> {
 
     (!(base == 0 || !base.is_multiple_of(PIXEL_BYTES)))
       .then_some(())
-      .ok_or_else(|| ScreenError::InvalidFramebuffer)?;
+      .ok_or(ScreenError::InvalidFramebuffer)?;
 
     let covered = count
       .checked_mul(PIXEL_BYTES)
@@ -181,7 +181,10 @@ impl Panel {
   }
 
   fn size(&self) -> Result<Size<u64>, Never> {
-    Ok(Size { width: self.width.0, height: self.height.0 })
+    Ok(Size {
+      width: self.width.0,
+      height: self.height.0,
+    })
   }
 
   fn pixels(&self) -> Result<u64, ScreenError> {
@@ -206,7 +209,10 @@ impl<'a> Screen<'a> {
     let orientation = Orientation::from(mounted);
     let Ok(transform) = mounted.transform();
     let Ok(picture) = transform.picture_size(size);
-    let Size { width: across, height: down } = picture;
+    let Size {
+      width: across,
+      height: down,
+    } = picture;
 
     let wanted = GLYPH
       .checked_mul(COLUMNS_WANTED)
@@ -275,7 +281,7 @@ impl<'a> Screen<'a> {
 
     self.draw_rows(
       size,
-      Placement::Corner,
+      Placement::Frame,
       0,
       rows.iter().map(|row| row.iter().copied()),
     )
@@ -319,7 +325,7 @@ impl<'a> Screen<'a> {
         width: u64::from(size.width),
         height: u64::from(size.height),
       },
-      Placement::Corner,
+      Placement::Frame,
       0,
       rows,
     )
@@ -382,7 +388,10 @@ impl<'a> Screen<'a> {
     first_row: u64,
     rows: impl IntoIterator<Item = impl IntoIterator<Item = u32>>,
   ) -> Result<Presentation, Never> {
-    let Size { width: wide, height: tall } = self.picture;
+    let Size {
+      width: wide,
+      height: tall,
+    } = self.picture;
     let Size { width, height } = size;
 
     match (width, height, width.cmp(&wide), height.cmp(&tall)) {
@@ -397,7 +406,7 @@ impl<'a> Screen<'a> {
 
     let fit = wide.div_euclid(width).min(tall.div_euclid(height));
     let (size_divisor, margin_divisor) = match placement {
-      Placement::Corner => (4, 1),
+      Placement::Frame => (4, 1),
       Placement::Center => (2, 2),
     };
     let scale = fit.div_euclid(size_divisor).max(1);

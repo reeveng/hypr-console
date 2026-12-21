@@ -50,7 +50,7 @@ enum Configured {
 }
 
 impl Database {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load_system_fonts<Dependency: FontSources>(
     &mut self,
   ) -> impl Effect<(), Never, Dependency> {

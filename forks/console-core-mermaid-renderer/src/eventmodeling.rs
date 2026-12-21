@@ -36,7 +36,6 @@ const BOX_TEXT_PADDING: f64 = 10.0;
 const TEXT_FONT_SIZE: f64 = 16.0;
 const HTML_LABEL_BBOX_LINE_HEIGHT: f64 = 19.0;
 
-/// Final XHTML terminals from the pinned `calculateTextProps` producer, indexed by box index.
 #[derive(Debug, Default)]
 pub(crate) struct EventModelingPreparedLabels {
     boxes: Vec<EventModelingPreparedHtmlLabel>,
@@ -464,12 +463,11 @@ fn find_next_available_index(
     boundary_min: i64,
     boundary_max: i64,
 ) -> i64 {
-    swimlanes
+    ::core::primitive::i64::wrapping_add(swimlanes
         .keys()
         .copied()
         .filter(|index| *index > boundary_min && *index < boundary_max)
-        .fold(boundary_min, i64::max)
-        + 1
+        .fold(boundary_min, i64::max), 1)
 }
 
 #[must_use]

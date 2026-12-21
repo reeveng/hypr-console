@@ -34,7 +34,7 @@ pub struct Limits {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refused {
+pub enum Rejection {
   GlobalLimit,
   ListenerLimit,
   Memory,
@@ -79,7 +79,7 @@ impl<const SLOTS: usize> Admission<SLOTS> {
     Ok(self.reserved)
   }
 
-  pub fn begin(&mut self, listener: Listener) -> Result<Permit, Refused> {
+  pub fn begin(&mut self, listener: Listener) -> Result<Permit, Rejection> {
     let request = Pending {
       listener,
       phase: Phase::HalfOpen,
@@ -97,10 +97,10 @@ impl<const SLOTS: usize> Admission<SLOTS> {
       }
     }
 
-    Err(Refused::Slots)
+    Err(Rejection::Slots)
   }
 
-  pub fn handshake_complete(&mut self, permit: Permit) -> Result<(), Refused> {
+  pub fn handshake_complete(&mut self, permit: Permit) -> Result<(), Rejection> {
     let current = self.lookup(permit, Phase::HalfOpen)?;
     let next = Pending {
       phase: Phase::WaitingToAccept,
@@ -110,22 +110,22 @@ impl<const SLOTS: usize> Admission<SLOTS> {
     let reserved = self.admit(next, refund)?;
     let slot = self.entry(&permit)?;
     let Ok(entry) = slot.occupied_mut();
-    let pending = entry.ok_or(Refused::StalePermit)?;
+    let pending = entry.ok_or(Rejection::StalePermit)?;
     *pending = next;
     self.reserved = reserved;
 
     Ok(())
   }
 
-  pub fn accept(&mut self, permit: Permit) -> Result<ByteCount, Refused> {
+  pub fn accept(&mut self, permit: Permit) -> Result<ByteCount, Rejection> {
     let _ready = self.lookup(permit, Phase::WaitingToAccept)?;
     self.release(permit)
   }
 
-  pub fn release(&mut self, permit: Permit) -> Result<ByteCount, Refused> {
+  pub fn release(&mut self, permit: Permit) -> Result<ByteCount, Rejection> {
     let slot = self.entry(&permit)?;
     let Ok(removed) = slot.remove(permit.generation, ());
-    let pending = removed.ok_or(Refused::StalePermit)?;
+    let pending = removed.ok_or(Rejection::StalePermit)?;
     let charge = match pending.phase {
       Phase::HalfOpen => self.limits.half_open.bytes_per_connection,
       Phase::WaitingToAccept => self.limits.waiting_to_accept.bytes_per_connection,
@@ -135,25 +135,25 @@ impl<const SLOTS: usize> Admission<SLOTS> {
     Ok(charge)
   }
 
-  fn entry(&mut self, permit: &Permit) -> Result<&mut OperationSlot<Pending>, Refused> {
+  fn entry(&mut self, permit: &Permit) -> Result<&mut OperationSlot<Pending>, Rejection> {
     let Ok(position) = index(permit.slot);
-    self.pending.get_mut(position).ok_or(Refused::StalePermit)
+    self.pending.get_mut(position).ok_or(Rejection::StalePermit)
   }
 
-  fn lookup(&self, permit: Permit, required: Phase) -> Result<Pending, Refused> {
+  fn lookup(&self, permit: Permit, required: Phase) -> Result<Pending, Rejection> {
     let Ok(position) = index(permit.slot);
-    let slot = self.pending.get(position).ok_or(Refused::StalePermit)?;
+    let slot = self.pending.get(position).ok_or(Rejection::StalePermit)?;
     let Ok(occupant) = slot.get(permit.generation);
 
-    let pending = occupant.ok_or(Refused::StalePermit)?;
+    let pending = occupant.ok_or(Rejection::StalePermit)?;
 
     match (pending.phase == required).then_some(*pending) {
       Some(matching) => Ok(matching),
-      None => Err(Refused::WrongPhase),
+      None => Err(Rejection::WrongPhase),
     }
   }
 
-  fn admit(&self, request: Pending, refund: ByteCount) -> Result<ByteCount, Refused> {
+  fn admit(&self, request: Pending, refund: ByteCount) -> Result<ByteCount, Rejection> {
     let mut total = 0_u64;
     let mut listener = 0_u64;
 
@@ -185,16 +185,16 @@ impl<const SLOTS: usize> Admission<SLOTS> {
     let bytes = self.reserved.0.saturating_sub(refund.0);
     let proposed = bytes
       .checked_add(limit.bytes_per_connection.0)
-      .ok_or(Refused::Memory)?;
+      .ok_or(Rejection::Memory)?;
 
     match (
       listener < limit.per_listener,
       total < limit.global,
       proposed <= self.limits.memory.0,
     ) {
-      (false, _, _) => Err(Refused::ListenerLimit),
-      (true, false, _) => Err(Refused::GlobalLimit),
-      (true, true, false) => Err(Refused::Memory),
+      (false, _, _) => Err(Rejection::ListenerLimit),
+      (true, false, _) => Err(Rejection::GlobalLimit),
+      (true, true, false) => Err(Rejection::Memory),
       (true, true, true) => Ok(ByteCount(proposed)),
     }
   }
@@ -221,23 +221,23 @@ mod tests {
   }
 
   #[test]
-  fn a_slow_listener_cannot_fill_the_global_backlog() -> Result<(), Refused> {
+  fn a_slow_listener_cannot_fill_the_global_backlog() -> Result<(), Rejection> {
     let Ok(mut admission) = admission::<4>(20);
     let first = Listener(1);
     let second = Listener(2);
     let third = Listener(3);
     let waiting = admission.begin(first)?;
-    assert_eq!(admission.begin(first), Err(Refused::ListenerLimit));
+    assert_eq!(admission.begin(first), Err(Rejection::ListenerLimit));
     let other = admission.begin(second)?;
-    assert_eq!(admission.begin(third), Err(Refused::GlobalLimit));
+    assert_eq!(admission.begin(third), Err(Rejection::GlobalLimit));
     admission.handshake_complete(waiting)?;
     admission.handshake_complete(other)?;
     let repeat = admission.begin(first)?;
     assert_eq!(
       admission.handshake_complete(repeat),
-      Err(Refused::ListenerLimit)
+      Err(Rejection::ListenerLimit)
     );
-    assert_eq!(admission.accept(repeat), Err(Refused::WrongPhase));
+    assert_eq!(admission.accept(repeat), Err(Rejection::WrongPhase));
     assert_eq!(admission.reserved(), Ok(ByteCount(20)));
     assert_eq!(admission.accept(other), Ok(ByteCount(8)));
     let third_pending = admission.begin(third)?;
@@ -251,15 +251,15 @@ mod tests {
   }
 
   #[test]
-  fn memory_refusal_and_stale_permits_leave_the_accounting_unchanged() -> Result<(), Refused> {
+  fn memory_refusal_and_stale_permits_leave_the_accounting_unchanged() -> Result<(), Rejection> {
     let Ok(mut admission) = admission::<2>(8);
     let first = admission.begin(Listener(1))?;
     let second = admission.begin(Listener(2))?;
-    assert_eq!(admission.handshake_complete(second), Err(Refused::Memory));
+    assert_eq!(admission.handshake_complete(second), Err(Rejection::Memory));
     assert_eq!(admission.reserved(), Ok(ByteCount(8)));
     assert_eq!(admission.release(first), Ok(ByteCount(4)));
     let current = admission.begin(Listener(1))?;
-    assert_eq!(admission.release(first), Err(Refused::StalePermit));
+    assert_eq!(admission.release(first), Err(Rejection::StalePermit));
     assert_eq!(admission.release(current), Ok(ByteCount(4)));
     admission.handshake_complete(second)?;
     assert_eq!(admission.accept(second), Ok(ByteCount(8)));
@@ -268,8 +268,8 @@ mod tests {
   }
 
   #[test]
-  fn a_full_accept_queue_keeps_handshakes_charged_until_they_are_released() -> Result<(), Refused>
-  {
+  fn a_full_accept_queue_keeps_handshakes_charged_until_they_are_released()
+  -> Result<(), Rejection> {
     let Ok(mut admission) = admission::<3>(32);
     let first = admission.begin(Listener(1))?;
     let second = admission.begin(Listener(2))?;
@@ -278,9 +278,9 @@ mod tests {
     let third = admission.begin(Listener(3))?;
     assert_eq!(
       admission.handshake_complete(third),
-      Err(Refused::GlobalLimit)
+      Err(Rejection::GlobalLimit)
     );
-    assert_eq!(admission.begin(Listener(4)), Err(Refused::Slots));
+    assert_eq!(admission.begin(Listener(4)), Err(Rejection::Slots));
     assert_eq!(admission.reserved(), Ok(ByteCount(20)));
     assert_eq!(admission.release(third), Ok(ByteCount(4)));
     assert_eq!(admission.accept(first), Ok(ByteCount(8)));

@@ -277,7 +277,6 @@ impl SvgShadowEffect {
         )
     }
 
-    /// The family supplies the actual shape's stroke envelope, including any miter joins.
     pub(crate) fn materialize_with_source_outsets(
         &self,
         resources: &ThemeResourcePolicy,
@@ -387,8 +386,6 @@ impl SvgShadowEffect {
         Ok(Some(MaterializedShadowEffect { region, outsets }))
     }
 
-    /// Materializes a filter in the path's local user-space coordinates. This is required for
-    /// line-like terminals whose object bounding box has a zero width or height.
     pub(crate) fn materialize_user_space(
         &self,
         resources: &ThemeResourcePolicy,

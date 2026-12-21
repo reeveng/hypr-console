@@ -38,7 +38,13 @@ fn curl_reply(output: &str) -> Result<Option<(&str, [&str; 4])>, Never> {
   let reply = output.rsplit_once('\n').and_then(|(detail, trailer)| {
     let mut fields = trailer.split('\t');
 
-    match (fields.next(), fields.next(), fields.next(), fields.next(), fields.next()) {
+    match (
+      fields.next(),
+      fields.next(),
+      fields.next(),
+      fields.next(),
+      fields.next(),
+    ) {
       (Some(status), Some(remaining), Some(reset), Some(retry), None) => {
         Some((detail, [status, remaining, reset, retry]))
       }
@@ -117,7 +123,7 @@ pub(super) fn decode(response: &[u8]) -> Result<GitHubRelease, UpdateError> {
 }
 
 enum Field<T> {
-  Missing,
+  Absent,
   Present(T),
 }
 
@@ -128,7 +134,7 @@ impl<T> Field<T> {
     A: MapAccess<'de>,
   {
     match self {
-      Self::Missing => {
+      Self::Absent => {
         let value = fields.next_value()?;
         *self = Self::Present(value);
         Ok(())
@@ -139,7 +145,7 @@ impl<T> Field<T> {
 
   fn required<E: Error>(self, name: &'static str) -> Result<T, E> {
     match self {
-      Self::Missing => Err(E::missing_field(name)),
+      Self::Absent => Err(E::missing_field(name)),
       Self::Present(value) => Ok(value),
     }
   }
@@ -148,7 +154,7 @@ impl<T> Field<T> {
 impl<T> Field<Option<T>> {
   fn optional(self) -> Result<Option<T>, Never> {
     Ok(match self {
-      Self::Missing => None,
+      Self::Absent => None,
       Self::Present(value) => value,
     })
   }
@@ -170,11 +176,11 @@ impl<'de> Visitor<'de> for ReleaseVisitor {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self::Value, A::Error> {
-    let mut immutable_field = Field::Missing;
-    let mut draft_field = Field::Missing;
-    let mut prerelease_field = Field::Missing;
-    let mut tag = Field::Missing;
-    let mut assets_field = Field::Missing;
+    let mut immutable_field = Field::Absent;
+    let mut draft_field = Field::Absent;
+    let mut prerelease_field = Field::Absent;
+    let mut tag = Field::Absent;
+    let mut assets_field = Field::Absent;
 
     for _ in 0..MAX_METADATA {
       let next = fields.next_key::<String>()?;
@@ -229,10 +235,10 @@ impl<'de> Visitor<'de> for AssetVisitor {
   }
 
   fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self::Value, A::Error> {
-    let mut name_field = Field::Missing;
-    let mut state_field = Field::Missing;
-    let mut digest_field = Field::Missing;
-    let mut size_field = Field::Missing;
+    let mut name_field = Field::Absent;
+    let mut state_field = Field::Absent;
+    let mut digest_field = Field::Absent;
+    let mut size_field = Field::Absent;
 
     for _ in 0..MAX_METADATA {
       let next = fields.next_key::<String>()?;
@@ -291,7 +297,10 @@ mod tests {
     let reply = format!("{error}\n\n403\t12\t\t");
     let Ok(fault) = http_fault(&reply, 1000);
 
-    assert_eq!(fault.to_string(), format!("GitHub release metadata: {error}"));
+    assert_eq!(
+      fault.to_string(),
+      format!("GitHub release metadata: {error}")
+    );
 
     Ok(())
   }

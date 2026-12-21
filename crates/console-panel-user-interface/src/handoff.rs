@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
+use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
@@ -51,6 +52,55 @@ const DISMISS: &str = "dismiss";
 pub use crate::completion::{ACCEPTED, DRAWN, FAILED, GONE};
 
 const NOTHING: &str = "-";
+
+pub const CLIPBOARD: &str = "console-clipboard";
+
+const ROUTES: &[(InternalProgram, &str)] = &[
+  (InternalProgram::Launcher, "launcher"),
+  (InternalProgram::SettingsPanel, "settings-panel"),
+  (InternalProgram::MusicPanel, "music-panel"),
+  (InternalProgram::NotificationsPanel, "notifications-panel"),
+  (InternalProgram::Clipboard, CLIPBOARD),
+  (InternalProgram::TaskManager, "console-task-manager"),
+  (InternalProgram::MappingPanel, "mapping-panel"),
+  (InternalProgram::Calculator, "calculator"),
+  (InternalProgram::CalendarPanel, "calendar-panel"),
+  (InternalProgram::ForecastPanel, "forecast-panel"),
+  (InternalProgram::Update, "console-update"),
+];
+
+#[doc = "Only route known panel invocations. Other paths and command-line operations run normally."]
+pub fn resident_panel(
+  program: &str,
+  arguments: &[String],
+) -> Result<Option<&'static str>, Never> {
+  let route = ROUTES.iter().find(|(internal, _)| {
+    let Ok(name) = internal.name();
+    let Ok(path) = internal.path();
+
+    program == name || program == path
+  });
+  let (internal, who) = match route {
+    Some(route_2) => route_2,
+    None => return Ok(None),
+  };
+
+  Ok(match (internal, arguments) {
+    (InternalProgram::Update, [flag]) => (flag == "--prompt").then_some(*who),
+    (InternalProgram::Update, _) => None,
+    (_, []) => Some(*who),
+    (InternalProgram::Launcher, [flag]) => (flag == "--keep").then_some(*who),
+    (InternalProgram::Launcher, [flag, _]) => (flag == "--place").then_some(*who),
+    (InternalProgram::MappingPanel, [flag]) => (flag == "--first").then_some(*who),
+    (
+      InternalProgram::SettingsPanel
+      | InternalProgram::NotificationsPanel
+      | InternalProgram::ForecastPanel,
+      [tab],
+    ) => (!tab.starts_with('-')).then_some(*who),
+    _ => None,
+  })
+}
 
 pub trait HandoffServices {
   type Places: Locations;
@@ -129,6 +179,7 @@ pub struct Request {
 pub enum HostRequest {
   StandIn(Request),
   Resident(Request),
+  BarReady,
   Dismiss,
 }
 
@@ -139,12 +190,10 @@ pub fn read_host(line: &str) -> Result<Option<HostRequest>, Never> {
 
       Ok(request.map(HostRequest::Resident))
     }
-    None => match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(line),
-      &::core::convert::identity(DISMISS),
-    ) {
-      ::core::cmp::Ordering::Equal => Ok(Some(HostRequest::Dismiss)),
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
+    None => match line {
+      DISMISS => Ok(Some(HostRequest::Dismiss)),
+      "bar-ready" => Ok(Some(HostRequest::BarReady)),
+      _ => {
         let Ok(request) = read(line);
 
         Ok(request.map(HostRequest::StandIn))
@@ -153,11 +202,21 @@ pub fn read_host(line: &str) -> Result<Option<HostRequest>, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_resident<Dependency: HandoffServices>(
   identity: (&str, &str),
   arguments: &[String],
 ) -> impl Effect<(), io::Error, Dependency> {
+  request_resident(identity, arguments).map(drop)
+}
+
+#[doc = "The host closes this nonblocking stream after handling the request."]
+#[doc = "Watch for EOF before checking visibility. Dropping the stream does not cancel the request."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn request_resident<Dependency: HandoffServices>(
+  identity: (&str, &str),
+  arguments: &[String],
+) -> impl Effect<UnixStream, io::Error, Dependency> {
   move |services: &mut Dependency| open_on_host(identity, arguments, services)
 }
 
@@ -165,7 +224,7 @@ fn open_on_host(
   (who, from): (&str, &str),
   arguments: &[String],
   services: &mut impl HandoffServices,
-) -> io::Result<()> {
+) -> io::Result<UnixStream> {
   let Ok(pressed) = LocalTiming::run(console_response_times::press_stamp());
   let Ok(tells) = crate::description::where_to();
   let Ok(said) = serialize(&Request {
@@ -180,13 +239,20 @@ fn open_on_host(
   send_to_host(&format!("{RESIDENT}{said}\n"), services)
 }
 
-#[must_use]
-pub(crate) fn dismiss_resident<Dependency: HandoffServices>()
--> impl Effect<(), io::Error, Dependency> {
-  |services: &mut Dependency| send_to_host(concat!("dismiss", "\n"), services)
+#[doc = "The status bar has reserved its part of the screen. Refresh the host's"]
+#[doc = "opening geometry without opening, closing or selecting a panel."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn bar_ready<Dependency: HandoffServices>() -> impl Effect<(), io::Error, Dependency> {
+  |services: &mut Dependency| send_to_host("bar-ready\n", services).map(drop)
 }
 
-fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result<()> {
+#[must_use = "this effect does nothing until it is run"]
+pub(crate) fn dismiss_resident<Dependency: HandoffServices>()
+-> impl Effect<(), io::Error, Dependency> {
+  |services: &mut Dependency| send_to_host(concat!("dismiss", "\n"), services).map(drop)
+}
+
+fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result<UnixStream> {
   check_request(packet)?;
   let Ok(path) = resident_where().run(services.places());
   let at = path.ok_or(std::io::ErrorKind::NotFound)?;
@@ -198,7 +264,7 @@ fn send_to_host(packet: &str, services: &mut impl HandoffServices) -> io::Result
     &::core::convert::identity(written),
     &::core::convert::identity(length),
   ) {
-    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Equal => Ok(socket),
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
       Err(std::io::Error::from(std::io::ErrorKind::WriteZero))
     }
@@ -226,7 +292,7 @@ pub enum DrawnBy {
   Here,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     console_core_places::application_runtime()
@@ -235,7 +301,7 @@ pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, De
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn resident_where<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency>
 {
   |places: &mut Dependency| {
@@ -418,7 +484,7 @@ fn plain(said: &str) -> Result<String, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stood_in<Dependency: HandoffServices>(
   who: &str,
   arguments: &[String],
@@ -454,7 +520,7 @@ fn stand_in(
   Ok(drawn)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stood_in_at<Dependency: HandoffServices>(
   at: &Path,
   who: &str,
@@ -480,7 +546,7 @@ pub fn stood_in_at<Dependency: HandoffServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn request<Dependency: HandoffServices>(
   at: &Path,
   who: &str,
@@ -728,6 +794,40 @@ fn no_longer_answering() -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_bar_geometry_notice_is_separate_from_a_toggle() {
+    assert!(matches!(
+      super::read_host("bar-ready"),
+      Ok(Some(super::HostRequest::BarReady))
+    ));
+    assert!(matches!(super::read_host("bar-ready launcher"), Ok(None)));
+    assert!(matches!(
+      super::read_host("dismiss"),
+      Ok(Some(super::HostRequest::Dismiss))
+    ));
+  }
+
+  #[test]
+  fn command_line_actions_and_unrelated_paths_are_left_to_the_executable() {
+    let Ok(clipboard) = InternalProgram::Clipboard.path();
+    let Ok(update) = InternalProgram::Update.name();
+    assert_eq!(
+      resident_panel(clipboard, &["--read-text".to_owned()]),
+      Ok(None)
+    );
+    assert_eq!(resident_panel(update, &[]), Ok(None));
+    assert_eq!(resident_panel("/somewhere/launcher", &[]), Ok(None));
+    assert_eq!(resident_panel("launcher", &["--help".to_owned()]), Ok(None));
+    assert_eq!(
+      resident_panel("launcher", &["--place".to_owned(), "center".to_owned()]),
+      Ok(Some("launcher"))
+    );
+    assert_eq!(
+      resident_panel("settings-panel", &["Sound".to_owned()]),
+      Ok(Some("settings-panel"))
+    );
+  }
 
   fn sample_request(arguments: &[&str]) -> Result<Request, Never> {
     Ok(Request {

@@ -35,33 +35,24 @@ mod resolver;
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 mod system;
 
-/// Explicit sources are processed in order; directory contents use stable path order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FontSource {
     File(PathBuf),
     Directory(PathBuf),
 }
 
-/// Independent ceilings for font acquisition, residency, and shaping probes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeFontLimits {
-    /// Maximum input sources, including duplicate files or memory buffers.
     pub max_files: usize,
-    /// Cumulative input bytes, charged before content deduplication.
     pub max_bytes: usize,
     pub max_faces: usize,
     pub max_directory_entries: usize,
     pub max_directory_depth: usize,
     pub max_label_bytes: usize,
-    /// Maximum uncached, nonempty shaping probes within one operation (default: 16384).
-    /// Cache hits do not consume this budget. This provider limit is independent of render
-    /// resource profiles; set it with `NativeFontOptions::with_limits` before loading fonts.
     pub max_measurements: usize,
     pub max_cache_entries: usize,
     pub max_cache_bytes: usize,
-    /// Metadata discovery is separate from resident font bytes.
     pub max_system_files: usize,
-    /// Cumulative temporary discovery reads; selected snapshots use `max_bytes` instead.
     pub max_system_scan_bytes: usize,
     pub max_system_faces: usize,
     pub max_system_cmap_bytes: usize,
@@ -89,7 +80,6 @@ impl Default for NativeFontLimits {
     }
 }
 
-/// No system discovery occurs unless requested and compiled with `system-fonts`.
 #[derive(Debug, Clone, Default)]
 pub struct NativeFontOptions {
     pub sources: Vec<FontSource>,
@@ -122,9 +112,6 @@ impl NativeFontOptions {
         self.load_inner(control, false)
     }
 
-    /// Authorizes platform-managed discovery when system fonts are requested.
-    /// Platform metadata access is outside Merman's acquisition limits; selected
-    /// font bytes remain bounded and shared by measurement and painting.
     #[cfg(all(
         feature = "experimental-system-font-query",
         not(target_family = "wasm")
@@ -191,16 +178,9 @@ pub enum NativeFontError {
     MissingGlyphCoverage,
 }
 
-/// Shared font bytes and selection policy for text measurement and native export.
-/// Fonts are not embedded in SVG output. Missing glyph coverage is declined by default;
-/// [`Self::with_strict_glyph_coverage`] makes it an operation error.
 #[derive(Clone)]
 pub struct NativeFontContext(Arc<FontContextInner>);
 
-/// Operation-local evidence emitted by the exact resolver installed into usvg.
-///
-/// This tracks the admission provenance for the exact font database used by one export parse.
-/// Initial context faces are caller-owned; the discovery resolver records later admissions.
 #[derive(Clone)]
 pub(crate) struct NativeExportFontObserver {
     admitted_faces:
@@ -251,7 +231,6 @@ impl NativeExportFontObserver {
         source: NativeExportFontSource,
     ) {
         if let Ok(mut faces) = self.admitted_faces.lock() {
-            // A system catalog can point at an already-explicit face. Its caller ownership wins.
             faces.entry(id).or_insert(source);
         }
     }
@@ -357,12 +336,6 @@ struct ProbeSemantics {
 }
 
 impl NativeFontContext {
-    /// Admits owned OpenType buffers in caller order without filesystem or system discovery.
-    ///
-    /// Files and buffers share byte validation, deduplication, face ceilings, and identity
-    /// ordering. `max_files` counts buffers and `max_bytes` charges all input bytes before
-    /// deduplication. Earlier equal family/style descriptors win. Malformed buffers report
-    /// [`NativeFontError::Source`] with a synthetic `<memory-font-N>` diagnostic path.
     pub fn from_font_bytes(
         fonts: impl IntoIterator<Item = Vec<u8>>,
         limits: NativeFontLimits,
@@ -389,11 +362,6 @@ impl NativeFontContext {
         loader.finish(false, false, control)
     }
 
-    /// Starts an independent operation scope with the selected glyph coverage policy.
-    ///
-    /// Strict contexts return an error instead of declining unsupported shaping requests.
-    /// Font bytes and selection order are shared; caches, counters, and failures are reset.
-    /// Both [`Self::for_operation`] and [`Self::for_export`] preserve this policy.
     #[must_use]
     pub fn with_strict_glyph_coverage(self, enabled: bool) -> Self {
         let mut inner = self.operation_inner(&self.0.control);
@@ -419,8 +387,6 @@ impl NativeFontContext {
             .unwrap_or(true)
     }
 
-    /// Names and collection indices selected by successful native shaping probes.
-    /// This does not describe deterministic fallback or other painting operations.
     pub fn selected_faces(&self) -> Vec<String> {
         self.0
             .state
@@ -429,13 +395,10 @@ impl NativeFontContext {
             .unwrap_or_default()
     }
 
-    /// Compatibility alias for the formerly title-only backend.
     pub fn selected_title_faces(&self) -> Vec<String> {
         self.selected_faces()
     }
 
-    /// Context policy and initially admitted bytes. Platform discovery does not
-    /// make this a cross-process content fingerprint of all selected fonts.
     pub fn identity(&self) -> &str {
         &self.0.identity
     }
@@ -470,7 +433,6 @@ impl NativeFontContext {
         let _ = control;
     }
 
-    /// Installs this context once for export and returns evidence from that same resolver.
     pub(crate) fn apply_to_usvg_options_for_export(
         &self,
         options: &mut usvg::Options<'_>,
@@ -492,15 +454,10 @@ impl NativeFontContext {
         observer
     }
 
-    /// Shares the exact database installed into an export's usvg options with its receipt.
-    /// The caller must still install the matching resolver through
-    /// [`Self::apply_to_usvg_options_controlled`]; this accessor exists only so the receipt can
-    /// classify faces from that same parse, never from a second font database.
     pub(crate) fn fontdb_for_export(&self) -> Arc<usvg::console_core_font_database::Database> {
         Arc::clone(&self.0.database)
     }
 
-    /// Reuses font metadata without inheriting operation failures or measurement counts.
     pub fn for_operation(&self, control: &OperationControl) -> Self {
         Self(Arc::new(self.operation_inner(control)))
     }
@@ -526,9 +483,6 @@ impl NativeFontContext {
         }
     }
 
-    /// Starts an independently controlled export while retaining already admitted font bytes.
-    /// Source snapshots and their acquisition charges are preserved; later export failures do
-    /// not poison the source context. Existing fatal font errors are replayed before forking.
     pub fn for_export(&self, control: &OperationControl) -> Result<Self, NativeFontError> {
         control.terminal_checkpoint_at(OperationPhase::Export)?;
         if let Some(error) = self.0.fatal.get() {
@@ -556,7 +510,6 @@ impl NativeFontContext {
         Ok(context)
     }
 
-    /// Whether the explicitly authorized font set includes host-system discovery.
     pub fn uses_system_fonts(&self) -> bool {
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         {
@@ -568,7 +521,6 @@ impl NativeFontContext {
         }
     }
 
-    /// Font bytes retained by the context, excluding temporary discovery buffers.
     pub fn resident_font_bytes(&self) -> usize {
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
         {
@@ -580,7 +532,6 @@ impl NativeFontContext {
         }
     }
 
-    /// Replay this context's fatal outcome at every fallible rendering/export boundary.
     pub fn check(&self) -> Result<(), NativeFontError> {
         if let Some(error) = self.0.fatal.get() {
             return Err(error.clone());
@@ -715,7 +666,6 @@ impl FontLoader {
             .map_or(&loader.selection, |catalog| &catalog.selection);
         #[cfg(not(all(feature = "system-fonts", not(target_family = "wasm"))))]
         let selection = &loader.selection;
-        // A symbol-only context remains usable through an explicit family name.
         let default_family = selection.default_family(metadata).unwrap_or_default();
         let Ok(()) = loader.hash.update(b"merman-native-text-v3/usvg-0.47/resolver-v2");
         #[cfg(all(
@@ -723,8 +673,6 @@ impl FontLoader {
             not(target_family = "wasm")
         ))]
         if platform.is_some() {
-            // Platform identities describe policy and admitted initial bytes,
-            // not a content digest of every installed system font.
             let Ok(()) = loader.hash.update(b"platform-query/fontique-0.12.0/v2");
         }
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
@@ -827,7 +775,6 @@ impl FontLoader {
             self.checkpoint()?;
             let child = entry.path();
             let kind = entry.file_type().map_err(|e| source_error(&child, e))?;
-            // Never follow discovered symlinks, including cycles outside the supplied root.
             if kind.is_symlink() {
                 continue;
             }
@@ -899,14 +846,12 @@ impl FontLoader {
         if !self.hashes.insert(digest.clone()) {
             return Ok(None);
         }
-        // Check collection cardinality before fontdb allocates or parses all its faces.
         let faces = rustybuzz::ttf_parser::fonts_in_collection(&bytes).unwrap_or(1) as usize;
         check_limit(
             "font-faces",
             self.database.faces().count().saturating_add(faces),
             self.limits.max_faces,
         )?;
-        // fontdb admits metadata-only faces; shaping also requires valid metrics tables.
         for index in 0..faces {
             self.checkpoint()?;
             rustybuzz::ttf_parser::Face::parse(&bytes, index as u32).map_err(|error| {
@@ -924,7 +869,6 @@ impl FontLoader {
         }
         for face in candidate.faces() {
             self.checkpoint()?;
-            // Earlier explicitly supplied faces win equal family/style descriptors.
             if self.descriptors.insert(face_descriptor(face)) {
                 let Ok(()) = self.hash.update(&digest);
                 let Ok(()) = self.hash.update(&face.index.to_be_bytes());
@@ -1080,8 +1024,6 @@ impl NativeFontContext {
                 layout.metrics.height = match request.wrap_mode {
                     WrapMode::HtmlLike => layout.metrics.line_count as f64 * style.font_size * 1.5,
                     WrapMode::SvgLike | WrapMode::SvgLikeSingleRun => {
-                        // Mermaid emits one outer tspan per row. Use the emitted rows' actual
-                        // font bbox height; subsequent row baselines advance by dy=1.1em.
                         let mut top = f64::INFINITY;
                         let mut bottom = f64::NEG_INFINITY;
                         for (index, metrics) in line_metrics.iter().enumerate() {
@@ -1108,7 +1050,6 @@ impl NativeFontContext {
                 }
             }
             operation => {
-                // drawSimpleText replaces explicit HTML breaks before creating its tspan.
                 let simple_text;
                 let text = if matches!(
                     operation,
@@ -1162,7 +1103,6 @@ impl NativeFontContext {
                     | Op::WrapProbeBBoxWidth
                     | Op::BoundingClientRectWidth => HostTextMeasurement::Length(metrics.width),
                     Op::HtmlLineHeight => {
-                        // Empty or collapsed whitespace does not create an HTML inline line box.
                         let empty = request
                             .text
                             .bytes()
@@ -1299,8 +1239,6 @@ impl NativeFontContext {
             baseline,
         } = semantics;
         let whitespace_only = text.chars().all(char::is_whitespace);
-        // usvg prunes text with neither outlines nor decorations. Retain whitespace probes
-        // with a decoration; their metric bbox and shaped advance are unaffected.
         let decoration = if whitespace_only { "underline" } else { "none" };
         let space = if preserve && !tspan_preserve {
             "preserve"
@@ -1365,7 +1303,6 @@ impl NativeFontContext {
             .flat_map(|span| &span.positioned_glyphs)
             .any(|glyph| glyph.id.0 == 0)
         {
-            // Native glyph coverage is incomplete; the report records this operation's fallback.
             return Err(NativeFontError::MissingGlyphCoverage);
         }
         for glyph in start
@@ -1391,7 +1328,6 @@ impl NativeFontContext {
         } else {
             0.0
         };
-        // usvg applies text anchors to the shaped cluster advance, including kerning and fallback.
         let metrics = NativeMetrics {
             advance,
             width: f64::from(metric.width()),

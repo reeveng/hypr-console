@@ -589,6 +589,48 @@ pub fn reached(
   })
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+enum TableCoverage {
+  Complete,
+  Incomplete,
+}
+
+impl From<bool> for TableCoverage {
+  fn from(complete: bool) -> Self {
+    match complete {
+      true => Self::Complete,
+      false => Self::Incomplete,
+    }
+  }
+}
+
+enum Visit {
+  First,
+  Repeated,
+}
+
+impl From<bool> for Visit {
+  fn from(inserted: bool) -> Self {
+    match inserted {
+      true => Self::First,
+      false => Self::Repeated,
+    }
+  }
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -995,47 +1037,5 @@ debug = \"line-tables-only\"
 
     assert_eq!(some, vec!["-p", "console-bar", "-p", "console-panel"]);
     assert_eq!(all, vec!["--workspace"]);
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-enum TableCoverage {
-  Complete,
-  Incomplete,
-}
-
-impl From<bool> for TableCoverage {
-  fn from(complete: bool) -> Self {
-    match complete {
-      true => Self::Complete,
-      false => Self::Incomplete,
-    }
-  }
-}
-
-enum Visit {
-  First,
-  Repeated,
-}
-
-impl From<bool> for Visit {
-  fn from(inserted: bool) -> Self {
-    match inserted {
-      true => Self::First,
-      false => Self::Repeated,
-    }
-  }
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

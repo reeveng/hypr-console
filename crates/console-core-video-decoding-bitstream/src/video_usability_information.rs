@@ -39,11 +39,7 @@ pub fn read_aspect_ratio(reader: &mut BitReader<'_>) -> Result<AspectRatio, BitE
         sample_aspect_ratio: (0, 0),
       });
     }
-    Bit::One => {
-      let identifier = reader.read_byte()?;
-
-      identifier
-    }
+    Bit::One => reader.read_byte()?,
   };
   let sample_aspect_ratio = match identifier {
     255 => {

@@ -103,7 +103,6 @@ struct C4TypedPaint {
     rule_index: usize,
 }
 
-/// Final C4 explicit-boundary paint and radius shared by terminal SVG emission and family evidence.
 #[derive(Debug)]
 pub(crate) struct C4ClusterThemePlan {
     explicit_boundary_count: usize,
@@ -185,13 +184,15 @@ impl C4ClusterThemePlan {
 
         for (boundary_index, boundary) in explicit_boundaries.iter().enumerate() {
             let winner_rules = if has_ordinal_cluster_rules {
-                theme_2
+                let style_with_work_meter = theme_2
                     .style_with_work_meter(
                         ThemeTarget::Cluster,
                         ThemeVariant::Default,
-                        Some(boundary_index + 1),
+                        Some(boundary_index.wrapping_add(1)),
                         work_meter,
-                    )?
+                    )?;
+
+                style_with_work_meter
                     .winner_rule_properties()
                     .map(|(property, origin)| (property, origin.rule_index()))
                     .collect::<BTreeMap<_, _>>()
@@ -653,7 +654,6 @@ impl C4ClusterPendingEvidence {
     }
 }
 
-/// Writer-owned proof that every explicit C4 boundary emitted its resolved terminal theme state.
 #[derive(Debug)]
 pub(crate) struct C4ClusterThemeReceipt {
     expected_boundary_count: usize,

@@ -120,7 +120,7 @@ where
     self.ranges.insert(start, end);
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -132,7 +132,7 @@ where
     self.ranges.iter().map(|(a, b)| *a..=*b)
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(

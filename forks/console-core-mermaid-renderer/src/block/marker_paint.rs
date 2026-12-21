@@ -15,7 +15,6 @@ use crate::model::BlockDiagramLayout;
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 use crate::svg::BaseEdgeMarkerKind;
 
-/// Final marker paint and references consumed together by the Block SVG writer.
 #[derive(Debug)]
 pub(crate) struct BlockMarkerPaintPlan {
     final_references: Box<[[Option<FinalMarkerReference>; 2]]>,
@@ -280,7 +279,7 @@ impl BlockMarkerPaintPlan {
                     ordinal_style = { let checked_value = theme_2.style_with_work_meter(
                         ThemeTarget::Marker,
                         ThemeVariant::Default,
-                        Some(reference_index + 1),
+                        Some(reference_index.wrapping_add(1)),
                         work,
                     )?; checked_value };
                     &ordinal_style
@@ -472,7 +471,8 @@ impl BlockMarkerPaintPlan {
     fn reference_definition(&self, edge_index: usize, start: bool) -> Option<usize> {
         let checked_value = self.paths.get(edge_index)?;
         let path = checked_value.as_ref()?;
-        let reference = &self.references[path.references[usize::from(!start)]?];
+        let path_reference = path.references[usize::from(!start)]?;
+        let reference = &self.references[path_reference];
         Some(reference.definition)
     }
 
@@ -482,7 +482,8 @@ impl BlockMarkerPaintPlan {
         edge_index: usize,
         start: bool,
     ) -> Option<(BaseEdgeMarkerKind, &str)> {
-        let checked_value = self.final_references.get(edge_index)?[usize::from(!start)]?;
+        let final_reference = self.final_references.get(edge_index)?;
+        let checked_value = final_reference[usize::from(!start)]?;
 
         match checked_value {
             FinalMarkerReference::Base(kind) => Some((kind, kind.suffix())),

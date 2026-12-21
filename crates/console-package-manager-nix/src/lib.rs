@@ -102,6 +102,21 @@ impl Ord for Installable {
 }
 
 impl Installable {
+  pub fn attribute_path(&self) -> Result<&str, Never> {
+    Ok(match self.reference.strip_prefix("nixpkgs#") {
+      Some(path) => path,
+      None => &self.attribute,
+    })
+  }
+
+  pub fn from_attribute_path(path: &str) -> Result<Self, Never> {
+    let Ok(attribute) = short_attribute(path);
+    Ok(Self {
+      attribute: attribute.to_owned(),
+      reference: format!("nixpkgs#{path}"),
+    })
+  }
+
   #[must_use]
   pub fn nixpkgs(attribute: &str) -> Result<Self, Never> {
     Ok(Self {
@@ -110,7 +125,7 @@ impl Installable {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn estimate<Service: NixService>(&self) -> impl Effect<Estimate, io::Error, Service> {
     move |nix: &mut Service| {
       let Ok(mut command) = command();
@@ -191,7 +206,7 @@ pub struct ProfileEntry {
   pub activation: Activation,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_size<Service: NixService>(
   outputs: &[PathBuf],
 ) -> impl Effect<u64, io::Error, Service> {
@@ -265,7 +280,7 @@ impl Profile {
     Ok(command)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn list<Service: NixService>(&self) -> impl Effect<Vec<ProfileEntry>, io::Error, Service> {
     move |nix: &mut Service| {
       match nix.inspect_profile(&self.path) {
@@ -307,7 +322,7 @@ impl Profile {
     Ok(lock)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn install<Service: NixService>(
     &self,
     package: &Installable,
@@ -353,7 +368,7 @@ impl Profile {
     ))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remove<Service: NixService>(
     &self,
     package: &ProfileEntry,
@@ -388,7 +403,7 @@ impl Profile {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn check_daemon_store<Service: NixService>() -> impl Effect<(), io::Error, Service> {
   move |nix: &mut Service| {
     let Ok(mut command) = Program::Nix.command();
@@ -401,7 +416,7 @@ pub fn check_daemon_store<Service: NixService>() -> impl Effect<(), io::Error, S
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn availability<Service: NixService>() -> impl Effect<Installed, Never, Service> {
   move |nix: &mut Service| {
     let Ok(name) = Program::Nix.name();
@@ -456,37 +471,10 @@ fn command() -> core::result::Result<Command, Never> {
 }
 
 fn checked(response: Output) -> io::Result<Vec<u8>> {
-  match response.status.code() {
-    Some(0) => {
-      return Ok(response.stdout);
-    }
-    Some(_) | None => {}
-  }
-
-  let stderr = std::str::from_utf8(&response.stderr).map_err(|fault| {
-    io::Error::new(
-      io::ErrorKind::InvalidData,
-      format!(
-        "The command exited with {} and printed unreadable diagnostics: {fault}",
-        response.status
-      ),
-    )
-  })?;
-  let mut lines: Vec<_> = stderr.trim().lines().rev().take(10).collect();
-
-  match lines.as_slice() {
-    [] => Err(io::Error::other(format!(
-      "The command exited with {}.",
-      response.status
-    ))),
-    _diagnostic => {
-      lines.reverse();
-      Err(io::Error::other(lines.join("\n")))
-    }
-  }
+  console_core_external_programs::checked_bytes(response)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn search<Service: NixService>(
   query: &str,
 ) -> impl Effect<Vec<SearchMatch>, io::Error, Service> {
@@ -762,6 +750,20 @@ fn profile_entries(response: &[u8]) -> io::Result<Vec<ProfileEntry>> {
   Ok(rows)
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -869,19 +871,5 @@ mod tests {
     assert_eq!(older_row.name, "0");
     assert_eq!(older_row.attribute, "obs-studio");
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

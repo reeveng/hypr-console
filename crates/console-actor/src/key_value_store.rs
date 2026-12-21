@@ -79,7 +79,7 @@ impl KeyValueStore {
     Ok(KeyValueStore { directory })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn get<Files: FileSystem>(
     &self,
     key: &str,
@@ -97,7 +97,7 @@ impl KeyValueStore {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn set<Files: Writer>(
     &self,
     key: &str,
@@ -112,7 +112,7 @@ impl KeyValueStore {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remove<Files: Writer>(&self, key: &str) -> impl Effect<(), PlatformError, Files> {
     move |files: &mut Files| {
       let at = self.at(key)?;

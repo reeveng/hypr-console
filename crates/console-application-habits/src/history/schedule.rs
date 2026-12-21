@@ -282,7 +282,7 @@ impl RefreshHistory {
     };
     let history = match pending.reply.try_recv() {
       Ok(history) => history,
-      Err(TryRecvError::Disconnected) => History::Unreadable,
+      Err(TryRecvError::Disconnected) => History::Invalid,
       Err(TryRecvError::Empty) => {
         let Ok(update) = pending.progress();
         let requested = pending.bounds;
@@ -325,7 +325,7 @@ impl RefreshHistory {
           coverage: Coverage::Loading,
           ..
         }
-        | History::Unreadable
+        | History::Invalid
         | History::NoReader
         | History::NoProfiles,
       ))
@@ -360,7 +360,7 @@ impl RefreshHistory {
           }
           Err(fault) => {
             console_core_logging::warn!("Habits could not start a browser history scan: {fault}");
-            self.finish(requested, bounds, at, History::Unreadable)
+            self.finish(requested, bounds, at, History::Invalid)
           }
         }
       }
@@ -398,7 +398,7 @@ impl RefreshHistory {
   fn present(&mut self, bounds: Bounds, history: History) -> Result<Refresh, Never> {
     self.shown = Some((bounds, history));
 
-    Ok(Refresh::Changed)
+    Ok(Refresh::Modified)
   }
 }
 

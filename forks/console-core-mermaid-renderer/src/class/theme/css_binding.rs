@@ -1,7 +1,5 @@
 use serde_json::Value;
 
-/// Raw browser paint slots bound before Class measurement and SVG emission.
-/// Values stay as CSS tokens; binding does not imply native color support.
 #[derive(Debug, Clone)]
 pub(crate) struct ClassCssThemeBinding {
     pub(crate) look_defs: crate::svg::PreparedLookDefs,

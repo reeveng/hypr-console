@@ -313,10 +313,6 @@ fn borrowed_and_consumed_style_classification_keep_phase_and_residual_order() {
     }
 }
 
-/// Decodes the `data-points` attribute the SVG emitter writes on every edge `<path>`.
-///
-/// Deliberately an independent reader: the equivalence assertion below is only meaningful
-/// if it goes through the serialized form rather than the in-memory value it came from.
 fn decode_data_points(svg: &str) -> Vec<(String, Vec<(f64, f64)>)> {
     let mut out = Vec::new();
     for chunk in svg.split("<path").skip(1) {
@@ -472,9 +468,6 @@ fn independent_flowchart_without_context_renders_canonical_css() {
 
 #[test]
 fn edge_geometry_json_points_match_the_emitted_data_points() {
-    // Circle endpoints exercise the difference between `layoutJson.points` and the clipped
-    // polyline reported by the renderer. The reverse labelled edge also keeps this aligned
-    // with the minimal reproduction from issue #172.
     let source = r#"flowchart TD
 S[Start] --> M((Circle))
 M -->|back| S
@@ -523,8 +516,6 @@ M -->|back| S
     }
     assert_eq!(compared, from_svg.len(), "every SVG edge was compared");
 
-    // The clipped polyline must differ from the layout polyline here, otherwise this test
-    // would be asserting equality of two things that were never different.
     let canonical_3 = parse_flowchart(source);
     let layout = prepare(&canonical_3, &LayoutOptions::default(), session())
         .expect("prepare flowchart")
@@ -8254,8 +8245,6 @@ fn sequence_actor_ordinal_evidence_charges_once_per_actual_actor() {
     let exact_limit = unbounded.context.session.work_meter().used();
     drop(unbounded);
 
-    // Ordinal selection now belongs to preparation. Compared with the same static rules,
-    // two actor visits and two scans of three rules are charged once before any SVG output.
     let control_theme = build_theme(false);
     let canonical_69 = control_theme
         .install_parse_compatibility(MermaidEngine::new())
@@ -8337,7 +8326,6 @@ fn sequence_actor_fill_winner_accounts_for_superseded_and_unsupported_facets() {
     let mut winning_style =
         ThemeStylePatch::default().with_fill(CanvasPaint::solid("#2563eb").unwrap());
     winning_style.geometry.radius = Specified::Value(6.0);
-    // Radius is consumed; unsupported padding must still prevent whole-rule application.
     winning_style.spacing.padding = Specified::Value(crate::diagram_theme::InsetsPx::all(6.0));
     let theme = DiagramThemeCompiler::new()
         .compile(
@@ -12675,9 +12663,6 @@ fn edge_geometry_json_label_positions_match_emitted_positions() {
             "{case}: rendered label count"
         );
 
-        // SVG labels are emitted in the root's translated coordinate space, while this API
-        // intentionally reports layout coordinates. Their pairwise deltas must therefore
-        // match exactly even when the whole diagram has a non-zero translation.
         for left in 0..positions.len() {
             for right in left + 1..positions.len() {
                 let (left_id, lx, ly, lrx, lry) = positions[left];
@@ -12803,8 +12788,6 @@ fn edge_geometry_json_family_cases_match_actual_svg_coordinates() {
         let Some(root_node) = root(node) else {
             return (0.0, 0.0);
         };
-        // Recursive roots include a Mermaid wrapper translation beyond layout coordinates.
-        // Recover that root-local translation from an actual emitted node and public layout.
         for candidate in root_node.descendants().filter(|candidate| {
             candidate.attribute("data-et") == Some("node") && root(*candidate) == Some(root_node)
         }) {

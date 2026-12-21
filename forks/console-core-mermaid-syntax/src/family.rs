@@ -202,18 +202,12 @@ impl FamilySemanticModel {
     }
 }
 
-/// Closed result of one family semantic construction.
-///
-/// A successful construction hands typed warnings directly to the operation snapshot. A failed
-/// construction still owns the parser-derived editor facts produced before the error. This
-/// prevents callers from invoking a second recovery parser over the same source.
 #[cfg(all(feature = "compat-json", feature = "editor-facts"))]
 pub(crate) struct CombinedSemanticParse {
     model: Result<FamilySemanticModel>,
     editor_facts: EditorSemanticFacts,
 }
 
-/// Closed failure handoff produced after a family has retained its recovery journal.
 #[allow(
     dead_code,
     reason = "Shared parser facilities have different consumers in each family selection."
@@ -363,10 +357,6 @@ impl CombinedSemanticParse {
         }
     }
 
-    /// Builds a semantic parse while allowing the compatibility projection to observe the
-    /// operation's cancellation channel. The uncontrolled constructor remains useful for the
-    /// older family parsers; controlled families should use this variant so a cancellation that
-    /// arrives after semantic construction is not converted into a successful parse result.
     #[allow(
         dead_code,
         reason = "Shared parser facilities have different consumers in each family selection."
@@ -517,37 +507,21 @@ pub(crate) struct CombinedParserFact {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct DiagramFamilyCapability {
-    /// Mermaid diagram type id used by the pinned detector and parser registries.
     pub diagram_type: &'static str,
-    /// Catalog-owned logical family identity.
     pub family_id: DiagramFamilyId,
-    /// Logical diagram family. This does not change when a family reuses another render model.
     pub logical_family_kind: &'static str,
-    /// Public metadata identity, retained even when its implementation is unavailable.
     pub metadata_id: Option<&'static str>,
-    /// Known typed render-model kind, independent of whether its parser is compiled.
     pub render_model_kind: Option<&'static str>,
-    /// Whether this id participates in automatic detection.
     pub has_detector: bool,
-    /// Whether this build includes a semantic parser for this diagram type.
     pub has_semantic_parser: bool,
-    /// Whether this build includes parser-backed editor facts.
     pub has_editor_parser: bool,
-    /// Whether JSON and editor facts share one combined semantic construction.
     pub has_combined_parser: bool,
-    /// Whether this build includes a typed render-model parser for this diagram type.
     pub has_render_parser: bool,
-    /// Whether this known id has an authoring header, without promising parser availability.
     pub has_header: bool,
-    /// Mermaid configuration namespace associated with this id.
     pub config_namespace: Option<&'static str>,
 }
 
 impl DiagramFamilyCapability {
-    /// Returns the concrete render-model family behind this parser/detector ID.
-    ///
-    /// Logical families may share a render model: Swimlane uses Flowchart's model, while
-    /// metadata spellings such as `gitgraph` remain distinct from the detector's `gitGraph`.
     #[must_use]
     pub fn typed_render_family(&self) -> Option<&'static BuiltInTypedRenderFamily> {
         #[cfg(feature = "presentation")]
@@ -567,10 +541,6 @@ impl DiagramFamilyCapability {
     }
 }
 
-/// Canonical public identity for one compiled concrete built-in typed render family.
-///
-/// Parser aliases that share a render model contribute exactly one entry. Error and custom JSON
-/// models are infrastructure variants rather than concrete Mermaid families and are excluded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct BuiltInTypedRenderFamily {
@@ -843,10 +813,6 @@ pub(crate) fn is_builtin_diagram_type(diagram_type: &str) -> bool {
     find_variant(diagram_type).is_some()
 }
 
-/// Returns the presentation owner after configuration, without changing language identity.
-///
-/// Flowchart and Swimlane share paint consumers. This projection is used only for theme
-/// contributions; parser admission and public logical identity always use the catalog.
 #[cfg(feature = "presentation")]
 #[must_use]
 pub(crate) fn operation_family_id(
@@ -903,7 +869,6 @@ const fn ordered<T>(order: u16, value: T) -> Ordered<T> {
     Ordered { order, value }
 }
 
-/// One source binding paired with its shared portable identity.
 #[derive(Clone, Copy)]
 struct FamilyVariantDefinition {
     identity: FamilyVariantIdentity,
@@ -912,10 +877,6 @@ struct FamilyVariantDefinition {
     implementation: FamilyImplementation,
 }
 
-/// Compiled entry points bound by closed keys from the shared identity catalog.
-///
-/// An absent callback makes only its executable projection unavailable; it never removes the
-/// known identity or releases its built-in identity reservation.
 #[derive(Clone, Copy, Default)]
 struct FamilyImplementation {
     canonical: Option<CanonicalSemanticParser>,

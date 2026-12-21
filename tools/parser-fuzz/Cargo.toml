@@ -11,7 +11,7 @@ publish = false
 
 [dev-dependencies]
 console-concurrency = { path = "../../crates/console-concurrency" }
-console-core-audio-metadata = { path = "../../crates/console-core-audio-metadata" }
+console-core-audio-decoding = { path = "../../crates/console-core-audio-decoding", default-features = false, features = ["metadata"] }
 console-core-cascading-style-sheets = { path = "../../crates/console-core-cascading-style-sheets" }
 console-core-deflate = { path = "../../crates/console-core-deflate" }
 console-core-electronic-publication-files = { path = "../../crates/console-core-electronic-publication-files" }
@@ -38,11 +38,10 @@ console-core-scalable-vector-graphics = { path = "../../crates/console-core-scal
 console-core-scalable-vector-graphics-rasterizer = { path = "../../crates/console-core-scalable-vector-graphics-rasterizer" }
 console-core-subtitle-files = { path = "../../crates/console-core-subtitle-files" }
 console-core-text-encodings = { path = "../../crates/console-core-text-encodings" }
-console-core-video-decoding-matroska-container = { path = "../../crates/console-core-video-decoding-matroska-container" }
-console-core-video-decoding-base-media-container = { path = "../../crates/console-core-video-decoding-base-media-container" }
-console-core-video-decoding-vp9 = { path = "../../crates/console-core-video-decoding-vp9" }
+console-core-video-decoding = { path = "../../crates/console-core-video-decoding", default-features = false }
 console-core-webp-files = { path = "../../crates/console-core-webp-files" }
 console-core-zip-files = { path = "../../crates/console-core-zip-files" }
+console-operating-system-processor-budget-local = { path = "../../crates/console-operating-system-processor-budget-local" }
 flate2 = "=1.1.11"
 libfuzzer-sys = "=0.4.10"
 png = "=0.18.1"

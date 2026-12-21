@@ -8,7 +8,9 @@ description = "Linux calendar provider using localized userland commands."
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-calendar.workspace = true
+console-core-atomic-writes.workspace = true
 console-core-external-programs.workspace = true
+console-core-places.workspace = true
 console-core-never.workspace = true
 console-core-processes.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }

@@ -49,7 +49,6 @@ impl FlowchartClassDefStyles {
     }
 }
 
-/// Fixed label shells emitted by the node and cluster writers, not arbitrary CSS selectors.
 #[derive(Clone, Copy)]
 pub(crate) struct FlowchartLabelDom<'a> {
     node: Option<(&'a str, bool)>,
@@ -85,8 +84,6 @@ impl<'a> FlowchartLabelDom<'a> {
         }
     }
 
-    /// The number is the fixed terminal depth, used only to distinguish direct glyph/content
-    /// declarations from inherited outer-shell fonts. ClassDef order breaks ties at one depth.
     #[must_use]
     fn classes(self) -> Vec<(&'static str, u8)> {
         let mut classes = match self.node {

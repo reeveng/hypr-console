@@ -154,26 +154,26 @@ fn note_block_terminator_range(input: &str) -> Option<(usize, usize)> {
     let mut line_start = 0usize;
 
     for line_with_ending in input.split_inclusive('\n') {
-        let line_end = line_start + line_with_ending.trim_end_matches(['\r', '\n']).len();
+        let line_end = line_start.wrapping_add(line_with_ending.trim_end_matches(['\r', '\n']).len());
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(line_start), &::core::convert::identity(0)); _explicit_ordering } {
             ::core::cmp::Ordering::Greater => {
                 let line = &input[line_start..line_end];
-                let leading = line.len() - line.trim_start_matches(char::is_whitespace).len();
+                let leading = line.len().wrapping_sub(line.trim_start_matches(char::is_whitespace).len());
                 let content = &line[leading..];
 
                 if content
                     .trim_end_matches(char::is_whitespace)
                     .eq_ignore_ascii_case("end note")
                 {
-                    let marker_start = line_start + leading;
-                    return Some((marker_start, marker_start + "end note".len()));
+                    let marker_start = line_start.wrapping_add(leading);
+                    return Some((marker_start, marker_start.wrapping_add("end note".len())));
                 }
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
         }
 
-        line_start += line_with_ending.len();
+        match (line_with_ending.len(), &mut line_start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     None
@@ -228,11 +228,11 @@ impl<'input> Lexer<'input> {
         let mut end = lines.len();
 
         while start < end && lines[start].is_empty() {
-            start += 1;
+            start = start.wrapping_add(1);
         }
 
-        while end > start && lines[end - 1].is_empty() {
-            end -= 1;
+        while end > start && lines[end.wrapping_sub(1)].is_empty() {
+            end = end.wrapping_sub(1);
         }
 
         lines[start..end].join("\n")
@@ -270,8 +270,8 @@ impl<'input> Lexer<'input> {
     fn starts_with_ci(&self, s: &str) -> bool {
         let hay = self.input.as_bytes();
         let pat = s.as_bytes();
-        hay.len() >= self.pos + pat.len()
-            && hay[self.pos..self.pos + pat.len()].eq_ignore_ascii_case(pat)
+        hay.len() >= self.pos.wrapping_add(pat.len())
+            && hay[self.pos..self.pos.wrapping_add(pat.len())].eq_ignore_ascii_case(pat)
     }
 
     #[must_use]
@@ -280,7 +280,7 @@ impl<'input> Lexer<'input> {
             return false;
         }
 
-        let after = self.pos + s.len();
+        let after = self.pos.wrapping_add(s.len());
 
         if after >= self.input.len() {
             return true;
@@ -298,7 +298,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -310,7 +310,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         self.input[start..self.pos].to_string()
@@ -356,7 +356,9 @@ impl<'input> Lexer<'input> {
         }
 
         let start = self.pos;
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let body_start = self.pos;
 
         while let Some(b) = self.peek() {
@@ -367,7 +369,7 @@ impl<'input> Lexer<'input> {
                 _ => {},
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if self.peek() != Some(b'"') {
@@ -377,7 +379,9 @@ impl<'input> Lexer<'input> {
         }
 
         let body = self.input[body_start..self.pos].to_string();
-        self.pos += 1;
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(Ok((start, Tok::StringLit(body), self.pos)))
     }
 
@@ -389,14 +393,14 @@ impl<'input> Lexer<'input> {
                 continue;
             }
 
-            let suffix = &self.input[start + keyword.len()..];
+            let suffix = &self.input[start.wrapping_add(keyword.len())..];
             let rest = suffix.trim_start_matches(is_ecmascript_whitespace);
 
             if rest.len() == suffix.len() {
                 continue;
             }
 
-            self.pos = self.input.len() - rest.len();
+            self.pos = self.input.len().wrapping_sub(rest.len());
             return Some((start, Tok::Sd, self.pos));
         }
 
@@ -439,14 +443,16 @@ impl<'input> Lexer<'input> {
                         return None;
                     }
 
-                    Some(rest.len() - value.len() + 2)
+                    Some(rest.len().wrapping_sub(value.len()).wrapping_add(2))
                 });
 
             match value_end {
                 Some(value_end) => {
-                    self.pos = start + value_end;
+                    self.pos = start.wrapping_add(value_end);
                     let tail = &self.input[self.pos..];
-                    self.pos += tail.find('\n').unwrap_or(tail.len());
+
+                    match (tail.find('\n').unwrap_or(tail.len()), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     return Some(Ok((
                         start,
                         Tok::Direction(SpannedDirection {
@@ -462,7 +468,7 @@ impl<'input> Lexer<'input> {
         }
 
 
-        self.direction_scan_end = start + prefix_end;
+        self.direction_scan_end = start.wrapping_add(prefix_end);
         None
     }
 
@@ -475,12 +481,12 @@ impl<'input> Lexer<'input> {
             }
 
             let suffix =
-                self.input[start + keyword.len()..].trim_start_matches(is_ecmascript_whitespace);
+                self.input[start.wrapping_add(keyword.len())..].trim_start_matches(is_ecmascript_whitespace);
 
             match suffix.strip_prefix(':') {
                 Some(body) => {
                     let body_2 = body.trim_start_matches(is_ecmascript_whitespace);
-                    self.pos = self.input.len() - body_2.len();
+                    self.pos = self.input.len().wrapping_sub(body_2.len());
                     let value = self.read_to_newline();
                     let value_2 = value.trim_matches(is_ecmascript_whitespace).to_string();
                     let token = if keyword == "accTitle" {
@@ -514,7 +520,7 @@ impl<'input> Lexer<'input> {
                     )));
                 };
 
-                self.pos = self.input.len() - body_3.len() + end_rel + 1;
+                self.pos = self.input.len().wrapping_sub(body_3.len()).wrapping_add(end_rel).wrapping_add(1);
                 return Some(Ok((
                     start,
                     Tok::AccDescrMultiline(body_3[..end_rel].to_string()),
@@ -530,20 +536,23 @@ impl<'input> Lexer<'input> {
         let start = self.pos;
 
         if self.starts_with_ci("hide empty description") {
-            self.pos += "hide empty description".len();
+            match ("hide empty description".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let _ = self.read_to_newline();
             return Some(Ok((start, Tok::HideEmptyDescription, self.pos)));
         }
 
         if self.starts_with_word_ci("scale") {
-            self.pos += "scale".len();
+            match ("scale".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.skip_ws();
 
             let width_start = self.pos;
 
             while let Some(b) = self.peek() {
                 if b.is_ascii_digit() {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
 
@@ -567,23 +576,26 @@ impl<'input> Lexer<'input> {
                 return Some(Err(LexError::new("Expected 'width' after `scale <n>`")));
             }
 
-            self.pos += "width".len();
+            match ("width".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let _ = self.read_to_newline();
             return Some(Ok((start, Tok::ScaleWidth(width), self.pos)));
         }
 
         if self.starts_with_word_ci("click") {
-            self.pos += "click".len();
+            match ("click".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Ok((start, Tok::Click, self.pos)));
         }
 
         if self.starts_with_word_ci("href") {
-            self.pos += "href".len();
+            match ("href".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Ok((start, Tok::Href, self.pos)));
         }
 
         if self.starts_with_word_ci("note") {
-            let kw_end = self.pos + "note".len();
+            let kw_end = self.pos.wrapping_add("note".len());
             self.pos = kw_end;
             self.skip_ws();
 
@@ -602,7 +614,9 @@ impl<'input> Lexer<'input> {
                 }
 
                 let as_start = self.pos;
-                self.pos += "as".len();
+
+                match ("as".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.skip_ws();
                 let id_start = self.pos;
                 let id = self.read_to_newline().trim().to_string();
@@ -618,10 +632,12 @@ impl<'input> Lexer<'input> {
 
             let pos_start = self.pos;
             let pos_tok = if self.starts_with_ci("left of") {
-                self.pos += "left of".len();
+                match ("left of".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Tok::LeftOf
             } else if self.starts_with_ci("right of") {
-                self.pos += "right of".len();
+                match ("right of".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Tok::RightOf
             } else {
                 return Some(Err(LexError::new(
@@ -637,7 +653,7 @@ impl<'input> Lexer<'input> {
                     break;
                 }
 
-                self.pos += ch.len_utf8();
+                match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             let id_end = self.pos;
@@ -646,7 +662,7 @@ impl<'input> Lexer<'input> {
             self.skip_ws();
             let text_start = self.pos;
             let text = if self.peek() == Some(b':') {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 self.read_to_newline().trim().to_string()
             } else {
@@ -663,7 +679,9 @@ impl<'input> Lexer<'input> {
                 };
 
                 let t = Self::normalize_note_block_text(&rest[..marker_start]);
-                self.pos += marker_end;
+
+                match (marker_end, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 t
             };
 
@@ -676,14 +694,15 @@ impl<'input> Lexer<'input> {
         }
 
         if self.starts_with_word_ci("classDef") {
-            let kw_end = self.pos + "classDef".len();
+            let kw_end = self.pos.wrapping_add("classDef".len());
             self.pos = kw_end;
             self.skip_ws();
             let id_start = self.pos;
 
             while let Some(b) = self.peek() {
                 if b.is_ascii_alphanumeric() || b == b'_' {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
 
@@ -704,7 +723,7 @@ impl<'input> Lexer<'input> {
         }
 
         if self.starts_with_word_ci("class") {
-            let kw_end = self.pos + "class".len();
+            let kw_end = self.pos.wrapping_add("class".len());
             self.pos = kw_end;
             self.skip_ws();
             let ids_start = self.pos;
@@ -715,7 +734,8 @@ impl<'input> Lexer<'input> {
 
                 'inner_while_2: while let Some(b) = self.peek() {
                     if b.is_ascii_alphanumeric() || b == b'_' {
-                        self.pos += 1;
+                        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         continue 'inner_while_2;
                     }
 
@@ -731,7 +751,8 @@ impl<'input> Lexer<'input> {
                 self.skip_ws();
 
                 if self.peek() == Some(b',') {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     self.skip_ws();
                     continue;
                 }
@@ -753,14 +774,15 @@ impl<'input> Lexer<'input> {
         }
 
         if self.starts_with_word_ci("style") {
-            let kw_end = self.pos + "style".len();
+            let kw_end = self.pos.wrapping_add("style".len());
             self.pos = kw_end;
             self.skip_ws();
             let ids_start = self.pos;
 
             while let Some(b) = self.peek() {
                 if b.is_ascii_alphanumeric() || b == b'_' || b == b',' {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
 
@@ -785,7 +807,8 @@ impl<'input> Lexer<'input> {
         }
 
         if self.starts_with_word_ci("state") {
-            self.pos += "state".len();
+            match ("state".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.push_mode(Mode::State);
             return None;
         }
@@ -809,14 +832,14 @@ impl<'input> Lexer<'input> {
                     break;
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             let raw = &self.input[body_start..self.pos];
-            let leading = raw.len() - raw.trim_start_matches(is_ecmascript_whitespace).len();
+            let leading = raw.len().wrapping_sub(raw.trim_start_matches(is_ecmascript_whitespace).len());
             let trailing = raw.trim_end_matches(is_ecmascript_whitespace).len();
-            let id_start = body_start + leading;
-            let id_end = body_start + trailing;
+            let id_start = body_start.wrapping_add(leading);
+            let id_end = body_start.wrapping_add(trailing);
             let id = self.input[id_start..id_end].to_string();
             self.pop_mode();
             self.pop_mode();
@@ -824,7 +847,8 @@ impl<'input> Lexer<'input> {
         }
 
         if self.peek() == Some(b'"') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let body_start = self.pos;
 
             while let Some(b) = self.peek() {
@@ -835,7 +859,7 @@ impl<'input> Lexer<'input> {
                     _ => {},
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             if self.peek() != Some(b'"') {
@@ -845,12 +869,15 @@ impl<'input> Lexer<'input> {
             }
 
             let body = self.input[body_start..self.pos].to_string();
-            self.pos += 1;
+
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Ok((start, Tok::StateDescr(body), self.pos)));
         }
 
         if self.starts_with_word_ci("as") {
-            self.pos += "as".len();
+            match ("as".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.push_mode(Mode::StateId);
             return Some(Ok((start, Tok::As, self.pos)));
         }
@@ -869,8 +896,10 @@ impl<'input> Lexer<'input> {
 
         for marker in ["<<fork>>", "[[fork]]"] {
             if lower.ends_with(marker) {
-                let base = trimmed[..trimmed.len() - marker.len()].trim().to_string();
-                self.pos += eol;
+                let base = trimmed[..trimmed.len().wrapping_sub(marker.len())].trim().to_string();
+
+                match (eol, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.pop_mode();
                 return Some(Ok((start, Tok::Fork(base), self.pos)));
             }
@@ -878,8 +907,10 @@ impl<'input> Lexer<'input> {
 
         for marker in ["<<join>>", "[[join]]"] {
             if lower.ends_with(marker) {
-                let base = trimmed[..trimmed.len() - marker.len()].trim().to_string();
-                self.pos += eol;
+                let base = trimmed[..trimmed.len().wrapping_sub(marker.len())].trim().to_string();
+
+                match (eol, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.pop_mode();
                 return Some(Ok((start, Tok::Join(base), self.pos)));
             }
@@ -887,8 +918,10 @@ impl<'input> Lexer<'input> {
 
         for marker in ["<<choice>>", "[[choice]]"] {
             if lower.ends_with(marker) {
-                let base = trimmed[..trimmed.len() - marker.len()].trim().to_string();
-                self.pos += eol;
+                let base = trimmed[..trimmed.len().wrapping_sub(marker.len())].trim().to_string();
+
+                match (eol, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.pop_mode();
                 return Some(Ok((start, Tok::Choice(base), self.pos)));
             }
@@ -919,27 +952,27 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            look += ch.len_utf8();
+            match (ch.len_utf8(), &mut look) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let same_line_end = self.input[look..]
             .find(['\r', '\n'])
-            .map(|rel_2| look + rel_2)
+            .map(|rel_2| look.wrapping_add(rel_2))
             .unwrap_or(self.input.len());
         let same_line_tail = &self.input[look..same_line_end];
         let tail_leading = same_line_tail
             .len()
             .saturating_sub(same_line_tail.trim_start().len());
-        let same_line_value_start = look + tail_leading;
+        let same_line_value_start = look.wrapping_add(tail_leading);
         let same_line_value = &self.input[same_line_value_start..same_line_end];
 
         if !same_line_value.starts_with('{')
             && let Some(brace_rel) = same_line_value.find('{')
         {
             let bad_start = same_line_value_start;
-            let bad_end_untrimmed = same_line_value_start + brace_rel;
+            let bad_end_untrimmed = same_line_value_start.wrapping_add(brace_rel);
             let bad = &self.input[bad_start..bad_end_untrimmed];
-            let bad_end = bad_start + bad.trim_end().len();
+            let bad_end = bad_start.wrapping_add(bad.trim_end().len());
             return Some(Err(LexError::with_span(
                 "State name must be a single word",
                 crate::SourceSpan::new(bad_start, bad_end.max(bad_start)),
@@ -968,7 +1001,8 @@ impl<'input> Lexer<'input> {
                 };
 
                 if is_ecmascript_inline_whitespace(ch) {
-                    scan += ch.len_utf8();
+                    match (ch.len_utf8(), &mut scan) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
 
@@ -992,7 +1026,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            end += ch.len_utf8();
+            match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if end == start {
@@ -1014,7 +1048,8 @@ impl<'input> Lexer<'input> {
             },
         }
 
-        self.pos += 1;
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let body_start = self.pos;
 
         while let Some(b) = self.peek() {
@@ -1022,7 +1057,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let body = self.input[body_start..self.pos].trim().to_string();
@@ -1038,7 +1073,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            end += ch.len_utf8();
+            match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if end == start {
@@ -1053,7 +1088,8 @@ impl<'input> Lexer<'input> {
         let start = self.pos;
 
         if self.starts_with("[*]:::") {
-            self.pos += "[*]:::".len();
+            match ("[*]:::".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let class_id = self.read_plain_id()?;
             return Some((
                 start,
@@ -1075,7 +1111,7 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += 3;
+        match (3, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         let Some(class_id) = self.read_plain_id() else {
             self.pos = save;
@@ -1113,17 +1149,19 @@ impl TokenScanner for Lexer<'_> {
                     && self
                         .input
                         .as_bytes()
-                        .get(self.pos + keyword.len())
+                        .get(self.pos.wrapping_add(keyword.len()))
                         .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
                 {
                     let start = self.pos;
-                    self.pos += keyword.len();
+
+                    match (keyword.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     return ScanStep::Emit(self.emit_token((start, token, self.pos)));
                 }
             }
 
             if self.peek() == Some(b'"')
-                && self.input[self.pos + 1..].contains('"')
+                && self.input[self.pos.wrapping_add(1)..].contains('"')
                 && let Some(token) = self.lex_string_lit()
             {
                 return ScanStep::Emit(self.emit_result(token));
@@ -1133,11 +1171,13 @@ impl TokenScanner for Lexer<'_> {
                 && self
                     .input
                     .as_bytes()
-                    .get(self.pos + 7)
+                    .get(self.pos.wrapping_add(7))
                     .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
             {
                 let start = self.pos;
-                self.pos += 7;
+
+                match (7, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return ScanStep::Emit(Err(LexError::with_span(
                     "Unexpected reserved state keyword default",
                     crate::SourceSpan::new(start, self.pos),
@@ -1191,7 +1231,7 @@ impl TokenScanner for Lexer<'_> {
                 .into_iter()
                 .any(|keyword| {
                     self.starts_with_ci(keyword)
-                        && self.input[self.pos + keyword.len()..]
+                        && self.input[self.pos.wrapping_add(keyword.len())..]
                             .chars()
                             .next()
                             .is_some_and(is_ecmascript_whitespace)
@@ -1233,22 +1273,25 @@ impl TokenScanner for Lexer<'_> {
         let start = self.pos;
 
         if self.starts_with("-->") {
-            self.pos += 3;
+            match (3, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return ScanStep::Emit(self.emit_token((start, Tok::Arrow, self.pos)));
         }
 
         if self.mode() == Mode::Struct && self.starts_with("--") {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return ScanStep::Emit(self.emit_token((start, Tok::Concurrent, self.pos)));
         }
 
         if self.starts_with("[*]") && !self.starts_with("[*]:::") {
-            self.pos += 3;
+            match (3, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return ScanStep::Emit(self.emit_token((start, Tok::EdgeState, self.pos)));
         }
 
         if self.peek() == Some(b'{') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if self.mode() == Mode::State {
                 self.pop_mode();
@@ -1259,7 +1302,7 @@ impl TokenScanner for Lexer<'_> {
         }
 
         if self.peek() == Some(b'}') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if self.mode() == Mode::Struct {
                 self.pop_mode();
@@ -1303,7 +1346,9 @@ impl TokenScanner for Lexer<'_> {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => '?',
         };
-        self.pos += bad.len_utf8().max(1);
+
+        match (bad.len_utf8().max(1), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         ScanStep::Emit(Err(LexError::new(format!("Unexpected character '{bad}'"))))
     }
 }

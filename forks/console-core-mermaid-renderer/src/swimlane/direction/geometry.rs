@@ -789,18 +789,18 @@ fn simplify_polyline_once(points: &[LayoutPoint]) -> (Vec<LayoutPoint>, bool) {
 
     while index < points.len() {
         let current = &points[index];
-        let next = points.get(index + 1);
+        let next = points.get(::core::primitive::usize::wrapping_add(index, 1));
 
         match (output.last(), next) {
             (Some(previous), Some(next_2)) => {
                 if same_point(previous, next_2, EPSILON) {
-                    index += 2;
+                    index = ::core::primitive::usize::wrapping_add(index, 2);
                     changed = true;
                     continue;
                 }
 
                 if is_collinear_intermediate(previous, current, next_2) {
-                    index += 1;
+                    index = ::core::primitive::usize::wrapping_add(index, 1);
                     changed = true;
                     continue;
                 }
@@ -809,7 +809,7 @@ fn simplify_polyline_once(points: &[LayoutPoint]) -> (Vec<LayoutPoint>, bool) {
         }
 
         output.push(current.clone());
-        index += 1;
+        index = ::core::primitive::usize::wrapping_add(index, 1);
     }
 
     (output, changed)

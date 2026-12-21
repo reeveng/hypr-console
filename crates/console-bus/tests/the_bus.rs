@@ -41,7 +41,7 @@ struct ShutdownReceiver(UnixStream);
 
 impl Drop for ShutdownReceiver {
   fn drop(&mut self) {
-    let _closed = run_shared(unix_stream::shutdown(Shutdown::Both), &self.0);
+    let _closed = run_shared(unix_stream::close_direction(Shutdown::Both), &self.0);
   }
 }
 
@@ -110,7 +110,7 @@ fn a_name_taken_here_is_a_name_the_bus_says_we_have() -> Result<(), Box<dyn Erro
   let Ok(busctl) = Program::Busctl.name();
   let listing = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
-    &mut {
+    {
       let Ok(prepared_command) = console_core_external_programs::command_for(busctl);
       prepared_command
     }

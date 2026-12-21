@@ -240,7 +240,7 @@ impl Settings {
       }
       Control::Reader(mode) => match ReaderControl::from(status.reader == mode) {
         ReaderControl::Unchanged => Action::Handled,
-        ReaderControl::Changed => match mode {
+        ReaderControl::Modified => match mode {
           Some(mode_2) => Action::Reader(mode_2),
           None => Action::PageView,
         },
@@ -647,14 +647,14 @@ impl From<bool> for SettingsHit {
 
 enum ReaderControl {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for ReaderControl {
   fn from(value: bool) -> Self {
     match value {
       true => Self::Unchanged,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }

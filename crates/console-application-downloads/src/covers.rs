@@ -82,7 +82,7 @@ impl CoverServices for LocalCovers {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn fetched<'a, Dependency: CoverServices>(
   from: &'a str,
   into: &'a Path,
@@ -148,7 +148,7 @@ impl std::fmt::Display for Unshrunk {
 
 impl std::error::Error for Unshrunk {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn shrunk<'a, Dependency: CoverServices>(
   from: &'a Path,
   to: &'a Path,

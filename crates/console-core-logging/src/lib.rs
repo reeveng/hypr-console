@@ -56,7 +56,7 @@ pub struct LogDestination {
 }
 
 impl LogDestination {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn record<'destination>(record: Record<'_>) -> impl Effect<(), Never, &'destination Self> {
     move |destination: &mut &'destination Self| match ::core::cmp::PartialOrd::partial_cmp(
       &(record.severity),
@@ -134,7 +134,7 @@ impl Destinations for LocalLogging {
 }
 
 #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn install<LoggingService: Destinations>(
   destination: &'static LogDestination,
 ) -> impl Effect<(), AlreadyInstalled, LoggingService> {
@@ -163,7 +163,7 @@ fn stderr(record: Record<'_>) -> Result<(), Never> {
 }
 
 #[doc(hidden)]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn destination_for<LoggingService: Destinations>(
   severity: Severity,
 ) -> impl Effect<Option<&'static LogDestination>, Never, LoggingService> {
@@ -171,7 +171,7 @@ pub fn destination_for<LoggingService: Destinations>(
 }
 
 #[doc(hidden)]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn emit<'destination>(
   record: Record<'_>,
 ) -> impl Effect<(), Never, &'destination LogDestination> {

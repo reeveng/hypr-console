@@ -27,25 +27,12 @@ use cascade::{CascadeIndex, Namespace, SourceElement};
 use context::{SourceFrame, attribute, source_class_attr_tokens};
 use html::{foreign_object_html_wrapping, normalized_foreign_object_text};
 
-/// A writer's glyph-only HTML filter request; the matching paragraph is checked before projection.
 pub(crate) const FALLBACK_TEXT_FILTER_DATA_ATTR: &str = "data-merman-fallback-text-filter";
 
-/// Writer-owned terminal fill for a single fallback background occurrence.
 pub(crate) const FALLBACK_BACKGROUND_FILL_DATA_ATTR: &str = "data-merman-fallback-background-fill";
-/// Stable occurrence identity paired with [`FALLBACK_BACKGROUND_FILL_DATA_ATTR`].
 pub(crate) const FALLBACK_OCCURRENCE_DATA_ATTR: &str = "data-merman-fallback-occurrence";
-/// Advisory compatibility evidence; this never grants native or portable admission.
 pub(crate) const FALLBACK_CSS_RESIDUAL_DATA_ATTR: &str = "data-merman-fallback-css-residual";
 
-/// Adds a best-effort `<text>/<tspan>` overlay extracted from Mermaid label `<foreignObject>`
-/// content.
-///
-/// Many headless SVG renderers and rasterizers do not fully support HTML inside `<foreignObject>`.
-/// The returned SVG aims to be *more readable* for raster outputs and UI previews.
-///
-/// Important:
-/// - This does not aim for Mermaid DOM parity.
-/// - For parity-focused SVG output, keep the original SVG unchanged.
 #[must_use]
 pub fn foreign_object_label_fallback_svg_text(
     svg: &str,
@@ -66,11 +53,6 @@ pub fn foreign_object_label_fallback_svg_text(
     }
 }
 
-/// Controlled variant used by the SVG postprocess pipeline.
-///
-/// The public helper above remains infallible for compatibility. Pipeline callers provide the
-/// operation-owned Postprocess checkpoint so a host measurement that declines, fails, or returns
-/// an invalid value cannot enter its fallback backend after cancellation.
 pub(crate) fn foreign_object_label_fallback_svg_text_controlled(
     svg: &str,
     text_measurer: &dyn TextMeasurer,
@@ -148,7 +130,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
     while let Some(lt_rel) = find_with_checkpoints(&svg[i..], "<", checkpoint)? {
         checkpoint_loop(iteration, checkpoint)?;
         iteration = iteration.saturating_add(1);
-        let lt = i + lt_rel;
+        let lt = i.wrapping_add(lt_rel);
         out.push_str(&svg[i..lt]);
 
         let Some(gt) = find_tag_end_with_checkpoints(svg, lt, checkpoint)? else {
@@ -157,7 +139,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
             break;
         };
 
-        let gt_2 = gt + 1;
+        let gt_2 = ::core::primitive::usize::wrapping_add(gt, 1);
         let tag = &svg[lt..gt_2];
 
 
@@ -172,7 +154,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                 geometry_stack.pop();
 
                 if source_stack_overflow_depth > 0 {
-                    source_stack_overflow_depth -= 1;
+                    source_stack_overflow_depth = source_stack_overflow_depth.wrapping_sub(1);
                 } else if source_stack
                     .last()
                     .is_some_and(|element| element.local_name.eq_ignore_ascii_case(name))
@@ -200,16 +182,17 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
             };
 
             let inner_start = start_end;
-            let inner_end = inner_start + close_rel;
+            let inner_end = inner_start.wrapping_add(close_rel);
             let inner = &svg[inner_start..inner_end];
-            let i_next = inner_end + close_tag.len();
+            let i_next = inner_end.wrapping_add(close_tag.len());
 
             out.push_str(&svg[lt..i_next]);
 
             let from_switch =
                 is_foreign_object_switch_native_fallback(svg, lt, i_next, checkpoint)?;
 
-            let width = match parse_attr_f64(tag, "width", checkpoint)? {
+            let attr_f64 = parse_attr_f64(tag, "width", checkpoint)?;
+            let width = match attr_f64 {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0.0,
             };
@@ -307,14 +290,17 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                         None
                     };
                     let text_filter = writer_owned_fallback_text_filter(tag, inner, checkpoint)?;
-                    let occurrence_attr = writer_background
+                    let transpose = writer_background
                         .map(|(occurrence, _)| {
                             escape_xml_attr_with_checkpoints(occurrence, checkpoint).map(|value| {
                                 format!(r#" {FALLBACK_OCCURRENCE_DATA_ATTR}="{value}""#)
                             })
                         })
-                        .transpose()?
-                        .unwrap_or_default();
+                        .transpose()?;
+                    let occurrence_attr = match transpose {
+                        ::core::option::Option::Some(explicit_present) => explicit_present,
+                        ::core::option::Option::None => ::std::string::String::new(),
+                    };
                     let source_attr = if from_switch {
                         r#" data-merman-foreignobject-source="switch-native-fallback""#
                     } else {
@@ -702,7 +688,7 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                                 .saturating_add(marker.len()),
                             generated_elements,
                         )?;
-                        overlays.insert_str(overlay_start + "<g".len(), &marker);
+                        overlays.insert_str(overlay_start.wrapping_add("<g".len()), &marker);
                     }
 
                     if inline_projection {
@@ -735,8 +721,8 @@ fn foreign_object_label_fallback_svg_text_with_checkpoints<E>(
                             && let Some(filter_attr) = &text_filter_attr
                             && let Some(relative) = overlays[overlay_start..].find(filter_attr)
                         {
-                            let start = overlay_start + relative;
-                            overlays.replace_range(start..start + filter_attr.len(), "");
+                            let start = overlay_start.wrapping_add(relative);
+                            overlays.replace_range(start..start.wrapping_add(filter_attr.len()), "");
                         }
 
                         push_generated_fmt(
@@ -1192,7 +1178,7 @@ fn is_foreign_object_switch_native_fallback<E>(
     )?
     .is_some();
     let has_native_text = find_with_checkpoints(
-        &svg[foreign_object_end..foreign_object_end + switch_close_rel],
+        &svg[foreign_object_end..(::core::num::Wrapping(foreign_object_end) + ::core::num::Wrapping(switch_close_rel)).0],
         "<text",
         checkpoint,
     )?

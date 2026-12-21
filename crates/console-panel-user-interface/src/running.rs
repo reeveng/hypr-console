@@ -28,7 +28,8 @@
 //! host for as long as nobody presses anything -- which is exactly the state
 //! a closed panel is meant to cost nothing in.
 
-use console_core_internal_programs::LocalInternalPrograms;
+use crate::handoff;
+use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_time::Duration;
 use std::{io, path::PathBuf};
 
@@ -40,6 +41,87 @@ pub use console_program_runtime::Effect;
 use console_program_runtime::commands::{self, Launch, Platform, Streams};
 
 pub use console_operating_system_linux::program_runtime::commands::reap_in_background;
+
+fn window_id(program: &str, arguments: &[String]) -> Result<Option<&'static str>, Never> {
+  match arguments {
+    [] => {}
+    [_, ..] => return Ok(None),
+  }
+
+  let Ok(books) = InternalProgram::Books.name();
+  let Ok(notes) = InternalProgram::Notes.name();
+  let windows = [
+    (InternalProgram::Books, books),
+    (InternalProgram::Notes, notes),
+    (InternalProgram::Files, "files"),
+    (InternalProgram::Downloads, "downloads"),
+    (InternalProgram::Music, "music"),
+  ];
+
+  Ok(windows.into_iter().find_map(|(internal, app)| {
+    let Ok(name) = internal.name();
+    let Ok(path) = internal.path();
+
+    (program == name || program == path).then_some(app)
+  }))
+}
+
+pub enum ApplicationFocus {
+  Focused,
+  LaunchNeeded,
+}
+
+pub fn focus_open_application(
+  program: &str,
+  arguments: &[String],
+) -> Result<ApplicationFocus, Never> {
+  let Ok(window) = window_id(program, arguments);
+  let app = match window {
+    Some(app) => app,
+    None => return Ok(ApplicationFocus::LaunchNeeded),
+  };
+  let Ok(existing) = crate::picker::existing_window(app);
+
+  match existing {
+    crate::picker::WindowOwner::Live => {}
+    crate::picker::WindowOwner::Absent => return Ok(ApplicationFocus::LaunchNeeded),
+  }
+
+  let Ok(focused) =
+    console_compositor::LocalCompositor::run(console_compositor::focus_application(app));
+
+  Ok(match focused {
+    console_compositor::DispatchResult::Success => ApplicationFocus::Focused,
+    console_compositor::DispatchResult::Failure(_) => ApplicationFocus::LaunchNeeded,
+  })
+}
+
+pub fn open_application(arguments: &[String]) -> Result<(), Never> {
+  let (program, rest) = match arguments.split_first() {
+    Some(words) => words,
+    None => return Ok(()),
+  };
+  let Ok(panel) = handoff::resident_panel(program, rest);
+
+  match panel {
+    Some(who) => {
+      let Ok(from) = crate::whose::name();
+
+      match handoff::LocalHandoff::run(handoff::open_resident((who, &from), rest)) {
+        Ok(()) => return Ok(()),
+        Err(fault) => console_core_logging::debug!("opening {who} through its launcher: {fault}"),
+      }
+    }
+    None => {}
+  }
+
+  let Ok(focused) = focus_open_application(program, rest);
+
+  match focused {
+    ApplicationFocus::Focused => Ok(()),
+    ApplicationFocus::LaunchNeeded => pressed(left_running(arguments)),
+  }
+}
 
 pub fn background<Value, Failure>(
   effect: impl Effect<Value, Failure, Linux>,
@@ -57,7 +139,7 @@ pub fn pressed<Value, Failure>(
   effect.run(&mut platform)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_output<CommandPlatform: Platform>(
   program: Program,
   rest: &[&str],
@@ -69,7 +151,7 @@ pub fn run_output<CommandPlatform: Platform>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_command_output<CommandPlatform: Platform>(
   command: &Command,
 ) -> impl Effect<String, Never, CommandPlatform> {
@@ -113,7 +195,7 @@ pub fn words_of(command: &Command) -> Result<Vec<String>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn and_waited<ThreadService: Threads>(
   arguments: Vec<String>,
 ) -> impl Effect<(), io::Error, ThreadService> {
@@ -150,16 +232,16 @@ impl Threads for LocalThreads {
     &mut self,
     work: impl FnOnce(&mut Self::Commands) + Send + 'static,
   ) -> io::Result<()> {
-    crate::background_work::PROCESS_JOBS
-      .commands
-      .submit(move || {
+    crate::background_work::Pool::run(crate::background_work::PROCESS_JOBS.commands.submit(
+      move || {
         let Ok(mut platform) = Linux::new(Timing::Background);
         work(&mut platform);
-      })
+      },
+    ))
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn on_exit<ThreadService: Threads>(
   arguments: Vec<String>,
   then: impl FnOnce(Exit) + Send + 'static,
@@ -194,7 +276,7 @@ pub fn on_exit<ThreadService: Threads>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn left_running<CommandPlatform>(
   arguments: &[String],
 ) -> impl Effect<(), Never, CommandPlatform>
@@ -221,7 +303,7 @@ where
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn start_in_background<CommandPlatform: Platform>(
   command: &Command,
 ) -> impl Effect<(), CommandPlatform::Error, CommandPlatform> {
@@ -235,12 +317,24 @@ pub const SETTLING: Duration = Duration::from_millis(250);
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_internal_programs::InternalProgram;
 
   use console_program_lifetime::let_go;
   use console_waiting::{Outcome, Ready, Schedule, until};
 
   type Failure = Box<dyn std::error::Error>;
+
+  #[test]
+  fn only_plain_launches_of_single_window_apps_can_reuse_a_window() {
+    let Ok(files) = InternalProgram::Files.path();
+    let Ok(notes) = InternalProgram::Notes.name();
+    assert_eq!(window_id(files, &[]), Ok(Some("files")));
+    assert_eq!(window_id(notes, &[]), Ok(Some(notes)));
+    assert_eq!(window_id(files, &["/folder".to_owned()]), Ok(None));
+    assert_eq!(
+      window_id("/somewhere/console-application-notes", &[]),
+      Ok(None)
+    );
+  }
 
   #[test]
   fn a_program_let_go_is_reaped_when_it_ends_rather_than_at_the_next_press() -> Result<(), Failure>

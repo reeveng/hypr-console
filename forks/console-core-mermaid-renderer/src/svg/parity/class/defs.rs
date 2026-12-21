@@ -15,9 +15,6 @@ enum ClassMarkerPaintShape {
     Circle { cx: f64, cy: f64, radius: f64 },
 }
 
-/// Paint geometry for the marker referenced by a Class relation path.
-///
-/// Mermaid 12 shares marker coordinates and user-space units across layout engines.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ClassMarkerPaintSpec {
     ref_x: f64,

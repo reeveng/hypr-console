@@ -78,7 +78,7 @@ impl MonitorServices for LocalMonitor {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(

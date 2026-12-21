@@ -1128,7 +1128,7 @@ impl Expansions<'_, '_, '_> {
       SuffixMatch::Found => {
         let Ok(()) = self.flush_every_group(expansion, span);
       }
-      SuffixMatch::Missing => {
+      SuffixMatch::NotFound => {
         let Ok(()) = self.flush_once(expansion, segment.merge_mode, span);
       }
     }
@@ -1429,14 +1429,14 @@ impl ::core::convert::From<bool> for Membership {
 
 enum SuffixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for SuffixMatch {
   fn from(suffix_matches: bool) -> Self {
     match suffix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

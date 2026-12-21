@@ -97,6 +97,14 @@ Dwindle tree, floating windows, fullscreen window, and focus history. Moving
 a floating window to another workspace preserves its rectangle. Leaving
 fullscreen restores the window's tile or floating rectangle.
 
+With `console-overview` running, swipe up from the bottom edge to arrange
+tiled windows by touch. Drag a window to a side **+** to create a column or
+to the **+** above or below a column to join its stack. This works within a
+desktop and across desktops. Drag a divider to preview a new width or height
+and lift your finger to apply it. Tap empty space to dismiss Overview.
+Console and Hyprland share these gestures through the `console-compositor`
+placement and relative resize operations.
+
 Use a positive number or a selector such as `"name:Research notes"` for a regular
 workspace. Use `"special"` for the unnamed scratchpad or
 `"special:Quick notes"` for a named one. A special workspace opens over the
@@ -187,7 +195,9 @@ another change or a configuration reload.
 
 `tiling.inset` adds space on each side of a tiled window in logical pixels.
 `tiling.border_width` draws a border in that space and is limited to the inset.
-Both default to zero. Set `tiling.active_border` and `tiling.inactive_border`
+Both default to 3 logical pixels, so the border fills the inset. Set
+`"tiling": {"inset": 0, "border_width": 0}` for edge-to-edge windows
+without borders. Set `tiling.active_border` and `tiling.inactive_border`
 to RGB arrays to choose the focused and unfocused border colors. Tiling
 appearance updates on reload.
 
@@ -485,7 +495,7 @@ operations.
 | `move_window_to_workspace` | Takes the same workspace selectors, an optional window `id`, and `visit` set to `stay` or `switch`. The defaults use the focused window and keep the current workspace visible |
 | `workspace_to_output` | Takes a `workspace` and an `output` ID. Moving a visible workspace exchanges it with the destination workspace. |
 | `place_beside` | Places window `id` next to `anchor` on the requested `side` (`left`, `right`, `up` or `down`). |
-| `resize_window` | Takes relative logical pixel changes `x` and `y` for the focused tile or a floating window. |
+| `resize_window` | Takes relative logical pixel changes `x` and `y` for a tiled or floating window. Supply `id` to resize a specific window without changing focus. Omit it to resize the focused window. |
 | `swap_split`, `move_to_root` | Swap branches of the focused split or promote the focused window to the root split. |
 | `disconnect_window` | Disconnects the Wayland client owning `id`, closing all windows on that connection. |
 | `focus_window` | Takes a window `id` and visits its workspace if necessary |

@@ -6,7 +6,7 @@ use crate::desktop::session_lock::LockStatus;
 
 #[cfg(all(test, feature = "kms"))]
 mod retained_scanout_tests;
-use crate::buffers::{Buffer, Frame};
+use crate::buffers::{Buffer, Frame, SealedSource, SparePixels};
 use crate::clipboard::Clipboard;
 use crate::configuration::{MAX_PENDING_SCRIPTS, ScriptId};
 use crate::layer_shell::LayerSurface;
@@ -144,6 +144,7 @@ struct Surface {
   cached: Content,
   cached_callbacks: Vec<wl_callback::WlCallback>,
   frame: Option<Frame>,
+  sealed_source: Option<SealedSource>,
   revision: u64,
   pending_origin: Option<Point<i32>>,
   window_origin: Option<Point<i32>>,
@@ -197,7 +198,7 @@ impl ViewportCommit {
 enum Content {
   #[default]
   Unchanged,
-  Pixels(Frame),
+  Pixels(Frame, Option<SealedSource>),
   Updated(Option<Rectangle<u32>>),
   Unmap,
 }
@@ -250,11 +251,22 @@ pub struct TilingAppearance {
   inactive_border: [u8; 3],
 }
 
+#[cfg(test)]
+impl TilingAppearance {
+  pub(crate) fn borderless() -> Result<Self, Never> {
+    Ok(Self {
+      inset: 0,
+      border_width: 0,
+      ..Self::default()
+    })
+  }
+}
+
 impl Default for TilingAppearance {
   fn default() -> Self {
     Self {
-      inset: 0,
-      border_width: 0,
+      inset: 3,
+      border_width: 3,
       active_border: [0xff, 0xc2, 0xe7],
       inactive_border: [0x8a, 0x7d, 0x8e],
     }
@@ -446,6 +458,7 @@ pub struct Desktop {
   pub(crate) graphics_buffer_importer: Option<Box<dyn crate::graphics_buffers::Importer>>,
   pub(crate) graphics_buffer_parameters: crate::graphics_buffers::Parameters,
   surfaces: Surfaces,
+  subsurface_pixels: SparePixels,
   pub(crate) regions: Regions,
   read_timing: window::ReadTiming,
   windows: Vec<Window>,
@@ -529,6 +542,7 @@ impl Desktop {
       graphics_buffer_importer: None,
       graphics_buffer_parameters: crate::graphics_buffers::Parameters::default(),
       surfaces: Surfaces::default(),
+      subsurface_pixels: SparePixels::default(),
       regions: Regions::default(),
       read_timing: window::ReadTiming::OnCommit,
       windows: Vec::new(),
@@ -616,6 +630,7 @@ impl Desktop {
         cached: Content::Unchanged,
         cached_callbacks: Vec::new(),
         frame: None,
+        sealed_source: None,
         revision: 0,
         pending_origin: None,
         window_origin: None,
@@ -828,7 +843,7 @@ impl Desktop {
     child: &ObjectId,
     resource: &ObjectId,
   ) -> Result<(), Never> {
-    let Ok(found) = self.surface_mut(child);
+    let Ok(found) = self.surfaces.get_mut(child);
     let slot = match found {
       Some(slot) => slot,
       None => return Ok(()),
@@ -849,7 +864,9 @@ impl Desktop {
       | Role::Subsurface(None) => return Ok(()),
     };
     slot.role = Role::Subsurface(None);
-    slot.frame = None;
+    let Ok(()) = self
+      .subsurface_pixels
+      .retire(slot.sealed_source.take(), slot.frame.take());
     slot.cached = Content::Unchanged;
     slot.ready_callbacks.append(&mut slot.cached_callbacks);
 
@@ -1122,8 +1139,8 @@ impl Desktop {
         Ok(release) => release,
         Err(fault) => {
           match fault {
-            explicit_sync::Fault::Protocol => {}
-            explicit_sync::Fault::Wait(error) => {
+            explicit_sync::SyncError::Protocol => {}
+            explicit_sync::SyncError::Wait(error) => {
               console_core_logging::warn!("could not wait for DMA buffer: {error}")
             }
           }
@@ -1147,7 +1164,7 @@ impl Desktop {
       }
       Attachment::Detach => None,
       Attachment::Unchanged => match &slot.cached {
-        Content::Pixels(frame) => Some(frame.size),
+        Content::Pixels(frame, _) => Some(frame.size),
         Content::Unmap => None,
         Content::Updated(_) | Content::Unchanged => slot
           .frame
@@ -1239,19 +1256,21 @@ impl Desktop {
         let copied = match &pending {
           Attachment::Unchanged => Content::Unchanged,
           Attachment::Buffer(buffer) => {
-            let Ok(frame) = copy_surface_buffer(surface, buffer, &self.pixel_conversion);
-
-            match frame {
-              Some(frame_2) => Content::Pixels(frame_2),
-              None => Content::Unchanged,
-            }
+            let Ok(content) = attached_pixels(
+              surface,
+              buffer,
+              subsurface,
+              &mut self.subsurface_pixels,
+              &self.pixel_conversion,
+            );
+            content
           }
           Attachment::Detach => Content::Unmap,
         };
 
         match copied {
           Content::Unchanged => {}
-          content @ (Content::Pixels(_) | Content::Updated(_) | Content::Unmap) => {
+          content @ (Content::Pixels(..) | Content::Updated(_) | Content::Unmap) => {
             slot.cached = content
           }
         }
@@ -1478,26 +1497,33 @@ impl Desktop {
   fn apply_surface_state(&mut self, id: &ObjectId) -> Result<Vec<ObjectId>, Never> {
     let Ok(()) = self.feedback.applied(id);
     let Ok(()) = self.constraints.apply(id);
-    let Ok(found) = self.surface_mut(id);
+    let Ok(found) = self.surfaces.get_mut(id);
     let (children, lost_buffer, change) = match found {
       Some(slot) => {
         let lost_buffer = match core::mem::take(&mut slot.cached) {
-          Content::Pixels(frame) => {
-            slot.frame = Some(frame);
+          Content::Pixels(frame, source) => {
+            let replaced = slot.frame.replace(frame);
+            let old = core::mem::replace(&mut slot.sealed_source, source);
+            let Ok(()) = self.subsurface_pixels.retire(old, replaced);
             slot.damage = None;
             slot.revision = slot.revision.wrapping_add(1);
 
             Presence::Absent
           }
           Content::Updated(damage) => {
+            slot.sealed_source = None;
             slot.damage = damage;
             slot.revision = slot.revision.wrapping_add(1);
 
             Presence::Absent
           }
           Content::Unmap => {
+            let lost = Presence::from(slot.frame.is_some());
+            let Ok(()) = self
+              .subsurface_pixels
+              .retire(slot.sealed_source.take(), slot.frame.take());
             slot.damage = None;
-            Presence::from(slot.frame.take().is_some())
+            lost
           }
           Content::Unchanged => Presence::Absent,
         };
@@ -1869,7 +1895,16 @@ impl Desktop {
     let Ok(area) = self.work_area();
     let Ok(focused) = self.focused_window();
 
-    match self.workspaces.adjust(focused, change, area) {
+    self.adjust_branch_in(focused, change, area)
+  }
+
+  fn adjust_branch_in(
+    &mut self,
+    window: Option<u64>,
+    change: BranchChange,
+    area: Rectangle<f64>,
+  ) -> Result<(), Never> {
+    match self.workspaces.adjust(window, change, area) {
       Err(fault) => {
         console_core_logging::warn!("compositor: could not adjust a split: {fault:?}");
       }
@@ -2992,7 +3027,7 @@ impl Desktop {
             | floating::Effect::Place { .. } => Ok(()),
           };
         }
-        Presence::Absent => crate::seat::ClickFocus::Keep,
+        Presence::Absent => crate::seat::ClickFocus::Retain,
       },
       (Press::Down, Drag::Active(_)) => {
         let _pressed = self.dismissed_buttons.insert(code);
@@ -3046,7 +3081,7 @@ impl Desktop {
             let Ok(()) = self.refresh_focus(time);
             return Ok(ButtonDown::Handled);
           }
-          Presence::Absent => return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Keep)),
+          Presence::Absent => return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Retain)),
         }
       }
       None => {}
@@ -3055,14 +3090,14 @@ impl Desktop {
     match (lock, self.keyboard) {
       (LockStatus::Unlocked, Presence::Present) => {}
       (LockStatus::Locked, _) | (LockStatus::Unlocked, Presence::Absent) => {
-        return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Keep));
+        return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Retain));
       }
     }
 
     let Ok(exclusive) = self.exclusive_layer();
 
     match Presence::from(exclusive.is_some()) {
-      Presence::Present => return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Keep)),
+      Presence::Present => return Ok(ButtonDown::Forward(crate::seat::ClickFocus::Retain)),
       Presence::Absent => {}
     }
 
@@ -3115,7 +3150,7 @@ impl Desktop {
     });
     let clicked = match root {
       Some(surface) => surface,
-      None => return Ok(crate::seat::ClickFocus::Keep),
+      None => return Ok(crate::seat::ClickFocus::Retain),
     };
     let window = self
       .windows
@@ -3125,7 +3160,7 @@ impl Desktop {
     let Ok(layer) = self.on_demand_layer(&clicked.id());
 
     match (window, layer.as_ref()) {
-      (None, None) => return Ok(crate::seat::ClickFocus::Keep),
+      (None, None) => return Ok(crate::seat::ClickFocus::Retain),
       (Some(_), _) | (None, Some(_)) => {}
     }
 
@@ -3586,25 +3621,26 @@ fn copy_encoded_buffer(
     color::Encoding::Srgb => {}
   }
 
-  let supplied = buffer.data::<Buffer>();
-  let supplied_result = match supplied {
-    Some(attached) => Some(attached.read_into(slot, damage)),
-    None => None,
+  let attached = match buffer.data::<Buffer>() {
+    Some(shared) => shared,
+    None => {
+      surface.post_error(
+        wl_surface::Error::InvalidSize,
+        "unsupported buffer resource",
+      );
+      return Ok(BufferUpdate::Unchanged);
+    }
   };
 
-  match supplied_result {
-    Some(Ok(applied)) => return Ok(BufferUpdate::Updated(applied)),
-    Some(Err(fault)) => {
+  match attached.read_into(slot, damage) {
+    Ok(applied) => return Ok(BufferUpdate::Updated(applied)),
+    Err(fault) => {
       console_core_logging::warn!("compositor: could not read surface buffer: {fault}");
       surface.post_error(
         wl_surface::Error::InvalidSize,
         "could not read shared memory buffer",
       );
     }
-    None => surface.post_error(
-      wl_surface::Error::InvalidSize,
-      "unsupported buffer resource",
-    ),
   }
 
   Ok(BufferUpdate::Unchanged)
@@ -3738,6 +3774,35 @@ fn resolve_pending_damage(
       Ok(Some(combined))
     }
   }
+}
+
+fn attached_pixels(
+  surface: &wl_surface::WlSurface,
+  buffer: &wl_buffer::WlBuffer,
+  subsurface: Presence,
+  spare: &mut SparePixels,
+  conversion: &color::Conversion,
+) -> Result<Content, Never> {
+  let Ok(encoding) = color::Encoding::committed(surface);
+  let Ok(source) = match (subsurface, encoding, buffer.data::<Buffer>()) {
+    (Presence::Present, color::Encoding::Srgb, Some(attached)) => {
+      SealedSource::identify(attached)
+    }
+    (Presence::Absent, _, _) | (_, color::Encoding::Pq, _) | (_, _, None) => Ok(None),
+  };
+  let Ok(cached) = match &source {
+    Some(sealed) => spare.take(sealed),
+    None => Ok(None),
+  };
+  let Ok(pixels) = match cached {
+    Some(frame) => Ok(Some(frame)),
+    None => copy_surface_buffer(surface, buffer, conversion),
+  };
+
+  Ok(match pixels {
+    Some(frame) => Content::Pixels(frame, source),
+    None => Content::Unchanged,
+  })
 }
 
 fn copy_surface_buffer(

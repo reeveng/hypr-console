@@ -53,14 +53,14 @@ pub enum Action {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-  Quiet,
+  Idle,
   Notify,
 }
 
 pub trait Services {
   type Coordination: CoordinationServices;
   type WaitingClock: Clock;
-  type Job;
+  type Task;
   type Compositor: console_compositor::socket::Connection;
   type Notifications: Delivery;
 
@@ -70,11 +70,11 @@ pub trait Services {
 
   fn executable(&mut self) -> io::Result<PathBuf>;
 
-  fn spawn_capture(&mut self, command: &mut Command) -> io::Result<Self::Job>;
+  fn spawn_capture(&mut self, command: &mut Command) -> io::Result<Self::Task>;
 
-  fn capture_status(&mut self, child: &mut Self::Job) -> io::Result<Option<ExitStatus>>;
+  fn capture_status(&mut self, child: &mut Self::Task) -> io::Result<Option<ExitStatus>>;
 
-  fn stop_capture(&mut self, child: &mut Self::Job, patience: Duration) -> io::Result<()>;
+  fn stop_capture(&mut self, child: &mut Self::Task, patience: Duration) -> io::Result<()>;
 
   fn compositor(&mut self) -> &mut Self::Compositor;
 
@@ -92,7 +92,7 @@ pub struct LocalEnding {
 impl Services for LocalEnding {
   type Coordination = LocalCoordination;
   type WaitingClock = LiveClock;
-  type Job = BoundToParent;
+  type Task = BoundToParent;
   type Compositor = console_compositor::LocalCompositor;
   type Notifications = LocalNotifications;
 
@@ -270,7 +270,7 @@ impl Machine for Ending {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_worker<Dependency: SnapshotServices>(
   arguments: &[OsString],
 ) -> impl console_core_time::Effect<(), Unresumed, Dependency> {
@@ -322,7 +322,7 @@ impl Capture {
     at: &Path,
     duplicates: Duplicates,
     services: &mut Dependency,
-  ) -> Result<Dependency::Job, Unresumed> {
+  ) -> Result<Dependency::Task, Unresumed> {
     let part = match (self, duplicates) {
       (Self::Music, _) => None,
       (Self::Displays, _) => Some(DISPLAYS),
@@ -366,7 +366,7 @@ struct Worker<Job> {
 impl<Job> Worker<Job> {
   fn check_exit(
     &mut self,
-    services: &mut impl Services<Job = Job>,
+    services: &mut impl Services<Task = Job>,
   ) -> Result<Option<Captured>, Never> {
     match self.probe {
       Probe::Checking => {}
@@ -401,7 +401,7 @@ struct Captures<Job> {
 }
 
 fn reconcile<Dependency: Services>(
-  captures: &mut Captures<Dependency::Job>,
+  captures: &mut Captures<Dependency::Task>,
   services: &mut Dependency,
 ) -> Result<Ready, Never> {
   for mut worker in std::mem::take(&mut captures.workers) {
@@ -425,7 +425,7 @@ fn reconcile<Dependency: Services>(
 }
 
 fn wait_for_captures<Dependency: Services>(
-  captures: &mut Captures<Dependency::Job>,
+  captures: &mut Captures<Dependency::Task>,
   patience: Schedule,
   services: &mut Dependency,
 ) -> Result<(), Unresumed> {
@@ -525,7 +525,7 @@ fn take_snapshots(
   Ok(effects)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<'session, Dependency: Services>(
   sessions: &'session Sessions,
   name: &'session str,
@@ -570,7 +570,7 @@ fn run_with(
   }
 
   let mut notice = match progress {
-    Progress::Quiet => None,
+    Progress::Idle => None,
     Progress::Notify => {
       let Ok(made) =
         LiveNotification::with_delivery(Application("Settings"), services.notifications());
@@ -708,7 +708,7 @@ impl CoordinationServices for LocalCoordination {
 }
 
 impl Coordination {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn lock<Dependency: CoordinationServices>()
   -> impl console_core_time::Effect<Option<Self>, Unresumed, Dependency> {
     |services: &mut Dependency| Self::lock_with(services)
@@ -746,7 +746,7 @@ impl Coordination {
     }))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn status<Dependency: CoordinationServices>(
     &self,
   ) -> impl console_core_time::Effect<ShutdownStatus, Never, Dependency> {
@@ -784,7 +784,7 @@ impl Coordination {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn mark<Dependency: CoordinationServices>(
     &self,
   ) -> impl console_core_time::Effect<(), Unresumed, Dependency> {
@@ -797,7 +797,7 @@ impl Coordination {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn clear_stamp<Dependency: CoordinationServices>()
   -> impl console_core_time::Effect<(), Never, Dependency> {
     |services: &mut Dependency| Self::clear_with(services)

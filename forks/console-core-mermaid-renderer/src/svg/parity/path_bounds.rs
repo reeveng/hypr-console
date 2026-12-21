@@ -61,28 +61,30 @@ pub(super) fn svg_path_bounds_from_d(d: &str) -> Option<SvgPathBounds> {
         let start = *i;
 
         if matches!(bytes[*i], b'+' | b'-') {
-            *i += 1;
+            match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-            *i += 1;
+            match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if *i < bytes.len() && bytes[*i] == b'.' {
-            *i += 1;
+            match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-                *i += 1;
+                match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
         if *i < bytes.len() && matches!(bytes[*i], b'e' | b'E') {
-            *i += 1;
+            match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             if *i < bytes.len() && matches!(bytes[*i], b'+' | b'-') {
-                *i += 1;
+                match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             while *i < bytes.len() && bytes[*i].is_ascii_digit() {
-                *i += 1;
+                match (1, &mut *i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -343,7 +345,7 @@ pub(super) fn svg_path_bounds_from_d(d: &str) -> Option<SvgPathBounds> {
 
         if ch.is_ascii_alphabetic() {
             cmd = ch;
-            i += 1;
+            i = i.wrapping_add(1);
         } else if cmd == 0 {
             return None;
         }
@@ -745,11 +747,6 @@ pub(super) fn svg_path_bounds_from_d(d: &str) -> Option<SvgPathBounds> {
     b
 }
 
-/// Returns the rendered centerline length for an SVG path.
-///
-/// Mermaid derives Neo edge masking from `SVGPathElement.getTotalLength()`. Kurbo parses the same
-/// SVG path grammar, including arcs, and evaluates Bezier arc length without flattening the path
-/// into a local polyline approximation.
 #[must_use]
 pub(super) fn svg_path_length_from_d(d: &str) -> Option<f64> {
     use kurbo::Shape;

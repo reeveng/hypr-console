@@ -20,7 +20,7 @@ pub(super) fn flowchart_node_dom_indices<'a>(
     }
 
     let mut out: FixedMap<&'a str, usize> = FixedMap::default();
-    out.reserve(model.edges.len().saturating_mul(2) + model.nodes.len());
+    out.reserve(model.edges.len().saturating_mul(2).wrapping_add(model.nodes.len()));
     let mut vertex_counter: usize = 0;
 
 
@@ -28,7 +28,8 @@ pub(super) fn flowchart_node_dom_indices<'a>(
 
     fn touch<'a>(id: &'a str, out: &mut FixedMap<&'a str, usize>, c: &mut usize) {
         let _ = out.entry(id).or_insert(*c);
-        *c += 1;
+
+        match (1, &mut *c) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     for e in &model.edges {
@@ -371,7 +372,7 @@ pub(in crate::svg::parity::flowchart) fn flowchart_checked_sort_work(
     }
 
     item_count
-        .checked_mul(item_count.ilog2() as usize + 1)
+        .checked_mul((::core::num::Wrapping(item_count.ilog2() as usize) + ::core::num::Wrapping(1)).0)
         .ok_or_else(|| <crate::Error as ::core::convert::From<crate::resources::OperationWorkError>>::from(work_meter.arithmetic_overflow()))
 }
 

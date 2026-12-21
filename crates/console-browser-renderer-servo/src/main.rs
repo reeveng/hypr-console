@@ -114,7 +114,10 @@ impl WebViewDelegate for Updates {
 }
 
 fn bounded(size: Size<u32>) -> Result<(u32, u32), Never> {
-  Ok((size.width.clamp(1, MAX_SIDE), size.height.clamp(1, MAX_SIDE)))
+  Ok((
+    size.width.clamp(1, MAX_SIDE),
+    size.height.clamp(1, MAX_SIDE),
+  ))
 }
 
 fn event(socket: BorrowedFd<'_>, event: Event, frame: Option<&OwnedFd>) -> io::Result<()> {
@@ -141,8 +144,10 @@ fn send_frame(
 ) -> io::Result<FramePublication> {
   view.paint();
   let rendered = context.size();
-  let width = i32::try_from(rendered.width).map_err(|_outside_device_width| invalid("invalid Servo frame size"))?;
-  let height = i32::try_from(rendered.height).map_err(|_outside_device_height| invalid("invalid Servo frame size"))?;
+  let width = i32::try_from(rendered.width)
+    .map_err(|_outside_device_width| invalid("invalid Servo frame size"))?;
+  let height = i32::try_from(rendered.height)
+    .map_err(|_outside_device_height| invalid("invalid Servo frame size"))?;
   let area = DeviceIntRect::from_origin_and_size(
     DeviceIntPoint::zero(),
     DeviceIntSize::new(width, height),
@@ -158,9 +163,10 @@ fn send_frame(
     width: frame_image.width(),
     height: frame_image.height(),
   };
-  let layout = FrameLayout::rgba(size)
-    .map_err(|_invalid_layout| invalid("invalid Servo frame layout"))?;
-  let _validated_pixels = layout.pixels(frame_image.as_raw())
+  let layout =
+    FrameLayout::rgba(size).map_err(|_invalid_layout| invalid("invalid Servo frame layout"))?;
+  let _validated_pixels = layout
+    .pixels(frame_image.as_raw())
     .map_err(|_wrong_buffer_length| invalid("incomplete Servo frame"))?;
   let frame = console_browser_renderer::LocalRenderer::run(console_browser_renderer::sealed(
     frame_image.as_raw(),
@@ -285,7 +291,10 @@ fn control(
       let search = format!("window.find(\"{escaped}\", false, {backward}, true)");
       view.evaluate_javascript(&search, |_| {});
     }
-    Request::Upload { .. } | Request::CopySelection | Request::ClosePopup | Request::Visible(_) => {}
+    Request::Upload { .. }
+    | Request::CopySelection
+    | Request::ClosePopup
+    | Request::Visible(_) => {}
     Request::Read(id) => {
       let reader_updates = Rc::clone(updates);
       view.evaluate_javascript(READER_SCRIPT, move |result| {
@@ -478,67 +487,68 @@ fn startup(socket: BorrowedFd<'_>) -> io::Result<(Size<u32>, Url)> {
     reason = "Servo receives owned waker clones and shares its rendering context and delegate with the parent event loop"
   )
 )]
-fn run(socket: BorrowedFd<'_>) -> io::Result<()> {
-  let (size, url) = startup(socket)?;
-  rustls::crypto::aws_lc_rs::default_provider()
-    .install_default()
-    .map_err(|_provider_already_installed| io::Error::other("could not initialize TLS"))?;
+#[must_use]
+fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, Channel> {
+  move |channel: &mut Channel| {
+    let socket = channel.as_fd();
+    let (size, url) = startup(socket)?;
+    rustls::crypto::aws_lc_rs::default_provider()
+      .install_default()
+      .map_err(|_provider_already_installed| io::Error::other("could not initialize TLS"))?;
 
-  let (wake_reader, wake_writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-  let Ok(viewport) = bounded(size);
-  let software_context = SoftwareRenderingContext::new(From::from(viewport)).map_err(
-    |error| io::Error::other(format!("cannot initialize Servo rendering: {error:?}")),
-  )?;
-  let context = Rc::new(software_context);
-  let servo = ServoBuilder::default()
-    .event_loop_waker(Box::new(Wake(Arc::new(wake_writer))))
-    .preferences(Preferences {
-      dom_bluetooth_enabled: false,
-      dom_canvas_capture_enabled: false,
-      dom_canvas_text_enabled: false,
-      dom_gamepad_enabled: false,
-      dom_geolocation_enabled: false,
-      dom_offscreen_canvas_enabled: false,
-      dom_touch_events_legacy_apis_enabled: false,
-      dom_webgl2_enabled: false,
-      dom_webgpu_enabled: false,
-      dom_webrtc_enabled: false,
-      intl_locale_override: "en-US".to_owned(),
-      webgl_testing_context_creation_error: true,
-      ..Preferences::default()
-    })
-    .build();
-  let updates = Rc::new(Updates::default());
-  let view = WebViewBuilder::new(&servo, context.clone())
-    .url(url)
-    .delegate(updates.clone())
-    .build();
-  view.notify_theme_change(Theme::Dark);
+    let (wake_reader, wake_writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
+    let Ok(viewport) = bounded(size);
+    let software_context =
+      SoftwareRenderingContext::new(From::from(viewport)).map_err(|error| {
+        io::Error::other(format!("cannot initialize Servo rendering: {error:?}"))
+      })?;
+    let context = Rc::new(software_context);
+    let servo = ServoBuilder::default()
+      .event_loop_waker(Box::new(Wake(Arc::new(wake_writer))))
+      .preferences(Preferences {
+        dom_bluetooth_enabled: false,
+        dom_canvas_capture_enabled: false,
+        dom_canvas_text_enabled: false,
+        dom_gamepad_enabled: false,
+        dom_geolocation_enabled: false,
+        dom_offscreen_canvas_enabled: false,
+        dom_touch_events_legacy_apis_enabled: false,
+        dom_webgl2_enabled: false,
+        dom_webgpu_enabled: false,
+        dom_webrtc_enabled: false,
+        intl_locale_override: "en-US".to_owned(),
+        webgl_testing_context_creation_error: true,
+        ..Preferences::default()
+      })
+      .build();
+    let updates = Rc::new(Updates::default());
+    let view = WebViewBuilder::new(&servo, context.clone())
+      .url(url)
+      .delegate(updates.clone())
+      .build();
+    view.notify_theme_change(Theme::Dark);
 
-  let requests = Renderer {
-    socket,
-    wake_reader: wake_reader.as_fd(),
-    servo: &servo,
-    context: &context,
-    view: &view,
-    updates: &updates,
-    cursor: WebViewPoint::Device(DevicePoint::new(0.0, 0.0)),
-    publication: FramePublication::Available,
-  };
+    let requests = Renderer {
+      socket,
+      wake_reader: wake_reader.as_fd(),
+      servo: &servo,
+      context: &context,
+      view: &view,
+      updates: &updates,
+      cursor: WebViewPoint::Device(DevicePoint::new(0.0, 0.0)),
+      publication: FramePublication::Available,
+    };
 
-  for result in requests {
-    result?;
+    for result in requests {
+      result?;
+    }
+
+    Ok(())
   }
-
-  Ok(())
 }
 
 fn main() -> ExitCode {
-  match run(std::io::stdin().as_fd()) {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(error) => {
-      console_core_logging::error!("Servo renderer: {error}");
-      ExitCode::FAILURE
-    }
-  }
+  let result = console_browser_renderer::Effect::run(run(), &mut std::io::stdin());
+  let Ok(exit) = console_browser_renderer::worker_exit("Servo", result);
+  exit
 }

@@ -13,7 +13,6 @@ use crate::family::{
 };
 use crate::resources::OperationWorkMeter;
 
-/// Prepared source compatibility values shared by ZenUML measurement and paint.
 #[derive(Debug, Default)]
 pub(crate) struct ZenumlSourceStyle {
     pub(crate) typography: super::ZenumlTypography,
@@ -724,20 +723,14 @@ fn terminal_count(
             .count(),
         ThemeTarget::Lifeline => layout.lifelines.len(),
         ThemeTarget::Message => {
-            layout.messages.len()
-                + layout.self_calls.len()
-                + layout.creations.len()
-                + layout
+            layout.messages.len().wrapping_add(layout.self_calls.len()).wrapping_add(layout.creations.len()).wrapping_add(layout
                     .returns
                     .iter()
                     .filter(|returned| !returned.is_self)
-                    .count()
+                    .count())
         }
         ThemeTarget::MessageLabel => {
-            layout.messages.len()
-                + layout.self_calls.len()
-                + layout.creations.len()
-                + layout.returns.len()
+            layout.messages.len().wrapping_add(layout.self_calls.len()).wrapping_add(layout.creations.len()).wrapping_add(layout.returns.len())
         }
         ThemeTarget::SequenceNumberLabel => layout
             .messages

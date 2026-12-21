@@ -28,9 +28,6 @@ pub(crate) struct FlowchartLabelMetricsRequest<'a> {
     pub(crate) math_renderer: Option<&'a (dyn MathRenderer + Send + Sync)>,
 }
 
-/// The FlowDB minimum only reaches ordinary nodes that use `labelHelper`.
-/// Asset shapes set `node.width` before calling it; fixed-size symbols and label-derived
-/// circles opt out of it.
 #[cfg(any(
     feature = "diagram-flowchart",
     feature = "diagram-swimlane",
@@ -87,7 +84,7 @@ fn normalize_flowchart_svg_line_breaks(input: &str) -> String {
 
         if rest.starts_with("\\n") {
             out.push('\n');
-            pos += 2;
+            pos = pos.wrapping_add(2);
             continue;
         }
 
@@ -95,7 +92,7 @@ fn normalize_flowchart_svg_line_breaks(input: &str) -> String {
             let mut cursor = 1usize;
 
             if rest[cursor..].starts_with('/') {
-                cursor += 1;
+                cursor = cursor.wrapping_add(1);
             }
 
             let mut chars = rest[cursor..].char_indices();
@@ -105,7 +102,7 @@ fn normalize_flowchart_svg_line_breaks(input: &str) -> String {
                 && b.eq_ignore_ascii_case(&'b')
                 && r.eq_ignore_ascii_case(&'r')
             {
-                let mut end = cursor + r_offset + r.len_utf8();
+                let mut end = cursor.wrapping_add(r_offset).wrapping_add(r.len_utf8());
 
                 'inner_while_2: while end < rest.len() {
                     let ch = rest[end..]
@@ -117,16 +114,18 @@ fn normalize_flowchart_svg_line_breaks(input: &str) -> String {
                         break 'inner_while_2;
                     }
 
-                    end += ch.len_utf8();
+                    match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 if rest[end..].starts_with('/') {
-                    end += 1;
+                    end = end.wrapping_add(1);
                 }
 
                 if rest[end..].starts_with('>') {
                     out.push('\n');
-                    pos += end + 1;
+
+                    match (end.wrapping_add(1), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
             }
@@ -137,17 +136,13 @@ fn normalize_flowchart_svg_line_breaks(input: &str) -> String {
             .next()
             .expect("position before input end has a character");
         out.push(ch);
-        pos += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out
 }
 
-/// Preserves Mermaid `nonMarkdownToLines()` word provenance for SVG labels.
-///
-/// Tokenization intentionally runs before the sanitizer entities are decoded. A literal
-/// `<span class="a b">` is therefore one source word, while an entity-authored
-/// `&lt;span class="a b"&gt;` keeps the ordinary whitespace boundaries it had in the source.
 #[must_use]
 pub(crate) fn flowchart_non_markdown_svg_source_word_lines(label: &str) -> Vec<Vec<String>> {
     let normalized = label.replace("\r\n", "\n");
@@ -228,11 +223,6 @@ pub(crate) fn flowchart_node_svg_width_mode(
     }
 }
 
-/// Pure source projection of Mermaid's non-Markdown SVG createText payload.
-///
-/// The source rows retain authored entity and tag boundaries while `plain_text` is the exact
-/// visible projection used for emptiness and metrics. This state is independent of style, width,
-/// and text-measurement routing; measured preparation lives in the private Flowchart sidecar.
 #[derive(Debug, Clone)]
 pub(crate) struct FlowchartSvgLabelSource {
     source_lines: Vec<Vec<String>>,
@@ -288,8 +278,9 @@ fn authored_entity_len(text: &str) -> Option<usize> {
     }
 
     let scan = &bytes[..bytes.len().min(MAX_AUTHORED_ENTITY_BYTES)];
-    let end = scan.iter().position(|byte| *byte == b';')?.checked_add(1)?;
-    let body = text.get(1..end - 1)?;
+    let position = scan.iter().position(|byte| *byte == b';')?;
+    let end = position.checked_add(1)?;
+    let body = text.get(1..::core::primitive::usize::wrapping_sub(end, 1))?;
     (!body.is_empty() && body.chars().all(|character| !character.is_whitespace())).then_some(end)
 }
 
@@ -525,16 +516,16 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
             let mut chunks = Vec::new();
             let mut start_index = 0usize;
 
-            while start_index + 1 < boundaries.len() {
+            while start_index.wrapping_add(1) < boundaries.len() {
                 if probe.measurer.cancellation_requested() {
                     return Vec::new();
                 }
 
                 probe.reset();
-                let mut split_index = start_index + 1;
+                let mut split_index = start_index.wrapping_add(1);
                 let mut previous_end = boundaries[start_index];
 
-                'inner_for_2: for (end_index, &end) in boundaries.iter().enumerate().skip(start_index + 1) {
+                'inner_for_2: for (end_index, &end) in boundaries.iter().enumerate().skip(start_index.wrapping_add(1)) {
                     if probe.measurer.cancellation_requested() {
                         return Vec::new();
                     }
@@ -563,7 +554,7 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
         let mut start_index = 0usize;
         let mut first_tail_already_measured = true;
 
-        while start_index + 1 < boundaries.len() {
+        while start_index.wrapping_add(1) < boundaries.len() {
             if probe.measurer.cancellation_requested() {
                 return Vec::new();
             }
@@ -578,9 +569,9 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
 
             first_tail_already_measured = false;
 
-            let mut split_index = start_index + 1;
+            let mut split_index = start_index.wrapping_add(1);
 
-            'inner_for_2: for (end_index, &end) in boundaries.iter().enumerate().skip(start_index + 1) {
+            'inner_for_2: for (end_index, &end) in boundaries.iter().enumerate().skip(start_index.wrapping_add(1)) {
                 if probe.measurer.cancellation_requested() {
                     return Vec::new();
                 }
@@ -657,7 +648,7 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
                 }
 
                 current.push(word.clone());
-                word_index += 1;
+                word_index = word_index.wrapping_add(1);
                 continue 'inner_while_2;
             }
 
@@ -671,7 +662,7 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
 
             if !break_long_words {
                 wrapped.push(vec![word.clone()]);
-                word_index += 1;
+                word_index = word_index.wrapping_add(1);
                 continue 'inner_while_2;
             }
 
@@ -686,7 +677,7 @@ pub(crate) fn flowchart_wrap_svg_source_word_lines(
             }
 
             probe.reset();
-            word_index += 1;
+            word_index = word_index.wrapping_add(1);
         }
 
         if !current.is_empty() {
@@ -792,15 +783,17 @@ fn flowchart_math_label_metrics_for_layout(
             .with_family_paint_inputs(request.config.family_paint_inputs());
 
 
-        resolved_config = PresentationConfig::try_from_frozen_parts_controlled(
+        let from_frozen_parts_controlled = PresentationConfig::try_from_frozen_parts_controlled(
             parts,
             &merman_model::resources::InputResourcePolicy::for_profile(
                 merman_model::resources::ResourceProfile::UnboundedForTrustedInput,
             ),
             &merman_model::OperationControl::new(),
         )
-        .ok()?
         .ok()?;
+        let presentation_config_from_frozen_parts_controlled = from_frozen_parts_controlled
+        .ok()?;
+        resolved_config = presentation_config_from_frozen_parts_controlled;
         &resolved_config
     } else {
         request.config
@@ -829,7 +822,6 @@ pub(crate) fn flowchart_label_sanitize_config(
     std::borrow::Cow::Owned(config_2)
 }
 
-/// Measures the exact sanitized XHTML retained for the corresponding HTML-label terminal.
 #[must_use]
 pub(crate) fn flowchart_html_label_metrics_for_layout(
     request: FlowchartLabelMetricsRequest<'_>,
@@ -914,27 +906,27 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
 
             match reader.read_event() {
                 Ok(quick_xml::events::Event::Start(tag)) => {
-                    element_depth += 1;
+                    element_depth = element_depth.wrapping_add(1);
 
                     if tag.name().as_ref() == "p" {
                         match paragraph_depth {
                             0 => {
-                                paragraphs += 1;
+                                paragraphs = paragraphs.wrapping_add(1);
                                 paragraph_images = 0;
                                 paragraph_has_text = false;
                             },
                             _ => {},
                         }
 
-                        paragraph_depth += 1;
+                        paragraph_depth = paragraph_depth.wrapping_add(1);
                     } else if paragraph_depth > 0 && tag.name().as_ref() == "img" {
-                        paragraph_images += 1;
+                        paragraph_images = paragraph_images.wrapping_add(1);
                     }
                 }
                 Ok(quick_xml::events::Event::Empty(tag))
                     if paragraph_depth > 0 && tag.name().as_ref() == "img" =>
                 {
-                    paragraph_images += 1;
+                    paragraph_images = paragraph_images.wrapping_add(1);
                 }
                 Ok(quick_xml::events::Event::Text(text)) => {
                     let decoded =
@@ -969,7 +961,7 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
                         paragraph_depth = paragraph_depth.saturating_sub(1);
 
                         if paragraph_depth == 0 && paragraph_images > 0 && !paragraph_has_text {
-                            image_only_paragraphs += 1;
+                            image_only_paragraphs = image_only_paragraphs.wrapping_add(1);
                         }
                     }
                 }
@@ -1053,7 +1045,9 @@ pub(crate) fn flowchart_html_label_metrics_for_layout(
     }
 
     metrics.height += extra_lines as f64 * style.font_size.max(1.0) * 1.5;
-    metrics.line_count += extra_lines;
+
+    match (extra_lines, &mut metrics.line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     metrics
 }
 
@@ -1088,7 +1082,7 @@ fn measure_flowchart_html_images(
             }
         };
 
-        let rest = tag[idx + 4..].trim_start();
+        let rest = tag[::core::primitive::usize::wrapping_add(idx, 4)..].trim_start();
 
         let quote = {
             let optional_quote = rest.chars().next();
@@ -1165,7 +1159,9 @@ fn measure_flowchart_html_images(
                 blocks.push(Block::Img {
                     has_src: has_img_src(tag),
                 });
-                i += rel_end + 1;
+
+                match (rel_end.wrapping_add(1), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -1174,11 +1170,14 @@ fn measure_flowchart_html_images(
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("<br"))
             {
                 text_buf.push('\n');
-                i += rel_end + 1;
+
+                match (rel_end.wrapping_add(1), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
-            i += rel_end + 1;
+            match (rel_end.wrapping_add(1), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1192,7 +1191,8 @@ fn measure_flowchart_html_images(
         };
 
         text_buf.push(ch);
-        i += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if !flowchart_trim_html_collapsible_whitespace(&text_buf).is_empty() {
@@ -1254,7 +1254,7 @@ fn measure_flowchart_html_images(
                 height += img_h;
 
                 if img_h > 0.0 {
-                    lines += 1;
+                    lines = lines.wrapping_add(1);
                 }
             }
             Block::Text(t) => {
@@ -1267,7 +1267,8 @@ fn measure_flowchart_html_images(
                 let m = measurer.measure_wrapped(&t_2, style, Some(max_width), WrapMode::HtmlLike);
                 width = width.max(m.width);
                 height += m.height;
-                lines += m.line_count;
+
+                match (m.line_count, &mut lines) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
     }
@@ -1340,7 +1341,7 @@ pub(crate) fn flowchart_non_markdown_label_for_html(label: &str, label_type: &st
 
         if rest.starts_with("\\n") {
             out.push_str("<br />");
-            offset += 2;
+            offset = offset.wrapping_add(2);
             continue;
         }
 
@@ -1358,7 +1359,7 @@ pub(crate) fn flowchart_non_markdown_label_for_html(label: &str, label_type: &st
             },
         }
 
-        offset += ch.len_utf8();
+        match (ch.len_utf8(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out
@@ -1724,7 +1725,7 @@ fn find_ascii_case_insensitive(input: &str, needle: &[u8]) -> Option<usize> {
 #[must_use]
 fn extract_flowchart_img_src(tag: &str) -> Option<&str> {
     let idx = find_ascii_case_insensitive(tag, b"src=")?;
-    let checked_value = tag.get(idx + 4..)?;
+    let checked_value = tag.get(::core::primitive::usize::wrapping_add(idx, 4)..)?;
     let rest = checked_value.trim_start();
     let quote = ::core::option::Option::<&_>::copied(rest.as_bytes().first())?;
 
@@ -1785,7 +1786,9 @@ pub(crate) fn normalize_flowchart_img_tags(input: &str, fixed_width: bool) -> St
             out.push_str(style);
             out.push('"');
             out.push('>');
-            i += rel_end + 1;
+
+            match (rel_end.wrapping_add(1), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1799,7 +1802,8 @@ pub(crate) fn normalize_flowchart_img_tags(input: &str, fixed_width: bool) -> St
         };
 
         out.push(ch);
-        i += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out
@@ -1822,7 +1826,7 @@ pub(crate) fn is_single_img_label(label: &str) -> bool {
         }
     };
 
-    flowchart_trim_html_collapsible_whitespace(&label_2[end + 1..]).is_empty()
+    flowchart_trim_html_collapsible_whitespace(&label_2[::core::primitive::usize::wrapping_add(end, 1)..]).is_empty()
 }
 
 #[must_use]

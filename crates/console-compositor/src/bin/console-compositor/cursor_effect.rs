@@ -509,7 +509,8 @@ fn drive(socket: &impl AsFd, frames: &mut Frames) -> io::Result<()> {
     state: initial.state,
     frame: None,
   };
-  let exit = iterate((start, frames), |(driver, output)| {
+
+  iterate((start, frames), |(driver, output)| {
     let Ok(step) = driver.advance(socket, &clock, output);
 
     Ok(match step {
@@ -517,9 +518,7 @@ fn drive(socket: &impl AsFd, frames: &mut Frames) -> io::Result<()> {
       Step::Halt(result) => Step::Halt(result),
     })
   })
-  .map_err(io::Error::other)?;
-
-  exit
+  .map_err(io::Error::other)?
 }
 
 pub(super) fn run(mut socket: impl AsFd) -> io::Result<()> {

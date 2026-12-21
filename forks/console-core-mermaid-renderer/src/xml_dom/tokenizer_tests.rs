@@ -1,6 +1,3 @@
-// Modified for Merman: module-relative imports; test macro stays local.
-// Original roxmltree tests from the revision noted in the xml_dom module.
-
 use std::str;
 use std::string::{String, ToString};
 use std::vec::Vec;
@@ -120,8 +117,6 @@ pub fn collect_tokens(text: &str) -> Vec<Token<'_>> {
     collector.tokens
 }
 
-// CDATA
-
 test!(
     cdata_01,
     "<p><![CDATA[content]]></p>",
@@ -214,8 +209,6 @@ test!(
     Token::Error("a non-XML character '\\u{1}' found at 1:13".to_string())
 );
 
-// Comments
-
 test!(
     comment_01,
     "<!--comment-->",
@@ -278,30 +271,24 @@ test_err!(comment_err_33, "<!------>");
 test_err!(comment_err_34, "<!-- --->");
 test_err!(comment_err_35, "<!--a--->");
 
-// DTD
-
 test!(
     dtd_01,
     "<!DOCTYPE greeting SYSTEM \"hello.dtd\">",
-    // nothing to parse
 );
 
 test!(
     dtd_02,
     "<!DOCTYPE greeting PUBLIC \"hello.dtd\" \"goodbye.dtd\">",
-    // nothing to parse
 );
 
 test!(
     dtd_03,
     "<!DOCTYPE greeting SYSTEM 'hello.dtd'>",
-    // nothing to parse
 );
 
 test!(
     dtd_04,
     "<!DOCTYPE greeting>",
-    // nothing to parse
 );
 
 test!(dtd_05, "<!DOCTYPE greeting []>",);
@@ -350,7 +337,6 @@ test!(
 ]>",
 );
 
-// TODO: NDATA will be ignored
 test!(
     dtd_entity_05,
     "<!DOCTYPE svg [
@@ -358,7 +344,6 @@ test!(
 ]>",
 );
 
-// TODO: unsupported data will be ignored
 test!(
     dtd_entity_06,
     "<!DOCTYPE svg [
@@ -370,11 +355,6 @@ test!(
     Token::EntityDecl("ns_extend", "http://ns.adobe.com/Extensibility/1.0/")
 );
 
-// We do not support !ELEMENT DTD token and it will be skipped.
-// Previously, we were calling `Tokenizer::next` after the skip,
-// which is recursive and could cause a stack overflow when there are too many sequential
-// unsupported tokens.
-// This tests checks that the current code do not crash with stack overflow.
 #[test]
 fn dtd_entity_07() {
     let mut text = "<!DOCTYPE svg [\n".to_string();
@@ -417,15 +397,12 @@ test!(
     Token::Error("expected '>' not '!' at 1:16".to_string())
 );
 
-// Document
-
 test!(document_01, "",);
 
 test!(document_02, "    ",);
 
 test!(document_03, " \n\t\r ",);
 
-// BOM
 test!(
     document_05,
     str::from_utf8(b"\xEF\xBB\xBF<a/>").unwrap(),
@@ -459,7 +436,6 @@ test!(
     Token::PI("xml-stylesheet", None, 39..57)
 );
 
-// TODO: better error
 test!(
     document_err_01,
     "<![CDATA[text]]>",
@@ -484,7 +460,6 @@ test!(
     Token::Error("invalid name token at 1:2".to_string())
 );
 
-// TODO: better error
 test!(
     document_err_05,
     "<!DOCTYPE greeting1><!DOCTYPE greeting2>",
@@ -496,8 +471,6 @@ test!(
     "&#x20;",
     Token::Error("unknown token at 1:1".to_string())
 );
-
-// Elements
 
 test!(
     element_01,
@@ -798,8 +771,6 @@ test!(
     Token::Error("expected a whitespace not 'b' at 1:9".to_string())
 );
 
-// PI
-
 test!(pi_01, "<?xslt ma?>", Token::PI("xslt", Some("ma"), 0..11));
 
 test!(
@@ -850,7 +821,6 @@ test!(declaration_09, "<?xml version='1.0' standalone='no'?>",);
 
 test!(declaration_10, "<?xml version='1.0' standalone='no' ?>",);
 
-// Declaration with an invalid order
 test!(
     declaration_err_01,
     "<?xml encoding='UTF-8' version='1.0'?>",
@@ -887,14 +857,12 @@ test!(
     Token::Error("expected 'version' at 2:2".to_string())
 );
 
-// XML declaration allowed only at the start of the document.
 test!(
     declaration_err_10,
     " <?xml version='1.0'?>",
     Token::Error("unexpected XML declaration at 1:2".to_string())
 );
 
-// XML declaration allowed only at the start of the document.
 test!(
     declaration_err_11,
     "<!-- comment --><?xml version='1.0'?>",
@@ -902,7 +870,6 @@ test!(
     Token::Error("unexpected XML declaration at 1:17".to_string())
 );
 
-// Duplicate.
 test!(
     declaration_err_12,
     "<?xml version='1.0'?><?xml version='1.0'?>",
@@ -933,8 +900,6 @@ test!(
     Token::Error("expected '?>' at 1:20".to_string())
 );
 
-// Text
-
 test!(
     text_01,
     "<p>text</p>",
@@ -953,7 +918,6 @@ test!(
     Token::ElementEnd(ElementEnd::Close("", "p"), 9..13)
 );
 
-// 欄 is EF A4 9D. And EF can be mistreated for UTF-8 BOM.
 test!(
     text_03,
     "<p>欄</p>",

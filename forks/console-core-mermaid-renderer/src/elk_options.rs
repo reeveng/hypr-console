@@ -6,8 +6,6 @@
 use crate::config::{config_bool, config_string, value_at};
 use merman_layout_elk as elk;
 
-// elkjs 0.9.3 serializes JSON numbers before LayoutOptionData parses an INT.
-// Strings remain exact: whitespace, fractional spelling, and booleans are invalid.
 fn elk_integer(value: &serde_json::Value) -> Option<i32> {
     match value {
         serde_json::Value::String(value) => value.parse().ok(),
@@ -23,8 +21,6 @@ fn elk_integer(value: &serde_json::Value) -> Option<i32> {
     }
 }
 
-// LayoutOptionData.enumForString uses exact names, then a Java enum ordinal.
-// Lists below retain the pinned source order, not the Rust adapter's variant order.
 fn elk_enum_name<'a>(value: &serde_json::Value, names: &'a [&str]) -> Option<&'a str> {
     if let Some(name) = value.as_str()
         && let Some(name) = names.iter().copied().find(|candidate| *candidate == name)
@@ -42,7 +38,6 @@ fn explicit_option<'a>(
     value_at(config, path).filter(|value| !value.is_null())
 }
 
-/// Mermaid 12.1 reverses compound feedback edges unless explicitly disabled.
 pub(crate) fn orient_feedback_edges(effective_config: &serde_json::Value) -> bool {
     config_bool(effective_config, &["elk", "orientFeedbackEdges"]) != Some(false)
 }
@@ -185,9 +180,6 @@ pub(crate) fn layout_options(effective_config: &serde_json::Value) -> elk::Layou
             Some("INTERACTIVE") => elk::LayeringStrategy::Interactive,
             _ => elk::LayeringStrategy::NetworkSimplex,
         };
-    // elkjs 0.9.3's JsonImporter serializes numbers with JavaScript String(), then
-    // LayoutOptionData.parseValue validates an INT without truncation. Invalid values
-    // leave ELK's own layer-bound default (i32::MAX), not Mermaid's default (4).
     let layering_layer_bound = match effective_config.pointer("/elk/layeringLayerBound") {
         None | Some(serde_json::Value::Null) => 4,
         Some(value) => elk_integer(value).unwrap_or(i32::MAX),
@@ -386,8 +378,6 @@ mod tests {
 
     #[test]
     fn layering_bound_uses_elk_integer_parsing_and_invalid_value_default() {
-        // Pinned elkjs 0.9.3 LayoutOptionData.parseValue / __parseAndValidateInt:
-        // invalid INT options are omitted, so ELK uses its unbounded layer default.
         for (value, expected) in [
             (json!(0), 0),
             (json!(-2), -2),
@@ -422,8 +412,6 @@ mod tests {
 
     #[test]
     fn layering_bound_keeps_mermaid_default_when_no_effective_option_is_available() {
-        // Mermaid's public configuration merge ignores null object properties before
-        // ELK projection. Direct internal callers without a value use the same default.
         for config in [
             serde_json::Value::Null,
             json!({"elk": {}}),
@@ -439,9 +427,6 @@ mod tests {
     fn public_configuration_ignores_null_layer_bounds_before_elk_projection() {
         use merman_core::{MermaidEngine, ParseOptions};
 
-        // Mermaid 12 assignWithDepth.ts ignores null-valued object properties.
-        // Its initialize, frontmatter, and init-directive routes therefore preserve
-        // the prior layer bound instead of passing null to elkjs's JSON importer.
         let frontmatter_value = "---\nconfig:\n  elk:\n    layeringLayerBound: null\n---\n";
         let frontmatter_namespace = "---\nconfig:\n  elk: null\n---\n";
         let directive_value = "%%{init: {\"elk\": {\"layeringLayerBound\": null}}}%%\n";

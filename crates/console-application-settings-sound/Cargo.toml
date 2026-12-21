@@ -8,12 +8,15 @@ license.workspace = true
 [dependencies]
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-core-arguments.workspace = true
+console-core-audio-stream-contract.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-controls.workspace = true
+console-core-effect.workspace = true
 console-core-external-programs.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
+console-core-state-machine.workspace = true
 console-core-words.workspace = true
 console-events.workspace = true
 console-panel-user-interface.workspace = true
@@ -21,6 +24,9 @@ console-program-contract.workspace = true
 console-sound-effects.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+console-application-settings-controls = { path = "../console-application-settings-controls", features = ["testing"] }
 
 [lints]
 workspace = true

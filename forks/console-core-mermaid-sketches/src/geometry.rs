@@ -86,9 +86,9 @@ pub(crate) fn rotate_points_with_control<F: Float + Trig>(
     for point in points {
         control.charge(1)?;
         finite(&[point.x, point.y])?;
-        let point = transformation.transform_point(*point);
-        finite(&[point.x, point.y])?;
-        output.push(point);
+        let point_2 = transformation.transform_point(*point);
+        finite(&[point_2.x, point_2.y])?;
+        output.push(point_2);
     }
 
     Ok(output)
@@ -115,21 +115,20 @@ pub(crate) fn rotate_lines_with_control<F: Float + Trig>(
 
     for line in lines {
         control.charge(1)?;
-        let mut line = line.clone();
-        line.rotate(center, degrees);
+        let mut line_2 = line.clone();
+        line_2.rotate(center, degrees);
         finite(&[
-            line.start_point.x,
-            line.start_point.y,
-            line.end_point.x,
-            line.end_point.y,
+            line_2.start_point.x,
+            line_2.start_point.y,
+            line_2.end_point.x,
+            line_2.end_point.y,
         ])?;
-        output.push(line);
+        output.push(line_2);
     }
 
     Ok(output)
 }
 
-/// Raises the order from a quadratic bezier to a cubic bezier curve.
 #[must_use]
 pub fn convert_bezier_quadratic_to_cubic<F: Float + FromPrimitive + Trig>(
     bezier_quadratic: BezierQuadratic<F>,

@@ -77,6 +77,7 @@ use console_program_contract::EventGroup;
 mod search;
 
 pub const WHO: &str = "launcher";
+pub const OPENING: &str = "launcher loading";
 
 const DOOR: &str = "menu";
 
@@ -271,8 +272,8 @@ impl View {
       }
 
       let job = match (source, path_revision) {
-        (search::Source::Settings, _) => search::Job::Settings,
-        (search::Source::Paths, Some(revision)) => search::Job::Paths(revision),
+        (search::Source::Settings, _) => search::Task::Settings,
+        (search::Source::Paths, Some(revision)) => search::Task::Paths(revision),
         (search::Source::Paths, None) => continue,
       };
       let Ok(pending) = self.search.request(job);
@@ -344,7 +345,7 @@ fn shape(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn home_with<Places: Locations, Files: Reader, Compositor: Connection>(
   applications: &BTreeMap<String, entry::Application>,
 ) -> impl Effect<HomeScreen, Never, (Places, Files, Compositor)> {
@@ -394,7 +395,7 @@ enum HomeEditOutcome {
   NoHome,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn edit_home<Discovery: DiscoveryServices, Compositor: Connection>(
   edit: HomeEdit<'_>,
 ) -> impl Effect<HomeEditOutcome, Unkept, (Discovery, Compositor)> {
@@ -697,7 +698,7 @@ fn menu_page(typed: &MenuActor, going: For) -> Result<Page, Never> {
 
   let Ok(heading) = title(going);
   let identity = match going {
-    For::Opening => "launcher loading",
+    For::Opening => OPENING,
     For::Placing(_) => "launcher placement loading",
   };
 
@@ -763,16 +764,16 @@ fn asked_for(asked: &[String]) -> Result<For, Never> {
 fn start(application: Option<&entry::Application>, chosen: &str) -> Result<(), Never> {
   match application {
     Some(application_2) => {
-      let command = LocalDiscovery::run(found::command(application_2))?;
+      let command = found::arguments(application_2)?;
 
       match command {
         Some(arguments) => {
-          let Ok(()) = console_panel_user_interface::running::pressed(
-            console_panel_user_interface::running::left_running(&arguments),
-          );
+          let Ok(()) = console_panel_user_interface::running::open_application(&arguments);
         }
         None => {}
       }
+
+      let Ok(()) = LocalDiscovery::run(found::bump(&application_2.name));
     }
     None => {
       let Ok(()) = looked_up(chosen);

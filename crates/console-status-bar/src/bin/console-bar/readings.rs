@@ -388,7 +388,6 @@ mod tests {
   use std::sync::mpsc::sync_channel;
 
   use console_operating_system_linux::latch::LocalWakeups;
-  use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
   use super::*;
   use crate::host::LocalHost;
@@ -471,16 +470,6 @@ mod tests {
   fn wait_for_sample(feed: &Feed<u32>) -> Result<(), Box<dyn Error>> {
     let Ok(descriptor) = feed.wake();
     let wake = descriptor.ok_or("the reading worker stopped")?;
-    let mut watched = [PollFd::from_borrowed_fd(wake, PollFlags::IN)];
-    let timeout = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
-
-    match poll(&mut watched, Some(&timeout)) {
-      Ok(1) => Ok(()),
-      Ok(_) => Err(Box::from("the reading did not wake the bar")),
-      Err(fault) => Err(Box::from(fault)),
-    }
+    crate::wait_for_worker(wake, "the reading did not wake the bar")
   }
 }

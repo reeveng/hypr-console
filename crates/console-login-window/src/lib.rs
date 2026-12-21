@@ -26,7 +26,9 @@
 //! worker was for.
 
 mod authentication;
-pub use authentication::{Availability, Verification};
+pub use authentication::{
+  AuthenticationFiles, Availability, LocalAuthenticationFiles, Verification,
+};
 pub mod fingerprint;
 mod foreign;
 pub mod password;

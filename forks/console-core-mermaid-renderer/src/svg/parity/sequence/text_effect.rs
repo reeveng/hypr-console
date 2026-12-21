@@ -8,8 +8,6 @@ use crate::sequence::{
 };
 use std::cell::{Cell, RefCell};
 
-/// A role's text-only shadow, materialized from the actual writer's final line.
-/// It retains bounds and counts, not a second copy of every label or layout.
 pub(super) struct SequenceTextShadow<'a> {
     effect: Option<SvgShadowEffect>,
     role: SequenceTypographyRole,
@@ -78,9 +76,6 @@ impl<'a> SequenceTextShadow<'a> {
         self.applications.get()
     }
 
-    /// These writers use distinct text anchors and baselines. One em of
-    /// additional paint space bounds the allocation, not arbitrary host font ink;
-    /// native export independently checks actual glyph containment.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write_definition(
         &self,

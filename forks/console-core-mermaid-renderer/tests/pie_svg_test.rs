@@ -1209,9 +1209,6 @@ fn pie_slices_follow_input_order_like_mermaid_11_16() {
 #[test]
 fn pie_large_diagram_id_stylesheet_is_preflighted_at_exact_n() {
     let source = "pie\n  \"A\" : 1\n";
-    // Host-special characters exercise the public normalization boundary. Counting and
-    // materialization share the same writer over the resulting CSS-safe ID rather than assuming
-    // a byte slope.
     let diagram_id = "diagram<&:.id".repeat(128);
     let full_svg = render_pie_from_text_with_options(
         source,
@@ -1391,7 +1388,6 @@ fn pie_full_circles_keep_closed_outer_and_reversed_inner_rings() {
 
 #[test]
 fn pie_donut_sector_paths_match_d3_rounding_and_winding() {
-    // d3-shape 3.2.1 / d3-path 3.1.1: non-full 2:1 sectors retain opposite ring winding.
     let svg = render_pie_from_text(
         r#"%%{init: {"pie": {"donutHole": 0.4}}}%%
 pie
@@ -2453,7 +2449,6 @@ fn pie_role_typography_clear_keeps_baseline_css_and_independent_text_roles() {
     let source = "pie title Baseline typography\n  \"Alpha\" : 2\n  \"Beta\" : 1\n";
     for target in [ThemeTarget::Text, ThemeTarget::Title, ThemeTarget::Legend] {
         for property in ["font-size", "font-weight", "font-style"] {
-            // A Text request remains on percentage labels when another role is cleared.
             let fallback = (target != ThemeTarget::Text).then(|| {
                 ThemeRule::new(
                     ThemeTarget::Text,

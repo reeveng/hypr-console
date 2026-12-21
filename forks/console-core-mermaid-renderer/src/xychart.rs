@@ -554,11 +554,11 @@ fn d3_ticks(start: f64, stop: f64, count: usize) -> Vec<f64> {
             let mut i2 = (stop * inc).round() as i64;
 
             if (i1 as f64) / inc < start {
-                i1 += 1;
+                i1 = ::core::primitive::i64::wrapping_add(i1, 1);
             }
 
             if (i2 as f64) / inc > stop {
-                i2 -= 1;
+                i2 = ::core::primitive::i64::wrapping_sub(i2, 1);
             }
 
             (i1, i2, -inc)
@@ -568,11 +568,11 @@ fn d3_ticks(start: f64, stop: f64, count: usize) -> Vec<f64> {
             let mut i2 = (stop / inc).round() as i64;
 
             if (i1 as f64) * inc < start {
-                i1 += 1;
+                i1 = ::core::primitive::i64::wrapping_add(i1, 1);
             }
 
             if (i2 as f64) * inc > stop {
-                i2 -= 1;
+                i2 = ::core::primitive::i64::wrapping_sub(i2, 1);
             }
 
             (i1, i2, inc)
@@ -627,26 +627,26 @@ fn d3_ticks(start: f64, stop: f64, count: usize) -> Vec<f64> {
         return Vec::new();
     }
 
-    let n = (i2 - i1 + 1).max(0) as usize;
+    let n = ::core::primitive::i64::wrapping_add(::core::primitive::i64::wrapping_sub(i2, i1), 1).max(0) as usize;
     let mut out = Vec::with_capacity(n);
 
     if reverse {
         if inc < 0.0 {
             for i in 0..n {
-                out.push((i2 - i as i64) as f64 / -inc);
+                out.push(::core::primitive::i64::wrapping_sub(i2, i as i64) as f64 / -inc);
             }
         } else {
             for i in 0..n {
-                out.push((i2 - i as i64) as f64 * inc);
+                out.push(::core::primitive::i64::wrapping_sub(i2, i as i64) as f64 * inc);
             }
         }
     } else if inc < 0.0 {
         for i in 0..n {
-            out.push((i1 + i as i64) as f64 / -inc);
+            out.push(::core::primitive::i64::wrapping_add(i1, i as i64) as f64 / -inc);
         }
     } else {
         for i in 0..n {
-            out.push((i1 + i as i64) as f64 * inc);
+            out.push(::core::primitive::i64::wrapping_add(i1, i as i64) as f64 * inc);
         }
     }
 
@@ -800,7 +800,7 @@ impl Axis {
                     _ => {},
                 }
 
-                let step = (b - a) / ((n - 1) as f64);
+                let step = (b - a) / (n.wrapping_sub(1) as f64);
                 let idx = match categories.iter().position(|c| c == value) {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0,
@@ -1377,7 +1377,6 @@ fn line_path(points: &[(f64, f64)]) -> Option<String> {
     Some(out)
 }
 
-/// Lays out a typed XYChart render model without a compatibility-JSON round trip.
 pub(crate) fn layout_xychart_diagram_typed(
     model: &XyChartDiagramRenderModel,
     diagram_title: Option<&str>,
@@ -1946,8 +1945,6 @@ pub(crate) fn layout_xychart_diagram_typed(
     })
 }
 
-/// Shared rectangle-label selection and sizing, including Mermaid's legend-marker labels.
-/// Labels with a zero font size remain serialized but are not visible theme occurrences.
 pub(crate) struct XyChartRectDataLabels<'a> {
     pub(crate) items: Vec<XyChartRectDataLabel<'a>>,
     pub(crate) font_size: f64,
@@ -2013,20 +2010,11 @@ pub(crate) fn rect_data_labels<'a>(
     XyChartRectDataLabels { items, font_size }
 }
 
-/// Mermaid uses JavaScript's `String#length` for XYChart bar labels, which counts UTF-16 code
-/// units rather than Unicode scalar values.
 #[must_use]
 fn javascript_string_length(text: &str) -> f64 {
     text.encode_utf16().count() as f64
 }
 
-/// Computes the result of Mermaid's one-pixel decrement loop without iterating once per pixel.
-///
-/// The upstream renderer decrements a candidate font size until it fits. That is observable for
-/// ordinary dimensions, but a finite value such as `1e308` cannot make numerical progress when
-/// subtracting one, so the browser algorithm never terminates. The fit predicates are monotonic;
-/// solving their upper bound directly preserves the same discrete candidate for normal values and
-/// makes extreme finite dimensions terminate in constant time.
 #[must_use]
 fn font_size_after_unit_decrements(initial: f64, maximum_that_fits: f64) -> f64 {
     if !(initial.is_finite() && initial > 0.0) || maximum_that_fits.is_nan() {

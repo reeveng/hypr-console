@@ -375,7 +375,9 @@ fn parse_tree_view_input_controlled(
                             Some(span),
                         ),
                     );
-                    offset += parsed.consumed;
+
+                    match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 }
 
@@ -404,7 +406,8 @@ fn parse_tree_view_input_controlled(
                     ::core::option::Option::None => {},
                 }
 
-                offset += parsed.consumed;
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -459,8 +462,8 @@ fn parse_tree_view_input_controlled(
                     .len()
                     .saturating_sub(statement.line.trim_start().len());
                 let span = SourceSpan::new(
-                    statement.line_start + leading,
-                    statement.line_start + leading + trimmed.len(),
+                    statement.line_start.wrapping_add(leading),
+                    statement.line_start.wrapping_add(leading).wrapping_add(trimmed.len()),
                 );
                 mark_tree_view_recovery(
                     #[cfg(feature = "editor-facts")]
@@ -509,7 +512,7 @@ fn tree_view_body_start_controlled(
         }
 
         let leading = visible.len().saturating_sub(visible.trim_start().len());
-        let span = SourceSpan::new(offset + leading, offset + leading + trimmed.len());
+        let span = SourceSpan::new(offset.wrapping_add(leading), offset.wrapping_add(leading).wrapping_add(trimmed.len()));
 
         let Some(trailing) = trimmed.strip_prefix("treeView-beta") else {
             return Ok(Err(TreeViewParseIssue::new(
@@ -749,12 +752,12 @@ fn tree_view_line_view<'a>(
 
     match find_tree_view_branch_char(line) {
         Some((branch_byte, branch_col, branch_char)) => {
-            let depth = ((branch_col as f64 / line_format.segment_width as f64).round() as usize) + 1;
-            let mut content_offset = branch_byte + branch_char.len_utf8();
+            let depth = (::core::num::Wrapping((branch_col as f64 / line_format.segment_width as f64).round() as usize) + ::core::num::Wrapping(1)).0;
+            let mut content_offset = (::core::num::Wrapping(branch_byte) + ::core::num::Wrapping(branch_char.len_utf8())).0;
 
             while let Some(ch) = line[content_offset..].chars().next() {
                 if is_tree_view_dash_char(ch) {
-                    content_offset += ch.len_utf8();
+                    match (ch.len_utf8(), &mut content_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 } else {
                     break;
                 }
@@ -762,7 +765,7 @@ fn tree_view_line_view<'a>(
 
             while let Some(ch) = line[content_offset..].chars().next() {
                 if ch == ' ' || ch == '\t' {
-                    content_offset += ch.len_utf8();
+                    match (ch.len_utf8(), &mut content_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 } else {
                     break;
                 }
@@ -778,7 +781,7 @@ fn tree_view_line_view<'a>(
             }
 
             return Ok(Some(TreeViewLineView {
-                indent: depth * 4,
+                indent: ::core::primitive::usize::wrapping_mul(depth, 4),
                 content,
                 content_offset,
                 expand_content_tabs: true,
@@ -823,7 +826,7 @@ fn parse_node_content(
     diagram_type: &str,
 ) -> std::result::Result<TreeViewNodeLineDetails, TreeViewNodeParseFailure> {
     let content = line_view.content;
-    let content_abs = line_start + line_view.content_offset;
+    let content_abs = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line_view.content_offset)).0;
     #[cfg(feature = "editor-facts")]
     let span = SourceSpan::new(content_abs, content_abs + content.len());
 
@@ -833,7 +836,7 @@ fn parse_node_content(
 
             for (idx, ch) in content[quote.len_utf8()..].char_indices() {
                 if ch == quote {
-                    end = Some(quote.len_utf8() + idx);
+                    end = Some(quote.len_utf8().wrapping_add(idx));
                     break;
                 }
             }
@@ -851,7 +854,7 @@ fn parse_node_content(
                 content[quote.len_utf8()..end_idx].to_string(),
                 quote.len_utf8(),
                 end_idx,
-                end_idx + quote.len_utf8(),
+                (::core::num::Wrapping(end_idx) + ::core::num::Wrapping(quote.len_utf8())).0,
             )
         } else {
             let annotation_start =
@@ -876,7 +879,7 @@ fn parse_node_content(
     let selection = SourceSpan::new(content_abs + _name_start, content_abs + _selection_end);
 
     let suffix = &content[suffix_start..];
-    let suffix_abs = content_abs + suffix_start;
+    let suffix_abs = ::core::primitive::usize::wrapping_add(content_abs, suffix_start);
     let mut annotations = match parse_tree_view_annotations(suffix, suffix_abs, diagram_type) {
         Ok(annotations) => annotations,
         Err(error) => {
@@ -946,7 +949,7 @@ fn parse_tree_view_annotations(
         }
 
         if suffix[pos..].starts_with(":::") && is_annotation_token_boundary(suffix, pos) {
-            let value_start = skip_ascii_whitespace(suffix, pos + 3);
+            let value_start = skip_ascii_whitespace(suffix, pos.wrapping_add(3));
 
             let Some(value_end) = tree_view_class_name_end(suffix, value_start) else {
                 return Err(parse_error(
@@ -965,7 +968,7 @@ fn parse_tree_view_annotations(
         }
 
         if suffix[pos..].starts_with("icon(") && is_annotation_token_boundary(suffix, pos) {
-            let value_start = pos + "icon(".len();
+            let value_start = pos.wrapping_add("icon(".len());
 
             let Some(close_rel) = suffix[value_start..].find(')') else {
                 return Err(parse_error(
@@ -974,7 +977,7 @@ fn parse_tree_view_annotations(
                 ));
             };
 
-            let value_end = value_start + close_rel;
+            let value_end = value_start.wrapping_add(close_rel);
             let payload = &suffix[value_start..value_end];
 
             if !is_tree_view_icon_name(payload) {
@@ -994,12 +997,12 @@ fn parse_tree_view_annotations(
                 #[cfg(feature = "editor-facts")]
                 span: SourceSpan::new(abs_base + value_start, abs_base + value_end),
             });
-            pos = value_end + ')'.len_utf8();
+            pos = value_end.wrapping_add(')'.len_utf8());
             continue;
         }
 
         if suffix[pos..].starts_with("##") && is_annotation_token_boundary(suffix, pos) {
-            let value_start = skip_ascii_whitespace(suffix, pos + 2);
+            let value_start = skip_ascii_whitespace(suffix, pos.wrapping_add(2));
             let (trimmed_start, trimmed_end) = trim_ascii_span(suffix, value_start, suffix.len());
 
             if trimmed_start != trimmed_end {
@@ -1107,10 +1110,10 @@ fn find_tree_view_branch_char(line: &str) -> Option<(usize, usize, char)> {
             return Some((idx, col, ch));
         }
 
-        col += match ch {
+        match (match ch {
             '\t' => { 4 },
             _ => { 1 },
-        };
+        }, &mut col) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     None
@@ -1151,7 +1154,7 @@ fn is_tree_view_box_drawing_only(line: &str) -> bool {
 fn find_next_tree_view_annotation_start(s: &str, from: usize) -> Option<usize> {
     for (idx, _) in s.char_indices().filter(|(idx, _)| *idx >= from) {
         let valid_class = s[idx..].starts_with(":::")
-            && tree_view_class_name_end(s, skip_ascii_whitespace(s, idx + 3)).is_some();
+            && tree_view_class_name_end(s, skip_ascii_whitespace(s, ::core::primitive::usize::wrapping_add(idx, 3))).is_some();
 
         if (valid_class || s[idx..].starts_with("##") || s[idx..].starts_with("icon("))
             && ((from == 0 && idx == 0) || is_annotation_token_boundary(s, idx))
@@ -1173,14 +1176,14 @@ fn tree_view_class_name_end(s: &str, start: usize) -> Option<usize> {
         return None;
     }
 
-    let mut end = start + first.len_utf8();
+    let mut end = (::core::num::Wrapping(start) + ::core::num::Wrapping(first.len_utf8())).0;
 
     for (relative, ch) in chars {
         if !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-' {
             break;
         }
 
-        end = start + relative + ch.len_utf8();
+        end = (::core::num::Wrapping((::core::num::Wrapping(start) + ::core::num::Wrapping(relative)).0) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     Some(end)
@@ -1217,7 +1220,7 @@ fn is_annotation_token_boundary(s: &str, idx: usize) -> bool {
 fn skip_ascii_whitespace(s: &str, mut idx: usize) -> usize {
     while let Some(ch) = s[idx..].chars().next() {
         if ch == ' ' || ch == '\t' {
-            idx += ch.len_utf8();
+            match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
         } else {
             break;
         }
@@ -1246,7 +1249,7 @@ fn trim_ascii_span(s: &str, start: usize, end: usize) -> (usize, usize) {
         };
 
         if ch == ' ' || ch == '\t' {
-            start_2 += ch.len_utf8();
+            match (ch.len_utf8(), &mut start_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             break;
         }
@@ -1263,7 +1266,7 @@ fn trim_ascii_span(s: &str, start: usize, end: usize) -> (usize, usize) {
         };
 
         if ch == ' ' || ch == '\t' {
-            end_2 -= ch.len_utf8();
+            match (ch.len_utf8(), &mut end_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             break;
         }
@@ -1287,7 +1290,7 @@ fn trim_end_byte_index(s: &str) -> usize {
         };
 
         if ch == ' ' || ch == '\t' {
-            end -= ch.len_utf8();
+            match (ch.len_utf8(), &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             break;
         }

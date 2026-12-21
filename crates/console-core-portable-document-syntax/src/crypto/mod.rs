@@ -15,13 +15,13 @@ use crate::object::dict::keys::{
 use crate::object::{Dict, Name, ObjectIdentifier, PdfBoolean};
 #[cfg(not(feature = "std"))]
 use alloc::collections::BTreeMap;
-#[cfg(feature = "std")]
-use std::collections::HashMap;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use console_core_computer_concepts::Equality;
 use console_core_number_conversion::index;
 use core::ops::Deref;
+#[cfg(feature = "std")]
+use std::collections::HashMap;
 
 mod aes;
 mod md5;
@@ -162,7 +162,7 @@ pub(crate) fn get(
 
   (!(filter.deref() != b"Standard"))
     .then_some(())
-    .ok_or_else(|| DecryptionError::UnsupportedAlgorithm)?;
+    .ok_or(DecryptionError::UnsupportedAlgorithm)?;
 
   let encryption_v = ({
     let Ok(explicit_value) = dict.get::<u8>(V);
@@ -831,7 +831,7 @@ fn decryption_key_rev56(
 
       (!(user_candidate != user_hash))
         .then_some(())
-        .ok_or_else(|| DecryptionError::PasswordProtected)?;
+        .ok_or(DecryptionError::PasswordProtected)?;
 
       let user_key = compute_hash_rev56(truncated_password, user_key_salt, None, revision)?;
       (UE, user_key)

@@ -69,7 +69,7 @@ impl AttachedAudio for LocalAudio {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn play_stream<AudioService: AttachedAudio>(
   format: Pcm,
   media: Media,
@@ -97,7 +97,7 @@ pub fn play_stream<AudioService: AttachedAudio>(
 }
 
 impl PlaybackStream {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn write_some<'stream>(
     samples: &[u8],
     wait: Duration,
@@ -109,7 +109,7 @@ impl PlaybackStream {
 pub struct Recording(BoundToParent);
 
 impl Recording {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<AudioService: AttachedAudio>(
     format: Pcm,
     output: &Path,
@@ -122,12 +122,12 @@ impl Recording {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn try_wait() -> impl Effect<Option<ExitStatus>, io::Error, Self> {
     |recording: &mut Self| console_program_lifetime::LocalChildren::run(recording.0.try_wait())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn finish<AudioService: AttachedAudio>(
     self,
     wait: Duration,
@@ -136,7 +136,7 @@ impl Recording {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn finish_recording<AudioService: AttachedAudio>(
   process: BorrowedFd<'_>,
   wait: Duration,

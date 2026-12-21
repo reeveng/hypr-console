@@ -11,7 +11,6 @@ use crate::family::{
 };
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Static paints for an existing family surface, with independent source ownership per property.
 #[derive(Debug, Default)]
 pub(crate) struct StaticSurfacePaint {
     pub(crate) fill: Option<DirectStaticPaint>,
@@ -45,7 +44,7 @@ impl StaticSurfacePaint {
             let occurrence = theme_2.style_with_work_meter(
                 target,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work,
             )?;
             winner_properties.extend(occurrence.winner_rule_properties().filter_map(
@@ -162,7 +161,6 @@ impl StaticSurfacePaint {
         })
     }
 
-    /// The caller records this only after the SVG writer completes the matching real surface.
     pub(crate) fn record_evidence(&self, evidence: &mut FamilyThemeEvidence) {
 
 

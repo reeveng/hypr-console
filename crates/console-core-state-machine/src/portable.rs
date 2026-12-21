@@ -147,6 +147,16 @@ where
   }
 }
 
+#[doc = "Run a synchronous release effect on an abandoned owner. Call directly in Drop with self and a literal explaining why release must finish before the owner disappears."]
+#[doc = "Release guards first. The effect must consume or disarm the resource so explicit shutdown and fallback cannot both release it."]
+pub fn run_on_drop<Value, Error, Owner: ?Sized>(
+  effect: impl Effect<Value, Error, Owner>,
+  owner: &mut Owner,
+  _reason: &'static str,
+) -> Result<Value, Error> {
+  effect.run(owner)
+}
+
 pub fn run_shared<'dependency, Value, Error, Dependency: ?Sized>(
   effect: impl Effect<Value, Error, &'dependency Dependency>,
   mut dependency: &'dependency Dependency,

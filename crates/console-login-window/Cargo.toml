@@ -14,6 +14,7 @@ name = "login-window"
 path = "src/bin/login-window.rs"
 
 [dependencies]
+console-core-state-machine.workspace = true
 console-core-processes.workspace = true
 console-operating-system-process-supervision-local.workspace = true
 console-core-computer-concepts.workspace = true
@@ -37,8 +38,7 @@ console-core-internal-programs.workspace = true
 console-core-places.workspace = true
 console-core-text-boundaries.workspace = true
 console-login-session.workspace = true
-console-session.workspace = true
-console-session-plasma.workspace = true
+console-session = { workspace = true, features = ["plasma"] }
 rustix.workspace = true
 
 [lints]

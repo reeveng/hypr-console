@@ -17,7 +17,6 @@ use crate::family::{
 };
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Owns inherited text paint and the independently selected source colors of C4 terminals.
 #[derive(Debug)]
 pub(crate) struct C4TextPaintPlan {
     fill: Option<DirectStaticPaint>,
@@ -379,7 +378,7 @@ impl C4TextPaintPlan {
                 ));
             let (background_paint, border_paint) = self.role_paints(
                 ThemeTarget::Node,
-                element_fill_owned.len() + 1,
+                element_fill_owned.len().wrapping_add(1),
                 fill_owned && stroke_owned,
                 work,
             )?;
@@ -401,7 +400,7 @@ impl C4TextPaintPlan {
                     .is_some_and(|text| text_is_visible(&text.text));
             let (text_paint, _) = self.role_paints(
                 ThemeTarget::NodeLabel,
-                element_text_owned.len() + 1,
+                element_text_owned.len().wrapping_add(1),
                 explicit_text.is_some(),
                 work,
             )?;
@@ -465,13 +464,13 @@ impl C4TextPaintPlan {
                     .is_some_and(|text| !text.text.trim().is_empty());
             let (text_paint, _) = self.role_paints(
                 ThemeTarget::EdgeLabel,
-                relation_text_owned.len() + 1,
+                relation_text_owned.len().wrapping_add(1),
                 explicit_text.is_some(),
                 work,
             )?;
-            let (_, line_paint) = self.role_paints(ThemeTarget::Edge, index + 1, false, work)?;
+            let (_, line_paint) = self.role_paints(ThemeTarget::Edge, index.wrapping_add(1), false, work)?;
             let (marker_fill, marker_stroke) =
-                self.role_paints(ThemeTarget::Marker, index + 1, false, work)?;
+                self.role_paints(ThemeTarget::Marker, index.wrapping_add(1), false, work)?;
 
 
             let themed_markers =
@@ -553,7 +552,7 @@ impl C4TextPaintPlan {
                     .is_some_and(|text| text_is_visible(&text.text));
             let (paint, _) = self.role_paints(
                 ThemeTarget::ClusterLabel,
-                boundary_text_owned.len() + 1,
+                boundary_text_owned.len().wrapping_add(1),
                 explicit.is_some(),
                 work,
             )?;
@@ -893,7 +892,6 @@ impl C4TextPaintReceipt<'_> {
         self.typed_fill_seen |= self.title_inherits_fill && self.expected_fill.is_some();
     }
 
-    /// Source-directed inheritance and browser-dependent colors need their own terminal proof.
     pub(crate) fn record_owned_color(&mut self, color: &str) {
         self.text_seen = true;
         self.source_colors_static =

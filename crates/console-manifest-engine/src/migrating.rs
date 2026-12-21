@@ -34,7 +34,7 @@ use console_manifest_migrations::sweeping::{
   self, CopySetting, FirstApply, Migration, Rewrite, Step, Timing,
 };
 use console_package_manager::system::{self, Removal};
-use console_package_manager_nix::LocalNix;
+use console_package_manager::user::LocalNix;
 
 use crate::install::{self, User};
 use crate::machine::{self, Ran};

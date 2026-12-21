@@ -11,7 +11,7 @@
 
 use console_core_computer_concepts::Equality;
 use std::error::Error;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use console_core_never::Never;
 
@@ -19,16 +19,8 @@ use console_core_arguments::{Reason, read_with};
 use console_input_controller::profile::{COMMAND, ProfileName, ProfileState};
 use console_input_gamepad::router::{self, PROFILES};
 
-fn root() -> Result<PathBuf, Never> {
-  let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&from),
-  ) {
-    Ok(found) => Ok(found),
-    Err(_not_there) => Ok(from),
-  }
-}
+mod workspace;
+use workspace::root;
 
 fn every_word() -> Result<Vec<(&'static str, Option<String>)>, Never> {
   Ok(

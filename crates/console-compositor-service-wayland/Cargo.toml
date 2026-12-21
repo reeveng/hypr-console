@@ -18,7 +18,7 @@ vulkan = ["kms", "console-operating-system-linux/vulkan-display"]
 console-compositor-commands.workspace = true
 console-monitor = { workspace = true, features = ["serde"] }
 console-operating-system-process-supervision-local.workspace = true
-console-operating-system-randomness.workspace = true
+console-core-randomness.workspace = true
 console-operating-system-file-watching.workspace = true
 console-operating-system-file-watching-local.workspace = true
 console-core-time.workspace = true

@@ -223,7 +223,7 @@ pub trait Cache {
   fn forget(&mut self, at: &Path) -> std::io::Result<()>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_cache<ForecastCache: Cache>(
   at: &Path,
 ) -> impl Effect<Option<Forecast>, Never, ForecastCache> {
@@ -242,7 +242,7 @@ pub fn read_cache<ForecastCache: Cache>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn cached<Places: Locations, ForecastCache: Cache>()
 -> impl Effect<Option<Forecast>, Never, (Places, ForecastCache)> {
   |(places, cache): &mut (Places, ForecastCache)| {
@@ -259,7 +259,7 @@ fn cached_at(at: Option<&Path>, cache: &mut impl Cache) -> Result<Option<Forecas
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn refresh<Places: Locations, ForecastService: Service + Cache, Location>(
   now: Unix,
   locate: impl Effect<Coordinates, Never, Location>,
@@ -326,7 +326,7 @@ pub fn request_url(at: &Coordinates) -> Result<String, Never> {
   ))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn fetch<ServiceProvider: Service + Cache>(
   at: &Coordinates,
   keep: Option<&Path>,

@@ -151,7 +151,7 @@ impl Vulkan {
         let reuse = running.reuse()?;
 
         match reuse {
-          worker::Reuse::Keep => running,
+          worker::Reuse::Retain => running,
           worker::Reuse::Restart => {
             drop(running);
             worker::Session::start(&self.worker)?
@@ -195,7 +195,6 @@ impl Vulkan {
   }
 }
 
-#[must_use]
 pub fn run<T>(
   accelerator: Option<&Vulkan>,
   gpu: impl FnOnce(&Vulkan) -> io::Result<T>,
@@ -286,6 +285,11 @@ impl<K> Batch<'_, K> {
   }
 }
 
+pub use iteration::{
+  Map, MapProgram, MapStage, Reduction, Scan, WRAPPING_PREFIX_SUM, WRAPPING_SUM, map, map_export,
+  map_pipeline, map_reduce, reduce, reject, scan,
+};
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -334,8 +338,3 @@ mod tests {
     Ok(())
   }
 }
-
-pub use iteration::{
-  Map, MapProgram, MapStage, Reduction, Scan, WRAPPING_PREFIX_SUM, WRAPPING_SUM, map, map_export,
-  map_pipeline, map_reduce, reduce, reject, scan,
-};

@@ -17,7 +17,7 @@ console-core-number-conversion.workspace = true
 console-core-base-media-boxes.workspace = true
 encoding_rs = "0.8.17"
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
-console-core-audio-metadata = { workspace = true, features = ["playback"] }
+console-core-audio-decoding-metadata = { workspace = true, features = ["playback"] }
 console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers = { path = "../console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers" }
 console-core-byte-streams.workspace = true
 

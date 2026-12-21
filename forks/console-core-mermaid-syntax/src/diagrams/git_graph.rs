@@ -347,7 +347,8 @@ impl GitGraphDb {
             custom_type: None,
             custom_id: None,
         };
-        self.seq += 1;
+
+        match (1, &mut self.seq) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         self.head = Some(new_commit.id.clone());
 
@@ -546,7 +547,8 @@ impl GitGraphDb {
             custom_type: merge_db.commit_type,
             custom_id: Some(custom_id_flag),
         };
-        self.seq += 1;
+
+        match (1, &mut self.seq) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         self.head = Some(new_commit.id.clone());
         self.commits.insert(new_commit.id.clone(), new_commit);
@@ -654,7 +656,8 @@ impl GitGraphDb {
                 custom_type: None,
                 custom_id: None,
             };
-            self.seq += 1;
+
+            match (1, &mut self.seq) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             self.head = Some(commit.id.clone());
             self.commits.insert(commit.id.clone(), commit);
@@ -808,7 +811,9 @@ impl<'a> LineParser<'a> {
 
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek_char()?;
-        self.pos += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(ch)
     }
 
@@ -860,7 +865,7 @@ impl<'a> LineParser<'a> {
 
         Ok(Some(SpannedValue {
             text: self.input[start..self.pos].to_string(),
-            span: SourceSpan::new(self.base_offset + start, self.base_offset + self.pos),
+            span: SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos)),
         }))
     }
 
@@ -885,11 +890,15 @@ impl<'a> LineParser<'a> {
             return Ok(None);
         }
 
-        let keyword_start = self.base_offset + self.pos;
-        self.pos += name.len();
-        let keyword = SourceSpan::new(keyword_start, keyword_start + name.len());
-        let colon = SourceSpan::new(keyword.end, keyword.end + 1);
-        self.pos += 1;
+        let keyword_start = self.base_offset.wrapping_add(self.pos);
+
+        match (name.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+        let keyword = SourceSpan::new(keyword_start, keyword_start.wrapping_add(name.len()));
+        let colon = SourceSpan::new(keyword.end, keyword.end.wrapping_add(1));
+
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(Some((keyword, colon)))
     }
 
@@ -899,7 +908,7 @@ impl<'a> LineParser<'a> {
     ) -> crate::OperationControlResult<Result<SpannedValue>> {
         self.skip_ws(control)?;
 
-        let Some(parsed) = parse_langium_string(self.remaining(), self.base_offset + self.pos)
+        let Some(parsed) = parse_langium_string(self.remaining(), self.base_offset.wrapping_add(self.pos))
         else {
             return Ok(Err(Error::diagram_parse_fallback(
                 "gitGraph".to_string(),
@@ -908,7 +917,9 @@ impl<'a> LineParser<'a> {
         };
 
         control.checkpoint()?;
-        self.pos += parsed.consumed;
+
+        match (parsed.consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(Ok(SpannedValue {
             text: parsed.value,
             span: parsed.value_span,
@@ -960,7 +971,7 @@ impl<'a> LineParser<'a> {
 
         Ok(Ok(SpannedValue {
             text: text.to_string(),
-            span: SourceSpan::new(self.base_offset + start, self.base_offset + self.pos),
+            span: SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos)),
         }))
     }
 
@@ -991,7 +1002,7 @@ impl<'a> LineParser<'a> {
 
         Ok(Ok(SpannedValue {
             text: self.input[start..self.pos].to_string(),
-            span: SourceSpan::new(self.base_offset + start, self.base_offset + self.pos),
+            span: SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos)),
         }))
     }
 
@@ -1201,10 +1212,10 @@ fn parse_git_graph_command(
 
     let trimmed_start = visible.len().saturating_sub(visible.trim_start().len());
     let statement_span = SourceSpan::new(
-        line_start + trimmed_start,
-        line_start + trimmed_start + trimmed.len(),
+        (::core::num::Wrapping(line_start) + ::core::num::Wrapping(trimmed_start)).0,
+        (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(trimmed_start)).0) + ::core::num::Wrapping(trimmed.len())).0,
     );
-    let mut parser = LineParser::new(trimmed).with_base(line_start + trimmed_start);
+    let mut parser = LineParser::new(trimmed).with_base((::core::num::Wrapping(line_start) + ::core::num::Wrapping(trimmed_start)).0);
 
     let command = {
         let optional_command = parser.parse_word_until_ws_or_colon_spanned(control)?;
@@ -1255,7 +1266,9 @@ fn parse_git_graph_command(
                     continue;
                 }
 
-                if parser.consume_argument_name("id", control)?.is_some() {
+                let consume_argument_name = parser.consume_argument_name("id", control)?;
+
+                if consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_4 = parser.parse_quoted_spanned(control)?; checked_value_4 },
                         #[cfg(feature = "editor-facts")]
@@ -1274,7 +1287,9 @@ fn parse_git_graph_command(
                     continue;
                 }
 
-                if parser.consume_argument_name("msg", control)?.is_some() {
+                let parser_consume_argument_name = parser.consume_argument_name("msg", control)?;
+
+                if parser_consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_5 = parser.parse_quoted_spanned(control)?; checked_value_5 },
                         #[cfg(feature = "editor-facts")]
@@ -1313,8 +1328,9 @@ fn parse_git_graph_command(
                 }
 
                 if parser.consume_argument_name("type", control)?.is_some() {
+                    let bare_token_spanned = parser.parse_bare_token_spanned("commit type", control)?;
                     let value = command_parse_result(
-                        parser.parse_bare_token_spanned("commit type", control)?,
+                        bare_token_spanned,
                         #[cfg(feature = "editor-facts")]
                         &editor_facts,
                         statement_span,
@@ -1376,8 +1392,9 @@ fn parse_git_graph_command(
                     )));
                 };
 
+                let bare_token_spanned = parser.parse_bare_token_spanned("branch order", control)?;
                 let value = command_parse_result(
-                    parser.parse_bare_token_spanned("branch order", control)?,
+                    bare_token_spanned,
                     #[cfg(feature = "editor-facts")]
                     &editor_facts,
                     statement_span,
@@ -1398,8 +1415,9 @@ fn parse_git_graph_command(
                 )?;
             }
 
+            let expect_eof = parser.expect_eof("branch", control)?;
             command_parse_result(
-                parser.expect_eof("branch", control)?,
+                expect_eof,
                 #[cfg(feature = "editor-facts")]
                 &editor_facts,
                 statement_span,
@@ -1424,8 +1442,9 @@ fn parse_git_graph_command(
                 EditorSemanticKind::Variable,
                 GitGraphEditorFactRole::Reference,
             );
+            let expect_eof = parser.expect_eof(command.text.as_str(), control)?;
             command_parse_result(
-                parser.expect_eof(command.text.as_str(), control)?,
+                expect_eof,
                 #[cfg(feature = "editor-facts")]
                 &editor_facts,
                 statement_span,
@@ -1462,7 +1481,9 @@ fn parse_git_graph_command(
                     break;
                 }
 
-                if parser.consume_argument_name("id", control)?.is_some() {
+                let consume_argument_name = parser.consume_argument_name("id", control)?;
+
+                if consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_10 = parser.parse_quoted_spanned(control)?; checked_value_10 },
                         #[cfg(feature = "editor-facts")]
@@ -1481,7 +1502,9 @@ fn parse_git_graph_command(
                     continue;
                 }
 
-                if parser.consume_argument_name("tag", control)?.is_some() {
+                let parser_consume_argument_name = parser.consume_argument_name("tag", control)?;
+
+                if parser_consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_11 = parser.parse_quoted_spanned(control)?; checked_value_11 },
                         #[cfg(feature = "editor-facts")]
@@ -1501,8 +1524,9 @@ fn parse_git_graph_command(
                 }
 
                 if parser.consume_argument_name("type", control)?.is_some() {
+                    let bare_token_spanned = parser.parse_bare_token_spanned("merge type", control)?;
                     let value = command_parse_result(
-                        parser.parse_bare_token_spanned("merge type", control)?,
+                        bare_token_spanned,
                         #[cfg(feature = "editor-facts")]
                         &editor_facts,
                         statement_span,
@@ -1551,7 +1575,9 @@ fn parse_git_graph_command(
                     break;
                 }
 
-                if parser.consume_argument_name("id", control)?.is_some() {
+                let consume_argument_name = parser.consume_argument_name("id", control)?;
+
+                if consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_12 = parser.parse_quoted_spanned(control)?; checked_value_12 },
                         #[cfg(feature = "editor-facts")]
@@ -1570,7 +1596,9 @@ fn parse_git_graph_command(
                     continue;
                 }
 
-                if parser.consume_argument_name("parent", control)?.is_some() {
+                let parser_consume_argument_name = parser.consume_argument_name("parent", control)?;
+
+                if parser_consume_argument_name.is_some() {
                     let value = command_parse_result(
                         { let checked_value_13 = parser.parse_quoted_spanned(control)?; checked_value_13 },
                         #[cfg(feature = "editor-facts")]
@@ -1983,9 +2011,9 @@ fn parse_gitgraph_header(
             )));
         }
 
-        let leading = visible.len() - trimmed.len();
-        let keyword_start = offset + leading;
-        let keyword_end = keyword_start + "gitGraph".len();
+        let leading = visible.len().wrapping_sub(trimmed.len());
+        let keyword_start = offset.wrapping_add(leading);
+        let keyword_end = keyword_start.wrapping_add("gitGraph".len());
         let body_start = keyword_end;
         let mut rest = &code[body_start..];
         let whitespace = rest
@@ -1996,10 +2024,10 @@ fn parse_gitgraph_header(
         rest = &rest[whitespace..];
 
         if rest.starts_with(':') {
-            let colon = body_start + whitespace;
+            let colon = body_start.wrapping_add(whitespace);
             return Ok(Ok(GitGraphHeader {
                 direction: None,
-                body_start: colon + 1,
+                body_start: colon.wrapping_add(1),
             }));
         }
 
@@ -2028,12 +2056,12 @@ fn parse_gitgraph_header(
                 .sum::<usize>();
 
             if after_direction.as_bytes().get(direction_ws) == Some(&b':') {
-                let direction_start = body_start + whitespace;
-                let direction_end = direction_start + direction.len();
-                let colon = direction_end + direction_ws;
+                let direction_start = body_start.wrapping_add(whitespace);
+                let direction_end = direction_start.wrapping_add(direction.len());
+                let colon = direction_end.wrapping_add(direction_ws);
                 return Ok(Ok(GitGraphHeader {
                     direction: Some(direction.to_string()),
-                    body_start: colon + 1,
+                    body_start: colon.wrapping_add(1),
                 }));
             }
         }
@@ -2090,7 +2118,9 @@ fn collect_gitgraph_commands(
                 }
 
                 common.push(parsed.fact);
-                offset += parsed.consumed;
+
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -2167,7 +2197,7 @@ fn physical_line(source: &str, offset: usize) -> (&str, usize) {
         let line = rest[..newline]
             .strip_suffix('\r')
             .unwrap_or(&rest[..newline]);
-        (line, offset + newline + 1)
+        (line, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(newline)).0, 1))
     } else {
         (rest, source.len())
     }

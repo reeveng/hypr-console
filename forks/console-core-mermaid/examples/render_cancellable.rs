@@ -14,14 +14,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let source = String::from("flowchart LR\n  Edit --> Preview --> Display\n");
     let control = OperationControl::new();
 
-    // An editor keeps this handle with its job and calls cancel() when the source changes.
-    // This switch demonstrates a superseded job that has not started running yet.
     if std::env::args().any(|argument| argument == "--cancel") {
         control.cancel();
     }
     let worker_control = control.clone();
     let worker = thread::spawn(move || -> Result<String, Box<RenderError>> {
-        // Start the execution deadline inside the worker, after any host queue wait.
         let control = worker_control.with_deadline(Duration::from_secs(2));
         let request = SvgRequest {
             environment: SvgEnvironment::deterministic()
@@ -36,8 +33,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // A GUI receives completion asynchronously and checks its document revision before display.
-    // The command-line example joins one worker; it does not create a hidden scheduler.
     let result = worker
         .join()
         .map_err(|_| std::io::Error::other("render worker panicked"))?;

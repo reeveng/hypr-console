@@ -17,7 +17,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 use super::{KanbanPreparedItem, KanbanPreparedMarkdownLabel, KanbanTaskTheme};
 
-/// Inherited Text paint is less specific than task-label paint and source XHTML color.
 #[derive(Debug)]
 pub(crate) struct KanbanTextPaintPlan {
     fill: Option<DirectStaticPaint>,
@@ -27,7 +26,6 @@ pub(crate) struct KanbanTextPaintPlan {
     terminal: OnceLock<KanbanTextPaintOutcome>,
 }
 
-/// Aggregate facts reuse preparation's XHTML classification, without retaining terminal IDs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KanbanTextPaintFacts {
     visible_runs: usize,
@@ -58,12 +56,14 @@ impl KanbanTextPaintFacts {
         unverified_color_runs: usize,
         task_label_owned: bool,
     ) {
-        self.visible_runs += visible_runs;
+        match (visible_runs, &mut self.visible_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if !task_label_owned {
-            self.inherited_runs += inherited_runs;
+            match (inherited_runs, &mut self.inherited_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.partial_color_ownership |= inherited_runs > 0 && inherited_runs < visible_runs;
-            self.unverified_color_runs += unverified_color_runs;
+
+            match (unverified_color_runs, &mut self.unverified_color_runs) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         self.parse_valid &= parse_valid;

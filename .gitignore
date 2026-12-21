@@ -11,6 +11,7 @@ desktop.png
 # own, on a nightly of its own. Nothing built is kept here either.
 /tools/explicit-rust/target/
 /tools/just-recipes/target/
+/tools/parser-fuzz/target/
 /tools/rename-words/target/
 
 # A fork under forks/ is built inside the workspace, but one built on its own,

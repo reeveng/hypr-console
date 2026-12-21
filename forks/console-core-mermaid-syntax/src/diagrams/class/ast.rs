@@ -106,7 +106,6 @@ struct ClassIdRecord {
     next: Option<usize>,
 }
 
-/// Grammar fragments carry endpoints, while payloads stay in their original records.
 #[derive(Default)]
 pub(super) struct ActionArena {
     records: Vec<ActionRecord>,

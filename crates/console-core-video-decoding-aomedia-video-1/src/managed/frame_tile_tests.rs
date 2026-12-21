@@ -84,6 +84,47 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
     .map_err(|_worker_not_joined| Error::InitFailed)
 }
 
+#[test]
+fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Error> {
+  use console_core_parallel_execution::Failed;
+  use std::cell::Cell;
+  use std::io;
+  use std::num::NonZeroU32;
+
+  struct CountJoins(Cell<u32>);
+
+  impl Workers for CountJoins {
+    type StartError = io::Error;
+
+    fn parallelism(&self) -> Result<NonZeroU32, Never> {
+      Ok(NonZeroU32::MIN.saturating_add(1))
+    }
+
+    fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
+      console_concurrency::HostWorkers.start(name, work)
+    }
+
+    fn join(&self, worker: Worker) -> Result<(), Failed> {
+      worker.join()?;
+      self.0.set(self.0.get().saturating_add(1));
+      Ok(())
+    }
+  }
+
+  let executor = CountJoins(Cell::new(0));
+  let settings = Settings {
+    threads: 2,
+    ..Default::default()
+  };
+  let decoder =
+    Decoder::with_workers(settings, &executor).map_err(|fault| fault.decompose().0)?;
+  assert_eq!(executor.0.get(), 0);
+  let Ok(()) = decoder.close(&executor);
+  assert_eq!(executor.0.get(), 2);
+
+  Ok(())
+}
+
 const STREAM: &[u8] =
   include_bytes!("../../tests/crash_vectors/tile_threading_cdef_lpf_race.obu");
 const STREAM_MD5: [u8; 16] = [

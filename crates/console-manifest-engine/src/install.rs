@@ -23,14 +23,14 @@ pub use console_manifest_migrations::USER;
 
 enum OwnerText {
   Found,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for OwnerText {
   fn from(found: bool) -> Self {
     match found {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::Absent,
     }
   }
 }
@@ -147,7 +147,7 @@ pub fn content_on_machine(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never>
 
   Ok(match OwnerText::from(text.contains(USER)) {
     OwnerText::Found => text.replace(USER, user.0).into_bytes(),
-    OwnerText::Missing => held.to_vec(),
+    OwnerText::Absent => held.to_vec(),
   })
 }
 
@@ -155,7 +155,7 @@ pub fn content_as_declared(held: &[u8], user: User<'_>) -> Result<Vec<u8>, Never
   Ok(match std::str::from_utf8(held) {
     Ok(text) => match OwnerText::from(text.contains(user.0)) {
       OwnerText::Found => text.replace(user.0, USER).into_bytes(),
-      OwnerText::Missing => held.to_vec(),
+      OwnerText::Absent => held.to_vec(),
     },
     Err(_not_text) => held.to_vec(),
   })

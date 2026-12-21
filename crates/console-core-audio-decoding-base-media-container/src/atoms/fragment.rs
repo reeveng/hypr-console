@@ -310,36 +310,6 @@ impl Atom for TrunAtom {
   }
 }
 
-#[cfg(test)]
-mod tests {
-  use super::*;
-  use console_core_byte_streams::BufReader;
-
-  #[test]
-  fn a_run_can_list_durations_and_inherit_sample_sizes() -> Result<()> {
-    let mut bytes = 24_u32.to_be_bytes().to_vec();
-    bytes.extend(b"trun");
-    bytes.extend(SAMPLE_DURATION_PRESENT.to_be_bytes());
-    bytes.extend(2_u32.to_be_bytes());
-    bytes.extend(100_u32.to_be_bytes());
-    bytes.extend(120_u32.to_be_bytes());
-    let Ok(mut reader) = BufReader::new(&bytes);
-    let header = AtomHeader::read(&mut reader)?;
-    let run = TrunAtom::read(&mut reader, header)?;
-
-    let duration = run.total_duration(DefaultDuration(80))?;
-    let timing = run.sample_timing(1, DefaultDuration(80))?;
-    let size = run.total_size(DefaultSize(30))?;
-    let offset = run.sample_offset(1, DefaultSize(30))?;
-
-    assert_eq!(duration, 220);
-    assert_eq!(timing, (100, 120));
-    assert_eq!(size, 60);
-    assert_eq!(offset, (30, 30));
-    Ok(())
-  }
-}
-
 pub struct TrafAtom {
   pub tfhd: TfhdAtom,
   pub truns: Vec<TrunAtom>,
@@ -450,5 +420,35 @@ impl Atom for MfhdAtom {
     let sequence_number = reader.read_be_u32()?;
 
     Ok(MfhdAtom { sequence_number })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_core_byte_streams::BufReader;
+
+  #[test]
+  fn a_run_can_list_durations_and_inherit_sample_sizes() -> Result<()> {
+    let mut bytes = 24_u32.to_be_bytes().to_vec();
+    bytes.extend(b"trun");
+    bytes.extend(SAMPLE_DURATION_PRESENT.to_be_bytes());
+    bytes.extend(2_u32.to_be_bytes());
+    bytes.extend(100_u32.to_be_bytes());
+    bytes.extend(120_u32.to_be_bytes());
+    let Ok(mut reader) = BufReader::new(&bytes);
+    let header = AtomHeader::read(&mut reader)?;
+    let run = TrunAtom::read(&mut reader, header)?;
+
+    let duration = run.total_duration(DefaultDuration(80))?;
+    let timing = run.sample_timing(1, DefaultDuration(80))?;
+    let size = run.total_size(DefaultSize(30))?;
+    let offset = run.sample_offset(1, DefaultSize(30))?;
+
+    assert_eq!(duration, 220);
+    assert_eq!(timing, (100, 120));
+    assert_eq!(size, 60);
+    assert_eq!(offset, (30, 30));
+    Ok(())
   }
 }

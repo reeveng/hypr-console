@@ -275,7 +275,7 @@ fn stop_target(target: &str, services: &mut impl SwitchServices) -> io::Result<N
   services.replace(&mut systemctl)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn switch<Dependency: SwitchServices>(
   arguments: Vec<OsString>,
 ) -> impl Effect<(), Failure, Dependency> {

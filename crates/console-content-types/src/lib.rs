@@ -180,7 +180,7 @@ impl core::error::Error for TableError {
 
 impl Table {
   #[cfg(feature = "std")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: Reader>(at: &Path) -> impl Effect<Table, TableError, Dependency> {
     move |files: &mut Dependency| {
       let said = match read_text(at).run(files) {
@@ -199,7 +199,7 @@ impl Table {
   }
 
   #[cfg(feature = "std")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn here<Dependency: Reader>() -> impl Effect<Table, TableError, Dependency> {
     Table::read(Path::new(GLOBS))
   }
@@ -707,20 +707,20 @@ mod tests {
   fn an_absent_table_is_empty_and_a_read_failure_keeps_its_kind() -> Result<(), TableError> {
     use std::io::{self, ErrorKind};
 
-    struct Unreadable(ErrorKind);
+    struct ReadError(ErrorKind);
 
-    impl Reader for Unreadable {
+    impl Reader for ReadError {
       fn bytes_up_to(&mut self, _: &Path, _: u64) -> io::Result<Vec<u8>> {
         Err(io::Error::from(self.0))
       }
     }
 
     let at = Path::new("globs2");
-    let empty = Table::read(at).run(&mut Unreadable(ErrorKind::NotFound))?;
+    let empty = Table::read(at).run(&mut ReadError(ErrorKind::NotFound))?;
 
     assert_eq!(empty, Table::default());
     assert!(matches!(
-      Table::read(at).run(&mut Unreadable(ErrorKind::PermissionDenied)),
+      Table::read(at).run(&mut ReadError(ErrorKind::PermissionDenied)),
       Err(TableError::Read(path, fault)) if path == at && fault.kind() == ErrorKind::PermissionDenied
     ));
 

@@ -13,10 +13,6 @@ pub struct JourneyTask {
     #[serde(default)]
     pub people: Vec<String>,
     pub section: String,
-    /// Index of the authored section occurrence in `JourneyDiagramModel::sections`.
-    ///
-    /// `None` represents a task without parser-backed occurrence ownership, including tasks
-    /// authored before any section and legacy direct models.
     #[serde(
         default,
         rename = "sectionIndex",
@@ -28,10 +24,6 @@ pub struct JourneyTask {
     pub task: String,
 }
 
-/// Canonical meaning of a Journey diagram, without compatibility-output state.
-///
-/// Collection fields retain their canonical deserialization requirements. The retired full
-/// wrapper's permissive collection defaults are not a canonical model import contract.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct JourneyDiagramModel {
     pub title: Option<String>,
@@ -44,10 +36,6 @@ pub struct JourneyDiagramModel {
     pub actors: Vec<String>,
 }
 
-/// Declared compatibility output shape retained independently of JSON projection.
-///
-/// Full source construction distinguishes empty input from a header-only model. Manual output
-/// defaults to `Model`; this declaration does not authenticate source admission.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JourneyOutputData {

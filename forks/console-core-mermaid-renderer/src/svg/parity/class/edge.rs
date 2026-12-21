@@ -59,7 +59,6 @@ pub(super) struct ClassEdgeGroupsRenderContext<'a> {
 
 pub(super) use crate::class::class_arrow_type_for_relation_end;
 
-/// Path observations and their immutable order stay borrowed until labels finish emitting.
 pub(super) struct ClassEdgePathEmission<'edges> {
     ordered_edges: Vec<&'edges LayoutEdge>,
     label_centers: FixedMap<&'edges str, LayoutPoint>,
@@ -211,7 +210,7 @@ pub(super) fn render_class_edge_paths<'edges, O: SvgOutput>(
                     match missing_section {
                         ::core::option::Option::Some(_) => {
                             let first = &edge_raw_points[0];
-                            let last = &edge_raw_points[edge_raw_points.len() - 1];
+                            let last = &edge_raw_points[edge_raw_points.len().wrapping_sub(1)];
                             LayoutPoint {
                                 x: (first.x + last.x) / 2.0,
                                 y: (first.y + last.y) / 2.0,
@@ -313,7 +312,8 @@ pub(super) fn render_class_edge_paths<'edges, O: SvgOutput>(
         match path_bounds_start {
             Some(s) => {
                 detail.path_bounds += s.elapsed();
-                detail.path_bounds_calls += 1;
+
+                match (1, &mut detail.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::option::Option::None => {},
         }
@@ -965,7 +965,7 @@ fn render_class_edge_terminals(
 
         match typography_receipt.as_mut() {
             Some(receipt) => {
-                receipt.record_cardinality(&edge.id, slot + if is_start { 0 } else { 2 }, typography);
+                receipt.record_cardinality(&edge.id, slot.wrapping_add(if is_start { 0 } else { 2 }), typography);
             },
             ::core::option::Option::None => {},
         }

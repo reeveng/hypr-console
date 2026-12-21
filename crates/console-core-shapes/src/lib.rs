@@ -251,20 +251,16 @@ pub fn panels(shapes: &[Shape]) -> Result<Vec<Panel>, Never> {
   )
 }
 
+pub fn text_runs(shapes: &[Shape]) -> Result<impl Iterator<Item = &Text>, Never> {
+  Ok(shapes.iter().filter_map(|shape| match shape {
+    Shape::Text(text) => Some(text),
+    Shape::Panel(_) | Shape::Picture(_) | Shape::Cropped(_) | Shape::Line(_) | Shape::Clip(_) => None,
+  }))
+}
+
 pub fn texts(shapes: &[Shape]) -> Result<Vec<Text>, Never> {
-  Ok(
-    shapes
-      .iter()
-      .filter_map(|shape| match shape {
-        Shape::Text(text) => Some(text.clone()),
-        Shape::Panel(_)
-        | Shape::Picture(_)
-        | Shape::Cropped(_)
-        | Shape::Line(_)
-        | Shape::Clip(_) => None,
-      })
-      .collect(),
-  )
+  let Ok(runs) = text_runs(shapes);
+  Ok(runs.cloned().collect())
 }
 
 fn width(many: u32) -> Result<i32, Never> {

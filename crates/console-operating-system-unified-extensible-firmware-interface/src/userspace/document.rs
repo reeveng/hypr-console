@@ -10,7 +10,7 @@ use console_core_bitmap_font::legacy::BASIC_LEGACY;
 use console_core_state_machine::portable::Effect;
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
 use console_kernel::interrupts::{Address, USER_SYSCALL};
-use console_kernel_handles::{
+use console_kernel::handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
   Right, Rights, Share,
 };
@@ -47,7 +47,7 @@ struct Runtime<'a> {
 enum Performed {
   Input(Action),
   Completed(Completion),
-  Done,
+  Finished,
 }
 
 enum Notice {
@@ -134,7 +134,7 @@ impl<'a> Preview<'a> {
       Some(effect_2) => match self.runtime.perform(effect_2, processor) {
         Ok(Performed::Input(pressed)) => return Ok(pressed),
         Ok(Performed::Completed(report)) => self.completion = Some(report),
-        Ok(Performed::Done) => {}
+        Ok(Performed::Finished) => {}
         Err(error) => {
           self.runtime.session = None;
           let Ok(()) = display::FirmwareDisplay::run(display::reset());
@@ -168,7 +168,7 @@ impl Runtime<'_> {
         self.session = None;
         let Ok(()) = display::FirmwareDisplay::run(display::reset());
         let Ok(()) = input::line(format_args!("Native browser closed. F2 opens it again."));
-        Ok(Performed::Done)
+        Ok(Performed::Finished)
       }
       machine::Effect::Restart => {
         let session = self.session.as_mut().ok_or(HandleError::BadState)?;
@@ -185,7 +185,7 @@ impl Runtime<'_> {
       machine::Effect::Present(first) => {
         let session = self.session.as_mut().ok_or(HandleError::BadState)?;
         let Ok(()) = session.present(&self.memory.frame, first);
-        Ok(Performed::Done)
+        Ok(Performed::Finished)
       }
     }
   }

@@ -12,7 +12,7 @@ mod tests;
 pub use compat::SequenceCompatibilityProjection;
 pub use complexity::SequenceComplexity;
 
-// Mermaid 11.16.1 sequence diagram constants (SequenceDB.LINETYPE / PLACEMENT).
+
 pub const LINETYPE_SOLID: i32 = 0;
 pub const LINETYPE_DOTTED: i32 = 1;
 pub const LINETYPE_NOTE: i32 = 2;
@@ -69,7 +69,6 @@ pub const PLACEMENT_LEFT_OF: i32 = 0;
 pub const PLACEMENT_RIGHT_OF: i32 = 1;
 pub const PLACEMENT_OVER: i32 = 2;
 
-/// Canonical Sequence actors, messages, and parser-resolved lifecycle ownership.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SequenceDiagramModel {
     #[serde(rename = "accTitle")]
@@ -94,21 +93,10 @@ pub struct SequenceDiagramModel {
         default,
         skip_serializing_if = "Option::is_none"
     )]
-    /// Parser-resolved lifecycle message ownership.
-    ///
-    /// Mermaid's compatibility maps retain declaration anchors, while its
-    /// `AddMessage` state machine decides which later signal actually consumes
-    /// each pending create or destroy request. Parser-backed models store that
-    /// resolved truth in actor-order slots here. `None` is reserved for
-    /// legacy/direct typed models that only provide the compatibility maps.
     pub actor_lifecycles: Option<Vec<SequenceActorLifecycle>>,
 }
 
 impl SequenceDiagramModel {
-    /// Returns the lifecycle message ownership for one actor.
-    ///
-    /// Parser-backed models use the resolved `AddMessage` projection. Legacy
-    /// direct models fall back to Mermaid's compatibility anchor maps.
     #[must_use]
     pub fn actor_lifecycle(&self, actor_id: &str) -> Option<SequenceActorLifecycle> {
         match &self.actor_lifecycles {
@@ -127,7 +115,6 @@ impl SequenceDiagramModel {
         }
     }
 
-    /// Returns one actor's parser-resolved lifecycle by normalized actor order.
     #[must_use]
     pub fn actor_lifecycle_at(&self, actor_index: usize) -> Option<SequenceActorLifecycle> {
         match &self.actor_lifecycles {
@@ -142,34 +129,24 @@ impl SequenceDiagramModel {
         }
     }
 
-    /// Returns the effective creation index by normalized actor order.
     #[must_use]
     pub fn created_actor_message_index_at(&self, actor_index: usize) -> Option<usize> {
         let checked_value = self.actor_lifecycle_at(actor_index)?;
         checked_value.created_at
     }
 
-    /// Returns the effective destruction index by normalized actor order.
     #[must_use]
     pub fn destroyed_actor_message_index_at(&self, actor_index: usize) -> Option<usize> {
         let checked_value = self.actor_lifecycle_at(actor_index)?;
         checked_value.destroyed_at
     }
 
-    /// Returns the effective creation index.
-    ///
-    /// Parser-backed models return the consuming signal index. Legacy direct
-    /// models may return the compatibility declaration anchor instead.
     #[must_use]
     pub fn created_actor_message_index(&self, actor_id: &str) -> Option<usize> {
         let checked_value = self.actor_lifecycle(actor_id)?;
         checked_value.created_at
     }
 
-    /// Returns the effective destruction index.
-    ///
-    /// Parser-backed models return the consuming signal index. Legacy direct
-    /// models may return the compatibility declaration anchor instead.
     #[must_use]
     pub fn destroyed_actor_message_index(&self, actor_id: &str) -> Option<usize> {
         let checked_value = self.actor_lifecycle(actor_id)?;
@@ -194,7 +171,6 @@ pub struct SequenceActor {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-/// Signal indices that consumed one actor's pending Mermaid lifecycle requests.
 pub struct SequenceActorLifecycle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<usize>,
@@ -204,7 +180,6 @@ pub struct SequenceActorLifecycle {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Stroke pattern of a drawable Mermaid sequence signal.
 pub enum SequenceMessageStroke {
     #[default]
     Solid,
@@ -213,7 +188,6 @@ pub enum SequenceMessageStroke {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Marker owned by one authored endpoint of a Mermaid sequence signal.
 pub enum SequenceMessageMarker {
     #[default]
     None,
@@ -228,7 +202,6 @@ pub enum SequenceMessageMarker {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Semantic direction of the signal relative to its authored `from` and `to` actors.
 pub enum SequenceMessageDirection {
     #[default]
     Forward,
@@ -238,7 +211,6 @@ pub enum SequenceMessageDirection {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Optional central-connection decoration attached to authored signal endpoints.
 pub enum SequenceCentralDecoration {
     #[default]
     None,
@@ -249,7 +221,6 @@ pub enum SequenceCentralDecoration {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Semantic family of a Mermaid sequence control record.
 pub enum SequenceControlKind {
     Loop,
     Opt,
@@ -294,7 +265,6 @@ impl SequenceControlKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Structural role of one Mermaid sequence control record.
 pub enum SequenceControlRole {
     Start,
     Separator,
@@ -303,7 +273,6 @@ pub enum SequenceControlRole {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-/// Typed projection of Mermaid's numeric control-record protocol.
 pub struct SequenceControlSemantics {
     pub kind: SequenceControlKind,
     pub role: SequenceControlRole,
@@ -347,7 +316,6 @@ impl SequenceControlSemantics {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Semantic placement of an authored sequence note.
 pub enum SequenceNotePlacement {
     LeftOf,
     RightOf,
@@ -368,7 +336,6 @@ impl SequenceNotePlacement {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-/// Typed role of one Mermaid compatibility `messages` record.
 pub enum SequenceMessageKind {
     Signal,
     Note,
@@ -383,7 +350,6 @@ pub enum SequenceMessageKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-/// Lossless terminal-facing projection of Mermaid's numeric signal line types.
 pub struct SequenceSignalSemantics {
     pub stroke: SequenceMessageStroke,
     pub source_marker: SequenceMessageMarker,
@@ -432,8 +398,8 @@ impl SequenceSignalSemantics {
             LINETYPE_DOTTED => Some(Self::forward(Stroke::Dotted, Marker::Filled)),
             LINETYPE_SOLID_CROSS => Some(Self::forward(Stroke::Solid, Marker::Cross)),
             LINETYPE_DOTTED_CROSS => Some(Self::forward(Stroke::Dotted, Marker::Cross)),
-            // Mermaid calls these numeric line types "open", but 11.16.1 renders them as
-            // headless signals: the name distinguishes the grammar form, not an endpoint marker.
+
+
             LINETYPE_SOLID_OPEN => Some(Self::forward(Stroke::Solid, Marker::None)),
             LINETYPE_DOTTED_OPEN => Some(Self::forward(Stroke::Dotted, Marker::None)),
             LINETYPE_SOLID_POINT => Some(Self::forward(Stroke::Solid, Marker::Point)),
@@ -568,7 +534,10 @@ impl SequenceMessage {
 
     #[must_use]
     pub fn note_placement(&self) -> Option<SequenceNotePlacement> {
-        SequenceNotePlacement::from_raw(self.placement.unwrap_or(PLACEMENT_OVER))
+        SequenceNotePlacement::from_raw(match self.placement {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => PLACEMENT_OVER,
+        })
     }
 }
 
@@ -613,7 +582,7 @@ where
     S: Serializer,
 {
     match value {
-        Some(value) => serialize_sequence_number(*value, serializer),
+        Some(value_2) => serialize_sequence_number(*value_2, serializer),
         None => serializer.serialize_none(),
     }
 }
@@ -624,7 +593,7 @@ where
 {
     match {
         ::core::primitive::bool::then_some(value.is_finite()
-        && value.fract() == 0.0
+        && ::core::matches!(::core::primitive::f64::classify(value.fract()), ::core::num::FpCategory::Zero)
         && value >= i64::MIN as f64
         && value <= i64::MAX as f64, ())
     } {

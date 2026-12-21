@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use super::{StateDocument, StateDocumentId};
 
-/// Canonical State meaning and graph, independent of SVG presentation defaults.
 #[derive(Debug, Clone, Default)]
 pub struct StateDiagramModel {
     pub document: StateDocument,
@@ -34,7 +33,6 @@ pub struct StateNode {
     pub css_compiled_styles: Vec<String>,
     pub css_styles: Vec<String>,
     pub dir: Option<String>,
-    /// Whether the nested direction was authored, rather than supplied by Mermaid's default.
     pub explicit_dir: Option<bool>,
     pub shape: String,
     pub position: Option<String>,
@@ -46,7 +44,6 @@ pub struct StateEdge {
     pub id: String,
     pub start: String,
     pub end: String,
-    /// Includes `note-edge` for the generated connection to a note.
     pub classes: String,
     pub label: String,
 }
@@ -66,7 +63,6 @@ pub struct StateRecord {
     pub id: String,
     pub state_type: String,
     pub descriptions: Vec<String>,
-    /// References this state's statements in the owning model's flat document store.
     pub doc: Option<StateDocumentId>,
     pub note: Option<StateNote>,
     pub classes: Vec<String>,

@@ -588,7 +588,7 @@ fn offer(
       vacant.insert(placed);
     }
     Entry::Occupied(mut occupied) => {
-      match ::core::cmp::PartialOrd::partial_cmp(&(placed), &(*occupied.get())) {
+      match ::core::cmp::PartialOrd::partial_cmp(&(placed), occupied.get()) {
         Some(::core::cmp::Ordering::Less) => {
           occupied.insert(placed);
         }

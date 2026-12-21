@@ -170,11 +170,9 @@ pub fn stop_pipe() -> io::Result<OwnedFd> {
       )?;
       let _already_created = PIPE.set(ends);
 
-      let stored = PIPE
+      PIPE
         .get()
-        .ok_or_else(|| io::Error::other("the signal pipe was unavailable"))?;
-
-      stored
+        .ok_or_else(|| io::Error::other("the signal pipe was unavailable"))?
     }
   };
   let listening = reading.try_clone()?;

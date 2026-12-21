@@ -398,8 +398,6 @@ fn zed_deeply_nested_flowchart_respects_the_selected_resource_profile() {
 #[test]
 #[cfg(feature = "png")]
 fn zed_deeply_nested_flowchart_respects_default_raster_conversion_budget() {
-    // Semantic nesting does not imply equally deep SVG groups. Neo cluster shadows instead
-    // exceed the default aggregate filter budget during conversion preflight.
     let source = format!(
         "---\nconfig:\n  look: neo\n---\n{}",
         deeply_nested_flowchart(MAX_DIAGRAM_NESTING_DEPTH + 2)

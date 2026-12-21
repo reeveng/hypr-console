@@ -21,7 +21,7 @@ use console_kernel::frame_mappings::{
 use console_kernel::interrupts::Address;
 use console_kernel::interrupts::scheduled::configure_extended_features;
 use console_kernel::memory::{Frames, MemoryError, PAGE};
-use console_kernel_handles::{HandleError, HandleValue, Kernel, MappingAccess, ProcessId};
+use console_kernel::handles::{HandleError, HandleValue, Kernel, MappingAccess, ProcessId};
 
 use super::document::wire::{DOCUMENT_ADDRESS, Document};
 use super::{BootstrapProcessor, Trap, UserExecution};

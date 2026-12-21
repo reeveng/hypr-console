@@ -9,9 +9,10 @@ use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_highlight::under;
 use console_core_never::Never;
-use console_core_number_conversion::toward_zero_u32;
+use console_core_number_conversion::{fixed_index, index, toward_zero_u32};
 use console_input_key_symbols::Keysym;
 use console_input_text::{TextField, Typed};
+use console_panel_user_interface::field::menu;
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Clip, Edge, Line, Shape};
 use console_panel_user_interface::ui::surface::KeyPress;
@@ -19,8 +20,9 @@ use console_panel_user_interface::ui::surface::KeyPress;
 use crate::download_catalog::{Catalog, FileAction, Matches, Record};
 use crate::downloads::{self, Id};
 use crate::settings::{Alignment, label_at};
-use crate::toolbar::{CONTROL, CONTROL_SHIFT, SHIFT, edit_press, measured, panel, words};
+use crate::toolbar::{self, CONTROL, CONTROL_SHIFT, SHIFT, edit_press, measured, panel, words};
 
+const SEARCH_LIMIT: u64 = 256;
 const ROW_TOP: i32 = 119;
 const ROW_HEIGHT: i32 = 56;
 
@@ -87,42 +89,7 @@ enum Window {
   Visible(Drawing),
 }
 
-#[derive(Default)]
-enum Selection {
-  #[default]
-  Cursor,
-  All,
-}
-
-#[derive(Default)]
-enum CatalogState {
-  #[default]
-  Empty,
-  Ready(Catalog),
-  Scanning(Option<Catalog>),
-  Failed {
-    previous: Option<Catalog>,
-    message: &'static str,
-  },
-}
-
-impl CatalogState {
-  fn snapshot(&self) -> Result<Option<&Catalog>, Never> {
-    Ok(match self {
-      Self::Empty => None,
-      Self::Ready(catalog) => Some(catalog),
-      Self::Scanning(previous) | Self::Failed { previous, .. } => previous.as_ref(),
-    })
-  }
-
-  fn into_snapshot(self) -> Result<Option<Catalog>, Never> {
-    Ok(match self {
-      Self::Empty => None,
-      Self::Ready(catalog) => Some(catalog),
-      Self::Scanning(previous) | Self::Failed { previous, .. } => previous,
-    })
-  }
-}
+type CatalogState = console_core_state_machine::observation::Observation<Catalog, &'static str>;
 
 #[derive(Default)]
 pub(crate) struct View {
@@ -130,7 +97,6 @@ pub(crate) struct View {
   catalog: CatalogState,
   matches: Matches,
   search: TextField,
-  selection: Selection,
   focus: Focus,
   selected: u64,
   first: u64,
@@ -144,7 +110,8 @@ impl View {
   pub(crate) fn open(&mut self) -> Result<(), Never> {
     self.window = Window::Visible(Drawing::Pending);
     self.focus = Focus::Search;
-    self.selection = Selection::Cursor;
+    let Ok(caret) = self.search.caret();
+    let Ok(_) = self.search.moved_to(caret);
     self.layout = None;
     self.drawn_rows.clear();
     self.menu = None;
@@ -153,8 +120,7 @@ impl View {
   }
 
   pub(crate) fn begin(&mut self) -> Result<(), Never> {
-    let Ok(previous) = std::mem::take(&mut self.catalog).into_snapshot();
-    self.catalog = CatalogState::Scanning(previous);
+    let Ok(()) = self.catalog.begin();
     let Ok(()) = self.invalidate();
 
     Ok(())
@@ -173,7 +139,7 @@ impl View {
           row
         })
         .map(|record| record.id.clone());
-      self.catalog = CatalogState::Ready(catalog);
+      let Ok(()) = self.catalog.resolve(Ok(catalog));
       let Ok(()) = self.find();
       let Ok(current) = self.catalog.snapshot();
       let position = selected.as_ref().and_then(|id| {
@@ -197,8 +163,7 @@ impl View {
   }
 
   pub(crate) fn report(&mut self, message: &'static str) -> Result<(), Never> {
-    let Ok(previous) = std::mem::take(&mut self.catalog).into_snapshot();
-    self.catalog = CatalogState::Failed { previous, message };
+    let Ok(()) = self.catalog.resolve(Err(message));
     let Ok(()) = self.invalidate();
 
     Ok(())
@@ -272,7 +237,7 @@ impl View {
         previous: Some(_), ..
       } => Availability::Ready,
       CatalogState::Empty
-      | CatalogState::Scanning(_)
+      | CatalogState::Reading(_)
       | CatalogState::Failed { previous: None, .. } => Availability::Pending,
     })
   }
@@ -318,7 +283,8 @@ impl View {
           (Some(_menu), _) => Action::Handled,
           (None, Focus::Search) => {
             self.focus = Focus::Rows;
-            self.selection = Selection::Cursor;
+            let Ok(caret) = self.search.caret();
+            let Ok(_) = self.search.moved_to(caret);
             Action::Handled
           }
           (None, _) => Action::Dismiss,
@@ -346,7 +312,8 @@ impl View {
         selected_menu
       }
       (Focus::Search, CONTROL, Keysym::a, _) => {
-        self.selection = Selection::All;
+        let Ok(press) = edit_press(key, mods);
+        let Ok(_) = self.search.typed_press(press);
         Action::Handled
       }
       (_, 0, Keysym::Tab, _) => {
@@ -503,42 +470,77 @@ impl View {
     )
   }
 
-  fn edit(&mut self, press: KeyPress) -> core::result::Result<(), console_core_never::Never> {
-    {
-      let key = press.key;
-      let Ok(letter) = key.char();
-      let printable = letter.is_some_and(|ch| !ch.is_control());
-      let clear = matches!(self.selection, Selection::All)
-        && (printable || matches!(key, Keysym::BackSpace | Keysym::Delete));
-      self.selection = Selection::Cursor;
-
-      match SearchEdit::from(clear) {
-        SearchEdit::Clear => {
-          self.search = TextField::default();
-        }
-        SearchEdit::Keep => {}
-      }
-
-      let Ok(current) = self.search.text();
-
-      match SearchInput::from(printable && current.len() >= 256) {
-        SearchInput::Full => {
-          return Ok(());
-        }
-        SearchInput::Accepting => {}
-      }
-
-      let Ok(edited) = self.search.typed_press(press);
-
-      match SearchRefresh::from(clear || edited == Typed::Edited) {
-        SearchRefresh::Needed => {
-          let Ok(()) = self.find();
-        }
-        SearchRefresh::Current => {}
-      }
+  pub(crate) fn context_search(&mut self, at: Point<i32>) -> Result<Option<()>, Never> {
+    let area = match self.layout {
+      Some(layout) => layout.search,
+      None => return Ok(None),
     };
+    let Ok(hit) = under(at, &[area]);
 
-    Ok(())
+    match hit {
+      Some(0) => {
+        self.menu = None;
+        self.focus = Focus::Search;
+        let Ok(()) = self.invalidate();
+        Ok(Some(()))
+      }
+      Some(_) | None => Ok(None),
+    }
+  }
+
+  pub(crate) fn menu_place(&self) -> Result<Option<Point<i32>>, Never> {
+    Ok(match (self.focus, self.layout) {
+      (Focus::Search, Some(layout)) => Some(layout.search.origin),
+      _ => None,
+    })
+  }
+
+  pub(crate) fn menu_action(&mut self, input: menu::Effect) -> Result<toolbar::Action, Never> {
+    let Ok((action, typed)) = toolbar::edit_command(&mut self.search, input);
+    let Ok(()) = match typed {
+      Typed::Edited => self.find(),
+      Typed::Moved | Typed::None => self.invalidate(),
+    };
+    Ok(action)
+  }
+
+  pub(crate) fn paste(&mut self, text: &str) -> Result<(), Never> {
+    let Ok(current) = self.search.text();
+    let Ok(selection) = self.search.selected_text();
+    let Ok(kept) = fixed_index(current.len().saturating_sub(selection.map_or(0, str::len)));
+    let Ok(limit) = index(SEARCH_LIMIT.saturating_sub(kept));
+    let clipped = match text.get(..text.floor_char_boundary(limit)) {
+      Some(clipped) => clipped,
+      None => return Ok(()),
+    };
+    let Ok(typed) = self.search.paste(clipped);
+
+    match typed {
+      Typed::Edited => self.find(),
+      Typed::Moved | Typed::None => Ok(()),
+    }
+  }
+
+  fn edit(&mut self, press: KeyPress) -> Result<(), Never> {
+    let Ok(letter) = press.key.char();
+    let Ok(current) = self.search.text();
+    let Ok(selected) = self.search.selection();
+
+    let Ok(length) = fixed_index(current.len());
+
+    match SearchInput::from(
+      selected.is_none() && letter.is_some_and(|ch| !ch.is_control()) && length >= SEARCH_LIMIT,
+    ) {
+      SearchInput::Full => return Ok(()),
+      SearchInput::Accepting => {}
+    }
+
+    let Ok(edited) = self.search.typed_press(press);
+
+    match edited {
+      Typed::Edited => self.find(),
+      Typed::None | Typed::Moved => Ok(()),
+    }
   }
 
   fn find(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -847,6 +849,7 @@ impl View {
       });
       shapes.push(field);
       let Ok(query) = self.search.text();
+      let Ok(selected) = self.search.selection();
       let Ok(before) = self.search.before_caret();
       let Ok(measured_prefix) = measured(before, font);
       let Ok(caret) = console_core_number_conversion::fitted::<_, i32>(measured_prefix.width);
@@ -878,9 +881,7 @@ impl View {
         },
       }));
 
-      match SelectionPaint::from(
-        focused && matches!(self.selection, Selection::All) && !query.is_empty(),
-      ) {
+      match SelectionPaint::from(focused && selected.is_some() && !query.is_empty()) {
         SelectionPaint::Highlight => {
           let Ok(selection) = panel(
             Rectangle {
@@ -911,7 +912,7 @@ impl View {
       );
       shapes.push(line);
 
-      match CaretPaint::from(focused && matches!(self.selection, Selection::Cursor)) {
+      match CaretPaint::from(focused && selected.is_none()) {
         CaretPaint::Visible => {
           let at = x.saturating_add(caret.saturating_sub(overflow));
           shapes.push(Shape::Line(Line {
@@ -943,8 +944,8 @@ impl View {
     let Ok(count) = self.count();
     let Ok(query) = self.search.text();
     let status = match &self.catalog {
-      CatalogState::Failed { message, .. } => String::from(*message),
-      CatalogState::Scanning(_) => String::from("Indexing downloads…"),
+      CatalogState::Failed { error: message, .. } => String::from(*message),
+      CatalogState::Reading(_) => String::from("Indexing downloads…"),
       CatalogState::Empty | CatalogState::Ready(_) => match (count, query.trim().is_empty()) {
         (0, true) => String::from("No downloads yet"),
         (0, false) => String::from("No matching downloads"),
@@ -1332,20 +1333,6 @@ fn edge(
   })
 }
 
-enum SearchEdit {
-  Clear,
-  Keep,
-}
-
-impl From<bool> for SearchEdit {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Clear,
-      false => Self::Keep,
-    }
-  }
-}
-
 enum SearchInput {
   Full,
   Accepting,
@@ -1356,20 +1343,6 @@ impl From<bool> for SearchInput {
     match value {
       true => Self::Full,
       false => Self::Accepting,
-    }
-  }
-}
-
-enum SearchRefresh {
-  Needed,
-  Current,
-}
-
-impl From<bool> for SearchRefresh {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Needed,
-      false => Self::Current,
     }
   }
 }
@@ -1447,6 +1420,30 @@ impl From<bool> for MenuRow {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_download_search_menu_targets_only_the_search_box() {
+    let mut view = View::default();
+    let Ok(()) = view.open();
+    let Ok(layout) = Layout::new(Size {
+      width: 900,
+      height: 600,
+    });
+    view.layout = Some(layout);
+    assert_eq!(view.context_search(layout.folder.origin), Ok(None));
+    assert_eq!(view.context_search(layout.search.origin), Ok(Some(())));
+    let Ok(()) = view.paste("report");
+    let Ok(_) = view.key(Keysym::a, CONTROL);
+    assert_eq!(
+      view.menu_action(menu::Effect::Cut),
+      Ok(toolbar::Action::Copy("report".to_owned()))
+    );
+    assert_eq!(view.search.text(), Ok(""));
+    let Ok(_) = view.menu_action(menu::Effect::Edit(menu::Edit::Undo));
+    assert_eq!(view.search.text(), Ok("report"));
+    let Ok(()) = view.paste(&"é".repeat(200));
+    assert_eq!(view.search.text().map(str::len), Ok(256));
+  }
 
   #[test]
   fn escape_leaves_the_download_search_before_dismissing_the_view() {

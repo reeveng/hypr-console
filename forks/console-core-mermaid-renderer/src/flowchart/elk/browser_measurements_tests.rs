@@ -23,7 +23,6 @@ struct MeasuredNode {
     id: String,
     size: Option<[f64; 2]>,
     label_size: Option<[f64; 2]>,
-    // Provider output: center x/y and width/height, before endpoint projection.
     provider_geometry: Option<[f64; 4]>,
 }
 
@@ -34,7 +33,6 @@ struct MeasuredEdge {
     target: String,
     label_size: Option<[f64; 2]>,
     points: Vec<[f64; 2]>,
-    // Provider center-label rectangles: top-left x/y and width/height.
     provider_labels: Option<Vec<[f64; 4]>>,
 }
 
@@ -66,8 +64,6 @@ fn flowchart_elk_routes_with_captured_browser_dimensions() {
         assert_eq!(graph.nodes.len(), fixture.nodes.len(), "{name}: node count");
         assert_eq!(graph.edges.len(), fixture.edges.len(), "{name}: edge count");
 
-        // Only replace measurements captured before the upstream ELK invocation. Keep the
-        // parser, family adapter, hierarchy/options, and pure-Rust provider under test.
         for measured in &fixture.nodes {
             let node = graph
                 .nodes
@@ -90,7 +86,6 @@ fn flowchart_elk_routes_with_captured_browser_dimensions() {
                 .unwrap();
             assert_eq!(edge.source, measured.source, "{name}/{}", edge.id);
             assert_eq!(edge.target, measured.target, "{name}/{}", edge.id);
-            // ELK ignores an empty browser label. The Rust adapter represents it as None.
             edge.label = measured.label_size.map(label);
         }
 

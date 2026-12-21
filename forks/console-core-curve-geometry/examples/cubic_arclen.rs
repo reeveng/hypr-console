@@ -1,7 +1,7 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Research testbed for arclengths of cubic Bézier segments.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #![allow(unused, reason = "a bunch of experiments in the code")]
 
@@ -10,8 +10,6 @@ use kurbo::{
     CubicBez, ParamCurve, ParamCurveArclen, ParamCurveCurvature, ParamCurveDeriv, Point, Vec2,
 };
 
-/// Calculate arclength using Gauss-Legendre quadrature using formula from Behdad
-/// in <https://github.com/Pomax/BezierInfo-2/issues/77>
 fn gauss_arclen_5(c: CubicBez) -> f64 {
     let v0 = (c.p1 - c.p0).hypot() * 0.15;
     let v1 = (-0.558983582205757 * c.p0.to_vec2()
@@ -57,7 +55,6 @@ where
         .sum::<f64>()
 }
 
-// Squared L2 norm of the second derivative of the cubic.
 fn cubic_errnorm(c: CubicBez) -> f64 {
     let d = c.deriv().deriv();
     let dd = d.end() - d.start();
@@ -93,7 +90,6 @@ fn est_gauss11_error(c: CubicBez) -> f64 {
     1e-12 * (2.0 * cubic_errnorm(c) / lc.powi(2)).powi(11) * lp
 }
 
-// A new approach based on integrating local error.
 fn est_gauss11_error_2(c: CubicBez) -> f64 {
     let d = c.deriv();
     let d2 = d.deriv();
@@ -156,8 +152,6 @@ fn est_gauss9_error_3(c: CubicBez) -> f64 {
     if est < pc_err { est } else { pc_err }
 }
 
-// A new approach based on integrating local error; the cost of evaluating the
-// error metric is likely to dominate unless the accuracy buys a lot of subdivisions.
 fn est_gauss9_error_2(c: CubicBez) -> f64 {
     let d = c.deriv();
     let d2 = d.deriv();
@@ -198,7 +192,6 @@ fn my_arclen7(c: CubicBez, accuracy: f64, depth: usize, count: &mut usize) -> f6
     }
 }
 
-// Should make this generic instead of copy+paste, but we need only one when we're done.
 fn my_arclen9(c: CubicBez, accuracy: f64, depth: usize, count: &mut usize) -> f64 {
     if depth == 16 || est_gauss9_error(c) < accuracy {
         *count += 1;
@@ -210,8 +203,6 @@ fn my_arclen9(c: CubicBez, accuracy: f64, depth: usize, count: &mut usize) -> f6
     }
 }
 
-// This doesn't help; we can't really get a more accurate error bound, so all this
-// does is overkill the accuracy.
 fn my_arclen11(c: CubicBez, accuracy: f64, depth: usize, count: &mut usize) -> f64 {
     if depth == 16 || est_gauss9_error(c) < accuracy {
         *count += 1;
@@ -237,7 +228,6 @@ fn main() {
         let c = randbez();
         let t: f64 = rand::random();
         let c = c.subsegment(0.0..t);
-        //let accurate_arclen = c.arclen(1e-12);
         let mut count = 0;
         let accurate_arclen = my_arclen9(c, 1e-15, 0, &mut count);
 
@@ -245,12 +235,5 @@ fn main() {
         let est_err = est_gauss9_error_3(c);
         let err = (accurate_arclen - est).abs();
         println!("{est_err} {err}");
-
-        /*
-        let mut count = 0;
-        let est = my_arclen9(c, accuracy, 0, &mut count);
-        let err = (accurate_arclen - est).abs();
-        println!("{err} {count}");
-        */
     }
 }

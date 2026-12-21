@@ -129,7 +129,7 @@ impl<'a> Block<'a> {
 
     (segment == 0 && registers != 0 && registers.is_multiple_of(16_384))
       .then_some(())
-      .ok_or_else(|| Error::Unsupported)?;
+      .ok_or(Error::Unsupported)?;
 
     let (_, scope) = split(self.bytes, header_end)?;
 

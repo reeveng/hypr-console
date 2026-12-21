@@ -68,19 +68,21 @@ impl UnitProperties<'_> {
     };
     let checked = property("ConditionTimestampMonotonic").map(str::parse::<u64>);
 
-    Ok(match (
-      activation,
-      property("LoadState"),
-      property("Result"),
-      property("ConditionResult"),
-      checked,
-    ) {
-      ("inactive", Some("loaded"), Some("exec-condition"), _, _)
-      | ("inactive", Some("loaded"), Some("success") | None, Some("no"), Some(Ok(1..))) => {
-        InactiveUnit::Skipped
-      }
-      _ => InactiveUnit::Unhealthy,
-    })
+    Ok(
+      match (
+        activation,
+        property("LoadState"),
+        property("Result"),
+        property("ConditionResult"),
+        checked,
+      ) {
+        ("inactive", Some("loaded"), Some("exec-condition"), _, _)
+        | ("inactive", Some("loaded"), Some("success") | None, Some("no"), Some(Ok(1..))) => {
+          InactiveUnit::Skipped
+        }
+        _ => InactiveUnit::Unhealthy,
+      },
+    )
   }
 }
 

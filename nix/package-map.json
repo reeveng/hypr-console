@@ -6,6 +6,13 @@
     ],
     "explanation": "External runtime dependency declared by the desktop manifest."
   },
+  "xorg-xwayland": {
+    "role": "runtime",
+    "nix": [
+      "xwayland"
+    ],
+    "explanation": "Provides Xwayland for X11 applications on the desktop."
+  },
   "alacritty": {
     "role": "runtime",
     "nix": [

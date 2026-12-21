@@ -72,8 +72,8 @@ const ROW: u32 = 4;
 
 const ALONG: u32 = 400;
 
-fn right_here(stage: &mut Here) -> CheckResult {
-  stage.press("r1")?;
+fn move_here(stage: &mut Here, button: &str, offset: i32) -> CheckResult {
+  stage.press(button)?;
 
   let Ok(()) = stage.settle(TURNS);
   let Ok(asked) = stage.dispatches();
@@ -81,11 +81,15 @@ fn right_here(stage: &mut Here) -> CheckResult {
   same(
     &asked,
     &[CompositorAction::MoveWorkspace {
-      target: WorkspaceTarget::Relative(1),
+      target: WorkspaceTarget::Relative(offset),
       carrying: Payload::None,
     }],
-    || format!("R1 asked for {asked:?}"),
+    || format!("{button} asked for {asked:?}"),
   )
+}
+
+fn right_here(stage: &mut Here) -> CheckResult {
+  move_here(stage, "r1", 1)
 }
 
 struct Moved {
@@ -109,19 +113,7 @@ fn right_there(stage: &mut Device) -> CheckResult {
 }
 
 fn left_here(stage: &mut Here) -> CheckResult {
-  stage.press("l1")?;
-
-  let Ok(()) = stage.settle(TURNS);
-  let Ok(asked) = stage.dispatches();
-
-  same(
-    &asked,
-    &[CompositorAction::MoveWorkspace {
-      target: WorkspaceTarget::Relative(-1),
-      carrying: Payload::None,
-    }],
-    || format!("L1 asked for {asked:?}"),
-  )
+  move_here(stage, "l1", -1)
 }
 
 fn left_there(stage: &mut Device) -> CheckResult {

@@ -29,12 +29,11 @@ impl Engine<'_> {
       0 => {
         let Ok(value) = gs.project(
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp2();
               value
             }
-            .point(p)?;
-            answer
+            .point(p)?
           },
           Default::default(),
         );
@@ -43,12 +42,11 @@ impl Engine<'_> {
       _ => {
         let Ok(value) = gs.dual_project(
           {
-            let answer = {
+            {
               let Ok(value) = gs.zp2();
               value
             }
-            .original(p)?;
-            answer
+            .original(p)?
           },
           Default::default(),
         );
@@ -68,12 +66,11 @@ impl Engine<'_> {
     let gs = &mut self.graphics;
     let Ok(projection) = gs.project(
       {
-        let answer = {
+        {
           let Ok(value_2) = gs.zp2();
           value_2
         }
-        .point(p)?;
-        answer
+        .point(p)?
       },
       Default::default(),
     );
@@ -85,13 +82,8 @@ impl Engine<'_> {
     match gs.zp2 {
       ZonePointer::Twilight => {
         let Ok(twilight) = gs.zone_mut(ZonePointer::Twilight);
-        *{
-          let answer = twilight.original_mut(p)?;
-          answer
-        } = {
-          let answer = twilight.point(p)?;
-          answer
-        };
+        let point = twilight.point(p)?;
+        *{ twilight.original_mut(p)? } = point;
       }
       ZonePointer::Glyph => {}
     }

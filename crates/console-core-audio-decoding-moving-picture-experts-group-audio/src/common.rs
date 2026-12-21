@@ -5,10 +5,10 @@ use console_core_audio_decoding_interfaces::codecs::{
   CODEC_TYPE_MP1, CODEC_TYPE_MP2, CODEC_TYPE_MP3, CodecType,
 };
 use console_core_audio_decoding_interfaces::errors::{Result, end_of_stream_error};
-use console_core_iteration::Endless;
-pub use console_core_moving_picture_experts_group_audio_frames::header::{
+pub use console_core_audio_decoding_moving_picture_experts_group_audio_frames::header::{
   ChannelMode, FrameHeader, Layer, Protection, Rate, Switch, Version,
 };
+use console_core_iteration::Endless;
 use console_core_never::Never;
 
 use crate::layer3::tables::{LONG_BANDS, MIXED_BANDS, MIXED_SWITCH_POINTS, SHORT_BANDS};

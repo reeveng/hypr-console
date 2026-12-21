@@ -8,10 +8,6 @@
 
 pub use merman_model::text::terminal::{normalize_terminal_diagnostic, normalize_terminal_text};
 
-/// Machine-readable context for a terminal-safe core diagnostic.
-///
-/// Authored string fields are terminal-safe and bounded. Byte spans remain separate from the
-/// human-readable message so bindings do not need to recover structure from display text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TerminalDiagnosticDetails {
@@ -26,7 +22,6 @@ pub struct TerminalDiagnosticDetails {
     pub fallback_reason: Option<String>,
 }
 
-/// Stable top-level classification for a terminal-safe core diagnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TerminalDiagnosticClass {
@@ -37,19 +32,10 @@ pub enum TerminalDiagnosticClass {
     RuntimePolicy,
 }
 
-/// Bounded terminal-safe projection of a core error.
-///
-/// The wrapped error is deliberately not exposed through [`std::error::Error::source`], because
-/// its display and debug representations may retain authored source text or host-adapter error
-/// messages. Use [`Self::terminal_diagnostic_details`] for stable machine-readable context.
 pub struct TerminalDiagnostic {
     error: merman_core::Error,
 }
 
-/// Bounded terminal-safe projection of a runtime-policy failure.
-///
-/// This wrapper preserves capability classification without exposing host-adapter messages through
-/// [`std::fmt::Display`], [`std::fmt::Debug`], or [`std::error::Error::source`].
 #[derive(Clone, PartialEq, Eq)]
 pub struct TerminalRuntimePolicyError {
     error: merman_model::runtime::RuntimePolicyError,
@@ -86,17 +72,12 @@ impl TerminalDiagnostic {
         safe_parse_details(&self.error)
     }
 
-    /// Reports whether the diagnostic represents a bounded resource rejection.
-    ///
-    /// Theme evaluation happens while materializing the parsed document, so the canonical
-    /// rendering facade intentionally carries this failure through its parse-diagnostic
-    /// channel. Consumers must still be able to preserve the resource-limit classification
-    /// without parsing the human-readable message or depending on a diagnostic-code string.
     #[must_use]
     pub const fn is_resource_limit(&self) -> bool {
         matches!(self.class(), TerminalDiagnosticClass::ResourceLimit)
     }
 
+    #[must_use]
     fn kind(&self) -> &'static str {
         match &self.error {
             merman_core::Error::OperationCancelled(_) => "cancelled",
@@ -189,6 +170,7 @@ impl From<merman_model::runtime::RuntimePolicyError> for TerminalRuntimePolicyEr
     }
 }
 
+#[must_use]
 fn safe_parse_error(error: &merman_core::Error) -> String {
     match error {
         merman_core::Error::OperationCancelled(_) => "parse operation cancelled".to_string(),
@@ -255,6 +237,7 @@ fn safe_parse_error(error: &merman_core::Error) -> String {
     }
 }
 
+#[must_use]
 fn safe_parse_details(error: &merman_core::Error) -> TerminalDiagnosticDetails {
     let mut details = TerminalDiagnosticDetails {
         code: "merman.parse".to_string(),
@@ -267,6 +250,7 @@ fn safe_parse_details(error: &merman_core::Error) -> TerminalDiagnosticDetails {
         width_profile: None,
         fallback_reason: None,
     };
+
     match error {
         merman_core::Error::OperationCancelled(_) => {
             details.code = "merman.parse.cancelled".to_string();
@@ -296,11 +280,13 @@ fn safe_parse_details(error: &merman_core::Error) -> TerminalDiagnosticDetails {
             diagram_type,
             diagnostic,
         } => {
-            details.code = diagnostic
+            details.code = match diagnostic
                 .code()
                 .map(normalize_terminal_diagnostic)
-                .filter(|code| !code.is_empty())
-                .unwrap_or_else(|| "merman.parse.diagram_parse".to_string());
+                .filter(|code| !code.is_empty()) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => "merman.parse.diagram_parse".to_string(),
+            };
             details.span = diagnostic.span();
             details.span_kind = diagnostic.span().map(|_| diagnostic.span_kind());
             details.diagram_type = Some(normalize_terminal_diagnostic(diagram_type));
@@ -321,9 +307,11 @@ fn safe_parse_details(error: &merman_core::Error) -> TerminalDiagnosticDetails {
             details.code = "merman.internal.failure".to_string();
         }
     }
+
     details
 }
 
+#[must_use]
 fn runtime_policy_details() -> TerminalDiagnosticDetails {
     TerminalDiagnosticDetails {
         code: "merman.runtime_policy".to_string(),
@@ -338,6 +326,7 @@ fn runtime_policy_details() -> TerminalDiagnosticDetails {
     }
 }
 
+#[must_use]
 fn safe_runtime_policy_error(error: &merman_model::runtime::RuntimePolicyError) -> String {
     match error {
         merman_model::runtime::RuntimePolicyError::SystemTimeZone(message) => {
@@ -350,15 +339,17 @@ fn safe_runtime_policy_error(error: &merman_model::runtime::RuntimePolicyError) 
     }
 }
 
+#[must_use]
 fn bounded_message(prefix: &str, value: &str, suffix: &str) -> String {
-    let value = normalize_terminal_diagnostic(value);
-    normalize_terminal_diagnostic(&format!("{prefix}{value}{suffix}"))
+    let value_2 = normalize_terminal_diagnostic(value);
+    normalize_terminal_diagnostic(&format!("{prefix}{value}{suffix}", value = value_2))
 }
 
+#[must_use]
 fn bounded_two_field_message(prefix: &str, first: &str, separator: &str, second: &str) -> String {
-    let first = normalize_terminal_diagnostic(first);
-    let second = normalize_terminal_diagnostic(second);
-    normalize_terminal_diagnostic(&format!("{prefix}{first}{separator}{second}"))
+    let first_2 = normalize_terminal_diagnostic(first);
+    let second_2 = normalize_terminal_diagnostic(second);
+    normalize_terminal_diagnostic(&format!("{prefix}{first}{separator}{second}", first = first_2, second = second_2))
 }
 
 #[cfg(test)]

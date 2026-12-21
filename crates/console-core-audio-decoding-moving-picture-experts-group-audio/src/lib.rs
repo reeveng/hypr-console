@@ -23,6 +23,8 @@ mod layer2;
 mod layer3;
 mod synthesis;
 
-pub use console_core_moving_picture_experts_group_audio_frames::{FrameTiming, frame_timing};
+pub use console_core_audio_decoding_moving_picture_experts_group_audio_frames::{
+  FrameTiming, frame_timing,
+};
 pub use decoder::MpaDecoder;
 pub use demuxer::MpaReader;

@@ -146,7 +146,7 @@ fn asked(bus: &mut Bus) -> Result<Objects, Unkept> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn query_radio<Dependency: Connector>() -> impl Effect<Radio, Unkept, Dependency> {
   |connector: &mut Dependency| {
     let mut bus = reached(connector)?;
@@ -157,7 +157,7 @@ pub fn query_radio<Dependency: Connector>() -> impl Effect<Radio, Unkept, Depend
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn power_radio<Dependency: Connector>(power: Power) -> impl Effect<(), Unkept, Dependency> {
   move |connector: &mut Dependency| change_power(power, connector)
 }
@@ -187,7 +187,7 @@ fn change_power(power: Power, connector: &mut impl Connector) -> Result<(), Unke
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remember<Dependency: FileSystem + Writer>(
   runtime: &Path,
   radio: Radio,
@@ -214,7 +214,7 @@ fn save(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_saved<Dependency: Reader>(
   runtime: &Path,
 ) -> impl Effect<Option<Radio>, Unkept, Dependency> {
@@ -236,7 +236,7 @@ fn read_saved(runtime: &Path, files: &mut impl Reader) -> Result<Option<Radio>, 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forget<Dependency: FileSystem>(runtime: &Path) -> impl Effect<(), Unkept, Dependency> {
   move |files: &mut Dependency| remove_saved(runtime, files)
 }

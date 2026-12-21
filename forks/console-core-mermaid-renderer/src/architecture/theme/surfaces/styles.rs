@@ -181,7 +181,6 @@ enum ArchitectureMechanismOutcome {
     Incomplete,
 }
 
-/// Resolved output styles and the rules observed by successful surface writers.
 #[derive(Debug)]
 pub(crate) struct ArchitectureSurfaceRenderState {
     services: Vec<ArchitectureServiceSurfaceStyle>,

@@ -319,15 +319,12 @@ fn pinned_jison_unterminated_accessibility_state_matches_family_outcome() {
         match (parsed, case.expected) {
             (Ok(Some(parsed)), ExpectedParse::Accepted) => {
                 let model = &parsed.model;
-                // State's multiline lexer emits a final empty value at EOF, overwriting
-                // any partial description. Other accepting families leave it unset.
                 let expected_description = if case.family == "state" {
                     json!("")
                 } else {
                     Value::Null
                 };
                 assert_eq!(model["accDescr"], expected_description, "{}", case.family);
-                // State recognizes the multiline token even when EOF supplies its empty value.
                 #[cfg(feature = "editor-facts")]
                 assert_eq!(
                     facts

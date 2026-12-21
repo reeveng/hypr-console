@@ -85,12 +85,12 @@ impl Journal for LocalJournal {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn line<Dependency: Journal>(said: &str) -> impl Effect<(), Never, Dependency> {
   move |journal: &mut Dependency| journal.append(said)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn flush<Dependency: Journal>() -> impl Effect<(), Never, Dependency> {
   |journal: &mut Dependency| journal.flush()
 }
@@ -204,7 +204,7 @@ fn start() -> Result<Option<SyncSender<Message>>, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn start_writer<Dependency: Workers>(
   heard: Receiver<Message>,
   at: PathBuf,

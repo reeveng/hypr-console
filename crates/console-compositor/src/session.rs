@@ -58,7 +58,7 @@ pub fn start_command(config: &Path) -> Result<Command, Never> {
   Ok(command)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_headless<ProgramService: Programs>(
   mut command: Command,
 ) -> impl Effect<DispatchResult, Never, ProgramService> {
@@ -67,7 +67,7 @@ pub fn create_headless<ProgramService: Programs>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn responds<ProgramService: Programs>(
   signature: &str,
 ) -> impl Effect<InstanceStatus, Never, ProgramService> {
@@ -128,7 +128,7 @@ impl Sessions for LocalCompositor {
 }
 
 impl Session {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn discover<SessionService: Sessions>(
     runtime: &Path,
   ) -> impl Effect<Self, io::Error, SessionService> {
@@ -257,7 +257,7 @@ impl Session {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn signatures<SessionService: Sessions>(
   runtime: &Path,
 ) -> impl Effect<BTreeSet<String>, io::Error, SessionService> {
@@ -279,7 +279,7 @@ fn local_signatures(runtime: &Path) -> io::Result<BTreeSet<String>> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn display_in<SessionService: Sessions>(
   directory: &Path,
 ) -> impl Effect<Option<String>, io::Error, SessionService> {
@@ -310,7 +310,7 @@ fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connects<SessionService: Sessions>(
   at: &Path,
 ) -> impl Effect<(), rustix::io::Errno, SessionService> {

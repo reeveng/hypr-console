@@ -2422,6 +2422,7 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
       reason = "the checked adapter preserves the existing native row-index callback of for_rows_mut"
     )
   )]
+  #[cfg(all(test, not(feature = "unchecked")))]
   pub(crate) fn checked_for_rows_mut<BD: BitDepth>(
     &self,
     extent: Size<u64>,

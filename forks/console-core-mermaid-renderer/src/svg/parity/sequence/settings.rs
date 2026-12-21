@@ -104,7 +104,6 @@ impl SequenceRenderSettings {
     }
 }
 
-/// Preserve CSSOM's rejected-family behavior while emitting the same size and weight we measure.
 #[must_use]
 pub(super) fn sequence_text_style_attribute(style: &TextStyle) -> String {
     let mut css = String::new();

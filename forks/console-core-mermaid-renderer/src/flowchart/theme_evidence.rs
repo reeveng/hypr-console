@@ -296,7 +296,6 @@ impl FlowchartShapeFacetEmissionReceipt {
     }
 }
 
-/// Absence of a corner channel is a writer fact, distinct from missing verification.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FlowchartRadiusEmission {
     Applicable(FlowchartThemeFacetEmission),
@@ -1381,7 +1380,8 @@ fn resolve_effect_for_target(
     target: ThemeTarget,
     property: &ResolvedProperty<String>,
 ) -> Option<FlowchartEffectOutcome> {
-    let (key, graph, disposition) = match theme.resolve_effect(target, property)? {
+    let resolve_effect = theme.resolve_effect(target, property)?;
+    let (key, graph, disposition) = match resolve_effect {
         ResolvedThemeEffect::ClearedByRule => {
             let checked_value = property.winner()?;
             let rule_index = checked_value.rule_index();
@@ -1817,7 +1817,7 @@ impl FlowchartThemeEvidenceRecorder {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let ordinal = state.edge_ordinal + 1;
+        let ordinal = state.edge_ordinal.wrapping_add(1);
         let emitted_style = style;
         let ordinal_style;
         let style_2 = match &style.ordinal_theme {

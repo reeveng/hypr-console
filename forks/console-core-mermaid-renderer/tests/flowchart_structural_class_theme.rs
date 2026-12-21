@@ -142,7 +142,6 @@ fn assert_evidence(rendered: RenderedFamilySvg, applied: usize, absent: usize, r
 
 #[test]
 fn structural_shape_paints_respect_actual_root_and_nodes_selectors() {
-    // Repro: SVG .nodes rect owns Box, but typed inline !important used to repaint it.
     let theme = compile([ThemeRule::new(
         ThemeTarget::Node,
         ThemeStylePatch::default()
@@ -176,13 +175,10 @@ fn structural_shape_paints_respect_actual_root_and_nodes_selectors() {
                     "fill:rgb(170, 187, 204)!important;stroke:rgb(204, 187, 170)!important;",
                 );
                 if html {
-                    // >* selects the node wrapper, whose inherited paint cannot own its rect.
                     assert!(!has_class(terminal.parent_element().unwrap(), class));
                     assert_eq!(property(terminal, "fill"), Some("#123456"));
                     assert_eq!(property(terminal, "stroke"), Some("#654321"));
                 } else {
-                    // The explicit source rule matches the real terminal; no stronger typed
-                    // inline declaration may replace either of its paints.
                     assert_ne!(
                         property(terminal, "fill"),
                         Some("#123456"),
@@ -289,8 +285,6 @@ fn structural_classdefs_preserve_author_order_and_source_config_priority() {
                 };
                 let baseline = render(&source, None, config.clone());
                 let rendered = render(&source, Some(&theme), config);
-                // SVG source paint outranks configuration; HTML parent-only selectors leave
-                // configuration as the owner. Neither case permits a typed fill replacement.
                 assert_eq!(rendered.svg(), baseline.svg());
                 let suffix = if html { ">*" } else { " rect" };
                 let rules = classes.map(|(class, _, color)| {
@@ -308,7 +302,6 @@ fn structural_classdefs_preserve_author_order_and_source_config_priority() {
 
 #[test]
 fn structural_clear_and_mixed_rules_count_only_actual_source_owners() {
-    // A matched source fill makes Clear inapplicable; a parent-only HTML selector does not.
     for mixed in [false, true] {
         let mut patch = ThemeStylePatch::default();
         patch.paint.fill = Specified::Clear;
@@ -350,7 +343,6 @@ fn structural_clear_and_mixed_rules_count_only_actual_source_owners() {
 
 #[test]
 fn structural_source_rx_or_ry_supersedes_the_whole_typed_radius() {
-    // Repro: .root rect { rx:3px!important } was lost to typed rx/ry inline declarations.
     let mut patch = ThemeStylePatch::default();
     patch.geometry.radius = Specified::Value(11.0);
     let theme = compile([ThemeRule::new(ThemeTarget::Node, patch)]);
@@ -412,8 +404,6 @@ fn structural_label_color_owns_svg_glyphs_but_shape_fill_does_not() {
                 .unwrap();
             assert!(glyph.ancestors().skip(1).any(|node| has_class(node, class)));
             if paint == "color" {
-                // createCssStyles translates source color into a direct tspan fill. Its
-                // foreground wins even over typed paint inherited from the parent text.
                 assert_rule(
                     rendered.svg(),
                     class,
@@ -434,8 +424,6 @@ fn structural_label_color_owns_svg_glyphs_but_shape_fill_does_not() {
 
 #[test]
 fn structural_html_fonts_own_matched_spans_without_owning_native_text() {
-    // Repro: .nodes span { font-family:serif!important } directly owns nodeLabel, but
-    // the typed font was still appended to that span and reported as Applied.
     let mut stack = ThemeStylePatch::default();
     stack.typography.font_stack = Specified::Value(FontStack::single("monospace").unwrap());
     let mut size = ThemeStylePatch::default();
@@ -488,7 +476,6 @@ fn structural_html_fonts_own_matched_spans_without_owning_native_text() {
                     assert_ne!(property(div, owned_property), Some(typed_value));
                     assert_evidence(rendered, 1, 1, 0);
                 } else {
-                    // SVG font declarations select rect/polygon/etc., not the text/tspan.
                     assert_rule(
                         rendered.svg(),
                         class,
@@ -496,10 +483,6 @@ fn structural_html_fonts_own_matched_spans_without_owning_native_text() {
                         &format!("{owned_property}:{source_value}!important;"),
                     );
                     assert!(!rendered.svg().contains(&format!(" .{class} tspan{{")));
-                    // The native writer puts target fonts on the label group; text inherits
-                    // them. In this fixture source font selectors reach shapes only, and the
-                    // fixed stylesheet adds no font override below the label group. Inspect
-                    // that known inheritance chain, including SVG presentation attributes.
                     let wrapper = node(&document);
                     let glyph = label
                         .descendants()
@@ -522,7 +505,6 @@ fn structural_html_fonts_own_matched_spans_without_owning_native_text() {
                             })
                             .unwrap_or_else(|| panic!("missing native {font_property} owner"));
                         if font_property == "font-size" {
-                            // An SVG font-size attribute may spell the same px size as `29`.
                             assert_eq!(
                                 projected.strip_suffix("px").unwrap_or(projected),
                                 expected.strip_suffix("px").unwrap_or(expected),
@@ -540,8 +522,6 @@ fn structural_html_fonts_own_matched_spans_without_owning_native_text() {
 
 #[test]
 fn structural_cluster_paints_follow_actual_rect_selectors_in_both_label_modes() {
-    // Repro: unassigned root/clusters/cluster classDefs reach the real cluster rect,
-    // but its typed inline fill/stroke/width previously bypassed those source owners.
     let theme = compile([
         fill(ThemeTarget::Cluster),
         ThemeRule::new(
@@ -653,7 +633,6 @@ fn structural_cluster_source_ownership_blocks_only_the_matching_mixed_field() {
                         assert_eq!(property(rect, paint), Some(typed));
                     }
                 }
-                // The two unowned fields still apply; one source owner cannot suppress the rule.
                 assert_evidence(rendered, 1, 0, 0);
             }
         }
@@ -683,7 +662,6 @@ fn structural_cluster_label_color_owns_native_tspans_but_shape_fill_does_not() {
                 .unwrap();
             assert!(glyph.ancestors().skip(1).any(|node| has_class(node, class)));
             if paint == "color" {
-                // Direct tspan fill wins over the typed color inherited from cluster text CSS.
                 assert_rule(
                     rendered.svg(),
                     class,

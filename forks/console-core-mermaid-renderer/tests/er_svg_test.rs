@@ -1112,7 +1112,6 @@ CUSTOMER ||--|| ORDER : owns
     let measurer = merman_render::text::DeterministicTextMeasurer::default();
     let svg_ink_height = measurer.measure_svg_tspan_text_bbox_height_px("ORDER", &style);
     let html_line_height = measurer.measure_html_line_height_px("ORDER", &style);
-    // erBox's attribute-free drawRect branch adds 1.5 * diagramPadding on each side.
     let vertical_padding = 2.0 * 1.5 * 20.0;
     assert!((svg_entity_size.1 - (svg_ink_height + vertical_padding)).abs() < 1e-9);
     assert!((html_entity_size.1 - (html_line_height + vertical_padding)).abs() < 1e-9);
@@ -2505,8 +2504,6 @@ fn er_table_odd_even_fill_reaches_each_matching_row() {
                                     json!({"look": look, "htmlLabels": html}),
                                 ),
                             ),
-                            // The raw Default compatibility selector is intentionally
-                            // outside the portable proof for these row-paint terminals.
                             ThemePortabilityRequirement::BestEffort,
                         );
                     let rendered =
@@ -3235,9 +3232,6 @@ fn er_static_relation_stroke_binds_all_recursive_segments_and_terminal_markers()
     );
     let svg = render_er_svg_from_text_with_theme("erDiagram\n  A ||--o{ A : refers\n", &theme);
     let paths = relationship_path_tags(&svg);
-    // Dagre keeps three helper segments in the layout model, while Mermaid's common SVG painter
-    // publishes one merged logical self-loop path. The layout test covers the helper segments;
-    // this SVG test must assert the visible terminal instead of the internal projection.
     assert_eq!(paths.len(), 1, "recursive ER path count: {svg}");
     assert!(
         paths.iter().all(|path| path.contains("stroke:#123456")),
@@ -4122,7 +4116,6 @@ erDiagram
                 "{}: {style}",
                 group.attribute("class").unwrap()
             );
-            // Mermaid erDiagram.jison skips whitespace in style blocks and joins tokens.
             assert!(style.contains("stroke-dasharray:42 !important"), "{style}");
             assert_eq!(
                 style.contains("fill:#f9f !important"),
@@ -4167,8 +4160,6 @@ B ||--|| D : crosses_roots
         .children()
         .filter_map(|node| node.attribute("id"))
         .collect();
-    // ER builds its model from reverse subgraph completion order. Stable depth ordering
-    // preserves that sibling order while moving every parent before its descendants.
     assert_eq!(
         ids,
         [
@@ -4451,7 +4442,6 @@ fn er_elk_neo_hops_update_solid_and_dashed_masks_from_final_path_length() {
                     continue;
                 }
                 changed += 1;
-                // getTotalLength() returns an SVG DOM float before marker-offset arithmetic.
                 let length =
                     f64::from(kurbo::BezPath::from_svg(d).unwrap().perimeter(1.0e-6) as f32);
                 let dasharray: Vec<f64> = style
@@ -4461,8 +4451,6 @@ fn er_elk_neo_hops_update_solid_and_dashed_masks_from_final_path_length() {
                     .split_whitespace()
                     .map(|value| value.parse().expect("dash length"))
                     .collect();
-                // lineJump.ts reads offsets from the first four original dash values.
-                // For a repeated Neo 2/2 pattern the fourth value is 2, not its final 0.
                 let end_offset = if dashed { 2.0 } else { 0.0 };
                 assert_eq!(dasharray.len(), 4, "{id}/{mode}: {style}");
                 assert_eq!(

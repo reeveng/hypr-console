@@ -20,20 +20,16 @@ pub struct IshikawaDiagramModel {
     pub acc_descr: Option<String>,
     pub title: Option<String>,
     pub root: Option<usize>,
-    /// Flat records; root and child IDs are indices into this vector.
     pub nodes: Vec<IshikawaNode>,
 }
 
-/// Expands reachable flat records into managed nested JSON without recursive ownership.
-///
-/// Invalid root IDs, child IDs, repeated children, and cycles return a local serde error.
-/// Cancellation retains the shared operation error and safely disposes of partial projections.
 pub fn project_root_controlled(
     model: &IshikawaDiagramModel,
     control: &OperationControl,
 ) -> OperationControlResult<serde_json::Result<ManagedJson>> {
-    let Some(root) = model.root else {
-        return Ok(Ok(ManagedJson::from_value(Value::Null)));
+    let root = match model.root {
+        Some(matched_root) => matched_root,
+        ::core::option::Option::None => return Ok(Ok(ManagedJson::from_value(Value::Null))),
     };
 
     match {

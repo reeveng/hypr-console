@@ -8,6 +8,12 @@ use crate::{FontRef, TableProvider};
 use console_core_computer_concepts::Equality;
 use core::ops::Range;
 
+type SelectorTables<'a> = (
+  Option<VariationSelector>,
+  Option<DefaultUvs<'a>>,
+  Option<NonDefaultUvs<'a>>,
+);
+
 const WINDOWS_SYMBOL_ENCODING: u16 = 0;
 const WINDOWS_UNICODE_BMP_ENCODING: u16 = 1;
 const WINDOWS_UNICODE_FULL_ENCODING: u16 = 10;
@@ -776,17 +782,17 @@ impl Iterator for Cmap6Iter<'_> {
     let glyph_id = self.glyph_ids.get(value_42)?;
     let Ok(value_49) = glyph_id.get();
 
-    let gid =
-      <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_49);
+    let gid = <::console_core_font_types::GlyphId as ::core::convert::From<
+      ::core::primitive::u16,
+    >>::from(value_49);
     let codepoint = ::core::primitive::u32::wrapping_add(self.first, self.pos);
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Some((codepoint, gid))
@@ -864,17 +870,17 @@ impl Iterator for Cmap10Iter<'_> {
     let glyph_id = self.glyph_ids.get(value_44)?;
     let Ok(value_50) = glyph_id.get();
 
-    let gid =
-      <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(value_50);
+    let gid = <::console_core_font_types::GlyphId as ::core::convert::From<
+      ::core::primitive::u16,
+    >>::from(value_50);
     let codepoint = ::core::primitive::u32::wrapping_add(self.first, self.pos);
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Some((codepoint, gid))
@@ -1188,13 +1194,13 @@ where
           return Some((codepoint_2, glyph_id));
         }
         None => {
-          match (1, &mut self.cur_group_ix) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (1, &mut self.cur_group_ix);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
 
           let mut next_group = ({
@@ -1472,14 +1478,7 @@ impl<'a> Cmap14<'a> {
   fn selector(
     &self,
     index: u64,
-  ) -> core::result::Result<
-    (
-      Option<VariationSelector>,
-      Option<DefaultUvs<'a>>,
-      Option<NonDefaultUvs<'a>>,
-    ),
-    console_core_never::Never,
-  > {
+  ) -> core::result::Result<SelectorTables<'a>, console_core_never::Never> {
     let Ok(value_46) = console_core_number_conversion::index(index);
 
     let Ok(var_selector) = self.var_selector();
@@ -1554,9 +1553,9 @@ impl<'a> Cmap14<'a> {
               .map(|m| {
                 let Ok(glyph_id) = m.glyph_id();
 
-                <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u16>>::from(
-                  glyph_id,
-                )
+                <::console_core_font_types::GlyphId as ::core::convert::From<
+                  ::core::primitive::u16,
+                >>::from(glyph_id)
               }),
           );
         }
@@ -1626,9 +1625,11 @@ impl Iterator for Cmap14Iter<'_> {
             return Some((
               codepoint,
               selector,
-              MapVariant::Variant(<::console_core_font_types::GlyphId as ::core::convert::From<
-                ::console_core_font_types::GlyphId16,
-              >>::from(variant)),
+              MapVariant::Variant(
+                <::console_core_font_types::GlyphId as ::core::convert::From<
+                  ::console_core_font_types::GlyphId16,
+                >>::from(variant),
+              ),
             ));
           }
           ::core::option::Option::None => {}
@@ -1636,13 +1637,13 @@ impl Iterator for Cmap14Iter<'_> {
         None => {}
       }
 
-      match (1, &mut self.cur_selector_ix) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+          (1, &mut self.cur_selector_ix);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
       let Ok((selector_record_2, default_uvs, non_default_uvs)) =
@@ -1729,6 +1730,20 @@ impl Iterator for NonDefaultUvsIter<'_> {
     let value_23 = glyph_id;
 
     Some((codepoint, value_23))
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
   }
 }
 
@@ -1943,13 +1958,13 @@ mod tests {
     let mut notdef_count = 0;
 
     for (_, glyph_id) in cmap4.iter() {
-      match (i32::from(glyph_id == GlyphId::NOTDEF), &mut notdef_count) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+          (i32::from(glyph_id == GlyphId::NOTDEF), &mut notdef_count);
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -2750,19 +2765,5 @@ mod tests {
     let (index, _) = crate::test_support::fixture_value(cmap.uvs_subtable(), "fixture value")?;
     assert_eq!(index, 0);
     ::core::result::Result::Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

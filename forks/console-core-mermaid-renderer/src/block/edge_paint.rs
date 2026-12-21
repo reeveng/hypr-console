@@ -16,7 +16,6 @@ use crate::family::{
 use crate::model::BlockDiagramLayout;
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Block owns edge paint at the visible path, independently of shared marker definitions.
 #[derive(Debug)]
 pub(crate) struct BlockEdgePaintPlan {
     declarations: Box<[Cow<'static, str>]>,
@@ -119,7 +118,7 @@ impl BlockEdgePaintPlan {
                 dynamic_style = { let checked_value = theme_2.style_with_work_meter(
                     ThemeTarget::Edge,
                     ThemeVariant::Default,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work,
                 )?; checked_value };
                 &dynamic_style

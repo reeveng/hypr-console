@@ -25,7 +25,6 @@ pub struct GitGraphCommit {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-/// Canonical commits and branches of a GitGraph diagram.
 pub struct GitGraphDiagramModel {
     #[serde(rename = "type")]
     pub diagram_type: String,

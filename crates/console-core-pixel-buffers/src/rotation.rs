@@ -15,7 +15,6 @@ pub struct PixelTarget<'pixels> {
 
 #[doc = "Copy a rectangle from a tightly packed upright picture to a strided target."]
 #[doc = "Both layouts are checked before writing. Pixels are copied byte for byte."]
-#[must_use]
 pub fn copy_rotated_region(
   transform: Transform,
   picture: &[u8],

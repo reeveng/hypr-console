@@ -4,8 +4,8 @@ use console_core_never::Never;
 
 use crate::lua::{self, Exec};
 use crate::{
-  Action, BindingFlag, Carrying, RequestedDirection, DispatchResult, Effect, LaunchRules, Request,
-  Coordinates, FullscreenMode, WindowAction, onto, request, socket,
+  Action, BindingFlag, Carrying, Coordinates, DispatchResult, Effect, FullscreenMode,
+  LaunchRules, Request, RequestedDirection, WindowAction, onto, request, socket,
 };
 
 pub type Operation<'a> = DesktopOperation<&'a str>;
@@ -27,6 +27,11 @@ pub enum WindowEdit<Text> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopOperation<Text> {
+  PlaceBeside {
+    address: Text,
+    anchor: Text,
+    side: RequestedDirection,
+  },
   Window {
     address: Text,
     action: WindowAction,
@@ -55,13 +60,29 @@ impl<Text> DesktopOperation<Text> {
     mut convert: impl FnMut(&'a Text) -> Other,
   ) -> Result<DesktopOperation<Other>, Never> {
     Ok(match self {
-      Self::Window { address, action } => DesktopOperation::Window { address: convert(address), action: *action },
+      Self::PlaceBeside {
+        address,
+        anchor,
+        side,
+      } => DesktopOperation::PlaceBeside {
+        address: convert(address),
+        anchor: convert(anchor),
+        side: *side,
+      },
+      Self::Window { address, action } => DesktopOperation::Window {
+        address: convert(address),
+        action: *action,
+      },
       Self::ChangeWindow { address, change } => DesktopOperation::ChangeWindow {
         address: convert(address),
         change: match change {
           WindowEdit::MoveToWorkspace(name) => WindowEdit::MoveToWorkspace(convert(name)),
           WindowEdit::MoveTo(x, y) => WindowEdit::MoveTo(*x, *y),
-          WindowEdit::Resize { x, y, coordinates } => WindowEdit::Resize { x: *x, y: *y, coordinates: *coordinates },
+          WindowEdit::Resize { x, y, coordinates } => WindowEdit::Resize {
+            x: *x,
+            y: *y,
+            coordinates: *coordinates,
+          },
           WindowEdit::ToggleFloating => WindowEdit::ToggleFloating,
           WindowEdit::TogglePinned => WindowEdit::TogglePinned,
           WindowEdit::ToggleFullscreen(mode) => WindowEdit::ToggleFullscreen(*mode),
@@ -70,16 +91,33 @@ impl<Text> DesktopOperation<Text> {
       Self::FocusWorkspace(name) => DesktopOperation::FocusWorkspace(convert(name)),
       Self::FocusMonitor(name) => DesktopOperation::FocusMonitor(convert(name)),
       Self::Layout(message) => DesktopOperation::Layout(convert(message)),
-      Self::MoveWorkspaceToMonitor { workspace, monitor } => DesktopOperation::MoveWorkspaceToMonitor { workspace: convert(workspace), monitor: *monitor },
-      Self::MoveWorkspaceToOutput { workspace, output } => DesktopOperation::MoveWorkspaceToOutput { workspace: convert(workspace), output: convert(output) },
+      Self::MoveWorkspaceToMonitor { workspace, monitor } => {
+        DesktopOperation::MoveWorkspaceToMonitor {
+          workspace: convert(workspace),
+          monitor: *monitor,
+        }
+      }
+      Self::MoveWorkspaceToOutput { workspace, output } => {
+        DesktopOperation::MoveWorkspaceToOutput {
+          workspace: convert(workspace),
+          output: convert(output),
+        }
+      }
       Self::Preselect(side) => DesktopOperation::Preselect(*side),
     })
   }
 }
 
 impl Operation<'_> {
-  fn dispatcher(self) -> Result<String, Never> {
-    match self {
+  fn statement(self) -> Result<String, Never> {
+    let Ok(dispatcher) = match self {
+      Self::PlaceBeside {
+        address,
+        anchor,
+        side,
+      } => {
+        return lua::place_beside(address, lua::Anchor(anchor), side);
+      }
       Self::Window { address, action } => action.dispatcher(address),
       Self::ChangeWindow { address, change } => change.dispatcher(address),
       Self::FocusWorkspace(name) => onto(name, Carrying::None),
@@ -110,10 +148,12 @@ impl Operation<'_> {
         RequestedDirection::Up => "preselect u",
         RequestedDirection::Down => "preselect d",
       }),
-    }
+    };
+
+    lua::dispatch(&dispatcher)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn apply<CompositorConnection: socket::Connection>(
     self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -136,11 +176,14 @@ enum Source {
 
 impl Script {
   pub fn operations(operations: &[Operation<'_>]) -> Result<Self, Never> {
-    let owned = operations.iter().map(|operation| {
-      let Ok(copy) = operation.map(|text| Box::from(*text));
+    let owned = operations
+      .iter()
+      .map(|operation| {
+        let Ok(copy) = operation.map(|text| Box::from(*text));
 
-      copy
-    }).collect();
+        copy
+      })
+      .collect();
 
     Ok(Self(Source::Operations(owned)))
   }
@@ -149,7 +192,7 @@ impl Script {
     Ok(Self(Source::Hyprland(lua)))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn run<CompositorConnection: socket::Connection>(
     &self,
   ) -> impl Effect<DispatchResult, Never, CompositorConnection> {
@@ -167,7 +210,9 @@ impl Script {
 
           crate::native::result(crate::native::run_steps(&at, &steps))
         }
-        (Some(_), Source::Hyprland(_)) => crate::native::result(Err(crate::native::Error::Unsupported)),
+        (Some(_), Source::Hyprland(_)) => {
+          crate::native::result(Err(crate::native::Error::Unsupported))
+        }
         (None, _) => request(Request::Script, &self.to_string()).run(connection),
       }
     }
@@ -190,8 +235,7 @@ impl std::fmt::Display for Script {
 
     for operation in operations {
       let Ok(borrowed) = operation.borrowed();
-      let Ok(dispatcher) = borrowed.dispatcher();
-      let Ok(statement) = lua::dispatch(&dispatcher);
+      let Ok(statement) = borrowed.statement();
       format.write_str(separator)?;
       format.write_str(&statement)?;
       separator = " ";
@@ -201,7 +245,7 @@ impl std::fmt::Display for Script {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn launch<CompositorConnection: socket::Connection>(
   command: &str,
   rules: &LaunchRules,

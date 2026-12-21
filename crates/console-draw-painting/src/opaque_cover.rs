@@ -160,10 +160,12 @@ fn opaque_clip_bounds(
   let y1 = (f64::from(at.y) + f64::from(size.height)) * sy + ty;
   let Ok(bounds) = inner_device_rect([x0, y0, x1, y1], viewport);
 
-  Ok(match (bounds.left < bounds.right, bounds.top < bounds.bottom) {
-    (true, true) => Some(bounds),
-    _ => None,
-  })
+  Ok(
+    match (bounds.left < bounds.right, bounds.top < bounds.bottom) {
+      (true, true) => Some(bounds),
+      _ => None,
+    },
+  )
 }
 
 fn inner_device_rect(edges: [f64; 4], limit: Size<u32>) -> Result<ClipBounds, Never> {
@@ -502,7 +504,10 @@ fn dedup_u32(sorted: &mut [u32]) -> Result<u32, Never> {
   for read in 1..len {
     let Ok(read_slot) = index(read);
     let Ok(prev_slot) = index(write.saturating_sub(1));
-    let pair = (sorted.get(read_slot).copied(), sorted.get(prev_slot).copied());
+    let pair = (
+      sorted.get(read_slot).copied(),
+      sorted.get(prev_slot).copied(),
+    );
 
     match pair {
       (Some(current), Some(previous)) => {

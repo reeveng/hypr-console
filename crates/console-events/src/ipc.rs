@@ -38,6 +38,8 @@ use serde::{Deserialize, Serialize};
 
 pub use watch::{SubscriptionService, Watch};
 
+type RequestSpan<'a> = Span<'a, LiveClock, fn(Observation)>;
+
 pub const VERSION: u16 = 1;
 const PROTOCOL: Protocol<'_> = Protocol("ipc");
 pub use crate::wire::REPLY_BYTES;
@@ -71,7 +73,7 @@ pub enum Workspace {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Fault {
+pub enum ProtocolError {
   UnsupportedVersion,
   UnknownMethod,
   InvalidRequest,
@@ -84,12 +86,12 @@ pub enum Fault {
 pub enum Reply {
   Pong,
   Workspace(Workspace),
-  Fault(Fault),
+  Failure(ProtocolError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trace {
-  Quiet,
+  Disabled,
   Enabled,
 }
 
@@ -108,7 +110,7 @@ pub enum Error {
   InvalidReply,
   TimedOut,
   SerialExhausted,
-  Remote(Fault),
+  Remote(ProtocolError),
 }
 
 impl fmt::Display for Error {
@@ -144,7 +146,7 @@ impl From<io::Error> for Error {
   }
 }
 
-impl Classified for Fault {
+impl Classified for ProtocolError {
   fn classification(&self) -> Result<Classification, Never> {
     Ok(match self {
       Self::Unavailable | Self::Overloaded | Self::TimedOut => Classification {
@@ -199,21 +201,21 @@ impl Request {
     outgoing(code, serial, &payload)
   }
 
-  pub(crate) fn read(line: &str) -> Result<(u64, Result<Self, Fault>), Fault> {
-    let header = Frame::read(line, PROTOCOL).map_err(|_invalid| Fault::InvalidRequest)?;
+  pub(crate) fn read(line: &str) -> Result<(u64, Result<Self, ProtocolError>), ProtocolError> {
+    let header = Frame::read(line, PROTOCOL).map_err(|_invalid| ProtocolError::InvalidRequest)?;
     let request = match (header.version, header.serial) {
-      (VERSION, 0) => Err(Fault::InvalidRequest),
+      (VERSION, 0) => Err(ProtocolError::InvalidRequest),
       (VERSION, _) => match (header.code, header.payload) {
         (PING, "-") => Ok(Self::Ping),
         (GET_WORKSPACE, ms) => ms
           .parse()
           .map(|max_age_ms| Self::GetWorkspace { max_age_ms })
-          .map_err(|_| Fault::InvalidRequest),
+          .map_err(|_| ProtocolError::InvalidRequest),
         (WATCH_WORKSPACE, "-") => Ok(Self::WatchWorkspace),
-        (PING | WATCH_WORKSPACE, _) => Err(Fault::InvalidRequest),
-        _ => Err(Fault::UnknownMethod),
+        (PING | WATCH_WORKSPACE, _) => Err(ProtocolError::InvalidRequest),
+        _ => Err(ProtocolError::UnknownMethod),
       },
-      (_, _) => Err(Fault::UnsupportedVersion),
+      (_, _) => Err(ProtocolError::UnsupportedVersion),
     };
 
     Ok((header.serial, request))
@@ -228,7 +230,7 @@ impl Reply {
         Ok(line)
       }
       Self::Workspace(workspace) => workspace_line(workspace, serial),
-      Self::Fault(fault) => {
+      Self::Failure(fault) => {
         let payload = serde_json::to_string(fault)?;
 
         let Ok(line) = outgoing(FAULT, serial, &payload);
@@ -250,7 +252,7 @@ impl Reply {
       (VERSION, FAULT, json) => {
         let map_err = serde_json::from_str(json).map_err(|_| Error::InvalidReply)?;
 
-        Self::Fault(map_err)
+        Self::Failure(map_err)
       }
       _ => return Err(Error::InvalidReply),
     };
@@ -276,7 +278,7 @@ pub(crate) fn workspace_frame(payload: &str, serial: u64) -> Result<String, Neve
 
 pub(crate) fn trace_line(line: &str, trace: Trace, direction: Direction) -> Result<(), Never> {
   match trace {
-    Trace::Quiet => return Ok(()),
+    Trace::Disabled => return Ok(()),
     Trace::Enabled => {}
   }
 
@@ -371,13 +373,12 @@ fn wait_for_ready(watched: &mut [PollFd<'_>], timeout: &Timespec) -> Result<Wait
       Err(fault) => Step::Halt(Err(Error::from(io::Error::from(fault)))),
     })
   });
-  let waited = waiting.map_err(|Endless| Error::Closed)?;
 
-  waited
+  waiting.map_err(|Endless| Error::Closed)?
 }
 
 impl Client {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn session<Service: ConnectionService>(trace: Trace) -> impl Effect<Self, Error, Service> {
     move |service: &mut Service| {
       let at = crate::place::socket()
@@ -388,7 +389,7 @@ impl Client {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn at<SocketService: Connector>(
     at: &Path,
     trace: Trace,
@@ -414,7 +415,7 @@ impl Client {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn call(request: Request, timeout: Duration) -> impl Effect<Reply, Error, Self> {
     move |client: &mut Self| {
       let deadline = deadline_after(timeout)?;
@@ -425,7 +426,7 @@ impl Client {
   }
 
   #[doc = "Connect and make one request within a single timeout."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn request_session<Service: ConnectionService>(
     request: Request,
     timeout: Duration,
@@ -503,7 +504,7 @@ impl Client {
     reply_for(serial, (answered, reply)).map(Transfer::Complete)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn next_workspace(deadline: Option<Instant>) -> impl Effect<Workspace, Error, Self> {
     move |client: &mut Self| {
       let answer = client.workspace_before(deadline, None)?;
@@ -512,7 +513,7 @@ impl Client {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn workspace_until_stopped(
     stopped: &impl AsFd,
   ) -> impl Effect<Option<Workspace>, Error, Self> {
@@ -567,7 +568,7 @@ fn complete<Value>(answer: Transfer<Value>) -> Result<Value, Error> {
 
 fn trace_clock(trace: Trace) -> Result<Option<LiveClock>, Never> {
   Ok(match trace {
-    Trace::Quiet => None,
+    Trace::Disabled => None,
     Trace::Enabled => {
       let Ok(clock) = LiveClock::started();
       Some(clock)
@@ -589,7 +590,7 @@ fn record(observation: Observation) {
 fn request_span(
   clock: Option<&LiveClock>,
   serial: u64,
-) -> Result<Option<Span<'_, LiveClock, fn(Observation)>>, Never> {
+) -> Result<Option<RequestSpan<'_>>, Never> {
   Ok(clock.map(|live| {
     let record_span: fn(Observation) = record;
     let Ok(span) = Span::started(
@@ -615,7 +616,7 @@ fn decode_reply(frame: &Line, trace: Trace) -> Result<(u64, Reply), Error> {
 
 fn reply_for(serial: u64, (answered, reply): (u64, Reply)) -> Result<Reply, Error> {
   match (answered == serial, reply) {
-    (true, Reply::Fault(fault)) => Err(Error::Remote(fault)),
+    (true, Reply::Failure(fault)) => Err(Error::Remote(fault)),
     (true, answer) => Ok(answer),
     (false, _) => Err(Error::InvalidReply),
   }
@@ -624,7 +625,7 @@ fn reply_for(serial: u64, (answered, reply): (u64, Reply)) -> Result<Reply, Erro
 fn workspace_reply(frame: (u64, Reply)) -> Result<Workspace, Error> {
   match frame {
     (0, Reply::Workspace(workspace)) => Ok(workspace),
-    (_, Reply::Fault(fault)) => Err(Error::Remote(fault)),
+    (_, Reply::Failure(fault)) => Err(Error::Remote(fault)),
     (_, Reply::Pong | Reply::Workspace(_)) => Err(Error::InvalidReply),
   }
 }
@@ -651,7 +652,7 @@ mod tests {
     let scope = console_program_lifetime::threads::LocalThreads::run(Fiber::start(
       stop.saying,
       move || {
-        let Ok(mut client) = Client::from_stream(connection, Trace::Quiet);
+        let Ok(mut client) = Client::from_stream(connection, Trace::Disabled);
 
         match client.call_before(Request::Ping, deadline, Some(stop.waiting.as_fd())) {
           Ok(Transfer::Interrupted) => Exit::Failure(Cause::Interrupt),
@@ -692,7 +693,7 @@ mod tests {
     )?;
     let wake = latch::LocalWakeups::run(latch::pipe())?;
     let Ok(clock) = LiveClock::started();
-    let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Quiet, clock))?;
+    let watch = LocalEvents::run(Watch::at(&at, wake.saying, Trace::Disabled, clock))?;
     let mut incoming = [PollFd::new(&listener, PollFlags::IN)];
     let deadline = Timespec::try_from(Duration::from_secs(5)).map_err(io::Error::other)?;
     let ready = wait_for_ready(&mut incoming, &deadline)?;
@@ -723,7 +724,7 @@ mod tests {
     let watch = LocalEvents::run(Watch::at(
       &directory.join("absent"),
       wake.saying,
-      Trace::Quiet,
+      Trace::Disabled,
       clock,
     ))?;
     let mut watched = [PollFd::new(&wake.waiting, PollFlags::IN)];
@@ -751,15 +752,15 @@ mod tests {
     );
     assert_eq!(
       Request::read("ipc 2 1 9 -"),
-      Ok((9, Err(Fault::UnsupportedVersion)))
+      Ok((9, Err(ProtocolError::UnsupportedVersion)))
     );
     assert_eq!(
       Request::read("ipc 1 99 9 -"),
-      Ok((9, Err(Fault::UnknownMethod)))
+      Ok((9, Err(ProtocolError::UnknownMethod)))
     );
     assert_eq!(
       Request::read("ipc 1 1 0 -"),
-      Ok((0, Err(Fault::InvalidRequest)))
+      Ok((0, Err(ProtocolError::InvalidRequest)))
     );
     let line = Reply::Pong.line(9)?;
     assert_eq!(line, "ipc 1 101 9 -\n");
@@ -767,7 +768,7 @@ mod tests {
     assert_eq!(stale, "ipc 1 102 0 \"stale\"\n");
     assert!(matches!(
       Reply::read("ipc 1 103 9 \"overloaded\""),
-      Ok((9, Reply::Fault(Fault::Overloaded)))
+      Ok((9, Reply::Failure(ProtocolError::Overloaded)))
     ));
 
     Ok(())

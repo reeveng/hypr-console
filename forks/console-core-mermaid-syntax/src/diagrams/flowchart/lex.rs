@@ -108,7 +108,7 @@ pub(super) fn parse_rect_border_label(raw: &str) -> (&'static str, &str, usize) 
     };
 
     if prefix.starts_with("borders:") {
-        let offset = 1 + prefix.len() + 1;
+        let offset = prefix.len().wrapping_add(1).wrapping_add(1);
         return ("rect", label, offset);
     }
 
@@ -127,7 +127,7 @@ fn split_first_word(s: &str) -> Option<(&str, &str)> {
     let mut i = 0;
 
     while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => !checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
     }
 
     let first = &trimmed[..i];
@@ -325,11 +325,11 @@ fn split_first_word_with_span(
     let mut first_len = 0usize;
 
     while first_len < trimmed.len() && !trimmed.as_bytes()[first_len].is_ascii_whitespace() {
-        first_len += 1;
+        first_len = first_len.wrapping_add(1);
     }
 
-    let first_start = rest_start + leading;
-    let rest_after_first_start = first_start + first_len;
+    let first_start = (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(leading)).0;
+    let rest_after_first_start = (::core::num::Wrapping(first_start) + ::core::num::Wrapping(first_len)).0;
     Some((
         SpannedSlice {
             text: &trimmed[..first_len],
@@ -337,7 +337,7 @@ fn split_first_word_with_span(
         },
         SpannedSlice {
             text: &trimmed[first_len..],
-            span: SourceSpan::new(rest_after_first_start, rest_start + rest.len()),
+            span: SourceSpan::new(rest_after_first_start, (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0),
         },
     ))
 }
@@ -417,7 +417,7 @@ impl<'a> ClickParse<'a> {
                 break;
             }
 
-            self.i += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -444,7 +444,7 @@ impl<'a> ClickParse<'a> {
                 break;
             }
 
-            self.i += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if self.i == start {
@@ -465,17 +465,18 @@ impl<'a> ClickParse<'a> {
             },
         }
 
-        self.i += 1;
+        match (1, &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let start = self.i;
 
         while self.i < self.s.len() && self.s.as_bytes()[self.i] != b'"' {
-            self.i += 1;
+            match (1, &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let out = self.s[start..self.i].to_string();
 
         if self.i < self.s.len() && self.s.as_bytes()[self.i] == b'"' {
-            self.i += 1;
+            match (1, &mut self.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Some(out)
@@ -687,7 +688,7 @@ pub(super) fn parse_click_stmt(
                 break;
             }
 
-            p.i += ch.len_utf8();
+            match (ch.len_utf8(), &mut p.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         if p.i == start {
@@ -711,10 +712,10 @@ pub(super) fn parse_click_stmt(
         p.skip_ws();
 
         if p.peek() == Some(b'(') {
-            p.i += 1;
+            match (1, &mut p.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             while p.i < p.s.len() && p.s.as_bytes()[p.i] != b')' {
-                p.i += 1;
+                match (1, &mut p.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             if p.peek() != Some(b')') {
@@ -735,7 +736,7 @@ pub(super) fn parse_click_stmt(
                 });
             }
 
-            p.i += 1;
+            match (1, &mut p.i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         tooltip = p.take_quoted();

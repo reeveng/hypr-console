@@ -170,7 +170,7 @@ impl Services for LocalHost {
   }
 
   fn launch(&mut self, arguments: &[String]) -> Result<(), Never> {
-    running::pressed(running::left_running(arguments))
+    running::open_application(arguments)
   }
 
   fn icon(&mut self, at: &Path, side: Side) -> Result<Option<Pixels>, Never> {

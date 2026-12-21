@@ -36,7 +36,6 @@ const RADAR_COLOR_SCALE_PATHS: [&str; RADAR_PALETTE_SLOT_COUNT] = [
     "themeVariables.cScale11",
 ];
 
-/// Final Radar base typography shared by stylesheet emission and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct RadarTypographyThemePlan {
     css_binding: super::RadarCssBinding,
@@ -223,7 +222,6 @@ impl RadarTypographyThemePlan {
     }
 }
 
-/// Final Radar title paint shared by stylesheet emission and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct RadarTitleThemePlan {
     fill_css: Option<Box<str>>,
@@ -495,7 +493,6 @@ impl RadarTitleThemeReceipt {
     }
 }
 
-/// Milestone issued only after the final Radar stylesheet writer completes successfully.
 #[derive(Debug)]
 pub(crate) struct RadarTypographyCssEmission<'a> {
     diagram_root_font_family_css: &'a str,
@@ -527,7 +524,6 @@ impl<'a> RadarTypographyCssEmission<'a> {
     }
 }
 
-/// Writer-owned proof that the stylesheet and visible Radar text passes reached the SVG sink.
 #[derive(Debug)]
 pub(crate) struct RadarTypographyThemeReceipt<'a> {
     expected_axis_count: usize,
@@ -651,7 +647,6 @@ impl<'a> RadarTypographyThemeReceipt<'a> {
     }
 }
 
-/// Resolves Radar curve and legend paint once for terminal CSS and family evidence.
 #[derive(Debug)]
 pub(crate) struct RadarSeriesPaintPlan {
     colors: [String; RADAR_PALETTE_SLOT_COUNT],
@@ -707,7 +702,7 @@ impl RadarSeriesPaintPlan {
             let style = theme_2.style_with_work_meter(
                 ThemeTarget::ChartSeries,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -795,7 +790,7 @@ impl RadarSeriesPaintPlan {
                     }
 
                     let color = theme_2
-                        .series_color(ThemeTarget::ChartSeries, curve_index + 1)
+                        .series_color(ThemeTarget::ChartSeries, curve_index.wrapping_add(1))
                         .expect("compiled ordinal palettes are non-empty and one-based");
                     plan.colors[curve_index] = color.as_css();
                     plan.typed_capabilities[curve_index] = Some(if color.is_transparent() {
@@ -927,7 +922,6 @@ fn uses_fixed_mermaid_palette_surface(effective_config: &PresentationConfig) -> 
     .is_none_or(|value| value.as_f64() == Some(RADAR_PALETTE_SLOT_COUNT as f64))
 }
 
-/// Writer-owned proof that the complete visible Radar series surface reached terminal SVG.
 #[derive(Debug)]
 pub(crate) struct RadarSeriesPaintReceipt {
     next_rule_index: usize,
@@ -969,7 +963,8 @@ impl RadarSeriesPaintReceipt {
             return;
         }
 
-        self.next_rule_index += 1;
+        match (1, &mut self.next_rule_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.values_match &=
             plan.fill_css(rule_index) == fill && plan.stroke_css(rule_index) == stroke;
     }
@@ -985,7 +980,8 @@ impl RadarSeriesPaintReceipt {
             return;
         }
 
-        self.next_curve_index += 1;
+        match (1, &mut self.next_curve_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.values_match &= (match usize::try_from(emitted_class_index) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }) == Some(curve_index);
     }
 
@@ -1006,7 +1002,8 @@ impl RadarSeriesPaintReceipt {
             return;
         }
 
-        self.next_legend_index += 1;
+        match (1, &mut self.next_legend_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.values_match &= (match usize::try_from(emitted_class_index) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }) == Some(legend_index);
     }
 

@@ -106,14 +106,14 @@ impl From<bool> for PackageSource {
 }
 
 enum UserUnits {
-  Changed,
+  Modified,
   Unchanged,
 }
 
 impl From<bool> for UserUnits {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Unchanged,
     }
   }
@@ -917,7 +917,7 @@ fn pruned(root: &Path, manifest: &Manifest, whoever: &str) -> Result<(), Unappli
   }
 
   match UserUnits::from(taken.iter().any(|on| on.contains("/systemd/"))) {
-    UserUnits::Changed => {
+    UserUnits::Modified => {
       let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
     }
     UserUnits::Unchanged => {}
@@ -961,7 +961,7 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
         },
       );
     }
-    (CapabilitiesReport::Answered, UpToDate::Yes) => {
+    (CapabilitiesReport::Response, UpToDate::Yes) => {
       let Ok(()) = line(
         GREEN,
         StatusLine {
@@ -970,7 +970,7 @@ fn front(standing: &buttons::Standing) -> Result<(), Never> {
         },
       );
     }
-    (CapabilitiesReport::Answered, UpToDate::No) => {
+    (CapabilitiesReport::Response, UpToDate::No) => {
       for lost in &standing.missing {
         let Ok(()) = line(
           RED,
@@ -2117,7 +2117,7 @@ fn undone(
   }
 
   match UserUnits::from(written.iter().any(|path| path.contains("/systemd/"))) {
-    UserUnits::Changed => {
+    UserUnits::Modified => {
       let Ok(_) = machine::user_systemctl(&["daemon-reload"]);
     }
     UserUnits::Unchanged => {}
@@ -2257,10 +2257,10 @@ fn told_the_front(root: &Path) -> Result<(), Never> {
   let Ok(settled) = standing.up_to_date();
 
   match (standing.capabilities, settled) {
-    (CapabilitiesReport::Unavailable, _) | (CapabilitiesReport::Answered, UpToDate::Yes) => {
+    (CapabilitiesReport::Unavailable, _) | (CapabilitiesReport::Response, UpToDate::Yes) => {
       return Ok(());
     }
-    (CapabilitiesReport::Answered, UpToDate::No) => {}
+    (CapabilitiesReport::Response, UpToDate::No) => {}
   }
 
   let Ok(summary) = standing.summary();
@@ -2271,7 +2271,7 @@ fn told_the_front(root: &Path) -> Result<(), Never> {
   let Ok(()) = machine::in_the_session(&["console-say", "buttons", &summary, &body]);
 
   match standing.router {
-    RouterFile::Missing => {
+    RouterFile::Absent => {
       println!("{YELLOW}asking{OFF} which buttons this device has");
 
       let Ok(()) = machine::in_the_session(&["mapping-panel", "--first"]);
@@ -2552,7 +2552,7 @@ impl CargoServices for LocalCargo {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn cargo<'build, Dependency: CargoServices>(
   root: &'build Path,
   arguments: &'build [&'build str],

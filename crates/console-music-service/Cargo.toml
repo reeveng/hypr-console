@@ -28,6 +28,7 @@ console-core-directory-listing.workspace = true
 console-core-file-uniform-resource-locators.workspace = true
 console-awake.workspace = true
 console-core-iteration.workspace = true
+console-core-reconnect.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-external-programs.workspace = true
@@ -38,8 +39,7 @@ console-core-initialization-files.workspace = true
 console-core-words.workspace = true
 console-response-times.workspace = true
 console-bus.workspace = true
-console-core-audio-metadata = { workspace = true, features = ["file"] }
-console-core-audio-decoding.workspace = true
+console-core-audio-decoding = { workspace = true, features = ["metadata"] }
 console-core-checksums.workspace = true
 console-core-state-machine.workspace = true
 

@@ -181,7 +181,7 @@ fn read(path: &Path) -> Result<Option<String>, Never> {
       Ok(said) => Some(said),
       Err(fault) => {
         match PreferenceRead::from(fault.kind() == ErrorKind::NotFound) {
-          PreferenceRead::Missing => {}
+          PreferenceRead::Absent => {}
           PreferenceRead::Failed => {
             console_core_logging::debug!("reading {}: {fault}", path.display())
           }
@@ -194,14 +194,14 @@ fn read(path: &Path) -> Result<Option<String>, Never> {
 }
 
 enum PreferenceRead {
-  Missing,
+  Absent,
   Failed,
 }
 
 impl From<bool> for PreferenceRead {
   fn from(missing: bool) -> Self {
     match missing {
-      true => Self::Missing,
+      true => Self::Absent,
       false => Self::Failed,
     }
   }

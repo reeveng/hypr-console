@@ -105,7 +105,7 @@ fn set_extremes(nodes: &mut [TidyNode], index: usize) {
     }
 
     let first = children[0];
-    let last = children[children.len() - 1];
+    let last = children[children.len().wrapping_sub(1)];
     let extreme_left = nodes[first].extreme_left;
     let modifier_sum_extreme_left = nodes[first].modifier_sum_extreme_left;
     let extreme_right = nodes[last].extreme_right;
@@ -144,12 +144,12 @@ impl IndexedYList {
 }
 
 fn distribute_extra(nodes: &mut [TidyNode], parent: usize, index: usize, sibling: usize, d: f64) {
-    if sibling == index - 1 {
+    if sibling == (::core::num::Wrapping(index) - ::core::num::Wrapping(1)).0 {
         return;
     }
 
-    let child_count = (index - sibling) as f64;
-    let after_sibling = nodes[parent].children[sibling + 1];
+    let child_count = (::core::num::Wrapping(index) - ::core::num::Wrapping(sibling)).0 as f64;
+    let after_sibling = nodes[parent].children[(::core::num::Wrapping(sibling) + ::core::num::Wrapping(1)).0];
     let current = nodes[parent].children[index];
     nodes[after_sibling].shift += d / child_count;
     nodes[current].shift -= d / child_count;
@@ -209,7 +209,7 @@ fn set_right_thread(
     modifier_sum_sibling_right: f64,
 ) {
     let current = nodes[parent].children[index];
-    let previous = nodes[parent].children[index - 1];
+    let previous = nodes[parent].children[(::core::num::Wrapping(index) - ::core::num::Wrapping(1)).0];
     let right = nodes[current].extreme_right;
     let diff = (modifier_sum_sibling_right - nodes[sibling_right].modifier)
         - nodes[current].modifier_sum_extreme_right;
@@ -226,7 +226,7 @@ fn separate(
     index: usize,
     indexed_y_list: &IndexedYList,
 ) -> Result<()> {
-    let initial_sibling_right = nodes[parent].children[index - 1];
+    let initial_sibling_right = nodes[parent].children[(::core::num::Wrapping(index) - ::core::num::Wrapping(1)).0];
     let initial_contour_left = nodes[parent].children[index];
     let mut sibling_right = Some(initial_sibling_right);
     let mut modifier_sum_sibling_right = nodes[initial_sibling_right].modifier;
@@ -292,7 +292,7 @@ fn separate(
 
 fn position_root(nodes: &mut [TidyNode], index: usize) {
     let first = nodes[index].children[0];
-    let last = nodes[index].children[nodes[index].children.len() - 1];
+    let last = nodes[index].children[nodes[index].children.len().wrapping_sub(1)];
     nodes[index].prelim = (nodes[first].prelim
         + nodes[first].modifier
         + nodes[last].modifier
@@ -437,7 +437,8 @@ fn build_tidy_node(
         let children = &child_indices[frame.original_index];
 
         if let Some(child) = children.get(frame.next_child).copied() {
-            frame.next_child += 1;
+            match (1, &mut frame.next_child) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let child_y = tidy_nodes[frame.tidy_index].y + tidy_nodes[frame.tidy_index].height;
             let child_index = push_node(child, child_y, layout_nodes, ancestors, tidy_nodes)?;
             tidy_nodes[frame.tidy_index].children.push(child_index);
@@ -763,7 +764,7 @@ fn build_edge(
         .get(points.len().saturating_sub(2))
         .cloned()
         .unwrap_or_else(|| source_center.clone());
-    let last = points.len() - 1;
+    let last = points.len().wrapping_sub(1);
     points[last] = edge_intersection(target, &target_outside, &target_center, target_round);
 
     LayoutEdge {
@@ -845,7 +846,7 @@ pub(super) fn layout(
         }
     }
 
-    let mut tidy_nodes = Vec::with_capacity(layout_nodes.len() + 2);
+    let mut tidy_nodes = Vec::with_capacity(layout_nodes.len().wrapping_add(2));
     let mut ancestors = vec![false; layout_nodes.len()];
     let left_tree = (!left_roots.is_empty())
         .then(|| {

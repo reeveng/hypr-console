@@ -318,7 +318,7 @@ pub struct MaskCtx<'a> {
 
 impl MaskCtx<'_> {
   #[inline(always)]
-  fn from_position(&self, at: PixelPosition) -> Result<&[u8], Never> {
+  fn bytes_at(&self, at: PixelPosition) -> Result<&[u8], Never> {
     let Ok(position) = index(
       u64::from(self.real_width)
         .wrapping_mul(u64::from(at.y))
@@ -697,8 +697,7 @@ impl RasterPipeline {
         let Ok(()) = lowp::start(
           #[cfg(feature = "simd")]
           self.simd,
-          functions.as_slice(),
-          tail_functions.as_slice(),
+          (functions.as_slice(), tail_functions.as_slice()),
           rect,
           aa_mask_ctx,
           mask_ctx,

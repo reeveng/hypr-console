@@ -111,7 +111,7 @@ enum Request {
 enum PatternState {
   Present,
   Absent,
-  Unreadable,
+  Invalid,
 }
 
 fn main() -> ExitCode {
@@ -161,7 +161,7 @@ fn install_journal() -> Result<(), console_core_logging::AlreadyInstalled> {
   console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn show_lock<Dependency: Services>(request: Request) -> impl Effect<ExitCode, Never, Dependency> {
   move |services: &mut Dependency| {
     Ok(match lock_session(request, services) {
@@ -207,7 +207,7 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
 
           Some(recovered)
         }
-        RecoverySocket::Missing => return Err(LockScreenError::Denied),
+        RecoverySocket::Absent => return Err(LockScreenError::Denied),
       }
     }
   };
@@ -244,7 +244,7 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
         None,
         Status::Message(PATTERN_UNAVAILABLE.to_owned()),
         Availability::Unavailable,
-        PatternState::Unreadable,
+        PatternState::Invalid,
       )
     }
   };
@@ -253,7 +253,7 @@ fn lock_session(request: Request, services: &mut impl Services) -> Result<(), Lo
 
   match (first, pattern_state) {
     (None, PatternState::Absent) => Err(LockScreenError::NoUnlockMethod),
-    (Some(_), _) | (None, PatternState::Present | PatternState::Unreadable) => {
+    (Some(_), _) | (None, PatternState::Present | PatternState::Invalid) => {
       lock(inherited, hash, opening, unlock, services)
     }
   }
@@ -514,7 +514,7 @@ struct Answering {
   attempts: PatternAttempts,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn answered<Dependency: Services>(
   answering: Answering,
   events: Vec<GreeterEvent>,

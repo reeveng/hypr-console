@@ -88,7 +88,7 @@ impl Stop {
 pub const STATE: &str = "/sys/power/state";
 pub const RESUME: &str = "/sys/power/resume";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stop<Dependency: FileSystem>(action: Action) -> impl Effect<Stop, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(state) = available(STATE, files);

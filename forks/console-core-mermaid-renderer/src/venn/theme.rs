@@ -19,7 +19,6 @@ use crate::resources::OperationWorkMeter;
 mod css_binding;
 pub(crate) use css_binding::{VennAreaPaintBinding, VennCssBinding};
 
-/// Final Venn inherited font stack shared by its four local stylesheet selectors and evidence.
 #[derive(Debug)]
 pub(crate) struct VennTypographyThemePlan {
     css_binding: VennCssBinding,
@@ -326,7 +325,6 @@ impl VennTypographyThemePlan {
     }
 }
 
-/// Visible text outcomes collected during normal Venn emission.
 #[derive(Debug, Default)]
 pub(crate) struct VennTypographyThemeReceipt {
     requested: bool,
@@ -372,7 +370,6 @@ impl VennTypographyThemeReceipt {
     }
 }
 
-/// Final Venn title fill shared by stylesheet emission, the title terminal, and evidence.
 #[derive(Debug)]
 pub(crate) struct VennTitleThemePlan {
     fill: SingleTitleFillPlan,

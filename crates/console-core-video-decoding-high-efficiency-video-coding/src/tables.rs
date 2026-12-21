@@ -127,7 +127,7 @@ mod tests {
 
   #[test]
   fn diagonal_scan_4x4() {
-    let s = &*match &SCAN_4 {
+    let s = match &SCAN_4 {
       [element, ..] => element,
     };
     assert_eq!(
@@ -135,7 +135,7 @@ mod tests {
       Some(&[(0, 0), (0, 1), (1, 0), (0, 2), (1, 1), (2, 0)])
     );
     assert_eq!(
-      *match &*s {
+      *match s {
         [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, element, ..] => element,
       },
       (3, 3)
@@ -147,17 +147,17 @@ mod tests {
       [(0, 0), (0, 1), (1, 0), (1, 1)]
     );
     assert_eq!(
-      *match &(*match &SCAN_4 {
+      *match match &SCAN_4 {
         [_, _, element, ..] => element,
-      }) {
+      } {
         [_, element_2, ..] => element_2,
       },
       (0, 1)
     );
     assert_eq!(
-      *match &(*match &SCAN_4 {
+      *match match &SCAN_4 {
         [_, element, ..] => element,
-      }) {
+      } {
         [_, element_2, ..] => element_2,
       },
       (1, 0)

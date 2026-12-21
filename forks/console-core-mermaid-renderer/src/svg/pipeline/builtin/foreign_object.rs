@@ -120,24 +120,24 @@ pub(crate) fn drop_switch_native_fallbacks_with_checkpoints<E>(
     let mut cursor = 0;
 
     while let Some(rel_start) = find_with_checkpoints(&svg[cursor..], marker, checkpoint)? {
-        let attr_start = cursor + rel_start;
+        let attr_start = ::core::primitive::usize::wrapping_add(cursor, rel_start);
 
         let Some(group_start) = rfind_with_checkpoints(&svg[..attr_start], "<g", checkpoint)?
         else {
             out.push_str(&svg[cursor..attr_start]);
-            cursor = attr_start + marker.len();
+            cursor = attr_start.wrapping_add(marker.len());
             continue;
         };
 
         if group_start < cursor {
             out.push_str(&svg[cursor..attr_start]);
-            cursor = attr_start + marker.len();
+            cursor = attr_start.wrapping_add(marker.len());
             continue;
         }
 
         let Some((_, group_end)) = find_matching_g_end(svg, group_start, checkpoint)? else {
             out.push_str(&svg[cursor..attr_start]);
-            cursor = attr_start + marker.len();
+            cursor = attr_start.wrapping_add(marker.len());
             continue;
         };
 
@@ -183,7 +183,7 @@ pub(crate) fn strip_foreign_objects_with_checkpoints<E>(
 
     while let Some(rel_start) = find_with_checkpoints(&svg[cursor..], "<foreignObject", checkpoint)?
     {
-        let start = cursor + rel_start;
+        let start = ::core::primitive::usize::wrapping_add(cursor, rel_start);
 
         let Some(open_end) = find_tag_end_with_checkpoints(svg, start, checkpoint)? else {
             out.push_str(&svg[cursor..]);
@@ -234,12 +234,12 @@ pub(crate) fn strip_foreign_objects_with_checkpoints<E>(
                 out.push('>');
 
                 if !fo_tag.trim_end().ends_with("/>") {
-                    let fo_close_start = open_end + 1;
+                    let fo_close_start = ::core::primitive::usize::wrapping_add(open_end, 1);
 
                     {
                         match find_with_checkpoints(&svg[fo_close_start..], "</foreignObject>", checkpoint)? {
                             Some(fo_close_rel) => {
-                                let after_fo = fo_close_start + fo_close_rel + "</foreignObject>".len();
+                                let after_fo = fo_close_start.wrapping_add(fo_close_rel).wrapping_add("</foreignObject>".len());
                                 out.push_str(&svg[after_fo..switch_close_start]);
                             },
                             ::core::option::Option::None => {},
@@ -257,20 +257,20 @@ pub(crate) fn strip_foreign_objects_with_checkpoints<E>(
         out.push_str(&svg[cursor..start]);
 
         if fo_tag.trim_end().ends_with("/>") {
-            cursor = open_end + 1;
+            cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         }
 
-        let close_start = open_end + 1;
+        let close_start = ::core::primitive::usize::wrapping_add(open_end, 1);
 
         let Some(rel_close) =
             find_with_checkpoints(&svg[close_start..], "</foreignObject>", checkpoint)?
         else {
-            cursor = open_end + 1;
+            cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
-        cursor = close_start + rel_close + "</foreignObject>".len();
+        cursor = close_start.wrapping_add(rel_close).wrapping_add("</foreignObject>".len());
     }
 
     out.push_str(&svg[cursor..]);
@@ -310,7 +310,7 @@ fn find_wrapping_switch<E>(
         }
     };
 
-    if !svg[switch_open_end + 1..foreign_object_start]
+    if !svg[::core::primitive::usize::wrapping_add(switch_open_end, 1)..foreign_object_start]
         .trim()
         .is_empty()
     {
@@ -331,9 +331,9 @@ fn find_wrapping_switch<E>(
         .trim_end()
         .ends_with("/>")
     {
-        foreign_object_open_end + 1
+        (::core::num::Wrapping(foreign_object_open_end) + ::core::num::Wrapping(1)).0
     } else {
-        let close_search_start = foreign_object_open_end + 1;
+        let close_search_start = (::core::num::Wrapping(foreign_object_open_end) + ::core::num::Wrapping(1)).0;
 
         let relative = {
             let optional_relative = find_with_checkpoints(&svg[close_search_start..], "</foreignObject>", checkpoint)?;
@@ -344,7 +344,7 @@ fn find_wrapping_switch<E>(
             }
         };
 
-        close_search_start + relative + "</foreignObject>".len()
+        ::core::primitive::usize::wrapping_add(close_search_start, relative).wrapping_add("</foreignObject>".len())
     };
 
     let switch_close_relative = {
@@ -356,13 +356,13 @@ fn find_wrapping_switch<E>(
         }
     };
 
-    let switch_close_start = foreign_object_end + switch_close_relative;
+    let switch_close_start = ::core::primitive::usize::wrapping_add(foreign_object_end, switch_close_relative);
 
     let mut tail_start = foreign_object_end;
 
     loop {
         let tail = svg[tail_start..switch_close_start].trim_start();
-        tail_start = switch_close_start - tail.len();
+        tail_start = switch_close_start.wrapping_sub(tail.len());
 
         if tail.starts_with("<g")
             && let Some(end) = { let checked_value = find_tag_end_with_checkpoints(svg, tail_start, checkpoint)?; checked_value }
@@ -384,7 +384,7 @@ fn find_wrapping_switch<E>(
     Ok(Some((
         switch_start,
         switch_close_start,
-        switch_close_start + "</switch>".len(),
+        switch_close_start.wrapping_add("</switch>".len()),
     )))
 }
 
@@ -406,7 +406,7 @@ fn find_wrapping_switch_start<E>(
             }
         };
 
-        let start = cursor + rel_start;
+        let start = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(rel_start)).0;
 
         let open_end = {
             let optional_open_end = find_tag_end_with_checkpoints(svg, start, checkpoint)?;
@@ -475,14 +475,14 @@ fn find_matching_g_end<E>(
     };
 
     if svg[group_start..=open_end].trim_end().ends_with("/>") {
-        return Ok(Some((group_start, open_end + 1)));
+        return Ok(Some((group_start, ::core::primitive::usize::wrapping_add(open_end, 1))));
     }
 
     let mut depth = 1usize;
-    let mut cursor = open_end + 1;
+    let mut cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
 
     while let Some(rel_tag) = find_with_checkpoints(&svg[cursor..], "<", checkpoint)? {
-        let tag_start = cursor + rel_tag;
+        let tag_start = cursor.wrapping_add(rel_tag);
 
         let tag_end = {
             let optional_tag_end = find_tag_end_with_checkpoints(svg, tag_start, checkpoint)?;
@@ -497,7 +497,7 @@ fn find_matching_g_end<E>(
 
         if is_start_g_tag(tag) {
             if !tag.trim_end().ends_with("/>") {
-                depth += 1;
+                depth = depth.wrapping_add(1);
             }
         } else if is_end_g_tag(tag) {
             let next_depth = {
@@ -513,13 +513,13 @@ fn find_matching_g_end<E>(
 
             match depth {
                 0 => {
-                    return Ok(Some((tag_start, tag_end + 1)));
+                    return Ok(Some((tag_start, ::core::primitive::usize::wrapping_add(tag_end, 1))));
                 },
                 _ => {},
             }
         }
 
-        cursor = tag_end + 1;
+        cursor = ::core::primitive::usize::wrapping_add(tag_end, 1);
     }
 
     Ok(None)

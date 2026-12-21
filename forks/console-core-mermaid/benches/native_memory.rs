@@ -259,10 +259,6 @@ fn execute_probe() -> Result<ProbeResponse, ProbeError> {
     validate_request(&request)?;
     let executable_sha256 = executable_sha256()?;
     let source = build_flowchart(request.scale, request.seed)?;
-    // This fresh-process probe renders repository-generated trusted input under an outer timeout.
-    // Disable configurable policy budgets so the full scale curve measures allocator behavior
-    // without coupling its largest fixture to a product resource-profile ceiling; hard backend
-    // capabilities remain enforced by this profile.
     let render_policy = RenderResourcePolicy::unbounded_for_trusted_input();
     let renderer = Renderer::new()
         .with_presentation_engine(

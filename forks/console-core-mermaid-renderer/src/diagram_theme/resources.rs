@@ -771,7 +771,6 @@ impl ThemeResourcePolicy {
         }
     }
 
-    /// Returns the selected standard profile when the policy still has unambiguous provenance.
     #[must_use]
     pub const fn profile(&self) -> Option<ResourceProfile> {
         self.profile
@@ -856,10 +855,6 @@ impl ThemeResourcePolicy {
         Ok(self)
     }
 
-    /// Returns the pointwise minimum while preserving this host policy's base values.
-    ///
-    /// Profile provenance follows the strictly tighter operand. Crossing custom restrictions do
-    /// not pretend to be one of the standard profiles.
     #[must_use]
     pub fn meet(&self, restriction: &Self) -> Self {
         let mut effective_values = [None; THEME_RESOURCE_LIMIT_COUNT];
@@ -891,7 +886,6 @@ impl ThemeResourcePolicy {
         self.with_effective_values(profile, effective_values)
     }
 
-    /// Applies a request policy only when every requested ceiling is at least as strict.
     pub fn restrict_with(
         &self,
         restriction: &Self,

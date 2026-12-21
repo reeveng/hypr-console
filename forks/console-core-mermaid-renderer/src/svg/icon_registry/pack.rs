@@ -1,8 +1,3 @@
-/// One borrowed IconifyJSON collection admitted by an immutable registry build transaction.
-///
-/// The bytes and optional registration name are borrowed only while [`super::IconRegistryBuilder`]
-/// ingests this value. A successful registry owns all validated state and does not retain either
-/// borrow.
 #[derive(Clone, Copy)]
 pub struct IconPack<'a> {
     json: &'a [u8],

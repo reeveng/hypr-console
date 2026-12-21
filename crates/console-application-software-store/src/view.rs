@@ -23,7 +23,7 @@ use crate::{
 pub type Frame = storefront::Frame<Action>;
 
 pub struct Theme {
-  colors: Wearing,
+  pub(super) colors: Wearing,
 }
 
 impl Theme {
@@ -144,12 +144,6 @@ fn draw_catalogue(
 }
 
 fn search(shop: &Shop) -> Result<Search<'_, Action>, Infallible> {
-  let Ok(text) = shop.query();
-  let Ok(before) = shop.query.before_caret();
-  let after = match text.get(before.len()..) {
-    Some(after) => after,
-    None => "",
-  };
   Ok(Search {
     edit: Action::Search,
     clear: Action::ClearSearch,
@@ -157,8 +151,7 @@ fn search(shop: &Shop) -> Result<Search<'_, Action>, Infallible> {
       Page::Browse => "Search for an app or package",
       Page::Installed => "Search installed packages",
     },
-    before_caret: before,
-    after_caret: after,
+    field: &shop.query,
     preedit: shop.preedit.as_ref(),
   })
 }
@@ -191,7 +184,7 @@ fn search_subtitle(shop: &Shop, rows: &[Package]) -> Result<String, Infallible> 
 
   match status {
     SearchStatus::Searching => return Ok("Searching package sources…".to_owned()),
-    SearchStatus::Settled => {}
+    SearchStatus::Ready => {}
   }
 
   match (&shop.search_problem, rows) {
@@ -247,10 +240,10 @@ fn empty(shop: &Shop, page: PageView) -> Result<Introduction<'static, Action>, I
       "The first search can take a little longer.",
       None,
     ),
-    (PageView::Search, SearchStatus::Settled, Some(_), _) => {
+    (PageView::Search, SearchStatus::Ready, Some(_), _) => {
       return Ok(Introduction::None);
     }
-    (PageView::Search, SearchStatus::Settled, None, _) => (
+    (PageView::Search, SearchStatus::Ready, None, _) => (
       "No packages found",
       "Try a shorter name or a word like video or paint.",
       None,
@@ -475,7 +468,7 @@ fn available_actions(
     (None, Availability::Busy) => {
       DetailActions::Message("Another package change is in progress.")
     }
-    (None, Availability::Missing) => DetailActions::Message(match &item.source {
+    (None, Availability::Absent) => DetailActions::Message(match &item.source {
       Source::Nix(_) => "Install Nix to use this catalogue.",
       Source::Pacman(_) => {
         "Installing system packages requires a PolicyKit authentication agent."

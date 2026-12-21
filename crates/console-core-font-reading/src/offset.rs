@@ -1,8 +1,8 @@
 //! Font offsets distinguish a null target from an unreadable target.
 
 use crate::{FontData, FontRead, FontReadWithArgs, ReadError};
-use console_core_never::Never;
 use console_core_font_types::{Nullable, Offset16, Offset24, Offset32};
+use console_core_never::Never;
 
 pub trait Offset: Copy {
   fn to_u64(self) -> Result<u64, Never>;

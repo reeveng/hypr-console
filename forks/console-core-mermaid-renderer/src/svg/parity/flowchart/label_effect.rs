@@ -412,7 +412,8 @@ impl FlowchartLabelEffects {
                     continue;
                 }
 
-                let root = hierarchy.edge_root(edge.key)?.unwrap_or("");
+                let edge_root = hierarchy.edge_root(edge.key)?;
+                let root = edge_root.unwrap_or("");
                 let offsets = match (hierarchy
                     .root_offsets(root), FlowchartRootOffsets {
                         origin_x: 0.0,
@@ -477,7 +478,7 @@ impl FlowchartLabelEffects {
 
     #[must_use]
     pub(super) fn expected_applications(&self) -> usize {
-        self.nodes.len() + self.edges.len()
+        self.nodes.len().wrapping_add(self.edges.len())
     }
 
     pub(super) fn include_bounds(&self, include: &mut impl FnMut(f64, f64, f64, f64)) {

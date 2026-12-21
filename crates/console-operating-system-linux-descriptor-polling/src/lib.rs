@@ -19,7 +19,7 @@ pub enum Wake {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Readiness {
-  Quiet,
+  Idle,
   Readable,
   Failed,
 }
@@ -30,7 +30,7 @@ impl From<PollFlags> for Readiness {
     let relevant = flags & (PollFlags::IN | PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL);
 
     match relevant {
-      EMPTY => Self::Quiet,
+      EMPTY => Self::Idle,
       PollFlags::IN => Self::Readable,
       _failure => Self::Failed,
     }
@@ -45,7 +45,7 @@ pub trait Polling {
   ) -> io::Result<Wake>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wait<'descriptor, Dependency: Polling>(
   descriptors: &mut [PollFd<'descriptor>],
   timeout: Option<Duration>,

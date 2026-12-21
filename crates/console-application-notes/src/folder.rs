@@ -111,7 +111,7 @@ impl From<Unwritten> for Unkept {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn listed<Dependency: Reader + FileSystem>(
   folder: &Path,
 ) -> impl Effect<Vec<Note>, Unkept, Dependency> {
@@ -205,7 +205,7 @@ pub fn path(folder: &Path, title: &str) -> Result<PathBuf, Never> {
   Ok(folder.join(NoteFile(format!("{name}.{ENDING}"))))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn rename_hint<Files: FileSystem>(
   at: &Path,
 ) -> impl Effect<Option<&str>, std::io::Error, Files> {
@@ -330,7 +330,7 @@ fn keep_new(
   Err(Unkept::NamesTaken(title.to_string()))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save<'note, Dependency: Reader + Writer>(
   folder: &'note Path,
   written: OnDisk<'note>,
@@ -378,7 +378,7 @@ fn save_note(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn leave<'note, Dependency: Reader + Writer + FileSystem>(
   folder: &'note Path,
   written: OnDisk<'note>,

@@ -148,9 +148,6 @@ fn bench_text_measure_stress(c: &mut Criterion) {
                 WrapMode::HtmlLike,
             )
             .width;
-            // The public width is quantized to 1/64 px. Subtract a full pixel so the internal raw
-            // natural width is guaranteed to exceed the benchmark limit instead of accidentally
-            // taking the no-wrap fast path after rounding.
             let max_width = (natural_width - 1.0).max(1.0);
             let active_line_probe = measure_html_with_inline_styles(
                 &inline_measurer,

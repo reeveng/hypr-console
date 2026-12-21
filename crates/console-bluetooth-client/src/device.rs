@@ -104,7 +104,7 @@ pub fn category(icon: Option<&str>) -> Result<Category, Never> {
     Some(KEYBOARD) => Category::Keyboard,
     Some(named) => match PrefixMatch::from(named.starts_with(AUDIO)) {
       PrefixMatch::Found => Category::Audio,
-      PrefixMatch::Missing => Category::Other,
+      PrefixMatch::NotFound => Category::Other,
     },
     None => Category::Other,
   })
@@ -224,6 +224,20 @@ pub fn trust(path: ObjectPath<'_>) -> Result<Message, Never> {
     },
     yes,
   )
+}
+
+enum PrefixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -387,19 +401,5 @@ mod tests {
         value: Box::new(Value::Truth(Truth::Yes))
       })
     );
-  }
-}
-
-enum PrefixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

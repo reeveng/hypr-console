@@ -109,21 +109,22 @@ mod tests {
 
   #[test]
   fn check_formats() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(pure_cff) = match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET) {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => {
-        return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+    let Ok(pure_cff) =
+      match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET) {
+        ::core::result::Result::Ok(read_value) => read_value,
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
       }
-    }
-    .cff()
-    {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => {
-        return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+      .cff()
+      {
+        ::core::result::Result::Ok(read_value) => read_value,
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
       }
-    }
-    .offset_data()
-    .as_bytes();
+      .offset_data()
+      .as_bytes();
     use FontFormat::*;
 
     #[rustfmt::skip]

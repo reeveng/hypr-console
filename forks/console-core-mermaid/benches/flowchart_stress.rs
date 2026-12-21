@@ -58,7 +58,6 @@ enum EdgeTopology {
 #[derive(Debug, Clone, Copy)]
 struct FlowchartSpec {
     scale: Option<usize>,
-    // This is the public resource-model N: ordinary nodes plus subgraph nodes.
     nodes: usize,
     edges: usize,
     clusters: usize,
@@ -83,9 +82,6 @@ impl FlowchartSpec {
                 (ordinary_nodes + 2, edges, 2, 1)
             }
             Curve::Dense => {
-                // Keep the same modest vertex curve as the sparse/bounded-degree controls. At
-                // 100x this is 102 ordinary vertices and 2,575 directed edges, large enough to
-                // expose density costs without constructing the complete 10,302-edge digraph.
                 let ordinary_nodes = scale + 2;
                 let edges = ordinary_nodes * (ordinary_nodes - 1) / 4;
                 (ordinary_nodes + 2, edges, 2, 1)
@@ -176,8 +172,6 @@ impl FlowchartSpec {
             }
         }
 
-        // Enumerate directed endpoint pairs by distance, then source. This yields no self-loops or
-        // duplicate pairs while preserving deterministic edge order at every scale.
         for edge in 0..self.edges {
             let from_index = edge % edge_nodes.len();
             let distance = 1 + edge / edge_nodes.len();
@@ -502,9 +496,6 @@ fn bench_flowchart_curves(c: &mut Criterion) {
     let layout = LayoutOptions::headless_svg_defaults();
     let environment = SvgEnvironment::deterministic();
 
-    // N is FlowchartComplexity::nodes, so each declared case includes its subgraph count. Build
-    // and validate every source before registering any Criterion input; a bad generator therefore
-    // fails as harness setup rather than producing a mislabeled timing row.
     let curve_cases = Curve::ALL
         .into_iter()
         .map(|curve| {

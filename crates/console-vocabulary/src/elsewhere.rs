@@ -66,7 +66,7 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Dependency: FileSystem>(
     root: &Path,
   ) -> impl Effect<Elsewhere, Unlisted, Dependency> {

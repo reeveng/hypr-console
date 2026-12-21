@@ -75,7 +75,7 @@ struct Dashboard {
 
 enum CalendarDay {
   Current,
-  Changed,
+  Modified,
 }
 
 impl Dashboard {
@@ -136,10 +136,7 @@ impl Dashboard {
     let ticks = timeline_ticks(today)?;
     let recorder = LocalFiles::run(Recorder::read(paths))?;
     Ok(Self {
-      history: {
-        let checked_value = LocalFiles::run(read_history(paths, at))?;
-        checked_value
-      },
+      history: { LocalFiles::run(read_history(paths, at))? },
       calendar,
       recorder_state: match recorder_state(recorder.as_ref(), at) {
         Ok(state) => state,
@@ -165,11 +162,11 @@ impl Dashboard {
     let today = self.calendar.last().ok_or("calendar has no current day")?;
     let calendar_day = match (at.cmp(&today.start), at.cmp(&today.end)) {
       (Ordering::Equal | Ordering::Greater, Ordering::Less) => CalendarDay::Current,
-      (Ordering::Less, _) | (_, Ordering::Equal | Ordering::Greater) => CalendarDay::Changed,
+      (Ordering::Less, _) | (_, Ordering::Equal | Ordering::Greater) => CalendarDay::Modified,
     };
     let Ok(state) = recorder_state(recorder.as_ref(), at);
     let changed = match Equality::from(self.recorder_state == state) {
-      Equality::Unequal => Refresh::Changed,
+      Equality::Unequal => Refresh::Modified,
       Equality::Equal => Refresh::Unchanged,
     };
     self.recorder_state = state;
@@ -180,20 +177,20 @@ impl Dashboard {
       self.problem.as_ref(),
     ) {
       (CalendarDay::Current, Equality::Equal, None) => return Ok(changed),
-      (CalendarDay::Changed, _, _) | (_, Equality::Unequal, _) | (_, _, Some(_)) => {}
+      (CalendarDay::Modified, _, _) | (_, Equality::Unequal, _) | (_, _, Some(_)) => {}
     }
 
     let history = LocalFiles::run(read_history(paths, at))?;
 
     match calendar_day {
-      CalendarDay::Changed => self.roll_calendar(at)?,
+      CalendarDay::Modified => self.roll_calendar(at)?,
       CalendarDay::Current => {}
     }
 
     self.history = history;
     self.recorder = recorder;
     self.problem = None;
-    Ok(Refresh::Changed)
+    Ok(Refresh::Modified)
   }
 
   fn roll_calendar(&mut self, at: u64) -> Result<()> {
@@ -241,10 +238,8 @@ impl Dashboard {
       .calendar
       .get(position)
       .ok_or("selected calendar day is unavailable")?;
-    self.ticks = {
-      let checked_value_2 = timeline_ticks(day)?;
-      checked_value_2
-    };
+    let ticks = timeline_ticks(day)?;
+    self.ticks = ticks;
     self.page = Page::Timeline;
     self.day = number;
     self.details = None;
@@ -384,7 +379,7 @@ impl DashboardServices for LocalDashboard {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Dependency: DashboardServices>(
   paths: &Paths,
 ) -> impl Effect<(), Failure, Dependency> {
@@ -392,17 +387,18 @@ pub fn open<Dependency: DashboardServices>(
 }
 
 fn show(paths: &Paths, services: &mut impl DashboardServices) -> Result<()> {
-  let app = Dashboard::new(paths)?;
-  let theme = services.theme()?;
-  let Ok(history) = RefreshHistory::new();
   let mut surface = services.connect()?;
-  surface.perform(Surface::show_window_sized(
+  surface.perform(Surface::request_window_sized(
     &Window {
       app_id: String::from(APP_ID),
       title: String::from(WINDOW_TITLE),
     },
     activity::WINDOW_SIZE,
   ))?;
+  let app = Dashboard::new(paths)?;
+  let theme = services.theme()?;
+  let Ok(history) = RefreshHistory::new();
+  surface.perform(Surface::configured())?;
   let Ok(at) = services.monotonic();
   let starting = WindowSession {
     app,
@@ -415,14 +411,17 @@ fn show(paths: &Paths, services: &mut impl DashboardServices) -> Result<()> {
     last_refresh: at,
     last_problem: None,
   };
-  let outcome = iterate((starting, services), |(mut window, desktop)| {
+
+  iterate((starting, services), |(mut window, desktop)| {
     Ok(match window.turn(paths, desktop) {
       Ok(WindowChange::StayOpen) => Step::Again((window, desktop)),
-      Ok(WindowChange::Close) => Step::Halt(Ok(())),
+      Ok(WindowChange::Close) => {
+        let Ok(()) = window.surface.perform(Surface::hide());
+        Step::Halt(Ok(()))
+      }
       Err(fault) => Step::Halt(Err(fault)),
     })
-  })?;
-  outcome
+  })?
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -567,7 +566,7 @@ impl WindowSession {
         let Ok(requested) = self.history.poll(paths, bounds, at);
 
         match (received, requested) {
-          (Refresh::Changed, _) | (_, Refresh::Changed) => self.drawing = Drawing::Needed,
+          (Refresh::Modified, _) | (_, Refresh::Modified) => self.drawing = Drawing::Needed,
           (Refresh::Unchanged, Refresh::Unchanged) => {}
         }
       }
@@ -665,7 +664,7 @@ impl WindowSession {
     match self.app.refresh(paths) {
       Ok(change) => {
         match change {
-          Refresh::Changed => self.drawing = Drawing::Needed,
+          Refresh::Modified => self.drawing = Drawing::Needed,
           Refresh::Unchanged => {}
         }
 
@@ -687,7 +686,7 @@ impl WindowSession {
     }
 
     match self.theme.refresh() {
-      Ok(Refresh::Changed) => self.drawing = Drawing::Needed,
+      Ok(Refresh::Modified) => self.drawing = Drawing::Needed,
       Ok(Refresh::Unchanged) => {}
       Err(fault) => console_core_logging::debug!("Habits theme: {fault}"),
     }

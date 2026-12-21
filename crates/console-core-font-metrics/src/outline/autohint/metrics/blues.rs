@@ -1,5 +1,7 @@
 //! Latin blue values.
 
+use console_core_font_reading::array::FontSlice;
+
 use super::{
   super::{
     super::{OutlineGlyphCollection, unscaled::UnscaledOutlineBuf},
@@ -13,14 +15,14 @@ use alloc::vec::Vec;
 use console_core_font_reading::TableProvider;
 use console_core_font_reading::types::F2Dot14;
 
-/// Maximum number of blue values.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afblue.h#L328>
-const MAX_BLUES: usize = 8;
+#[doc = " Maximum number of blue values."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afblue.h#L328>"]
+const MAX_BLUES: u8 = 8;
 
-const BLUE_STRING_MAX_LEN: usize = 51;
+const BLUE_STRING_MAX_LEN: u8 = 51;
 
-/// Defines the zone(s) that are associated with a blue value.
+#[doc = " Defines the zone(s) that are associated with a blue value."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 #[repr(transparent)]
 pub struct BlueZones(u16);
@@ -36,50 +38,111 @@ impl BlueZones {
   pub const HORIZONTAL: Self = Self(1 << 2);
   pub const RIGHT: Self = Self::TOP;
 
-  pub const fn contains(self, other: Self) -> bool {
-    self.0 & other.0 == other.0
+  #[must_use]
+  pub const fn contains(
+    self,
+    other: Self,
+  ) -> core::result::Result<crate::explicit_answers::Membership, console_core_never::Never> {
+    Ok(match other.0 & !self.0 {
+      0 => crate::explicit_answers::Membership::Included,
+      _ => crate::explicit_answers::Membership::Excluded,
+    })
   }
 
   #[must_use]
-  pub(crate) const fn union(self, other: Self) -> Self {
-    Self(self.0 | other.0)
-  }
-
-  pub(crate) fn is_top_like(self) -> bool {
-    self & (Self::TOP | Self::SUB_TOP) != Self::NONE
-  }
-
-  pub fn is_top(self) -> bool {
-    self.contains(Self::TOP)
-  }
-
-  pub fn is_sub_top(self) -> bool {
-    self.contains(Self::SUB_TOP)
-  }
-
-  pub fn is_neutral(self) -> bool {
-    self.contains(Self::NEUTRAL)
-  }
-
-  pub fn is_x_height(self) -> bool {
-    self.contains(Self::X_HEIGHT)
-  }
-
-  pub(crate) fn is_long(self) -> bool {
-    self.contains(Self::LONG)
-  }
-
-  pub(crate) fn is_horizontal(self) -> bool {
-    self.contains(Self::HORIZONTAL)
-  }
-
-  pub(crate) fn is_right(self) -> bool {
-    self.contains(Self::RIGHT)
+  pub(crate) const fn union(
+    self,
+    other: Self,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self(self.0 | other.0))
   }
 
   #[must_use]
-  pub fn retain_top_like_or_neutral(self) -> Self {
-    self & (Self::TOP | Self::SUB_TOP | Self::NEUTRAL)
+  pub(crate) fn is_top_like(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::TopLikeClass, console_core_never::Never> {
+    Ok(crate::explicit_answers::TopLikeClass::from(
+      self & (Self::TOP | Self::SUB_TOP) != Self::NONE,
+    ))
+  }
+
+  #[must_use]
+  pub fn is_top(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::TopClass, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::TOP);
+
+    Ok(crate::explicit_answers::TopClass::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub fn is_sub_top(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::SubTopClass, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::SUB_TOP);
+
+    Ok(crate::explicit_answers::SubTopClass::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub fn is_neutral(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::NeutralClass, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::NEUTRAL);
+
+    Ok(crate::explicit_answers::NeutralClass::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub fn is_x_height(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::XHeightClass, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::X_HEIGHT);
+
+    Ok(crate::explicit_answers::XHeightClass::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub(crate) fn is_long(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::LongClass, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::LONG);
+
+    Ok(crate::explicit_answers::LongClass::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub(crate) fn is_horizontal(
+    self,
+  ) -> core::result::Result<crate::explicit_answers::Orientation, console_core_never::Never> {
+    let Ok(contains) = self.contains(Self::HORIZONTAL);
+
+    Ok(crate::explicit_answers::Orientation::from(matches!(
+      contains,
+      crate::explicit_answers::Membership::Included
+    )))
+  }
+
+  #[must_use]
+  pub fn retain_top_like_or_neutral(
+    self,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    Ok(self & (Self::TOP | Self::SUB_TOP | Self::NEUTRAL))
   }
 }
 
@@ -119,855 +182,318 @@ impl core::ops::BitAndAssign for BlueZones {
   }
 }
 
-/// An unscaled alignment zone.
-
+#[doc = " An unscaled alignment zone."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct UnscaledBlue {
-  /// Position of the blue.
+  #[doc = " Position of the blue."]
   pub position: i32,
-  /// Overshoot value of the blue.
+  #[doc = " Overshoot value of the blue."]
   pub overshoot: i32,
-  /// Maximum extent of outlines used to compute this blue.
+  #[doc = " Maximum extent of outlines used to compute this blue."]
   pub ascender: i32,
-  /// Minimum extent of outlines used to compute this blue.
+  #[doc = " Minimum extent of outlines used to compute this blue."]
   pub descender: i32,
-  /// Active zones for this blue.
+  #[doc = " Active zones for this blue."]
   pub zones: BlueZones,
 }
 
 pub(crate) type UnscaledBlues = Vec<UnscaledBlue>;
 
-/// A scaled alignment zone.
+#[doc = " A scaled alignment zone."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct ScaledBlue {
-  /// Scaled position of the blue.
+  #[doc = " Scaled position of the blue."]
   pub position: ScaledWidth,
-  /// Scaled overshoot for the blue.
+  #[doc = " Scaled overshoot for the blue."]
   pub overshoot: ScaledWidth,
-  /// Active zones for this blue.
+  #[doc = " Active zones for this blue."]
   pub zones: BlueZones,
-  /// True if the blue is active.
+  #[doc = " True if the blue is active."]
   pub is_active: bool,
 }
 
 pub(crate) type ScaledBlues = Vec<ScaledBlue>;
 
-/// Compute unscaled blues values for each axis.
+#[doc = " Compute unscaled blues values for each axis."]
+#[must_use]
 pub(crate) fn compute_unscaled_blues(
   shaper: &Shaper,
   coords: &[F2Dot14],
   style: &StyleClass,
-) -> [UnscaledBlues; 2] {
-  match style.script.group {
+) -> core::result::Result<[UnscaledBlues; 2], console_core_never::Never> {
+  Ok(match style.script.group {
     ScriptGroup::Default => [
       Default::default(),
-      compute_default_blues(shaper, coords, style),
+      ({
+        let Ok(explicit_value) = compute_default_blues(shaper, coords, style);
+        explicit_value
+      }),
     ],
-    ScriptGroup::Cjk => compute_cjk_blues(shaper, coords, style),
+    ScriptGroup::Cjk => {
+      let Ok(explicit_value) = compute_cjk_blues(shaper, coords, style);
+      explicit_value
+    }
 
     ScriptGroup::Indic => Default::default(),
-  }
+  })
 }
 
-/// Compute unscaled blue values for the default script set.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L314>
+#[doc = " Compute unscaled blue values for the default script set."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L314>"]
+#[must_use]
 fn compute_default_blues(
   shaper: &Shaper,
   coords: &[F2Dot14],
   style: &StyleClass,
-) -> UnscaledBlues {
+) -> core::result::Result<UnscaledBlues, console_core_never::Never> {
   let mut blues = UnscaledBlues::new();
-  let (mut outline_buf, mut flats, mut rounds) = buffers();
-  let (glyphs, units_per_em) = things_all_blues_need(shaper.font());
-  let flat_threshold = units_per_em / 14;
-  let mut cluster_shaper = shaper.cluster_shaper(style);
+  let Ok(buffers_2) = buffers();
+  let (mut outline_buf, mut flats, mut rounds) = buffers_2;
+  let (glyphs, units_per_em) = {
+    let Ok(shaper_font) = shaper.font();
+    let Ok(explicit_value) = things_all_blues_need(shaper_font);
+    explicit_value
+  };
+  let thresholds = BlueThresholds {
+    flat: units_per_em.wrapping_div(14),
+    length: units_per_em.wrapping_div(25),
+    height: units_per_em.wrapping_div(4),
+  };
+  let Ok(mut cluster_shaper) = shaper.cluster_shaper(style);
   let mut shaped_cluster = ShapedCluster::default();
 
   for (blue_str, blue_zones) in style.script.blues {
-    let mut ascender = i32::MIN;
-    let mut descender = i32::MAX;
+    let mut bounds = BlueBounds {
+      ascender: i32::MIN,
+      descender: i32::MAX,
+    };
     let mut n_flats = 0;
     let mut n_rounds = 0;
-    for cluster in blue_str.split(' ') {
-      let mut best_y_extremum = match blue_zones.is_top() {
-        true => i32::MIN,
-        false => i32::MAX,
-      };
-      let mut best_is_round = false;
-      cluster_shaper.shape(cluster, &mut shaped_cluster);
-      for (glyph, y_offset) in shaped_cluster
+
+    'over_cluster_2_: for cluster in blue_str.split(' ') {
+      let Ok(is_top) = blue_zones.is_top();
+      let mut extremum = None;
+      let Ok(()) = cluster_shaper.shape(cluster, &mut shaped_cluster);
+
+      'inner_for_3: for (glyph, y_offset) in shaped_cluster
         .iter()
         .filter(|g| {
-          ({
-            let Ok(value) = g.id.to_u32();
-            value
-          }) != 0
+          let Ok(id_u32) = g.id.to_u32();
+          id_u32 != 0
         })
-        .filter_map(|g| Some(((glyphs.get(g.id))?, g.y_offset)))
+        .filter_map(|g| {
+          let Ok(glyphs_value) = glyphs.get(g.id);
+          let glyph = glyphs_value?;
+          Some((glyph, g.y_offset))
+        })
       {
-        outline_buf.clear();
-        match glyph.draw_unscaled(coords, None, &mut outline_buf).is_err() {
-          true => {
-            continue;
-          }
-          false => {}
-        }
-        let outline = outline_buf.as_ref();
+        let Ok(()) = outline_buf.clear();
 
-        match outline.points.len() <= 2 {
-          true => {
-            continue;
-          }
-          false => {}
+        match glyph.draw_unscaled(coords, None, &mut outline_buf) {
+          Err(_unreadable_outline) => continue 'inner_for_3,
+          Ok(_) => {}
         }
-        let mut best_y: Option<i16> = None;
 
-        let best_contour_and_point = match blue_zones.is_top_like() {
-          true => {
-            outline.find_last_contour(|point| match best_y.is_none() || Some(point.y) > best_y {
-              true => {
-                best_y = Some(point.y);
-                ascender = ascender.max(
-                  ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(point.y);
-                    migrated_value
-                  }) + y_offset,
-                );
-                true
-              }
-              false => {
-                descender = descender.min(
-                  ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(point.y);
-                    migrated_value
-                  }) + y_offset,
-                );
-                false
-              }
-            })
-          }
-          false => {
-            outline.find_last_contour(|point| match best_y.is_none() || Some(point.y) < best_y {
-              true => {
-                best_y = Some(point.y);
-                descender = descender.min(
-                  ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(point.y);
-                    migrated_value
-                  }) + y_offset,
-                );
-                true
-              }
-              false => {
-                ascender = ascender.max(
-                  ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(point.y);
-                    migrated_value
-                  }) + y_offset,
-                );
-                false
-              }
-            })
-          }
+        let Ok(outline) = outline_buf.as_ref();
+
+        let sample = match bounds.sample(outline, blue_zones, y_offset, &thresholds) {
+          Ok(Some(value)) => value,
+          Ok(None) => continue 'inner_for_3,
+          Err(_outside_contour) => return Ok(blues),
         };
-        let Some((best_contour_range, best_point_ix)) = best_contour_and_point else {
-          continue;
-        };
-        let best_contour = &outline.points[best_contour_range];
+        let best_y_2 = sample.y;
+        let is_round = sample.round;
 
-        let mut best_y = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(best_y.unwrap());
-          migrated_value
-        });
-        let best_x = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(best_contour[best_point_ix].x);
-          migrated_value
-        });
-
-        let [mut on_point_first, mut on_point_last] =
-          match best_contour[best_point_ix].is_on_curve() {
-            true => [Some(best_point_ix); 2],
-            false => [None; 2],
-          };
-        let mut segment_first = best_point_ix;
-        let mut segment_last = best_point_ix;
-
-        for (ix, prev) in cycle_backward(best_contour, best_point_ix) {
-          let dist = (({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(prev.y);
-            migrated_value
-          }) - best_y)
-            .abs();
-
-          match dist > 5
-            && ((({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(prev.x);
-              migrated_value
-            }) - best_x)
-              .abs()
-              <= (20 * dist))
-          {
-            true => {
-              break;
-            }
-            false => {}
-          }
-          segment_first = ix;
-          match prev.is_on_curve() {
-            true => {
-              on_point_first = Some(ix);
-              match on_point_last.is_none() {
-                true => {
-                  on_point_last = Some(ix);
-                }
-                false => {}
-              }
-            }
-            false => {}
-          }
-        }
-        let mut next_ix = 0;
-        for (ix, next) in cycle_forward(best_contour, best_point_ix) {
-          next_ix = ix;
-          let dist = (({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(next.y);
-            migrated_value
-          }) - best_y)
-            .abs();
-
-          match dist > 5
-            && ((({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(next.x);
-              migrated_value
-            }) - best_x)
-              .abs()
-              <= (20 * dist))
-          {
-            true => {
-              break;
-            }
-            false => {}
-          }
-          segment_last = ix;
-          match next.is_on_curve() {
-            true => {
-              on_point_last = Some(ix);
-              match on_point_first.is_none() {
-                true => {
-                  on_point_first = Some(ix);
-                }
-                false => {}
-              }
-            }
-            false => {}
-          }
-        }
-        match blue_zones.is_long() {
-          true => {
-            let length_threshold = units_per_em / 25;
-            let dist = (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(best_contour[segment_last].x);
-              migrated_value
-            }) - ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(best_contour[segment_first].x);
-              migrated_value
-            }))
-            .abs();
-            match dist < length_threshold
-              && satisfies_min_long_segment_len(
-                segment_first,
-                segment_last,
-                best_contour.len() - 1,
-              ) {
-              true => {
-                let height_threshold = units_per_em / 4;
-
-                let mut prev_ix = best_point_ix;
-                for (ix, prev) in cycle_backward(best_contour, best_point_ix) {
-                  match ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(prev.x);
-                    migrated_value
-                  }) != best_x
-                  {
-                    true => {
-                      prev_ix = ix;
-                      break;
-                    }
-                    false => {}
-                  }
-                }
-
-                match prev_ix == best_point_ix {
-                  true => {
-                    continue;
-                  }
-                  false => {}
-                }
-                let is_ltr = ({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(best_contour[prev_ix].x);
-                  migrated_value
-                }) < best_x;
-                let mut first = segment_last;
-                let mut last = first;
-                let mut p_first = None;
-                let mut p_last = None;
-                let mut hit = false;
-                loop {
-                  match !hit {
-                    true => {
-                      first = last;
-
-                      match best_contour[first].is_on_curve() {
-                        true => {
-                          p_first = Some(first);
-                          p_last = Some(first);
-                        }
-                        false => {
-                          p_first = None;
-                          p_last = None;
-                        }
-                      }
-                      hit = true;
-                    }
-                    false => {}
-                  }
-                  match last < best_contour.len() - 1 {
-                    true => {
-                      last += 1;
-                    }
-                    false => {
-                      last = 0;
-                    }
-                  }
-                  match (best_y
-                    - ({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(best_contour[first].y);
-                      migrated_value
-                    }))
-                  .abs()
-                    > height_threshold
-                  {
-                    true => {
-                      hit = false;
-                      continue;
-                    }
-                    false => {}
-                  }
-                  let dist = (({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(best_contour[last].y);
-                    migrated_value
-                  }) - ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(best_contour[first].y);
-                    migrated_value
-                  }))
-                  .abs();
-                  match dist > 5
-                    && (({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(best_contour[last].x);
-                      migrated_value
-                    }) - ({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(best_contour[first].x);
-                      migrated_value
-                    }))
-                    .abs()
-                      <= 20 * dist
-                  {
-                    true => {
-                      hit = false;
-                      match last == segment_first {
-                        true => {
-                          break;
-                        }
-                        false => {}
-                      }
-                      continue;
-                    }
-                    false => {}
-                  }
-                  match best_contour[last].is_on_curve() {
-                    true => {
-                      p_last = Some(last);
-                      match p_first.is_none() {
-                        true => {
-                          p_first = Some(last);
-                        }
-                        false => {}
-                      }
-                    }
-                    false => {}
-                  }
-                  let first_x = ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(best_contour[first].x);
-                    migrated_value
-                  });
-                  let last_x = ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(best_contour[last].x);
-                    migrated_value
-                  });
-                  let is_cur_ltr = first_x < last_x;
-                  let dx = (last_x - first_x).abs();
-                  match is_cur_ltr == is_ltr && dx >= length_threshold {
-                    true => {
-                      loop {
-                        match last < best_contour.len() - 1 {
-                          true => {
-                            last += 1;
-                          }
-                          false => {
-                            last = 0;
-                          }
-                        }
-                        let dy = (({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped::<_, i32>(
-                              best_contour[last].y,
-                            );
-                          migrated_value
-                        }) - ({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped::<_, i32>(
-                              best_contour[first].y,
-                            );
-                          migrated_value
-                        }))
-                        .abs();
-                        match dy > 5
-                          && (({
-                            let Ok(migrated_value) =
-                              console_core_number_conversion::wrapped::<_, i32>(
-                                best_contour[next_ix].x,
-                              );
-                            migrated_value
-                          }) - ({
-                            let Ok(migrated_value) =
-                              console_core_number_conversion::wrapped::<_, i32>(
-                                best_contour[first].x,
-                              );
-                            migrated_value
-                          }))
-                          .abs()
-                            <= 20 * dist
-                        {
-                          true => {
-                            match last > 0 {
-                              true => {
-                                last -= 1;
-                              }
-                              false => {
-                                last = best_contour.len() - 1;
-                              }
-                            }
-                            break;
-                          }
-                          false => {}
-                        }
-                        p_last = Some(last);
-                        match best_contour[last].is_on_curve() {
-                          true => {
-                            p_last = Some(last);
-                            match p_first.is_none() {
-                              true => {
-                                p_first = Some(last);
-                              }
-                              false => {}
-                            }
-                          }
-                          false => {}
-                        }
-                        match last == segment_first {
-                          true => {
-                            break;
-                          }
-                          false => {}
-                        }
-                      }
-                      best_y = ({
-                        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                          best_contour[first].y,
-                        );
-                        migrated_value
-                      });
-                      segment_first = first;
-                      segment_last = last;
-                      on_point_first = p_first;
-                      on_point_last = p_last;
-                      break;
-                    }
-                    false => {}
-                  }
-                  match last == segment_first {
-                    true => {
-                      break;
-                    }
-                    false => {}
-                  }
-                }
-              }
-              false => {}
-            }
-          }
-          false => {}
-        }
-        best_y += y_offset;
-
-        let is_round = match (on_point_first, on_point_last) {
-          (Some(first), Some(last))
-            if (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(best_contour[last].x);
-              migrated_value
-            }) - ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(best_contour[first].x);
-              migrated_value
-            }))
-            .abs()
-              > flat_threshold =>
-          {
-            false
-          }
-          _ => {
-            !best_contour[segment_first].is_on_curve()
-              || !best_contour[segment_last].is_on_curve()
-          }
-        };
-        match is_round && blue_zones.is_neutral() {
-          true => {
-            continue;
-          }
-          false => {}
-        }
-
-        match blue_zones.is_top() {
-          true => match best_y > best_y_extremum {
-            true => {
-              best_y_extremum = best_y;
-              best_is_round = is_round;
-            }
-            false => {}
+        let improve = match extremum {
+          None => true,
+          Some((prior, _)) => match is_top {
+            crate::explicit_answers::TopClass::Top => best_y_2 > prior,
+            crate::explicit_answers::TopClass::Other => best_y_2 < prior,
           },
-          false => match best_y < best_y_extremum {
-            true => {
-              best_y_extremum = best_y;
-              best_is_round = is_round;
-            }
-            false => {}
-          },
-        }
-      }
-      match best_y_extremum != i32::MIN && best_y_extremum != i32::MAX {
-        true => match best_is_round {
-          true => {
-            rounds[n_rounds] = best_y_extremum;
-            n_rounds += 1;
-          }
-          false => {
-            flats[n_flats] = best_y_extremum;
-            n_flats += 1;
-          }
-        },
-        false => {}
-      }
-    }
-    match n_flats == 0 && n_rounds == 0 {
-      true => {
-        continue;
-      }
-      false => {}
-    }
-    rounds[..n_rounds].sort_unstable();
-    flats[..n_flats].sort_unstable();
-    let (mut blue_ref, mut blue_shoot) = match n_flats == 0 {
-      true => {
-        let val = rounds[n_rounds / 2];
-        (val, val)
-      }
-      false => match n_rounds == 0 {
-        true => {
-          let val = flats[n_flats / 2];
-          (val, val)
-        }
-        false => (flats[n_flats / 2], rounds[n_rounds / 2]),
-      },
-    };
-    match blue_shoot != blue_ref {
-      true => {
-        let over_ref = blue_shoot > blue_ref;
-        match blue_zones.is_top_like() ^ over_ref {
-          true => {
-            let val = (blue_shoot + blue_ref) / 2;
-            blue_ref = val;
-            blue_shoot = val;
-          }
-          false => {}
-        }
-      }
-      false => {}
-    }
-    let mut blue = UnscaledBlue {
-      position: blue_ref,
-      overshoot: blue_shoot,
-      ascender,
-      descender,
-      zones: blue_zones.retain_top_like_or_neutral(),
-    };
-    match blue_zones.is_x_height() {
-      true => {
-        blue.zones |= BlueZones::ADJUSTMENT;
-      }
-      false => {}
-    }
-    blues.push(blue);
-  }
+        };
 
-  let mut sorted_indices: [usize; MAX_BLUES] = core::array::from_fn(|ix| ix);
-  let blue_values = blues.as_mut_slice();
-  let len = blue_values.len();
-  match len == 0 {
-    true => {
-      return blues;
-    }
-    false => {}
-  }
+        match crate::explicit_answers::Flag::from(improve) {
+          crate::explicit_answers::Flag::Set => extremum = Some((best_y_2, is_round)),
+          crate::explicit_answers::Flag::Clear => {}
+        }
+      }
 
-  for i in 1..len {
-    for j in (1..=i).rev() {
-      let first = &blue_values[sorted_indices[j - 1]];
-      let second = &blue_values[sorted_indices[j]];
-      let a = match first.zones.is_top_like() {
-        true => first.position,
-        false => first.overshoot,
+      let (best_y_extremum, best_is_round) = match extremum {
+        Some(found) => found,
+        None => continue 'over_cluster_2_,
       };
-      let b = match second.zones.is_top_like() {
-        true => second.position,
-        false => second.overshoot,
+      let (samples, count) = match best_is_round {
+        crate::explicit_answers::Flag::Set => (&mut rounds, &mut n_rounds),
+        crate::explicit_answers::Flag::Clear => (&mut flats, &mut n_flats),
       };
-      match b >= a {
-        true => {
-          break;
-        }
-        false => {}
+
+      match samples.font_record_mut(*count) {
+        Ok(slot) => *slot = best_y_extremum,
+        Err(_full) => return Ok(blues),
       }
-      sorted_indices.swap(j, j - 1);
+
+      *count = u64::wrapping_add(*count, 1);
     }
+
+    match crate::explicit_answers::Requirements::from(n_flats == 0 && n_rounds == 0) {
+      crate::explicit_answers::Requirements::Met => continue,
+      crate::explicit_answers::Requirements::Unmet => {}
+    }
+
+    let levels = match blue_values((&mut flats, n_flats), (&mut rounds, n_rounds)) {
+      Ok(values) => values,
+      Err(_out_of_bounds) => return Ok(blues),
+    };
+    let Ok(zone) = default_blue(levels, bounds, blue_zones);
+    blues.push(zone);
   }
 
-  for i in 0..len - 1 {
-    let index1 = sorted_indices[i];
-    let index2 = sorted_indices[i + 1];
-    let first = &blue_values[index1];
-    let second = &blue_values[index2];
-    let a = match first.zones.is_top_like() {
-      true => first.overshoot,
-      false => first.position,
-    };
-    let b = match second.zones.is_top_like() {
-      true => second.overshoot,
-      false => second.position,
-    };
-    match a > b {
-      true => match first.zones.is_top_like() {
-        true => {
-          blue_values[index1].overshoot = b;
-        }
-        false => {
-          blue_values[index1].position = b;
-        }
-      },
-      false => {}
-    }
-  }
-  blues
+  adjust_overlapping_blues(blues)
 }
 
-/// Given inclusive indices and a contour length, returns true if the segment
-/// is of sufficient size to test for bumps when detecting "long" Hebrew
-/// alignment zones.
-fn satisfies_min_long_segment_len(first_ix: usize, last_ix: usize, contour_last: usize) -> bool {
-  let inclusive_diff = match first_ix <= last_ix {
-    true => last_ix - first_ix,
-    false => contour_last - first_ix + 1 + last_ix,
+#[doc = " Given inclusive indices and a contour length, returns true if the segment"]
+#[doc = " is of sufficient size to test for bumps when detecting \"long\" Hebrew"]
+#[doc = " alignment zones."]
+#[must_use]
+fn satisfies_min_long_segment_len(
+  crate::arguments::ContourSegment {
+    first_ix,
+    last_ix,
+    contour_last,
+  }: crate::arguments::ContourSegment,
+) -> core::result::Result<crate::explicit_answers::SegmentLength, console_core_never::Never> {
+  let inclusive_diff = match ::core::cmp::Ord::cmp(
+    &::core::convert::identity(first_ix),
+    &::core::convert::identity(last_ix),
+  ) {
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => last_ix.wrapping_sub(first_ix),
+    ::core::cmp::Ordering::Greater => contour_last
+      .wrapping_sub(first_ix)
+      .wrapping_add(1)
+      .wrapping_add(last_ix),
   };
 
-  inclusive_diff + 2 <= contour_last
+  Ok(crate::explicit_answers::SegmentLength::from(
+    u64::wrapping_add(inclusive_diff, 2) <= contour_last,
+  ))
 }
 
-/// Compute unscaled blue values for the CJK script set.
-///
-/// Note: unlike the default code above, this produces two sets of blues,
-/// one for horizontal zones and one for vertical zones, respectively. The
-/// horizontal set is currently not generated because this has been
-/// disabled in FreeType but the code remains because we may want to revisit
-/// in the future.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.c#L277>
+#[doc = " Compute unscaled blue values for the CJK script set."]
+#[doc = ""]
+#[doc = " Note: unlike the default code above, this produces two sets of blues,"]
+#[doc = " one for horizontal zones and one for vertical zones, respectively. The"]
+#[doc = " horizontal set is currently not generated because this has been"]
+#[doc = " disabled in FreeType but the code remains because we may want to revisit"]
+#[doc = " in the future."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.c#L277>"]
+#[must_use]
 fn compute_cjk_blues(
   shaper: &Shaper,
   coords: &[F2Dot14],
   style: &StyleClass,
-) -> [UnscaledBlues; 2] {
+) -> core::result::Result<[UnscaledBlues; 2], console_core_never::Never> {
   let mut blues = [UnscaledBlues::new(), UnscaledBlues::new()];
-  let (mut outline_buf, mut flats, mut fills) = buffers();
-  let (glyphs, _) = things_all_blues_need(shaper.font());
-  let mut cluster_shaper = shaper.cluster_shaper(style);
+  let Ok((mut outline_buf, mut flats, mut fills)) = buffers();
+  let Ok(font) = shaper.font();
+  let Ok((glyphs, _)) = things_all_blues_need(font);
+  let Ok(mut cluster_shaper) = shaper.cluster_shaper(style);
   let mut shaped_cluster = ShapedCluster::default();
 
   for (blue_str, blue_zones) in style.script.blues {
-    let is_horizontal = blue_zones.is_horizontal();
+    let Ok(blue_zones_is_horizontal) = blue_zones.is_horizontal();
 
-    match is_horizontal {
-      true => {
-        continue;
-      }
-      false => {}
+    match blue_zones_is_horizontal {
+      crate::explicit_answers::Orientation::Horizontal => continue,
+      crate::explicit_answers::Orientation::Vertical => {}
     }
-    let is_right = blue_zones.is_right();
-    let is_top = blue_zones.is_top();
-    let blues = &mut blues[usize::from(!is_horizontal)];
-    match blues.len() >= MAX_BLUES {
-      true => {
-        continue;
-      }
-      false => {}
+
+    let Ok(top) = blue_zones.is_top();
+    let [_, blues_2] = &mut blues;
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(blues_2.len());
+
+    match crate::explicit_answers::Minimum::from(fixed_index >= u64::from(MAX_BLUES)) {
+      crate::explicit_answers::Minimum::Reached => continue,
+      crate::explicit_answers::Minimum::NotReached => {}
     }
+
     let mut n_flats = 0;
     let mut n_fills = 0;
     let mut is_fill = true;
-    for cluster in blue_str.split(' ') {
-      match cluster == "|" {
-        true => {
+
+    'over_cluster_2: for cluster in blue_str.split(' ') {
+      match console_core_computer_concepts::Equality::from(cluster == "|") {
+        console_core_computer_concepts::Equality::Equal => {
           is_fill = false;
-          continue;
+          continue 'over_cluster_2;
         }
-        false => {}
+        console_core_computer_concepts::Equality::Unequal => {}
       }
-      cluster_shaper.shape(cluster, &mut shaped_cluster);
-      for glyph in shaped_cluster
+
+      let Ok(()) = cluster_shaper.shape(cluster, &mut shaped_cluster);
+
+      'over_glyph_3: for glyph in shaped_cluster
         .iter()
         .filter(|g| {
-          ({
-            let Ok(value) = g.id.to_u32();
-            value
-          }) != 0
+          let Ok(id_u32) = g.id.to_u32();
+          id_u32 != 0
         })
-        .filter_map(|g| (glyphs.get(g.id)))
+        .filter_map(|g| {
+          let Ok(explicit_value) = glyphs.get(g.id);
+          explicit_value
+        })
       {
-        outline_buf.clear();
-        match glyph.draw_unscaled(coords, None, &mut outline_buf).is_err() {
-          true => {
-            continue;
-          }
-          false => {}
-        }
-        let outline = outline_buf.as_ref();
+        let Ok(()) = outline_buf.clear();
 
-        match outline.points.len() <= 2 {
-          true => {
-            continue;
-          }
-          false => {}
+        match glyph.draw_unscaled(coords, None, &mut outline_buf) {
+          Err(_unreadable_outline) => continue 'over_glyph_3,
+          Ok(_) => {}
         }
 
-        let best_pos = outline
-          .points
-          .iter()
-          .map(|p| match is_horizontal {
-            true => p.x,
-            false => p.y,
-          })
-          .reduce(
-            match (is_horizontal && is_right) || (!is_horizontal && is_top) {
-              true => |a: i16, c: i16| a.max(c),
-              false => |a: i16, c: i16| a.min(c),
-            },
-          )
-          .unwrap();
-        match is_fill {
-          true => {
-            fills[n_fills] = best_pos;
-            n_fills += 1;
-          }
-          false => {
-            flats[n_flats] = best_pos;
-            n_flats += 1;
-          }
+        let Ok(outline) = outline_buf.as_ref();
+
+        let Ok(len_count) = console_core_number_conversion::fixed_index(outline.points.len());
+
+        match crate::explicit_answers::Maximum::from(len_count <= 2) {
+          crate::explicit_answers::Maximum::Within => continue 'over_glyph_3,
+          crate::explicit_answers::Maximum::Outside => {}
         }
+
+        let points = outline.points.iter().map(|point| point.y);
+        let extreme = match top {
+          crate::explicit_answers::TopClass::Top => points.max(),
+          crate::explicit_answers::TopClass::Other => points.min(),
+        };
+        let best_pos = match extreme {
+          Some(value) => value,
+          None => continue 'over_glyph_3,
+        };
+        let (values, count) = match Flag::from(is_fill) {
+          Flag::Set => (&mut fills, &mut n_fills),
+          Flag::Clear => (&mut flats, &mut n_flats),
+        };
+
+        match values.font_record_mut(*count) {
+          Ok(slot) => *slot = best_pos,
+          Err(_out_of_bounds) => return Ok(blues),
+        }
+
+        *count = u64::wrapping_add(*count, 1);
       }
     }
-    match n_flats == 0 && n_fills == 0 {
-      true => {
-        continue;
-      }
-      false => {}
+
+    match crate::explicit_answers::Requirements::from(n_flats == 0 && n_fills == 0) {
+      crate::explicit_answers::Requirements::Met => continue,
+      crate::explicit_answers::Requirements::Unmet => {}
     }
 
-    fills[..n_fills].sort_unstable();
-    flats[..n_flats].sort_unstable();
-    let (mut blue_ref, mut blue_shoot) = match n_flats == 0 {
-      true => {
-        let value = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(fills[n_fills / 2]);
-          migrated_value
-        });
-        (value, value)
-      }
-      false => match n_fills == 0 {
-        true => {
-          let value = ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(flats[n_flats / 2]);
-            migrated_value
-          });
-          (value, value)
-        }
-        false => (
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(fills[n_fills / 2]);
-            migrated_value
-          }),
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(flats[n_flats / 2]);
-            migrated_value
-          }),
-        ),
-      },
+    let levels = match blue_values((&mut fills, n_fills), (&mut flats, n_flats)) {
+      Ok(values) => values,
+      Err(_out_of_bounds) => return Ok(blues),
     };
-
-    match blue_shoot != blue_ref {
-      true => {
-        let under_ref = blue_shoot < blue_ref;
-        match blue_zones.is_top() ^ under_ref {
-          true => {
-            blue_ref = (blue_shoot + blue_ref) / 2;
-            blue_shoot = blue_ref;
-          }
-          false => {}
-        }
-      }
-      false => {}
-    }
-    blues.push(UnscaledBlue {
+    let Ok((blue_ref, blue_shoot)) = cjk_blue_levels(levels, blue_zones);
+    blues_2.push(UnscaledBlue {
       position: blue_ref,
       overshoot: blue_shoot,
       ascender: 0,
@@ -975,66 +501,676 @@ fn compute_cjk_blues(
       zones: *blue_zones & BlueZones::TOP,
     });
   }
-  blues
+
+  Ok(blues)
 }
 
 #[inline(always)]
-fn buffers<T: Copy + Default>() -> (
-  UnscaledOutlineBuf,
-  [T; BLUE_STRING_MAX_LEN],
-  [T; BLUE_STRING_MAX_LEN],
-) {
+#[must_use]
+fn buffers<T: Copy + Default>() -> core::result::Result<
   (
-    UnscaledOutlineBuf::new(),
-    [T::default(); BLUE_STRING_MAX_LEN],
-    [T::default(); BLUE_STRING_MAX_LEN],
-  )
+    UnscaledOutlineBuf,
+    [T; match console_core_number_conversion::const_u8_index(BLUE_STRING_MAX_LEN) {
+      Ok(size) => size,
+    }],
+    [T; match console_core_number_conversion::const_u8_index(BLUE_STRING_MAX_LEN) {
+      Ok(size) => size,
+    }],
+  ),
+  console_core_never::Never,
+> {
+  Ok((
+    ({
+      let Ok(explicit_value) = UnscaledOutlineBuf::new();
+      explicit_value
+    }),
+    [T::default(); match console_core_number_conversion::const_u8_index(BLUE_STRING_MAX_LEN) {
+      Ok(size) => size,
+    }],
+    [T::default(); match console_core_number_conversion::const_u8_index(BLUE_STRING_MAX_LEN) {
+      Ok(size) => size,
+    }],
+  ))
 }
 
-/// A thneed is something everyone needs
+#[doc = " A thneed is something everyone needs"]
 #[inline(always)]
-fn things_all_blues_need<'a>(font: &FontRef<'a>) -> (OutlineGlyphCollection<'a>, i32) {
-  (
+#[must_use]
+fn things_all_blues_need<'a>(
+  font: &FontRef<'a>,
+) -> core::result::Result<(OutlineGlyphCollection<'a>, i32), console_core_never::Never> {
+  Ok((
     font.outline_glyphs(),
     ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-        ({
-          let value = font
-            .head()
-            .map(|head| {
-              ({
-                let Ok(value) = head.units_per_em();
-                value
-              })
-            })
-            .unwrap_or_default();
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+        let value = match font.head().map(|head| {
+          let Ok(value) = head.units_per_em();
           value
-        }),
-      );
+        }) {
+          Ok(value) => value,
+          Err(_missing_head_table) => Default::default(),
+        };
+        value
+      });
       migrated_value
     }),
-  )
+  ))
 }
 
-/// Iterator that begins at `start + 1` and cycles through all items
-/// of the slice in forward order, ending with `start`.
-pub(super) fn cycle_forward<T>(items: &[T], start: usize) -> impl Iterator<Item = (usize, &T)> {
-  let len = items.len();
-  let start = start + 1;
-  (0..len).map(move |ix| {
-    let real_ix = (ix + start) % len;
-    (real_ix, &items[real_ix])
-  })
+#[doc = " Iterator that begins at `start + 1` and cycles through all items"]
+#[doc = " of the slice in forward order, ending with `start`."]
+#[must_use = "iterators are lazy and must be consumed"]
+pub(super) fn cycle_forward<T>(
+  items: &[T],
+  start: u64,
+) -> core::result::Result<impl Iterator<Item = (u64, &T)>, console_core_never::Never> {
+  let Ok(len) = console_core_number_conversion::fixed_index(items.len());
+  let start_2 = start.wrapping_add(1);
+
+  Ok((0..len).filter_map(move |ix| {
+    let real_ix = ix.wrapping_add(start_2).checked_rem(len)?;
+    let Ok(position) = console_core_number_conversion::index(real_ix);
+
+    items.get(position).map(|item| (real_ix, item))
+  }))
 }
 
-/// Iterator that begins at `start - 1` and cycles through all items
-/// of the slice in reverse order, ending with `start`.
-pub(super) fn cycle_backward<T>(items: &[T], start: usize) -> impl Iterator<Item = (usize, &T)> {
-  let len = items.len();
-  (0..len).rev().map(move |ix| {
-    let real_ix = (ix + start) % len;
-    (real_ix, &items[real_ix])
-  })
+#[doc = " Iterator that begins at `start - 1` and cycles through all items"]
+#[doc = " of the slice in reverse order, ending with `start`."]
+#[must_use = "iterators are lazy and must be consumed"]
+pub(super) fn cycle_backward<T>(
+  items: &[T],
+  start: u64,
+) -> core::result::Result<impl Iterator<Item = (u64, &T)>, console_core_never::Never> {
+  let Ok(len) = console_core_number_conversion::fixed_index(items.len());
+
+  Ok((0..len).rev().filter_map(move |ix| {
+    let real_ix = ix.wrapping_add(start).checked_rem(len)?;
+    let Ok(position) = console_core_number_conversion::index(real_ix);
+
+    items.get(position).map(|item| (real_ix, item))
+  }))
+}
+
+use super::super::super::unscaled::{UnscaledOutlineRef, UnscaledPoint};
+use crate::explicit_answers::{
+  CurvePosition, Flag, LongClass, NeutralClass, Requirements, SegmentLength,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::ReadError;
+use console_core_never::Never;
+use console_core_number_conversion::fixed_index;
+
+struct BlueSegment {
+  ordinate: i16,
+  first: u64,
+  last: u64,
+  on_first: Option<u64>,
+  on_last: Option<u64>,
+}
+
+impl BlueSegment {
+  fn at(contour: &[UnscaledPoint], index: u64) -> Result<Self, ReadError> {
+    let point = contour.font_record(index)?;
+    let Ok(curve) = point.is_on_curve();
+    let on = match curve {
+      CurvePosition::OnCurve => Some(index),
+      CurvePosition::OffCurve => None,
+    };
+    Ok(Self {
+      ordinate: point.y,
+      first: index,
+      last: index,
+      on_first: on,
+      on_last: on,
+    })
+  }
+
+  fn include(&mut self, point: &UnscaledPoint, index: u64) -> Result<(), Never> {
+    self.last = index;
+    let Ok(curve) = point.is_on_curve();
+
+    match curve {
+      CurvePosition::OnCurve => {
+        self.on_last = Some(index);
+        self.on_first = self.on_first.or(Some(index));
+      }
+      CurvePosition::OffCurve => {}
+    }
+
+    Ok(())
+  }
+
+  fn around(contour: &[UnscaledPoint], best: u64) -> Result<(Self, u64), ReadError> {
+    let origin = contour.font_record(best)?;
+    let mut segment = Self::at(contour, best)?;
+    let Ok(previous) = cycle_backward(contour, best);
+
+    for (index, point) in previous {
+      let Ok(stop) = ends_segment(origin, point);
+
+      match stop {
+        Requirements::Met => break,
+        Requirements::Unmet => {}
+      }
+
+      segment.first = index;
+      let Ok(curve) = point.is_on_curve();
+
+      match curve {
+        CurvePosition::OnCurve => {
+          segment.on_first = Some(index);
+          segment.on_last = segment.on_last.or(Some(index));
+        }
+        CurvePosition::OffCurve => {}
+      }
+    }
+
+    let mut next = 0;
+    let Ok(following) = cycle_forward(contour, best);
+
+    for (index, point) in following {
+      next = index;
+      let Ok(stop) = ends_segment(origin, point);
+
+      match stop {
+        Requirements::Met => break,
+        Requirements::Unmet => {}
+      }
+
+      let Ok(()) = segment.include(point, index);
+    }
+
+    Ok((segment, next))
+  }
+
+  fn roundness(&self, contour: &[UnscaledPoint], threshold: i32) -> Result<Flag, ReadError> {
+    match self.on_first.zip(self.on_last) {
+      Some((first, last)) => {
+        let left = contour.font_record(first)?;
+        let right = contour.font_record(last)?;
+
+        match Requirements::from(
+          (i32::from(right.x).wrapping_sub(i32::from(left.x))).wrapping_abs() > threshold,
+        ) {
+          Requirements::Met => return Ok(Flag::Clear),
+          Requirements::Unmet => {}
+        }
+      }
+      None => {}
+    }
+
+    let left = contour.font_record(self.first)?;
+    let right = contour.font_record(self.last)?;
+    let Ok(first) = left.is_on_curve();
+    let Ok(last) = right.is_on_curve();
+    Ok(match (first, last) {
+      (CurvePosition::OnCurve, CurvePosition::OnCurve) => Flag::Clear,
+      _ => Flag::Set,
+    })
+  }
+}
+
+fn ends_segment(first: &UnscaledPoint, last: &UnscaledPoint) -> Result<Requirements, Never> {
+  let dy = i32::from(last.y).wrapping_sub(i32::from(first.y)).abs();
+  let dx = i32::from(last.x).wrapping_sub(i32::from(first.x)).abs();
+  Ok(Requirements::from(dy > 5 && dx <= 20_i32.wrapping_mul(dy)))
+}
+
+struct BlueSearch<'a> {
+  contour: &'a [UnscaledPoint],
+  initial: BlueSegment,
+  next: u64,
+  length: i32,
+  height: i32,
+}
+
+impl BlueSearch<'_> {
+  fn find(self, best: u64) -> Result<Option<BlueSegment>, ReadError> {
+    let points = self.contour;
+    let first = points.font_record(self.initial.first)?;
+    let last = points.font_record(self.initial.last)?;
+    let Ok(len) = fixed_index(points.len());
+    let Ok(enough) = satisfies_min_long_segment_len(crate::arguments::ContourSegment {
+      first_ix: self.initial.first,
+      last_ix: self.initial.last,
+      contour_last: len.wrapping_sub(1),
+    });
+    let distance = i32::from(last.x).wrapping_sub(i32::from(first.x)).abs();
+
+    match Requirements::from(
+      distance < self.length && matches!(enough, SegmentLength::LongEnough),
+    ) {
+      Requirements::Unmet => return Ok(Some(self.initial)),
+      Requirements::Met => {}
+    }
+
+    let origin = points.font_record(best)?;
+    let Ok(mut previous) = cycle_backward(points, best);
+    let left_to_right = match previous.find(|(_, point)| point.x != origin.x) {
+      Some((_, prior)) => prior.x < origin.x,
+      None => return Ok(None),
+    };
+    let mut index = self.initial.last;
+    let mut candidate = None;
+
+    for _step in 0..=points.len().saturating_mul(2) {
+      let mut segment = match candidate.take() {
+        Some(found) => found,
+        None => BlueSegment::at(points, index)?,
+      };
+      let checked_value = index
+        .wrapping_add(1)
+        .checked_rem(len)
+        .ok_or(ReadError::OutOfBounds)?;
+      index = checked_value;
+      let start = points.font_record(segment.first)?;
+      let end = points.font_record(index)?;
+
+      match Requirements::from(
+        i32::from(origin.y).wrapping_sub(i32::from(start.y)).abs() > self.height,
+      ) {
+        Requirements::Met => continue,
+        Requirements::Unmet => {}
+      }
+
+      let Ok(stop) = ends_segment(start, end);
+
+      match stop {
+        Requirements::Met => {}
+        Requirements::Unmet => {
+          let Ok(()) = segment.include(end, index);
+          let dx = i32::from(end.x).wrapping_sub(i32::from(start.x)).abs();
+
+          match Requirements::from((start.x < end.x) == left_to_right && dx >= self.length) {
+            Requirements::Met => {
+              let dy = i32::from(end.y).wrapping_sub(i32::from(start.y)).abs();
+              self.extend(&mut segment, dy)?;
+              return Ok(Some(segment));
+            }
+            Requirements::Unmet => candidate = Some(segment),
+          }
+        }
+      }
+
+      match Equality::from(index == self.initial.first) {
+        Equality::Equal => break,
+        Equality::Unequal => {}
+      }
+    }
+
+    Ok(Some(self.initial))
+  }
+
+  fn extend(&self, segment: &mut BlueSegment, distance: i32) -> Result<(), ReadError> {
+    let points = self.contour;
+    let Ok(len) = fixed_index(points.len());
+    let start = points.font_record(segment.first)?;
+    let next = points.font_record(self.next)?;
+    let dx = i32::from(next.x).wrapping_sub(i32::from(start.x)).abs();
+
+    for _step in 0..=len {
+      let index = segment
+        .last
+        .wrapping_add(1)
+        .checked_rem(len)
+        .ok_or(ReadError::OutOfBounds)?;
+      let end = points.font_record(index)?;
+      let dy = i32::from(end.y).wrapping_sub(i32::from(start.y)).abs();
+
+      match Requirements::from(dy > 5 && dx <= 20_i32.wrapping_mul(distance)) {
+        Requirements::Met => break,
+        Requirements::Unmet => {}
+      }
+
+      segment.on_last = Some(index);
+      let Ok(()) = segment.include(end, index);
+
+      match Equality::from(index == self.initial.first) {
+        Equality::Equal => break,
+        Equality::Unequal => {}
+      }
+    }
+
+    Ok(())
+  }
+}
+
+struct BlueBounds {
+  ascender: i32,
+  descender: i32,
+}
+
+struct BlueSample {
+  y: i32,
+  round: Flag,
+}
+
+impl BlueBounds {
+  fn sample(
+    &mut self,
+    outline: UnscaledOutlineRef<'_>,
+    blue_zones: &BlueZones,
+    y_offset: i32,
+    thresholds: &BlueThresholds,
+  ) -> Result<Option<BlueSample>, ReadError> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(outline.points.len());
+
+    match crate::explicit_answers::Maximum::from(fixed_index <= 2) {
+      crate::explicit_answers::Maximum::Within => return Ok(None),
+      crate::explicit_answers::Maximum::Outside => {}
+    }
+
+    let Ok(is_top_like) = blue_zones.is_top_like();
+    let mut bounds = (None, self.ascender, self.descender);
+    let Ok(best_contour_and_point) =
+      outline.find_last_contour(&mut bounds, |(best, high, low), point| {
+        let y = i32::from(point.y).wrapping_add(y_offset);
+        let (better, upper) = match is_top_like {
+          crate::explicit_answers::TopLikeClass::TopLike => {
+            let higher = best.is_none() || Some(point.y) > *best;
+            (higher, higher)
+          }
+          crate::explicit_answers::TopLikeClass::Other => {
+            let lower = best.is_none() || Some(point.y) < *best;
+            (lower, !lower)
+          }
+        };
+
+        match crate::explicit_answers::Flag::from(upper) {
+          crate::explicit_answers::Flag::Set => *high = (*high).max(y),
+          crate::explicit_answers::Flag::Clear => *low = (*low).min(y),
+        }
+
+        match crate::explicit_answers::Flag::from(better) {
+          crate::explicit_answers::Flag::Set => *best = Some(point.y),
+          crate::explicit_answers::Flag::Clear => {}
+        }
+
+        better
+      });
+    let (_best_y, high, low) = bounds;
+    self.ascender = high;
+    self.descender = low;
+
+    let (best_contour_range, best_point_ix) = match best_contour_and_point {
+      Some(point) => point,
+      None => return Ok(None),
+    };
+
+    let Ok(indices) = console_core_number_conversion::indices(best_contour_range);
+    let best_contour = match outline.points.get(indices) {
+      Some(element) => element,
+      None => return Err(ReadError::OutOfBounds),
+    };
+    let (initial, next) = BlueSegment::around(best_contour, best_point_ix)?;
+    let Ok(long) = blue_zones.is_long();
+    let segment = match long {
+      LongClass::Other => initial,
+      LongClass::Long => {
+        let search = BlueSearch {
+          contour: best_contour,
+          initial,
+          next,
+          length: thresholds.length,
+          height: thresholds.height,
+        };
+
+        let found_segment = search.find(best_point_ix)?;
+
+        match found_segment {
+          Some(found) => found,
+          None => return Ok(None),
+        }
+      }
+    };
+    let round = segment.roundness(best_contour, thresholds.flat)?;
+    let Ok(neutral) = blue_zones.is_neutral();
+
+    match (round, neutral) {
+      (Flag::Set, NeutralClass::Neutral) => return Ok(None),
+      _ => {}
+    }
+
+    let y = i32::from(segment.ordinate);
+    Ok(Some(BlueSample { y, round }))
+  }
+}
+
+struct BlueThresholds {
+  length: i32,
+  height: i32,
+  flat: i32,
+}
+
+fn blue_median<T: Ord + Copy>(values: &mut [T], count: u64) -> Result<Option<i32>, ReadError>
+where
+  i32: From<T>,
+{
+  let Ok(prefix) = console_core_number_conversion::indices_to(..count);
+  let samples = values.get_mut(prefix).ok_or(ReadError::OutOfBounds)?;
+  samples.sort_unstable();
+
+  match count {
+    0 => Ok(None),
+    _ => {
+      let middle = samples.font_record(count.wrapping_div(2))?;
+      Ok(Some(i32::from(*middle)))
+    }
+  }
+}
+
+fn blue_values<T: Ord + Copy>(
+  reference: (&mut [T], u64),
+  overshoot: (&mut [T], u64),
+) -> Result<(i32, i32), ReadError>
+where
+  i32: From<T>,
+{
+  let base = blue_median(reference.0, reference.1)?;
+  let over = blue_median(overshoot.0, overshoot.1)?;
+
+  match (base, over) {
+    (Some(a), Some(b)) => Ok((a, b)),
+    (Some(value), None) | (None, Some(value)) => Ok((value, value)),
+    (None, None) => Err(ReadError::OutOfBounds),
+  }
+}
+
+fn adjust_overlapping_blues(mut blues: UnscaledBlues) -> Result<UnscaledBlues, Never> {
+  let mut sorted_indices: [u64;
+    match console_core_number_conversion::const_u8_index(MAX_BLUES) {
+      Ok(size) => size,
+    }] = core::array::from_fn(|ix| {
+    let Ok(value) = console_core_number_conversion::fixed_index(ix);
+    value
+  });
+  let blue_values = blues.as_mut_slice();
+  let Ok(len) = console_core_number_conversion::fixed_index(blue_values.len());
+
+  match len {
+    0 => return Ok(blues),
+    _ => {}
+  }
+
+  for i in 1..len {
+    'over_j_2: for j in (1..=i).rev() {
+      let Ok(sorted_indice) = console_core_number_conversion::index(*match sorted_indices
+        .font_record(u64::wrapping_sub(j, 1))
+      {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(blues),
+      });
+      let first = match blue_values.get(sorted_indice) {
+        Some(element) => element,
+        None => return Ok(blues),
+      };
+      let Ok(j_position) = console_core_number_conversion::index(j);
+      let second = match sorted_indices.get(j_position).and_then(|ix| {
+        let Ok(position) = console_core_number_conversion::index(*ix);
+        blue_values.get(position)
+      }) {
+        Some(blue) => blue,
+        None => return Ok(blues),
+      };
+      let Ok(is_top_like) = first.zones.is_top_like();
+      let a = match is_top_like {
+        crate::explicit_answers::TopLikeClass::TopLike => first.position,
+        crate::explicit_answers::TopLikeClass::Other => first.overshoot,
+      };
+      let Ok(second_is_top_like) = second.zones.is_top_like();
+      let b = match second_is_top_like {
+        crate::explicit_answers::TopLikeClass::TopLike => second.position,
+        crate::explicit_answers::TopLikeClass::Other => second.overshoot,
+      };
+
+      match crate::explicit_answers::Minimum::from(b >= a) {
+        crate::explicit_answers::Minimum::Reached => break 'over_j_2,
+        crate::explicit_answers::Minimum::NotReached => {}
+      }
+
+      let Ok(pair) =
+        console_core_number_conversion::indices(j.saturating_sub(1)..j.saturating_add(1));
+
+      match sorted_indices.get_mut(pair) {
+        Some(neighbors) => neighbors.reverse(),
+        None => return Ok(blues),
+      }
+    }
+  }
+
+  for i in 0..len.wrapping_sub(1) {
+    let index1 = *match sorted_indices.font_record(i) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(blues),
+    };
+    let index2 = *match sorted_indices.font_record(i.wrapping_add(1)) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(blues),
+    };
+    let first = match blue_values.font_record(index1) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(blues),
+    };
+    let second = match blue_values.font_record(index2) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(blues),
+    };
+    let Ok(is_top_like) = first.zones.is_top_like();
+    let a = match is_top_like {
+      crate::explicit_answers::TopLikeClass::TopLike => first.overshoot,
+      crate::explicit_answers::TopLikeClass::Other => first.position,
+    };
+    let Ok(second_is_top_like) = second.zones.is_top_like();
+    let b = match second_is_top_like {
+      crate::explicit_answers::TopLikeClass::TopLike => second.overshoot,
+      crate::explicit_answers::TopLikeClass::Other => second.position,
+    };
+
+    match crate::explicit_answers::UpperBound::from(a > b) {
+      crate::explicit_answers::UpperBound::Above => {
+        let Ok(first_is_top_like) = first.zones.is_top_like();
+
+        let target = match blue_values.font_record_mut(index1) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(blues),
+        };
+
+        match first_is_top_like {
+          crate::explicit_answers::TopLikeClass::TopLike => target.overshoot = b,
+          crate::explicit_answers::TopLikeClass::Other => target.position = b,
+        }
+      }
+      crate::explicit_answers::UpperBound::NotAbove => {}
+    }
+  }
+
+  Ok(blues)
+}
+
+fn default_blue(
+  (mut blue_ref, mut blue_shoot): (i32, i32),
+  bounds: BlueBounds,
+  blue_zones: &BlueZones,
+) -> Result<UnscaledBlue, Never> {
+  let BlueBounds {
+    ascender,
+    descender,
+  } = bounds;
+
+  match console_core_computer_concepts::Equality::from(blue_shoot == blue_ref) {
+    console_core_computer_concepts::Equality::Unequal => {
+      let over_ref = blue_shoot > blue_ref;
+
+      let Ok(is_top_like) = blue_zones.is_top_like();
+
+      match crate::explicit_answers::PatternMatch::from(
+        matches!(is_top_like, crate::explicit_answers::TopLikeClass::TopLike) ^ over_ref,
+      ) {
+        crate::explicit_answers::PatternMatch::Matched => {
+          let val =
+            ::core::primitive::i32::wrapping_div(i32::wrapping_add(blue_shoot, blue_ref), 2);
+          blue_ref = val;
+          blue_shoot = val;
+        }
+        crate::explicit_answers::PatternMatch::Mismatched => {}
+      }
+    }
+    console_core_computer_concepts::Equality::Equal => {}
+  }
+
+  let mut blue = UnscaledBlue {
+    position: blue_ref,
+    overshoot: blue_shoot,
+    ascender,
+    descender,
+    zones: ({
+      let Ok(explicit_value) = blue_zones.retain_top_like_or_neutral();
+      explicit_value
+    }),
+  };
+
+  let Ok(is_x_height) = blue_zones.is_x_height();
+
+  match is_x_height {
+    crate::explicit_answers::XHeightClass::XHeight => {
+      blue.zones |= BlueZones::ADJUSTMENT;
+    }
+    crate::explicit_answers::XHeightClass::Other => {}
+  }
+
+  Ok(blue)
+}
+
+fn cjk_blue_levels(
+  (mut blue_ref, mut blue_shoot): (i32, i32),
+  blue_zones: &BlueZones,
+) -> Result<(i32, i32), Never> {
+  match console_core_computer_concepts::Equality::from(blue_shoot == blue_ref) {
+    console_core_computer_concepts::Equality::Unequal => {
+      let under_ref = blue_shoot < blue_ref;
+
+      match crate::explicit_answers::PatternMatch::from(
+        matches!(
+          {
+            let Ok(explicit_value) = blue_zones.is_top();
+            explicit_value
+          },
+          crate::explicit_answers::TopClass::Top
+        ) ^ under_ref,
+      ) {
+        crate::explicit_answers::PatternMatch::Matched => {
+          blue_ref =
+            ::core::primitive::i32::wrapping_div(i32::wrapping_add(blue_shoot, blue_ref), 2);
+          blue_shoot = blue_ref;
+        }
+        crate::explicit_answers::PatternMatch::Mismatched => {}
+      }
+    }
+    console_core_computer_concepts::Equality::Equal => {}
+  }
+
+  Ok((blue_ref, blue_shoot))
 }
 
 #[cfg(test)]
@@ -1042,20 +1178,17 @@ mod tests {
   use crate::outline::autohint::metrics::BlueZones;
 
   use super::{
-    super::super::{
-      shape::{Shaper, ShaperMode},
-      style,
-    },
+    super::super::shape::{Shaper, ShaperMode},
     UnscaledBlue, satisfies_min_long_segment_len,
   };
   use console_core_font_reading::FontRef;
 
   #[test]
-  fn latin_blues() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let style = &style::STYLE_CLASSES[super::StyleClass::LATN];
-    let blues = super::compute_default_blues(&shaper, &[], style);
+  fn latin_blues() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let style = super::StyleClass::LATN;
+    let Ok(blues) = super::compute_default_blues(&shaper, &[], style);
     let values = blues.as_slice();
     let expected = [
       UnscaledBlue {
@@ -1102,17 +1235,19 @@ mod tests {
       },
     ];
     assert_eq!(values, &expected);
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn hebrew_long_blues() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
+  fn hebrew_long_blues() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
 
-    let style = &style::STYLE_CLASSES[super::StyleClass::HEBR];
-    let blues = super::compute_default_blues(&shaper, &[], style);
+    let style = super::StyleClass::HEBR;
+    let Ok(blues) = super::compute_default_blues(&shaper, &[], style);
     let values = blues.as_slice();
-    assert_eq!(values.len(), 3);
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(values.len());
+    assert_eq!(fixed_index, 3);
     let expected = [
       UnscaledBlue {
         position: 592,
@@ -1137,15 +1272,19 @@ mod tests {
       },
     ];
     assert_eq!(values, &expected);
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn cjk_blues() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let style = &style::STYLE_CLASSES[super::StyleClass::HANI];
-    let blues = super::compute_cjk_blues(&shaper, &[], style);
-    let values = blues[1].as_slice();
+  fn cjk_blues() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let style = super::StyleClass::HANI;
+    let Ok(blues) = super::compute_cjk_blues(&shaper, &[], style);
+    let values = (*match &blues {
+      [_, element, ..] => element,
+    })
+    .as_slice();
     let expected = [
       UnscaledBlue {
         position: 837,
@@ -1163,14 +1302,15 @@ mod tests {
       },
     ];
     assert_eq!(values, &expected);
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn c2sc_shaped_blues() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::BestEffort);
-    let style = &style::STYLE_CLASSES[super::StyleClass::LATN_C2SC];
-    let blues = super::compute_default_blues(&shaper, &[], style);
+  fn c2sc_shaped_blues() -> ::core::result::Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIF_AUTOHINT_SHAPING)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::BestEffort);
+    let style = super::StyleClass::LATN_C2SC;
+    let Ok(blues) = super::compute_default_blues(&shaper, &[], style);
     let values = blues.as_slice();
 
     let expected = [
@@ -1190,42 +1330,78 @@ mod tests {
       },
     ];
     assert_eq!(values, &expected);
+    ::core::result::Result::Ok(())
   }
 
-  /// Avoid subtraction overflow raised in
-  /// <https://github.com/googlefonts/fontations/issues/1218>
+  #[doc = " Avoid subtraction overflow raised in"]
+  #[doc = " <https://github.com/googlefonts/fontations/issues/1218>"]
   #[test]
   fn long_segment_len_avoid_overflow() {
-    assert!(satisfies_min_long_segment_len(22, 0, 22));
+    assert!(matches!(
+      {
+        let Ok(explicit_value) =
+          satisfies_min_long_segment_len(crate::arguments::ContourSegment {
+            first_ix: 22,
+            last_ix: 0,
+            contour_last: 22,
+          });
+        explicit_value
+      },
+      crate::explicit_answers::SegmentLength::LongEnough
+    ));
   }
 
   #[test]
   fn cycle_iter_forward() {
     let items = [0, 1, 2, 3, 4, 5, 6, 7];
-    let from_5 = super::cycle_forward(&items, 5)
-      .map(|(_, val)| *val)
-      .collect::<Vec<_>>();
+    let from_5 = ({
+      let Ok(explicit_value) = super::cycle_forward(&items, 5);
+      explicit_value
+    })
+    .map(|(_, val)| *val)
+    .collect::<Vec<_>>();
     assert_eq!(from_5, &[6, 7, 0, 1, 2, 3, 4, 5]);
-    let from_last = super::cycle_forward(&items, 7)
-      .map(|(_, val)| *val)
-      .collect::<Vec<_>>();
+    let from_last = ({
+      let Ok(explicit_value) = super::cycle_forward(&items, 7);
+      explicit_value
+    })
+    .map(|(_, val)| *val)
+    .collect::<Vec<_>>();
     assert_eq!(from_last, &items);
 
-    let _ = super::cycle_forward::<i32>(&[], 5).count();
+    let Ok(_) = console_core_number_conversion::fixed_index(
+      ({
+        let Ok(explicit_value) = super::cycle_forward::<i32>(&[], 5);
+        explicit_value
+      })
+      .count(),
+    );
   }
 
   #[test]
   fn cycle_iter_backward() {
     let items = [0, 1, 2, 3, 4, 5, 6, 7];
-    let from_5 = super::cycle_backward(&items, 5)
-      .map(|(_, val)| *val)
-      .collect::<Vec<_>>();
+    let from_5 = ({
+      let Ok(explicit_value) = super::cycle_backward(&items, 5);
+      explicit_value
+    })
+    .map(|(_, val)| *val)
+    .collect::<Vec<_>>();
     assert_eq!(from_5, &[4, 3, 2, 1, 0, 7, 6, 5]);
-    let from_0 = super::cycle_backward(&items, 0)
-      .map(|(_, val)| *val)
-      .collect::<Vec<_>>();
+    let from_0 = ({
+      let Ok(explicit_value) = super::cycle_backward(&items, 0);
+      explicit_value
+    })
+    .map(|(_, val)| *val)
+    .collect::<Vec<_>>();
     assert_eq!(from_0, &[7, 6, 5, 4, 3, 2, 1, 0]);
 
-    let _ = super::cycle_backward::<i32>(&[], 5).count();
+    let Ok(_) = console_core_number_conversion::fixed_index(
+      ({
+        let Ok(explicit_value) = super::cycle_backward::<i32>(&[], 5);
+        explicit_value
+      })
+      .count(),
+    );
   }
 }

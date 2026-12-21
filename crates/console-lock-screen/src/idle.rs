@@ -55,7 +55,6 @@ impl Delay {
     Ok(self.0.map(|seconds| seconds.saturating_mul(1000)))
   }
 
-  #[must_use]
   pub fn custom(text: &str) -> Result<Self, InvalidDelay> {
     let trimmed = text.trim();
     let (amount, factor) = match trimmed.strip_suffix('h') {
@@ -112,7 +111,7 @@ impl Profile {
   pub const ALL: [Self; 3] = [Self::General, Self::OnBattery, Self::PluggedIn];
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn on_suspend<Dependency: Store>() -> impl Effect<LockScreen, Never, Dependency> {
   |settings: &mut Dependency| {
     let Ok(value) = console_defaults::setting(SUSPEND_SETTING).run(settings);
@@ -121,7 +120,7 @@ pub fn on_suspend<Dependency: Store>() -> impl Effect<LockScreen, Never, Depende
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose_on_suspend<Dependency: Store>(
   chosen: LockScreen,
 ) -> impl Effect<(), Never, Dependency> {
@@ -166,7 +165,7 @@ impl Action {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn delay<Dependency: Store>(
     self,
     profile: Profile,
@@ -192,7 +191,7 @@ impl Action {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn choose<Dependency: Store>(
     self,
     profile: Profile,

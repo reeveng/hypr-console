@@ -321,6 +321,20 @@ pub(super) fn convert_blend_mode(
   })
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -347,19 +361,5 @@ mod tests {
     );
 
     Ok(())
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

@@ -112,6 +112,10 @@ pub fn repeat_mode(
   after: LayoutKind,
 ) -> Result<RepeatMode, Never> {
   let types = match kind {
+    Kind::Code {
+      code: crate::layout::key::BACKSPACE | crate::layout::key::DELETE,
+      ..
+    } => RepeatMode::Deleting,
     Kind::Code { .. } => RepeatMode::Repeating,
     Kind::Pad
     | Kind::EndRow
@@ -708,6 +712,15 @@ mod tests {
   fn a_letter_held_down_types_again_and_a_shift_held_down_does_not_flicker() -> Result<(), Failure>
   {
     let full = named("full")?;
+
+    for code in [crate::layout::key::BACKSPACE, crate::layout::key::DELETE] {
+      let deleting = Kind::Code { code, held: None };
+      assert_eq!(
+        super::repeat_mode(deleting, full, full),
+        Ok(RepeatMode::Deleting)
+      );
+    }
+
     let letter = Kind::Code {
       code: crate::layout::key::Q,
       held: None,

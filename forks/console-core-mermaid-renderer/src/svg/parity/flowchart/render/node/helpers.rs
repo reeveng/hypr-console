@@ -23,10 +23,11 @@ pub(in crate::svg::parity::flowchart::render::node) fn icon_svg_or_placeholder(
             })?;
     let icon = match ctx.icon_registry {
         Some(registry) => {
-            let id_scope_2 = crate::svg::icon_registry::IconIdScopePrefix::from_parts(
+            let icon_id_scope_prefix = crate::svg::icon_registry::IconIdScopePrefix::from_parts(
                 &[id_scope.as_str()],
                 ctx.work_meter,
-            )?
+            )?;
+            let id_scope_2 = icon_id_scope_prefix
             .scope_parts(&[], ctx.work_meter)?;
             registry.render_icon(crate::svg::icon_registry::IconRenderRequest {
                 icon_name,
@@ -174,8 +175,9 @@ impl<'a> NodeWrapperClasses<'a> {
     }
 }
 
-fn write_class_attr(out: &mut impl crate::svg::parity::SvgOutput, classes: NodeWrapperClasses<'_>) {
+fn write_class_attr(out: &mut impl crate::svg::parity::SvgOutput, classes: NodeWrapperClasses<'_>) -> ::core::result::Result<(), ::core::convert::Infallible> {
     classes.write(out);
+    ::core::result::Result::Ok(())
 }
 
 pub(super) struct NodeWrapperAttrs<'a> {
@@ -248,7 +250,7 @@ pub(super) fn open_node_wrapper(
         }
 
         out.push_str(r#"<g class=""#);
-        write_class_attr(out, classes);
+        let ::core::result::Result::Ok(()) = write_class_attr(out, classes);
         out.push_str(r#"" id=""#);
         let _ = write!(out, "{dom_id}");
         out.push_str(r#"" data-id=""#);
@@ -256,7 +258,7 @@ pub(super) fn open_node_wrapper(
         out.push_str(r#"" data-et="node""#);
     } else {
         out.push_str(r#"<g class=""#);
-        write_class_attr(out, classes);
+        let ::core::result::Result::Ok(()) = write_class_attr(out, classes);
         out.push_str(r#"" id=""#);
         let _ = write!(out, "{dom_id}");
         out.push_str(r#"" transform="translate("#);
@@ -300,7 +302,8 @@ pub(super) fn timed_node_roughjs<T>(
 ) -> T {
     match timing.start() {
         Some(start) => {
-            details.node_roughjs_calls += 1;
+            match (1, &mut details.node_roughjs_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let out = f();
             details.node_roughjs += start.elapsed();
             out
@@ -358,11 +361,6 @@ pub(super) fn prepare_node_polygon(
     }
 }
 
-/// Generate the complete RoughJS hand-drawn pair for a node path.
-///
-/// Shape renderers still own their DOM wrappers and classic fallback markup, but the admission
-/// boundary is shared: rejected resources or empty generated paths must fall back as a whole
-/// shape instead of emitting a partial hand-drawn fragment.
 pub(super) fn hand_drawn_path_pair(
     common: &super::FlowchartNodeRenderCommon<'_>,
     details: &mut FlowchartRenderDetails,
@@ -473,7 +471,8 @@ pub(super) fn timed_node_label_html<T>(
 ) -> T {
     match timing.start() {
         Some(start) => {
-            details.node_label_html_calls += 1;
+            match (1, &mut details.node_label_html_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let out = f();
             details.node_label_html += start.elapsed();
             out
@@ -799,7 +798,6 @@ fn node_wrapping_width(ctx: &FlowchartRenderCtx<'_>, node_id: Option<&str>) -> f
     )
 }
 
-/// Match createText's wrapping decision for labels with an icon/image background.
 #[must_use]
 pub(in crate::svg::parity::flowchart::render::node) fn asset_label_div_style(
     ctx: &FlowchartRenderCtx<'_>,

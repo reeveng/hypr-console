@@ -1332,7 +1332,6 @@ fn quadrantchart_specific_role_ordinals_do_not_use_the_global_text_index() {
         ThemePortabilityRequirement::BestEffort,
     )
     .unwrap();
-    // Text still wins axis labels. The unsupported Title ordinal is its own first occurrence.
     let evidence = merman_render::__private::family_evidence(rendered.into_completion().report());
     assert_eq!(evidence.applied_count(), 1);
     let rendered = render_quadrantchart_with_theme_requirement_and_engine(

@@ -158,7 +158,7 @@ pub fn read(said: &str) -> Result<Vec<&'static Alphabet>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Store>() -> impl Effect<Vec<&'static Alphabet>, Never, Dependency> {
   |settings: &mut Dependency| {
     let told = console_defaults::setting(SETTING).run(settings)?;
@@ -172,7 +172,7 @@ pub fn current<Dependency: Store>() -> impl Effect<Vec<&'static Alphabet>, Never
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(keys: &[&str]) -> impl Effect<(), Never, Dependency> {
   move |settings: &mut Dependency| {
     let Ok(kept) = read(&keys.join(","));

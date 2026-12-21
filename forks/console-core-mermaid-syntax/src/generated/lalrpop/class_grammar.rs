@@ -381,7 +381,7 @@ mod __parse__Actions {
     ];
     #[must_use]
     fn __action(state: i16, integer: usize) -> i16 {
-        __ACTION[(state as usize) * 40 + integer]
+        __ACTION[(::core::num::Wrapping((::core::num::Wrapping((state as usize)) * ::core::num::Wrapping(40)).0) + ::core::num::Wrapping(integer)).0]
     }
 
     const __EOF_ACTION: &[i16] = &[
@@ -1844,7 +1844,7 @@ mod __parse__Actions {
 
         loop {
             let mut __states_len = __states.len();
-            let __top = __states[__states_len - 1];
+            let __top = __states[__states_len.wrapping_sub(1)];
             let __action = match __opt_integer {
                 None => __EOF_ACTION[__top as usize],
                 Some(__integer) => __action(__top, __integer),
@@ -1857,15 +1857,17 @@ mod __parse__Actions {
 
             if __action > 0 { return true; }
 
-            let (__to_pop, __nt) = match __simulate_reduce(-(__action + 1), core::marker::PhantomData::<()>) {
+            let (__to_pop, __nt) = match __simulate_reduce(::core::primitive::i16::wrapping_neg(::core::primitive::i16::wrapping_add(__action, 1)), core::marker::PhantomData::<()>) {
                 __state_machine::SimulatedReduce::Reduce {
                     states_to_pop, nonterminal_produced
                 } => (states_to_pop, nonterminal_produced),
                 __state_machine::SimulatedReduce::Accept => return true,
             };
-            __states_len -= __to_pop;
+
+            match (__to_pop, &mut __states_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             __states.truncate(__states_len);
-            let __top = __states[__states_len - 1];
+            let __top = __states[__states_len.wrapping_sub(1)];
             let __next_state = __goto(__top, __nt);
             __states.push(__next_state);
         }
@@ -2089,7 +2091,7 @@ mod __parse__Actions {
             }
             68 => {
 
-                let __sym0 = __pop_Variant8(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant8(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action59::<>(arena, control, __sym0) {
@@ -2101,7 +2103,7 @@ mod __parse__Actions {
             }
             69 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action60::<>(arena, control, __sym0) {
@@ -2120,8 +2122,8 @@ mod __parse__Actions {
             72 => {
 
                 assert!(__symbols.len() >= 2);
-                let __sym1 = __pop_Variant10(__symbols);
-                let __sym0 = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant10(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym1.2.clone();
                 let __nt = match super::__action56::<>(arena, control, __sym0, __sym1) {
@@ -2134,9 +2136,9 @@ mod __parse__Actions {
             73 => {
 
                 assert!(__symbols.len() >= 3);
-                let __sym2 = __pop_Variant10(__symbols);
-                let __sym1 = __pop_Variant10(__symbols);
-                let __sym0 = __pop_Variant11(__symbols);
+                let ::core::result::Result::Ok(__sym2) = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant11(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym2.2.clone();
                 let __nt = match super::__action57::<>(arena, control, __sym0, __sym1, __sym2) {
@@ -2152,13 +2154,13 @@ mod __parse__Actions {
             75 => {
 
                 assert!(__symbols.len() >= 7);
-                let __sym6 = __pop_Variant0(__symbols);
-                let __sym5 = __pop_Variant10(__symbols);
-                let __sym4 = __pop_Variant11(__symbols);
-                let __sym3 = __pop_Variant0(__symbols);
-                let __sym2 = __pop_Variant1(__symbols);
-                let __sym1 = __pop_Variant1(__symbols);
-                let __sym0 = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym6) = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym5) = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym4) = __pop_Variant11(__symbols);
+                let ::core::result::Result::Ok(__sym3) = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym6.2.clone();
                 let __nt = match super::__action97::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5, __sym6) {
@@ -2171,12 +2173,12 @@ mod __parse__Actions {
             76 => {
 
                 assert!(__symbols.len() >= 6);
-                let __sym5 = __pop_Variant0(__symbols);
-                let __sym4 = __pop_Variant10(__symbols);
-                let __sym3 = __pop_Variant11(__symbols);
-                let __sym2 = __pop_Variant0(__symbols);
-                let __sym1 = __pop_Variant1(__symbols);
-                let __sym0 = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym5) = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym4) = __pop_Variant10(__symbols);
+                let ::core::result::Result::Ok(__sym3) = __pop_Variant11(__symbols);
+                let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym5.2.clone();
                 let __nt = match super::__action98::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5) {
@@ -2242,7 +2244,7 @@ mod __parse__Actions {
             }
             95 => {
 
-                let __sym0 = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action9::<>(arena, control, __sym0) {
@@ -2254,7 +2256,7 @@ mod __parse__Actions {
             }
             96 => {
 
-                let __sym0 = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action10::<>(arena, control, __sym0) {
@@ -2266,7 +2268,7 @@ mod __parse__Actions {
             }
             97 => {
 
-                let __sym0 = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action11::<>(arena, control, __sym0) {
@@ -2278,7 +2280,7 @@ mod __parse__Actions {
             }
             98 => {
 
-                let __sym0 = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action12::<>(arena, control, __sym0) {
@@ -2290,7 +2292,7 @@ mod __parse__Actions {
             }
             99 => {
 
-                let __sym0 = __pop_Variant7(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant7(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action13::<>(arena, control, __sym0) {
@@ -2302,7 +2304,7 @@ mod __parse__Actions {
             }
             100 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action14::<>(arena, control, __sym0) {
@@ -2314,7 +2316,7 @@ mod __parse__Actions {
             }
             101 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action15::<>(arena, control, __sym0) {
@@ -2326,7 +2328,7 @@ mod __parse__Actions {
             }
             102 => {
 
-                let __sym0 = __pop_Variant13(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant13(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action16::<>(arena, control, __sym0) {
@@ -2339,8 +2341,8 @@ mod __parse__Actions {
             103 => {
 
                 assert!(__symbols.len() >= 2);
-                let __sym1 = __pop_Variant1(__symbols);
-                let __sym0 = __pop_Variant13(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant13(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym1.2.clone();
                 let __nt = match super::__action17::<>(arena, control, __sym0, __sym1) {
@@ -2352,7 +2354,7 @@ mod __parse__Actions {
             }
             104 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action18::<>(arena, control, __sym0) {
@@ -2364,7 +2366,7 @@ mod __parse__Actions {
             }
             105 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action19::<>(arena, control, __sym0) {
@@ -2376,7 +2378,7 @@ mod __parse__Actions {
             }
             106 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action20::<>(arena, control, __sym0) {
@@ -2388,7 +2390,7 @@ mod __parse__Actions {
             }
             107 => {
 
-                let __sym0 = __pop_Variant3(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant3(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action21::<>(arena, control, __sym0) {
@@ -2400,7 +2402,7 @@ mod __parse__Actions {
             }
             108 => {
 
-                let __sym0 = __pop_Variant7(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant7(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = match super::__action22::<>(arena, control, __sym0) {
@@ -2416,9 +2418,9 @@ mod __parse__Actions {
             110 => {
 
                 assert!(__symbols.len() >= 3);
-                let __sym2 = __pop_Variant2(__symbols);
-                let __sym1 = __pop_Variant2(__symbols);
-                let __sym0 = __pop_Variant11(__symbols);
+                let ::core::result::Result::Ok(__sym2) = __pop_Variant2(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant2(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant11(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym2.2.clone();
                 let __nt = match super::__action4::<>(arena, control, __sym0, __sym1, __sym2) {
@@ -2437,8 +2439,8 @@ mod __parse__Actions {
             113 => {
 
                 assert!(__symbols.len() >= 2);
-                let __sym1 = __pop_Variant2(__symbols);
-                let __sym0 = __pop_Variant2(__symbols);
+                let ::core::result::Result::Ok(__sym1) = __pop_Variant2(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant2(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym1.2.clone();
                 let __nt = match super::__action3::<>(arena, control, __sym0, __sym1) {
@@ -2453,7 +2455,7 @@ mod __parse__Actions {
             }
             115 => {
 
-                let __sym0 = __pop_Variant2(__symbols);
+                let ::core::result::Result::Ok(__sym0) = __pop_Variant2(__symbols);
                 let __start = __sym0.0.clone();
                 let __end = __sym0.2.clone();
                 let __nt = super::__action0::<>(arena, control, __sym0);
@@ -2462,7 +2464,7 @@ mod __parse__Actions {
             _ => panic!("invalid action code {__action}")
         };
         let __states_len = __states.len();
-        __states.truncate(__states_len - __pop_states);
+        __states.truncate(__states_len.wrapping_sub(__pop_states));
         let __state = *__states.last().unwrap();
         let __next_state = __goto(__state, __nonterminal);
         __states.push(__next_state);
@@ -2477,56 +2479,56 @@ mod __parse__Actions {
     fn __pop_Variant11<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, (), usize)
+    ) -> ::core::result::Result<(usize, (), usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant11(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant10<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, (ActionList, ClassIdList), usize)
+    ) -> ::core::result::Result<(usize, (ActionList, ClassIdList), usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant10(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant8<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, (String, Vec<Action>), usize)
+    ) -> ::core::result::Result<(usize, (String, Vec<Action>), usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant8(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant3<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, Action, usize)
+    ) -> ::core::result::Result<(usize, Action, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant3(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant2<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, ActionList, usize)
+    ) -> ::core::result::Result<(usize, ActionList, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant2(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant6<
@@ -2554,78 +2556,78 @@ mod __parse__Actions {
     fn __pop_Variant12<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, Relation, usize)
+    ) -> ::core::result::Result<(usize, Relation, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant12(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant1<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, String, usize)
+    ) -> ::core::result::Result<(usize, String, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant1(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant0<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, Tok, usize)
+    ) -> ::core::result::Result<(usize, Tok, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant0(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant7<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, Vec<Action>, usize)
+    ) -> ::core::result::Result<(usize, Vec<Action>, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant7(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant4<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, Vec<String>, usize)
+    ) -> ::core::result::Result<(usize, Vec<String>, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant4(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant13<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, crate::diagrams::class::RelationData, usize)
+    ) -> ::core::result::Result<(usize, crate::diagrams::class::RelationData, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant13(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __pop_Variant9<
     >(
         __symbols: &mut alloc::vec::Vec<(usize,__Symbol<>,usize)>
-    ) -> (usize, i32, usize)
+    ) -> ::core::result::Result<(usize, i32, usize), ::core::convert::Infallible>
      {
-        match __symbols.pop() {
+        ::core::result::Result::Ok(match __symbols.pop() {
             Some((__l, __Symbol::Variant9(__v), __r)) => (__l, __v, __r),
             _ => __symbol_type_mismatch()
-        }
+        })
     }
 
     fn __reduce0<
@@ -2639,10 +2641,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant2(__symbols);
-        let __sym2 = __pop_Variant11(__symbols);
-        let __sym1 = __pop_Variant0(__symbols);
-        let __sym0 = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant2(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant11(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action1::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -2661,10 +2663,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action34::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -2683,9 +2685,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant4(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action29::<>(arena, control, __sym0, __sym1, __sym2);
@@ -2703,7 +2705,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant4(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action77::<>(arena, control, __sym0);
@@ -2742,9 +2744,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action39::<>(arena, control, __sym0, __sym1, __sym2);
@@ -2763,9 +2765,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action26::<>(arena, control, __sym0, __sym1, __sym2);
@@ -2783,7 +2785,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action83::<>(arena, control, __sym0);
@@ -2822,12 +2824,12 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 6);
-        let __sym5 = __pop_Variant4(__symbols);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym5) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym5.2.clone();
         let __nt = super::__action115::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5);
@@ -2846,11 +2848,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action116::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -2869,11 +2871,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action117::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -2892,10 +2894,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action118::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -2914,11 +2916,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action119::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -2937,10 +2939,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action120::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -2959,10 +2961,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action121::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -2981,9 +2983,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant4(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action122::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3002,11 +3004,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action123::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3025,10 +3027,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action124::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3047,10 +3049,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action125::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3069,9 +3071,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action126::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3090,10 +3092,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action127::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3112,9 +3114,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action128::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3133,9 +3135,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action129::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3154,8 +3156,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action130::<>(arena, control, __sym0, __sym1);
@@ -3174,12 +3176,12 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 6);
-        let __sym5 = __pop_Variant4(__symbols);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym5) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym5.2.clone();
         let __nt = super::__action131::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5);
@@ -3198,11 +3200,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action132::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3221,11 +3223,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action133::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3244,10 +3246,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action134::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3266,11 +3268,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant4(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action135::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3289,10 +3291,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action136::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3311,10 +3313,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant4(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action137::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3333,9 +3335,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant4(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action138::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3354,11 +3356,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action139::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3377,10 +3379,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action140::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3399,10 +3401,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action141::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3421,9 +3423,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action142::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3442,10 +3444,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action143::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3464,9 +3466,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action144::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3485,9 +3487,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action145::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3506,8 +3508,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action146::<>(arena, control, __sym0, __sym1);
@@ -3526,9 +3528,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action40::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3547,10 +3549,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action41::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3569,10 +3571,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action42::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3591,11 +3593,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action43::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3614,10 +3616,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action44::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3636,11 +3638,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action45::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3659,11 +3661,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action46::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3682,12 +3684,12 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 6);
-        let __sym5 = __pop_Variant1(__symbols);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym5) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym5.2.clone();
         let __nt = super::__action47::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5);
@@ -3706,9 +3708,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action48::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3727,10 +3729,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action49::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3749,10 +3751,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action50::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -3771,11 +3773,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action51::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3794,11 +3796,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action52::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -3817,12 +3819,12 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 6);
-        let __sym5 = __pop_Variant1(__symbols);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym5) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym5.2.clone();
         let __nt = super::__action53::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4, __sym5);
@@ -3841,9 +3843,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action37::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3862,8 +3864,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action28::<>(arena, control, __sym0, __sym1);
@@ -3881,7 +3883,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action79::<>(arena, control, __sym0);
@@ -3920,9 +3922,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant0(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action27::<>(arena, control, __sym0, __sym1, __sym2);
@@ -3940,7 +3942,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action81::<>(arena, control, __sym0);
@@ -3978,7 +3980,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action75::<>(arena, control, __sym0);
@@ -3996,7 +3998,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action76::<>(arena, control, __sym0);
@@ -4014,7 +4016,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action32::<>(arena, control, __sym0);
@@ -4033,8 +4035,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action33::<>(arena, control, __sym0, __sym1);
@@ -4073,8 +4075,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant4(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant4(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action31::<>(arena, control, __sym0, __sym1);
@@ -4092,7 +4094,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant2(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant2(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action61::<>(arena, control, __sym0);
@@ -4130,7 +4132,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant11(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action58::<>(arena, control, __sym0);
@@ -4169,8 +4171,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant11(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action7::<>(arena, control, __sym0, __sym1);
@@ -4189,8 +4191,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant11(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action8::<>(arena, control, __sym0, __sym1);
@@ -4209,9 +4211,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action35::<>(arena, control, __sym0, __sym1, __sym2);
@@ -4230,8 +4232,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action36::<>(arena, control, __sym0, __sym1);
@@ -4250,9 +4252,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant9(__symbols);
-        let __sym1 = __pop_Variant9(__symbols);
-        let __sym0 = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant9(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action66::<>(arena, control, __sym0, __sym1, __sym2);
@@ -4271,8 +4273,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant9(__symbols);
-        let __sym0 = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant9(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action67::<>(arena, control, __sym0, __sym1);
@@ -4291,8 +4293,8 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 2);
-        let __sym1 = __pop_Variant9(__symbols);
-        let __sym0 = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant9(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym1.2.clone();
         let __nt = super::__action68::<>(arena, control, __sym0, __sym1);
@@ -4310,7 +4312,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant9(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant9(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action69::<>(arena, control, __sym0);
@@ -4329,9 +4331,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant12(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant12(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action62::<>(arena, control, __sym0, __sym1, __sym2);
@@ -4350,10 +4352,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant12(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant12(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action63::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -4372,10 +4374,10 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 4);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant12(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant12(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym3.2.clone();
         let __nt = super::__action64::<>(arena, control, __sym0, __sym1, __sym2, __sym3);
@@ -4394,11 +4396,11 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 5);
-        let __sym4 = __pop_Variant1(__symbols);
-        let __sym3 = __pop_Variant1(__symbols);
-        let __sym2 = __pop_Variant12(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym4) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym3) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant12(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant1(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym4.2.clone();
         let __nt = super::__action65::<>(arena, control, __sym0, __sym1, __sym2, __sym3, __sym4);
@@ -4416,7 +4418,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action70::<>(arena, control, __sym0);
@@ -4434,7 +4436,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action71::<>(arena, control, __sym0);
@@ -4452,7 +4454,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action72::<>(arena, control, __sym0);
@@ -4470,7 +4472,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action73::<>(arena, control, __sym0);
@@ -4488,7 +4490,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action74::<>(arena, control, __sym0);
@@ -4506,7 +4508,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant2(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant2(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action23::<>(arena, control, __sym0);
@@ -4524,7 +4526,7 @@ mod __parse__Actions {
     ) -> (usize, usize)
     {
 
-        let __sym0 = __pop_Variant11(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant11(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym0.2.clone();
         let __nt = super::__action5::<>(arena, control, __sym0);
@@ -4563,9 +4565,9 @@ mod __parse__Actions {
     {
 
         assert!(__symbols.len() >= 3);
-        let __sym2 = __pop_Variant1(__symbols);
-        let __sym1 = __pop_Variant1(__symbols);
-        let __sym0 = __pop_Variant0(__symbols);
+        let ::core::result::Result::Ok(__sym2) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym1) = __pop_Variant1(__symbols);
+        let ::core::result::Result::Ok(__sym0) = __pop_Variant0(__symbols);
         let __start = __sym0.0.clone();
         let __end = __sym2.2.clone();
         let __nt = super::__action38::<>(arena, control, __sym0, __sym1, __sym2);
@@ -5512,7 +5514,9 @@ fn __action60<
     (_, n, _): (usize, Action, usize),
 ) -> Result<(ActionList, ClassIdList),__lalrpop_util::ParseError<usize,Tok,crate::diagrams::class::LexError>>
 {
-    Ok((arena.push_actions(vec![n], control)?, ClassIdList::default()))
+    let push_actions = arena.push_actions(vec![n], control)?;
+
+    Ok((push_actions, ClassIdList::default()))
 }
 
 #[allow(unused_variables)]

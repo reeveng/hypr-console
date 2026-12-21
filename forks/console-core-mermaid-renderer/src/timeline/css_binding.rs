@@ -9,7 +9,6 @@ pub(crate) struct TimelineSectionCssBinding {
     source_inverse_present: bool,
 }
 
-/// Operation-owned visual inputs, including browser CSS and absent gradient stops.
 #[derive(Debug)]
 pub(crate) struct TimelineCssBinding {
     pub(crate) is_redux_theme: bool,

@@ -2,9 +2,6 @@
 
 use crate::model::{LayoutNode, LayoutPoint};
 
-/// Mirrors the two-center path through `sanitizeElkEdgePoints` in the pinned ELK renderer.
-/// This derived geometry must not replace the raw provider route: empty sections differ
-/// from two real points and select different curve and label behavior in the renderer.
 #[must_use]
 pub(crate) fn missing_rect_section_points(
     start: &LayoutNode,

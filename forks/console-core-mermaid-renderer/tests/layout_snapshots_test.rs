@@ -97,8 +97,6 @@ fn first_json_mismatch(expected: &JsonValue, actual: &JsonValue, path: &str) -> 
 }
 
 fn normalize_dynamic_fields(diagram_type: &str, v: &mut JsonValue) {
-    // Mermaid gitGraph auto-generates commit ids using random hex suffixes.
-    // Normalize these ids so snapshots are stable across runs.
     if diagram_type == "gitGraph" {
         let re = Regex::new(r"\b(\d+)-[0-9a-f]{7}\b").expect("gitGraph id regex must compile");
 
@@ -125,7 +123,6 @@ fn normalize_dynamic_fields(diagram_type: &str, v: &mut JsonValue) {
         return;
     }
 
-    // Mermaid block diagram auto-generates internal ids using random base36 suffixes.
     if diagram_type == "block" {
         let re = Regex::new(r"id-[a-z0-9]+-(\d+)").expect("block id regex must compile");
 
@@ -221,8 +218,6 @@ fn parser_only_layout_exclusions_use_exact_family_facts() {
     )));
 }
 
-// These committed snapshots use both optional layout engines. Reduced feature profiles have
-// independent capability and fallback tests rather than this complete-backend golden set.
 #[cfg(all(feature = "layout-elk", feature = "layout-cytoscape"))]
 #[test]
 fn fixtures_match_layout_golden_snapshots_when_present() {
@@ -245,7 +240,6 @@ fn fixtures_match_layout_golden_snapshots_when_present() {
         fixtures_root.display()
     );
 
-    // Keep time-dependent diagrams (e.g. Gantt) deterministic for fixtures.
     let engine = MermaidEngine::new()
         .with_site_config(legacy_init_theme_compat_config())
         .with_runtime_policy(runtime_policy);

@@ -9,7 +9,7 @@ use console_core_interprocess_communication::shared_memory::{
 };
 use console_core_time::Effect;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn keymap_file<Dependency: SealedMemoryProvider>(
   text: &str,
 ) -> impl Effect<(OwnedFd, u64), io::Error, Dependency> {

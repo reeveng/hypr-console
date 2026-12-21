@@ -2,12 +2,9 @@
 //!
 //!     files-unzip ~/Downloads/WickedWhims.zip
 //!
-//! Off the panel and not in it, for the reason the pictures are: a mod is
-//! tens of megabytes of compressed package files and a panel that unpacked
-//! them where it draws would answer nothing until it was done.
-//! The card runs this as a task, says on the archive's row that it is
-//! unzipping while it does, and draws the folder again when it ends, so what
-//! arrived is on the screen without anyone asking for it.
+//! Files submits a background job with a fixed destination. On recovery an
+//! existing destination is a conflict, so a retry cannot publish another copy.
+//! Direct invocations still choose an available name alongside the archive.
 //!
 //! The unpacking happens into a hidden folder beside the archive and the
 //! result is renamed into place, which is one rename rather than a folder that
@@ -68,13 +65,28 @@ fn archive(words: &[String]) -> Result<PathBuf, ValidationError> {
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
 
-  let archive = match archive(&words) {
-    Ok(archive) => archive,
-    Err(refusal) => {
-      let Ok(code) = refusal.print();
+  use console_operating_system_linux::program_runtime::background_job::queue::WORKER;
+  let (archive, fixed) = match (words.first().map(String::as_str), words.as_slice()) {
+    (Some(WORKER), [_, source, destination]) => {
+      let path = PathBuf::from(source);
+      let into = PathBuf::from(destination);
 
-      return ExitCode::from(code);
+      match (path.parent(), into.parent(), into.file_name()) {
+        (Some(parent), Some(other), Some(_)) => match parent.cmp(other) {
+          std::cmp::Ordering::Equal => (path, Some(into)),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return ExitCode::FAILURE,
+        },
+        _ => return ExitCode::FAILURE,
+      }
     }
+    _ => match archive(&words) {
+      Ok(archive) => (archive, None),
+      Err(refusal) => {
+        let Ok(code) = refusal.print();
+
+        return ExitCode::from(code);
+      }
+    },
   };
 
   let holding = match archive.parent().map(Path::to_path_buf) {
@@ -94,6 +106,7 @@ fn main() -> ExitCode {
   };
   let Ok(unpacked) = unpacked(
     Source {
+      fixed: fixed.as_deref(),
       archive: &archive,
       name: named,
       folder: &holding,
@@ -105,6 +118,7 @@ fn main() -> ExitCode {
 }
 
 struct Source<'a> {
+  fixed: Option<&'a Path>,
   archive: &'a Path,
   name: &'a str,
   folder: &'a Path,
@@ -185,13 +199,19 @@ fn perform<E: std::fmt::Display>(
       source,
       destination,
     } => {
+      let target = match archive.fixed {
+        Some(fixed) => fixed,
+        None => &destination,
+      };
       let outcome = match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
-        &source,
-        &destination,
+        &source, target,
       )) {
         Ok(()) => Renamed::Published,
         Err(fault) => match fault.kind().cmp(&ErrorKind::AlreadyExists) {
-          core::cmp::Ordering::Equal => Renamed::Occupied,
+          core::cmp::Ordering::Equal => match archive.fixed {
+            None => Renamed::Occupied,
+            Some(path) => Renamed::Failed(format!("{} already exists", path.display())),
+          },
           core::cmp::Ordering::Less | core::cmp::Ordering::Greater => {
             Renamed::Failed(format!("{}: {fault}", destination.display()))
           }
@@ -329,6 +349,7 @@ mod tests {
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
     let Ok(code) = unpacked(
       Source {
+        fixed: None,
         archive: Path::new("Archive.zip"),
         name: "Archive.zip",
         folder: &scratch,

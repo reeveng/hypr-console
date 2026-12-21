@@ -49,7 +49,7 @@ impl<'line> Frame<'line> {
 
     (named == protocol.0)
       .then_some(())
-      .ok_or_else(|| InvalidFrame::Protocol)?;
+      .ok_or(InvalidFrame::Protocol)?;
 
     let version = number(words.next())?;
     let code = number(words.next())?;

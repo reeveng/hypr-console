@@ -95,7 +95,11 @@ where
 {
   let pending = pin!(step(state));
 
-  AsyncIteration { pending, step: &step }.await
+  AsyncIteration {
+    pending,
+    step: &step,
+  }
+  .await
 }
 
 struct AsyncIteration<'step, Next, Advance> {

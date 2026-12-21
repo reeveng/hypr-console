@@ -60,7 +60,7 @@ impl PipeService for LocalPipes {
 pub struct TimedPipe(OwnedFd);
 
 impl TimedPipe {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: PipeService>(
     writer: OwnedFd,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -71,7 +71,7 @@ impl TimedPipe {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn write_some<Dependency: PipeService>(
     &self,
     bytes: &[u8],
@@ -162,7 +162,7 @@ pub enum PipeReady {
 }
 
 impl TimedReadPipe {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: PipeService>(
     reader: OwnedFd,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -173,7 +173,7 @@ impl TimedReadPipe {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read_some<Dependency: PipeService>(
     &self,
     bytes: &mut [u8],
@@ -195,7 +195,7 @@ impl TimedReadPipe {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read_until<'buffer, Dependency: PipeService>(
     &self,
     bytes: &'buffer mut [u8],
@@ -246,7 +246,7 @@ impl TimedReadPipe {
       .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_readable<Dependency: PipeService>(
     &self,
     duration: Duration,
@@ -254,7 +254,7 @@ impl TimedReadPipe {
     move |pipes: &mut Dependency| pipes.wait(&mut [PollFd::new(&self.0, PollFlags::IN)], duration)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn ready_with<Dependency: PipeService>(
     &self,
     second: &Self,

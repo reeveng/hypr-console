@@ -43,18 +43,16 @@ pub(crate) fn parse(boxes: &mut ImageBoxes, data: &[u8]) -> Result<()> {
     definitions.push(ChannelDefinition {
       channel_index,
       channel_type: {
-        let checked_value_2 = (match ChannelType::from_raw(channel_type) {
+        (match ChannelType::from_raw(channel_type) {
           Ok(value) => value,
         })
-        .ok_or(FormatError::InvalidBox)?;
-        checked_value_2
+        .ok_or(FormatError::InvalidBox)?
       },
       _association: {
-        let checked_value_3 = (match ChannelAssociation::from_raw(association) {
+        (match ChannelAssociation::from_raw(association) {
           Ok(value) => value,
         })
-        .ok_or(FormatError::InvalidBox)?;
-        checked_value_3
+        .ok_or(FormatError::InvalidBox)?
       },
     });
   }

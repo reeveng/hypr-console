@@ -67,7 +67,8 @@ impl StateDb {
     }
 
     fn generate_id(&mut self) -> String {
-        self.generated_id_cnt += 1;
+        match (1, &mut self.generated_id_cnt) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let cnt = self.generated_id_cnt as u64;
 
 
@@ -96,7 +97,7 @@ impl StateDb {
             while v > 0 {
                 let rem = ::core::primitive::u64::wrapping_rem(v, 36) as usize;
                 v = ::core::primitive::u64::wrapping_div(v, 36);
-                i -= 1;
+                i = i.wrapping_sub(1);
                 buf[i] = DIGITS[rem];
             }
 
@@ -106,10 +107,10 @@ impl StateDb {
         let mut mid = to_base36(x);
 
         if mid.len() < 12 {
-            let pad = "0".repeat(12 - mid.len());
+            let pad = "0".repeat((::core::num::Wrapping(12) - ::core::num::Wrapping(mid.len())).0);
             mid = format!("{pad}{mid}");
         } else if mid.len() > 12 {
-            mid = mid[mid.len() - 12..].to_string();
+            mid = mid[mid.len().wrapping_sub(12)..].to_string();
         }
 
         format!("id-{mid}-{}", self.generated_id_cnt)
@@ -194,7 +195,8 @@ impl StateDb {
                 continue;
             };
 
-            *index += 1;
+            match (1, &mut *index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let child = match stmt {
                 StateStatement::Relation(relation) => {
                     Self::translate_state_ref(parent, &mut relation.state1, true);
@@ -474,17 +476,23 @@ impl StateDb {
         meta: &SourcePresentationMetadata,
         control: &OperationControl,
     ) -> OperationControlResult<Result<StateDiagramRenderModel>> {
-        match self.into_canonical_model_controlled(
+        let canonical_model_controlled = self.into_canonical_model_controlled(
             &meta.diagram_type,
             meta.effective_config.as_config(),
             true,
             control,
-        )? {
-            Ok(construction) => Ok(Ok(super::render_model::into_render_model(
-                construction,
-                meta.effective_config.as_config(),
-                control,
-            )?)),
+        )?;
+
+        match canonical_model_controlled {
+            Ok(construction) => {
+                let render_model = super::render_model::into_render_model(
+                    construction,
+                    meta.effective_config.as_config(),
+                    control,
+                )?;
+
+                Ok(Ok(render_model))
+            }
             Err(error) => Ok(Err(error)),
         }
     }
@@ -1059,7 +1067,8 @@ fn build_state_graph(
                 continue;
             };
 
-            frame.index += 1;
+            match (1, &mut frame.index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let parent = frame.parent;
             let alt_flag = frame.alt_flag;
 
@@ -1096,7 +1105,8 @@ fn build_state_graph(
                         classes: CSS_EDGE.to_string(),
                         label: edge_label,
                     });
-                    *ctx.graph_item_count += 1;
+
+                    match (1, &mut *ctx.graph_item_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
                 _ => {}
             }
@@ -1134,7 +1144,9 @@ fn build_state_graph(
         }
 
         let slot = *next_color_index;
-        *next_color_index += 1;
+
+        match (1, &mut *next_color_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let effective = (!user_styled).then_some(slot);
         container_color_index.insert(item_id.to_string(), effective);
         effective
@@ -1451,7 +1463,8 @@ fn build_state_graph(
                 classes: CSS_EDGE_NOTE_EDGE.to_string(),
                 label: String::new(),
             });
-            *ctx.graph_item_count += 1;
+
+            match (1, &mut *ctx.graph_item_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             upsert_node_typed(
                 ctx.nodes,

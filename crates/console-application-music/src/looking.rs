@@ -71,7 +71,7 @@ pub struct FileRevision {
 }
 
 impl FileRevision {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn of<Dependency: FileSystem>(path: &Path) -> impl Effect<Option<Self>, Never, Dependency> {
     use std::os::unix::fs::MetadataExt;
 
@@ -199,7 +199,7 @@ pub fn under<Source>(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn songs<'request, Dependency: FileSystem>(
   folder: &'request Path,
   known: &'request [Song],
@@ -268,7 +268,7 @@ pub fn at(cache: &Path) -> Result<PathBuf, Never> {
   Ok(cache.join("console").join("music").join(CATALOG_FILE))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn lock_catalog<Dependency: FileSystem + Writer>(
   cache: &Path,
 ) -> impl Effect<std::fs::File, std::io::Error, Dependency> {
@@ -281,7 +281,7 @@ pub fn lock_catalog<Dependency: FileSystem + Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Vec<Song>, Never, Dependency> {
   move |files: &mut Dependency| read_catalog(at, files)
 }
@@ -397,6 +397,10 @@ impl<'de> Visitor<'de> for SongsVisitor {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
+#[allow(
+  clippy::large_enum_variant,
+  reason = "the index holds a contiguous sequence of song records and only uses the other variant to skip invalid entries"
+)]
 enum IndexedSong {
   Song(SongRecord),
   Other(IgnoredAny),

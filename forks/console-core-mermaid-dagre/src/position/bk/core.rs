@@ -16,28 +16,28 @@ use super::util::{SepNodeMetrics, sep, sep_metrics, width};
 pub type Conflicts = BTreeMap<String, BTreeSet<String>>;
 
 pub fn add_conflict(conflicts: &mut Conflicts, v: &str, w: &str) {
-    let (v, w) = match {
+    let (v_2, w_2) = match {
         ::core::primitive::bool::then_some(v <= w, ())
     } {
         ::core::option::Option::Some(()) => { (v, w) },
         ::core::option::Option::None => { (w, v) },
     };
     conflicts
-        .entry(v.to_string())
+        .entry(v_2.to_string())
         .or_default()
-        .insert(w.to_string());
+        .insert(w_2.to_string());
 }
 
 #[must_use]
 pub fn has_conflict(conflicts: &Conflicts, v: &str, w: &str) -> bool {
-    let (v, w) = match {
+    let (v_2, w_2) = match {
         ::core::primitive::bool::then_some(v <= w, ())
     } {
         ::core::option::Option::Some(()) => { (v, w) },
         ::core::option::Option::None => { (w, v) },
     };
 
-    match conflicts.get(v).map(|m| m.contains(w)) {
+    match conflicts.get(v_2).map(|m| m.contains(w_2)) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => false,
     }
@@ -83,7 +83,7 @@ fn type2_conflict_bounds(
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => -1,
                 });
-                boundary_index += 1;
+                boundary_index = ::core::primitive::usize::wrapping_add(boundary_index, 1);
             },
             ::core::option::Option::None => {},
         }
@@ -92,22 +92,22 @@ fn type2_conflict_bounds(
     }
 
     let mut upper = north_len;
-    let mut boundary_index = boundaries.len();
+    let mut boundary_index_2 = boundaries.len();
 
     for south_index in (0..south_len).rev() {
         bounds[south_index].upper = upper;
 
         match {
-            ::core::primitive::bool::then_some(boundary_index > 0 && boundaries[boundary_index - 1].south_index == south_index, ())
+            ::core::primitive::bool::then_some(boundary_index_2 > 0 && boundaries[boundary_index_2.wrapping_sub(1)].south_index == south_index, ())
         } {
             ::core::option::Option::Some(()) => {
-                boundary_index -= 1;
-                let boundary_upper = match boundaries[boundary_index].north_order {
+                boundary_index_2 = boundary_index_2.wrapping_sub(1);
+                let boundary_upper = match boundaries[boundary_index_2].north_order {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => -1,
                 };
-                // Upstream repeatedly scans the remaining suffix through `north.length`, so a later
-                // border can only narrow that cap.
+
+
                 upper = north_len.min(boundary_upper);
             },
             ::core::option::Option::None => {},
@@ -161,7 +161,7 @@ pub fn find_type1_conflicts(
     }
 
     for i in 1..layering.len() {
-        let prev_layer = &layering[i - 1];
+        let prev_layer = &layering[i.wrapping_sub(1)];
         let layer = &layering[i];
 
         let mut k0: usize = 0;
@@ -173,7 +173,7 @@ pub fn find_type1_conflicts(
             let w = find_other_inner_segment_node(g, v);
             let k1 = match w
                 .as_deref()
-                .and_then(|w| g.node(w))
+                .and_then(|w_2| g.node(w_2))
                 .and_then(|n| n.order) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => prev_layer_len,
@@ -183,7 +183,7 @@ pub fn find_type1_conflicts(
                 ::core::primitive::bool::then_some(w.is_some() || last_node == Some(v.as_str()), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    for scan_node in layer.iter().skip(scan_pos).take(idx + 1 - scan_pos) {
+                    for scan_node in layer.iter().skip(scan_pos).take((::core::num::Wrapping(idx.wrapping_add(1)) - ::core::num::Wrapping(scan_pos)).0) {
                         let scan_dummy = match g
                             .node(scan_node)
                             .map(|n| n.dummy.is_some()) {
@@ -216,7 +216,7 @@ pub fn find_type1_conflicts(
                         });
                     }
 
-                    scan_pos = idx + 1;
+                    scan_pos = idx.wrapping_add(1);
                     k0 = k1;
                 },
                 ::core::option::Option::None => {},
@@ -242,7 +242,7 @@ pub fn find_type2_conflicts(
     }
 
     for i in 1..layering.len() {
-        let north = &layering[i - 1];
+        let north = &layering[i.wrapping_sub(1)];
         let south = &layering[i];
         let mut boundaries = Vec::new();
 
@@ -266,7 +266,7 @@ pub fn find_type2_conflicts(
                     Some(u) => {
                         boundaries.push(Type2Boundary {
                             south_index,
-                            north_order: g.node(u).and_then(|n| n.order).map(|n| n as isize),
+                            north_order: g.node(u).and_then(|n| n.order).map(|n| ::core::primitive::usize::cast_signed(n)),
                         });
                     },
                     ::core::option::Option::None => {},
@@ -274,9 +274,9 @@ pub fn find_type2_conflicts(
             }
         }
 
-        let bounds = type2_conflict_bounds(south.len(), north.len() as isize, &boundaries);
+        let bounds = type2_conflict_bounds(south.len(), north.len().cast_signed(), &boundaries);
 
-        'inner_for_2: for (v, bounds) in south.iter().zip(bounds) {
+        'inner_for_2: for (v, bounds_2) in south.iter().zip(bounds) {
             match {
                 ::core::primitive::bool::then_some(g.node(v).and_then(|node| node.dummy.as_deref()).is_none(), ())
             } {
@@ -300,13 +300,13 @@ pub fn find_type2_conflicts(
                     ::core::primitive::bool::then_some(u_node.dummy.is_some(), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        let u_order = (match u_node.order {
+                        let u_order = ::core::primitive::usize::cast_signed(match u_node.order {
                             ::core::option::Option::Some(option_value) => option_value,
                             ::core::option::Option::None => 0,
-                        }) as isize;
+                        });
 
                         match {
-                            ::core::primitive::bool::then_some(u_order < bounds.lower || u_order > bounds.upper, ())
+                            ::core::primitive::bool::then_some(u_order < bounds_2.lower || u_order > bounds_2.upper, ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 add_conflict(&mut conflicts, u, v);
@@ -391,16 +391,16 @@ where
                 ::core::option::Option::None => usize::MAX,
             });
 
-            let mp = (ws.len() - 1) as f64 / 2.0;
+            let mp = ws.len().wrapping_sub(1) as f64 / 2.0;
             let i0 = mp.floor() as usize;
             let i1 = mp.ceil() as usize;
 
-            for w in ws.iter().take(i1 + 1).skip(i0) {
+            for w in ws.iter().take(i1.wrapping_add(1)).skip(i0) {
                 let v_align = align.get(v).cloned().unwrap_or_else(|| v.clone());
-                let w_pos = (match pos.get(w).copied() {
+                let w_pos = ::core::primitive::usize::cast_signed(match pos.get(w).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => usize::MAX,
-                }) as isize;
+                });
 
                 match {
                     ::core::primitive::bool::then_some(v_align == *v && prev_idx < w_pos && !has_conflict(conflicts, v, w), ())
@@ -483,11 +483,11 @@ const ORIENTATIONS: [Orientation; 4] = [
 ];
 
 enum NeighborOrder {
-    // Every directional neighbor set belongs to one adjacent layer with unique positions, so the
-    // Dagre stable-sort result can be materialized once and reversed by index when required.
+
+
     Preordered,
-    // Mixed layers or repeated layering occurrences make Dagre's orientation-local position map
-    // and stable tie order observable, so retain the exact per-orientation fallback.
+
+
     StableSortFallback {
         positions: Vec<usize>,
         scratch: Vec<usize>,
@@ -512,7 +512,7 @@ impl NeighborOrder {
                 ::core::primitive::bool::then_some(orientation.reverse_layers, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    layering.len() - 1 - layer_offset
+                    layering.len().wrapping_sub(1).wrapping_sub(layer_offset)
                 },
                 ::core::option::Option::None => {
                     layer_offset
@@ -525,7 +525,7 @@ impl NeighborOrder {
                     ::core::primitive::bool::then_some(orientation.reverse_inner, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        layer[layer.len() - 1 - order]
+                        layer[layer.len().wrapping_sub(1).wrapping_sub(order)]
                     },
                     ::core::option::Option::None => {
                         *layer_element
@@ -545,8 +545,8 @@ impl NeighborOrder {
     ) -> [Option<(usize, usize)>; 2] {
         debug_assert!(!neighbors.is_empty());
 
-        let lower_median = (neighbors.len() - 1) / 2;
-        let upper_median = neighbors.len() / 2;
+        let lower_median = neighbors.len().wrapping_sub(1).wrapping_div(2);
+        let upper_median = neighbors.len().wrapping_div(2);
 
         match self {
             Self::Preordered => {
@@ -555,7 +555,7 @@ impl NeighborOrder {
                         ::core::primitive::bool::then_some(orientation.reverse_inner, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            neighbors[neighbors.len() - 1 - index]
+                            neighbors[neighbors.len().wrapping_sub(1).wrapping_sub(index)]
                         },
                         ::core::option::Option::None => {
                             neighbors[index]
@@ -566,7 +566,7 @@ impl NeighborOrder {
                         ::core::primitive::bool::then_some(orientation.reverse_inner, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            layering[node.layer_index].len() - 1 - node.forward_position
+                            layering[node.layer_index].len().wrapping_sub(1).wrapping_sub(node.forward_position)
                         },
                         ::core::option::Option::None => {
                             node.forward_position
@@ -615,8 +615,8 @@ fn local_sort_work(degree: usize) -> Result<usize, WorkError> {
         ::core::cmp::Ordering::Greater => {},
     }
 
-    // Each vertical-alignment sort is local to one node's adjacency list. There is no graph-wide
-    // node or edge sort in BK positioning.
+
+
     checked_mul(degree, ceil_log2(degree))
 }
 
@@ -666,9 +666,9 @@ fn layered_adjacency_work(
 }
 
 enum GraphToLocal {
-    // A dense table is faster on the canonical graph, where participating graph indices are
-    // contiguous. Never allocate it when tombstones make the index span larger than the live
-    // participating entry budget.
+
+
+
     Dense(Vec<usize>),
     Sparse(HashMap<usize, usize>),
 }
@@ -766,8 +766,8 @@ impl<'a> BkWorkspace<'a> {
                 g.edge_slot_count()
             },
             ::core::option::Option::None => {
-                // The slot-backed scan visits every tombstone once, then processes each live edge for
-                // its second undirected endpoint.
+
+
                 checked_add(g.edge_slot_count(), g.edge_count())?
             },
         };
@@ -782,8 +782,8 @@ impl<'a> BkWorkspace<'a> {
             )?,
         )?;
 
-        // Graphlib can retain a wide slot span outside this layout operation. Bound the dense
-        // lookup table to live nodes actually named by the source layering.
+
+
         let mut required_graph_slots = 0usize;
         let mut layering: Vec<Vec<usize>> = Vec::with_capacity(source_layering.len());
 
@@ -900,8 +900,8 @@ impl<'a> BkWorkspace<'a> {
             'inner_for_2: for (position, graph_ix) in layer.iter_mut().enumerate() {
                 match graph_to_local.get(*graph_ix) {
                     Some(local_ix) => {
-                        // Repeated layering occurrences make orientation-specific stable tie order
-                        // observable. Preserve Dagre's per-orientation stable-sort path in that case.
+
+
                         can_preorder_neighbors = false;
                         *graph_ix = local_ix;
                         continue 'inner_for_2;
@@ -951,15 +951,15 @@ impl<'a> BkWorkspace<'a> {
             ::core::primitive::bool::then_some(g.is_directed(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // Graphlib exposes predecessor and successor *nodes*, not edge instances. Named
-                // parallel edges therefore contribute one BK neighbor even though the slot-backed
-                // scan still visits and charges every edge slot.
+
+
+
                 let mut seen_adjacencies: HashSet<(usize, usize)> = HashSet::default();
                 g.for_each_edge_ix(|from_graph_ix, to_graph_ix, _, _| {
                     let to_local = graph_to_local
                         .get(to_graph_ix)
                         .filter(|&ix| ix < node_count);
-                    let to_local = match to_local {
+                    let to_local_2 = match to_local {
                         Some(matched_to_local) => matched_to_local,
                         ::core::option::Option::None => return,
                     };
@@ -978,57 +978,57 @@ impl<'a> BkWorkspace<'a> {
                         .filter(|&ix| ix < node_count);
 
                     match {
-                        ::core::primitive::bool::then_some(!saw_predecessor[to_local], ())
+                        ::core::primitive::bool::then_some(!saw_predecessor[to_local_2], ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            saw_predecessor[to_local] = true;
-                            first_predecessor[to_local] = from_local;
+                            saw_predecessor[to_local_2] = true;
+                            first_predecessor[to_local_2] = from_local;
                         },
                         ::core::option::Option::None => {},
                     }
 
                     let from_is_dummy = from_local
-                        .map(|from_local| nodes[from_local].metrics.is_dummy)
+                        .map(|from_local_2| nodes[from_local_2].metrics.is_dummy)
                         .unwrap_or_else(|| {
                             g.node_label_by_ix(from_graph_ix)
                                 .is_some_and(|label| label.dummy.is_some())
                         });
 
                     match {
-                        ::core::primitive::bool::then_some(from_is_dummy && !saw_dummy_predecessor[to_local], ())
+                        ::core::primitive::bool::then_some(from_is_dummy && !saw_dummy_predecessor[to_local_2], ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            saw_dummy_predecessor[to_local] = true;
-                            first_dummy_predecessor[to_local] = from_local;
+                            saw_dummy_predecessor[to_local_2] = true;
+                            first_dummy_predecessor[to_local_2] = from_local;
                         },
                         ::core::option::Option::None => {},
                     }
 
                     match from_local {
-                        Some(from_local) => {
-                            let from_layer = nodes[from_local].layer_index;
-                            let to_layer = nodes[to_local].layer_index;
+                        Some(from_local_3) => {
+                            let from_layer = nodes[from_local_3].layer_index;
+                            let to_layer = nodes[to_local_2].layer_index;
                             let adjacent = from_layer.abs_diff(to_layer) == 1;
                             let predecessor_layer_ok =
-                                record_neighbor_layer(&mut predecessor_layers[to_local], from_layer);
+                                record_neighbor_layer(&mut predecessor_layers[to_local_2], from_layer);
                             let successor_layer_ok =
-                                record_neighbor_layer(&mut successor_layers[from_local], to_layer);
+                                record_neighbor_layer(&mut successor_layers[from_local_3], to_layer);
                             can_preorder_neighbors &=
                                 adjacent && predecessor_layer_ok && successor_layer_ok;
                             record_local_sort_entry(
                                 &mut predecessor_sort_work_acc,
-                                predecessors[to_local].len(),
+                                predecessors[to_local_2].len(),
                             );
                             record_local_sort_entry(
                                 &mut successor_sort_work_acc,
-                                successors[from_local].len(),
+                                successors[from_local_3].len(),
                             );
                             predecessor_entries_acc =
                                 predecessor_entries_acc.and_then(|total| checked_add(total, 1));
                             successor_entries_acc =
                                 successor_entries_acc.and_then(|total| checked_add(total, 1));
-                            predecessors[to_local].push(from_local);
-                            successors[from_local].push(to_local);
+                            predecessors[to_local_2].push(from_local_3);
+                            successors[from_local_3].push(to_local_2);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -1044,13 +1044,13 @@ impl<'a> BkWorkspace<'a> {
                         let node_local = graph_to_local
                             .get(node_graph_ix)
                             .filter(|&ix| ix < node_count);
-                        let node_local = match node_local {
+                        let node_local_2 = match node_local {
                             Some(matched_node_local) => matched_node_local,
                             ::core::option::Option::None => continue,
                         };
 
                         match {
-                            ::core::primitive::bool::then_some(!seen_neighbors[node_local].insert(neighbor_graph_ix), ())
+                            ::core::primitive::bool::then_some(!seen_neighbors[node_local_2].insert(neighbor_graph_ix), ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 continue;
@@ -1063,61 +1063,61 @@ impl<'a> BkWorkspace<'a> {
                             .filter(|&ix| ix < node_count);
 
                         match {
-                            ::core::primitive::bool::then_some(!saw_predecessor[node_local], ())
+                            ::core::primitive::bool::then_some(!saw_predecessor[node_local_2], ())
                         } {
                             ::core::option::Option::Some(()) => {
-                                saw_predecessor[node_local] = true;
-                                first_predecessor[node_local] = neighbor_local;
+                                saw_predecessor[node_local_2] = true;
+                                first_predecessor[node_local_2] = neighbor_local;
                             },
                             ::core::option::Option::None => {},
                         }
 
                         let neighbor_is_dummy = neighbor_local
-                            .map(|neighbor_local| nodes[neighbor_local].metrics.is_dummy)
+                            .map(|neighbor_local_2| nodes[neighbor_local_2].metrics.is_dummy)
                             .unwrap_or_else(|| {
                                 g.node_label_by_ix(neighbor_graph_ix)
                                     .is_some_and(|label| label.dummy.is_some())
                             });
 
                         match {
-                            ::core::primitive::bool::then_some(neighbor_is_dummy && !saw_dummy_predecessor[node_local], ())
+                            ::core::primitive::bool::then_some(neighbor_is_dummy && !saw_dummy_predecessor[node_local_2], ())
                         } {
                             ::core::option::Option::Some(()) => {
-                                saw_dummy_predecessor[node_local] = true;
-                                first_dummy_predecessor[node_local] = neighbor_local;
+                                saw_dummy_predecessor[node_local_2] = true;
+                                first_dummy_predecessor[node_local_2] = neighbor_local;
                             },
                             ::core::option::Option::None => {},
                         }
 
                         match neighbor_local {
-                            Some(neighbor_local) => {
-                                let node_layer = nodes[node_local].layer_index;
-                                let neighbor_layer = nodes[neighbor_local].layer_index;
+                            Some(neighbor_local_3) => {
+                                let node_layer = nodes[node_local_2].layer_index;
+                                let neighbor_layer = nodes[neighbor_local_3].layer_index;
                                 let adjacent = node_layer.abs_diff(neighbor_layer) == 1;
                                 let predecessor_layer_ok = record_neighbor_layer(
-                                    &mut predecessor_layers[node_local],
+                                    &mut predecessor_layers[node_local_2],
                                     neighbor_layer,
                                 );
                                 let successor_layer_ok = record_neighbor_layer(
-                                    &mut successor_layers[node_local],
+                                    &mut successor_layers[node_local_2],
                                     neighbor_layer,
                                 );
                                 can_preorder_neighbors &=
                                     adjacent && predecessor_layer_ok && successor_layer_ok;
                                 record_local_sort_entry(
                                     &mut predecessor_sort_work_acc,
-                                    predecessors[node_local].len(),
+                                    predecessors[node_local_2].len(),
                                 );
                                 record_local_sort_entry(
                                     &mut successor_sort_work_acc,
-                                    successors[node_local].len(),
+                                    successors[node_local_2].len(),
                                 );
                                 predecessor_entries_acc =
                                     predecessor_entries_acc.and_then(|total| checked_add(total, 1));
                                 successor_entries_acc =
                                     successor_entries_acc.and_then(|total| checked_add(total, 1));
-                                predecessors[node_local].push(neighbor_local);
-                                successors[node_local].push(neighbor_local);
+                                predecessors[node_local_2].push(neighbor_local_3);
+                                successors[node_local_2].push(neighbor_local_3);
                             },
                             ::core::option::Option::None => {},
                         }
@@ -1149,9 +1149,9 @@ impl<'a> BkWorkspace<'a> {
                     checked_add(predecessor_sort_work, successor_sort_work)?,
                 )?;
 
-                // With one occurrence per node and adjacent-layer neighbors, every position is unique.
-                // Dagre's stable ascending order can therefore be reused directly for left-biased
-                // orientations and traversed backwards for right-biased orientations.
+
+
+
                 for neighbors in &mut predecessors {
                     neighbors.sort_by_key(|&neighbor| nodes[neighbor].forward_position);
                 }
@@ -1250,17 +1250,20 @@ impl<'a> BkWorkspace<'a> {
             ::core::option::Option::None => {},
         }
 
-        charge_nonzero(work_control, self.conflict_work_units()?)?;
+        let conflict_work_units = self.conflict_work_units()?;
+        charge_nonzero(work_control, conflict_work_units)?;
         self.find_conflicts();
 
         for orientation in ORIENTATIONS {
+            let vertical_alignment_work_units = self.vertical_alignment_work_units(orientation)?;
             charge_nonzero(
                 work_control,
-                self.vertical_alignment_work_units(orientation)?,
+                vertical_alignment_work_units,
             )?;
             charge_nonzero(work_control, self.neighbor_sort_work_units(orientation))?;
             self.vertical_alignment(orientation);
-            charge_nonzero(work_control, self.horizontal_compaction_work_units()?)?;
+            let horizontal_compaction_work_units = self.horizontal_compaction_work_units()?;
+            charge_nonzero(work_control, horizontal_compaction_work_units)?;
             self.horizontal_compaction(orientation);
         }
 
@@ -1279,8 +1282,8 @@ impl<'a> BkWorkspace<'a> {
     }
 
     fn conflict_work_units(&self) -> Result<usize, WorkError> {
-        // Type-1 scans layering and predecessors once. Type-2 additionally builds and traverses
-        // its per-layer boundary intervals before its predecessor scan.
+
+
         checked_add(
             checked_mul(self.layer_entries, 4)?,
             checked_mul(self.predecessor_entries, 2)?,
@@ -1292,9 +1295,9 @@ impl<'a> BkWorkspace<'a> {
             ::core::primitive::bool::then_some(self.neighbor_order.is_preordered(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // Positions and stable neighbor order are operation-owned setup artifacts. Each
-                // orientation retains the root/alignment reset, node traversal, and up to two median
-                // probes per layering occurrence without rebuilding positions or adjacency scratch.
+
+
+
                 return checked_add(self.nodes.len(), checked_mul(self.layer_entries, 3)?);
             },
             ::core::option::Option::None => {},
@@ -1310,9 +1313,9 @@ impl<'a> BkWorkspace<'a> {
                 self.predecessor_entries
             },
         };
-        // One workspace reset, one position pass, one node pass, up to two median probes per
-        // layering occurrence, and the selected local adjacency entries. The k log k sort tranche
-        // is charged separately immediately before execution.
+
+
+
         checked_add(
             checked_add(self.nodes.len(), checked_mul(self.layer_entries, 4)?)?,
             directional_entries,
@@ -1353,8 +1356,8 @@ impl<'a> BkWorkspace<'a> {
     }
 
     fn horizontal_compaction_work_units(&self) -> Result<usize, WorkError> {
-        // Compaction builds and traverses a block graph from workspace nodes and adjacent layer
-        // pairs. Charge both materialization and traversal; it never sorts the complete edge set.
+
+
         checked_mul(
             checked_add(
                 checked_add(self.nodes.len(), self.layer_entries)?,
@@ -1388,7 +1391,7 @@ impl<'a> BkWorkspace<'a> {
 
     fn find_type1_conflicts(&mut self) {
         for layer_index in 1..self.layering.len() {
-            let prev_layer_len = self.layering[layer_index - 1].len();
+            let prev_layer_len = self.layering[layer_index.wrapping_sub(1)].len();
             let layer_len = self.layering[layer_index].len();
 
             match layer_len {
@@ -1415,7 +1418,7 @@ impl<'a> BkWorkspace<'a> {
                 };
 
                 match {
-                    ::core::primitive::bool::then_some(inner_segment.is_some() || index + 1 == layer_len, ())
+                    ::core::primitive::bool::then_some(inner_segment.is_some() || index.wrapping_add(1) == layer_len, ())
                 } {
                     ::core::option::Option::Some(()) => {
                         for scan_index in scan_pos..=index {
@@ -1441,7 +1444,7 @@ impl<'a> BkWorkspace<'a> {
                             }
                         }
 
-                        scan_pos = index + 1;
+                        scan_pos = index.wrapping_add(1);
                         k0 = k1;
                     },
                     ::core::option::Option::None => {},
@@ -1452,7 +1455,7 @@ impl<'a> BkWorkspace<'a> {
 
     fn find_type2_conflicts(&mut self) {
         for layer_index in 1..self.layering.len() {
-            let north_len = self.layering[layer_index - 1].len() as isize;
+            let north_len = self.layering[layer_index.wrapping_sub(1)].len().cast_signed();
             let south_len = self.layering[layer_index].len();
             let mut boundaries = Vec::new();
 
@@ -1474,13 +1477,13 @@ impl<'a> BkWorkspace<'a> {
 
                 boundaries.push(Type2Boundary {
                     south_index,
-                    north_order: self.nodes[u].order.map(|order| order as isize),
+                    north_order: self.nodes[u].order.map(|order| ::core::primitive::usize::cast_signed(order)),
                 });
             }
 
             let bounds = type2_conflict_bounds(south_len, north_len, &boundaries);
 
-            'inner_for_2: for (index, bounds) in bounds.into_iter().enumerate() {
+            'inner_for_2: for (index, bounds_2) in bounds.into_iter().enumerate() {
                 let v = self.layering[layer_index][index];
 
                 match {
@@ -1499,13 +1502,13 @@ impl<'a> BkWorkspace<'a> {
                         ::core::primitive::bool::then_some(self.nodes[u].metrics.is_dummy, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            let u_order = (match self.nodes[u].order {
+                            let u_order = ::core::primitive::usize::cast_signed(match self.nodes[u].order {
                                 ::core::option::Option::Some(option_value) => option_value,
                                 ::core::option::Option::None => 0,
-                            }) as isize;
+                            });
 
                             match {
-                                ::core::primitive::bool::then_some(u_order < bounds.lower || u_order > bounds.upper, ())
+                                ::core::primitive::bool::then_some(u_order < bounds_2.lower || u_order > bounds_2.upper, ())
                             } {
                                 ::core::option::Option::Some(()) => {
                                     self.add_conflict(u, v);
@@ -1526,7 +1529,7 @@ impl<'a> BkWorkspace<'a> {
             ::core::primitive::bool::then_some(orientation.reverse_layers, ())
         } {
             ::core::option::Option::Some(()) => {
-                self.layering.len() - 1 - index
+                (::core::num::Wrapping(self.layering.len().wrapping_sub(1)) - ::core::num::Wrapping(index)).0
             },
             ::core::option::Option::None => {
                 index
@@ -1542,7 +1545,7 @@ impl<'a> BkWorkspace<'a> {
             ::core::primitive::bool::then_some(orientation.reverse_inner, ())
         } {
             ::core::option::Option::Some(()) => {
-                layer[layer.len() - 1 - index]
+                layer[(::core::num::Wrapping(layer.len().wrapping_sub(1)) - ::core::num::Wrapping(index)).0]
             },
             ::core::option::Option::None => {
                 layer[index]
@@ -1593,16 +1596,16 @@ impl<'a> BkWorkspace<'a> {
                 );
 
                 for (w, w_pos) in candidates.into_iter().flatten() {
-                    let w_pos = w_pos as isize;
+                    let w_pos_2 = ::core::primitive::usize::cast_signed(w_pos);
 
                     match {
-                        ::core::primitive::bool::then_some(self.align[v] == v && prev_idx < w_pos && !self.has_conflict(v, w), ())
+                        ::core::primitive::bool::then_some(self.align[v] == v && prev_idx < w_pos_2 && !self.has_conflict(v, w), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             self.align[w] = v;
                             self.align[v] = self.root[w];
                             self.root[v] = self.root[w];
-                            prev_idx = w_pos;
+                            prev_idx = w_pos_2;
                         },
                         ::core::option::Option::None => {},
                     }
@@ -1623,10 +1626,10 @@ impl<'a> BkWorkspace<'a> {
             ::core::option::Option::None => {},
         }
 
-        let block = self.block_roots.len();
-        self.root_to_block[root] = block;
+        let block_2 = self.block_roots.len();
+        self.root_to_block[root] = block_2;
         self.block_roots.push(root);
-        block
+        block_2
     }
 
     fn horizontal_compaction(&mut self, orientation: Orientation) {
@@ -1882,7 +1885,7 @@ impl<'a> BkWorkspace<'a> {
             };
 
             match {
-                ::core::primitive::bool::then_some(delta != 0.0, ())
+                ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(delta), ::core::num::FpCategory::Zero), ())
             } {
                 ::core::option::Option::Some(()) => {
                     for x in &mut self.coords[orientation.index] {
@@ -1915,15 +1918,15 @@ impl<'a> BkWorkspace<'a> {
                     0.0
                 },
                 ::core::option::Option::None => match selected {
-                    Some(selected) => {
-                        self.coords[selected][node]
+                    Some(selected_2) => {
+                        self.coords[selected_2][node]
                     },
                     ::core::option::Option::None => {
                         let mut values = [
-                            self.coords[0][node],
-                            self.coords[1][node],
-                            self.coords[2][node],
-                            self.coords[3][node],
+                            (*match &self.coords { [element_2, ..] => element_2 })[node],
+                            (*match &self.coords { [_, element_2, ..] => element_2 })[node],
+                            (*match &self.coords { [_, _, element_2, ..] => element_2 })[node],
+                            (*match &self.coords { [_, _, _, element_2, ..] => element_2 })[node],
                         ];
                         values.sort_by(f64::total_cmp);
                         ((match values { [_, _explicit_element, ..] => _explicit_element }) + (match values { [_, _, _explicit_element, ..] => _explicit_element })) / 2.0
@@ -1945,16 +1948,14 @@ pub fn position_x_with_layering(
     BkWorkspace::new(g, layering).run()
 }
 
-/// Computes BK horizontal coordinates under caller-owned work control.
-///
-/// Setup, conflict discovery, each orientation's local adjacency sorts and compaction, and final
-/// coordinate reconciliation are charged before their derived allocations or work execute.
 pub fn position_x_with_layering_controlled(
     g: &Graph<NodeLabel, EdgeLabel, GraphLabel>,
     layering: &[Vec<String>],
     work_control: &mut dyn WorkControl,
 ) -> Result<HashMap<String, f64>, WorkError> {
-    BkWorkspace::new_controlled(g, layering, work_control)?.run_controlled(work_control)
+    let bk_workspace = BkWorkspace::new_controlled(g, layering, work_control)?;
+
+    bk_workspace.run_controlled(work_control)
 }
 
 pub(crate) fn position_x_with_indexed_layering_controlled(
@@ -1962,7 +1963,9 @@ pub(crate) fn position_x_with_indexed_layering_controlled(
     layering: &[Vec<usize>],
     work_control: &mut dyn WorkControl,
 ) -> Result<Vec<(usize, f64)>, WorkError> {
-    BkWorkspace::new_indexed_controlled(g, layering, work_control)?
+    let bk_workspace = BkWorkspace::new_indexed_controlled(g, layering, work_control)?;
+
+    bk_workspace
         .run_indexed_controlled(work_control)
 }
 
@@ -2058,7 +2061,7 @@ fn horizontal_compaction_ref<'a>(
         }
     }
 
-    // First pass: assign smallest coordinates
+
     {
         let mut set = |elem: &str| {
             let mut best: f64 = 0.0;
@@ -2074,7 +2077,7 @@ fn horizontal_compaction_ref<'a>(
         iterate_predecessors(&block_g, &mut set);
     }
 
-    // Second pass: assign greatest coordinates
+
     {
         let mut set = |elem: &str| {
             let mut min: f64 = f64::INFINITY;
@@ -2087,13 +2090,13 @@ fn horizontal_compaction_ref<'a>(
             });
 
             let node = g.node(elem);
-            let node = match node {
+            let node_2 = match node {
                 Some(matched_node) => matched_node,
                 ::core::option::Option::None => return,
             };
 
             match {
-                ::core::primitive::bool::then_some(min.is_finite() && node.border_type.as_deref() != Some(border_type), ())
+                ::core::primitive::bool::then_some(min.is_finite() && node_2.border_type.as_deref() != Some(border_type), ())
             } {
                 ::core::option::Option::Some(()) => {
                     let cur = match xs.get(elem).copied() {
@@ -2108,7 +2111,7 @@ fn horizontal_compaction_ref<'a>(
         iterate_successors(&block_g, &mut set);
     }
 
-    // Assign x coordinates to all nodes based on their block root.
+
     let mut out: HashMap<String, f64> = HashMap::default();
 
     for (&v, &r) in align {
@@ -2137,20 +2140,20 @@ fn build_block_graph_ref<'a>(
         let mut u: Option<&str> = None;
 
         for v in layer {
-            let v = v.as_str();
-            let v_root = root.get(v).copied().unwrap_or(v);
+            let v_2 = v.as_str();
+            let v_root = root.get(v_2).copied().unwrap_or(v_2);
             block_graph.ensure_node(v_root.to_string());
 
             match u {
-                Some(u) => {
-                    let u_root = root.get(u).copied().unwrap_or(u);
+                Some(u_2) => {
+                    let u_root = root.get(u_2).copied().unwrap_or(u_2);
                     let prev_max = match block_graph
                         .edge(u_root, v_root, None)
                         .copied() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0.0,
                     };
-                    let sep = sep(g, v, u, reverse_sep);
+                    let sep = sep(g, v_2, u_2, reverse_sep);
                     block_graph.set_edge_with_label(
                         u_root.to_string(),
                         v_root.to_string(),
@@ -2160,7 +2163,7 @@ fn build_block_graph_ref<'a>(
                 ::core::option::Option::None => {},
             }
 
-            u = Some(v);
+            u = Some(v_2);
         }
     }
 
@@ -2175,8 +2178,8 @@ pub fn find_smallest_width_alignment(
     let mut best_width: f64 = f64::INFINITY;
     let mut best: HashMap<String, f64> = HashMap::default();
 
-    // Match upstream dagre: ties are resolved by a stable iteration order over alignments.
-    // The canonical order is: `ul`, `ur`, `dl`, `dr` (insertion order in upstream).
+
+
     for key in ["ul", "ur", "dl", "dr"] {
         let xs = {
             let optional_xs = xss.get(key);
@@ -2244,7 +2247,7 @@ pub fn align_coordinates(
         }
 
         match {
-            ::core::primitive::bool::then_some(delta != 0.0, ())
+            ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(delta), ::core::num::FpCategory::Zero), ())
         } {
             ::core::option::Option::Some(()) => {
                 xss.insert(key, xs.into_iter().map(|(v, x)| (v, x + delta)).collect());
@@ -2439,8 +2442,8 @@ mod tests {
             ("middle-left", "south-right"),
             ("middle-center", "south-center"),
             ("middle-right", "south-left"),
-            // This edge spans two ranks, so Dagre's orientation-local stable sort remains
-            // observable and the workspace must not select the preordered strategy.
+
+
             ("north-middle", "south-right"),
         ] {
             g.set_edge(from, to);
@@ -2686,8 +2689,8 @@ mod tests {
 
         assert!(g.node_slot_count() > 4_000);
         assert_eq!(workspace.nodes.len(), 1);
-        // The third setup tranche covers the graph-index lookup allocation plus the source
-        // entries. It must follow the participating index span (1 + 1), not all graph slots.
+
+
         assert_eq!(work_control.charges, vec![1, 3, 2, 1]);
     }
 
@@ -2719,8 +2722,8 @@ mod tests {
         assert!(layered_ix > 4_000);
         assert_eq!(g.node_count(), 1);
         assert_eq!(workspace.nodes.len(), 1);
-        // Both indexed setup tranches stay proportional to the participating entry count. The
-        // retained Graphlib slot index only selects the sparse lookup representation.
+
+
         assert_eq!(work_control.charges, vec![1, 2, 2, 1]);
     }
 

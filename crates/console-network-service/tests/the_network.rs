@@ -1,10 +1,11 @@
 use std::cell::Cell;
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_effect::Cause;
 use console_core_effect::portable::Effect;
 use console_core_networking::device::{Device, DeviceCapabilities, ReceiveToken, TransmitToken};
+use console_core_networking::explicit_answers::{ReceiveReadiness, SendReadiness};
 use console_core_networking::interface::{
   Configuration, Interface, SocketHandle, SocketSet, SocketStorage,
 };
@@ -14,7 +15,7 @@ use console_core_networking::wire::{
   EthernetAddress, HardwareAddress, InternetAddress, InternetEndpoint, InternetSubnet,
 };
 use console_network_service::{
-  ApplicationWork, Fault, Host, Observation, Wait, WakeSignals, serve,
+  ApplicationWork, Host, Observation, ServiceError, Wait, WakeSignals, serve,
 };
 
 const REQUEST: &[u8] = b"legion";
@@ -52,11 +53,12 @@ impl ReceiveToken for Incoming {
 }
 
 impl TransmitToken for Outgoing<'_> {
-  fn consume<Output, Write>(self, length: NativeSize, write: Write) -> Output
+  fn consume<Output, Write>(self, length: u32, write: Write) -> Output
   where
     Write: FnOnce(&mut [u8]) -> Output,
   {
-    let mut frame = vec![0; length.min(MAX_FRAME.len())];
+    let Ok(native) = console_core_number_conversion::index(length);
+    let mut frame = vec![0; native.min(MAX_FRAME.len())];
     let output = write(&mut frame);
     self.0.push_back(frame);
     output
@@ -87,16 +89,19 @@ impl Device for Ethernet<'_> {
 
   fn capabilities(&self) -> DeviceCapabilities {
     let mut capabilities = DeviceCapabilities::default();
-    capabilities.max_transmission_unit = MAX_FRAME.len();
+    let Ok(limit) = console_core_number_conversion::fitted::<_, u32>(MAX_FRAME.len());
+    capabilities.max_transmission_unit = limit;
     capabilities
   }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum TestFault {
+  MediumMismatch,
   AddressCapacity,
+  InvalidAddress,
   SocketCapacity,
-  Listen,
+  OpenListener,
   UnexpectedCloseCount,
   ClientConnect,
   ClientSend,
@@ -108,9 +113,9 @@ enum TestFault {
   SpunWithoutTransmitCapacity,
 }
 
-impl From<TestFault> for Cause<Fault<TestFault>> {
+impl From<TestFault> for Cause<ServiceError<TestFault>> {
   fn from(fault: TestFault) -> Self {
-    Self::Fail(Fault::Host(fault))
+    Self::Fail(ServiceError::Host(fault))
   }
 }
 
@@ -137,7 +142,7 @@ struct SimulatedHost<'fixture, 'peer> {
 
 impl<'fixture> Host for SimulatedHost<'fixture, '_> {
   type NetworkDevice = Ethernet<'fixture>;
-  type Fault = TestFault;
+  type Error = TestFault;
 
   fn open_device(&mut self) -> Result<Self::NetworkDevice, TestFault> {
     Ok(Ethernet {
@@ -152,7 +157,7 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
       Some(closed) => {
         closed.set(closed.get().saturating_add(1));
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     Ok(())
@@ -182,59 +187,58 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
 
     self.observed_at = self.observed_at.saturating_add(20);
 
-    match {
-      let _explicit_ordering = ::core::cmp::Ord::cmp(
-        &::core::convert::identity(self.observed_at),
-        &::core::convert::identity(4000),
-      );
-      _explicit_ordering
-    } {
-      ::core::cmp::Ordering::Greater => {
-        return Err(TestFault::DidNotSettle);
-      }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
+    match self.observed_at.cmp(&4000) {
+      Ordering::Greater => return Err(TestFault::DidNotSettle),
+      Ordering::Less | Ordering::Equal => {}
     }
 
-    let observed_at = Instant::from_millis(self.observed_at);
+    let Ok(observed_at) = Instant::from_millis(self.observed_at);
 
     self.server_device.incoming.append(&mut device.outgoing);
-    let _outcome = self.server_interface.poll(
-      observed_at,
-      &mut self.server_device,
-      &mut self.server_sockets,
-    );
+    let Ok(_outcome) = self
+      .server_interface
+      .poll(observed_at, &mut self.server_sockets)
+      .run(&mut self.server_device);
     let socket = self
       .server_sockets
-      .get_mut::<Socket<'_>>(self.server_socket);
+      .get_mut::<Socket<'_>>(self.server_socket)
+      .map_err(|_missing| TestFault::SocketCapacity)?;
 
-    match socket.can_receive().then_some(socket) {
-      Some(readable) => {
+    let Ok(can_receive) = socket.can_receive();
+
+    match can_receive {
+      ReceiveReadiness::Ready => {
         let mut received = [0; REQUEST.len()];
-        let complete_request = readable
+        let complete_request = socket
           .receive_slice(&mut received)
-          .map(|length| length == REQUEST.len())
+          .map(|length| {
+            let Ok(count) = console_core_number_conversion::index(length);
+            count == REQUEST.len()
+          })
           .map_err(|_receive| TestFault::ServerReceive)?;
 
         (complete_request && received == REQUEST)
           .then_some(())
           .ok_or(TestFault::WrongPayload)?;
 
-        let complete_response = readable
+        let complete_response = socket
           .send_slice(RESPONSE)
-          .map(|length| length == RESPONSE.len())
+          .map(|length| {
+            let Ok(count) = console_core_number_conversion::index(length);
+            count == RESPONSE.len()
+          })
           .map_err(|_send| TestFault::ServerSend)?;
 
         complete_response
           .then_some(())
           .ok_or(TestFault::ServerSend)?;
 
-        let _outcome = self.server_interface.poll_transmit(
-          observed_at,
-          &mut self.server_device,
-          &mut self.server_sockets,
-        );
+        let Ok(_outcome) = self
+          .server_interface
+          .poll_transmit(observed_at, &mut self.server_sockets)
+          .run(&mut self.server_device);
       }
-      None => {}
+      ReceiveReadiness::NotReady => {}
     }
 
     match self.server_device.outgoing.pop_front() {
@@ -254,33 +258,33 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
     interface: &mut Interface,
     sockets: &mut SocketSet<'_>,
   ) -> Result<ApplicationWork, TestFault> {
-    let socket = sockets.get_mut::<Socket<'_>>(self.client_socket);
+    let socket = sockets
+      .get_mut::<Socket<'_>>(self.client_socket)
+      .map_err(|_missing| TestFault::SocketCapacity)?;
 
     match self.client_state {
       Client::Starting => {
-        let address = self.client_address;
-        let configured = Cell::new(Err(TestFault::AddressCapacity));
-        interface.update_internet_addresses(|addresses| {
-          configured.set(
-            addresses
-              .try_push(address)
-              .map_err(|_address| TestFault::AddressCapacity),
-          );
-        });
-        configured.into_inner()?;
+        configure_address(interface, self.client_address)?;
+        let Ok(context) = interface.context();
         socket
-          .connect(interface.context(), self.server_address, PORT)
+          .connect(context, self.server_address, PORT)
           .map_err(|_connect| TestFault::ClientConnect)?;
         self.client_state = Client::Connecting;
       }
       Client::Connecting => {
-        let writable = match socket.can_send().then_some(socket) {
-          Some(ready) => ready,
-          None => return Ok(ApplicationWork::Drained),
-        };
-        let complete_request = writable
+        let Ok(can_send) = socket.can_send();
+
+        match can_send {
+          SendReadiness::Ready => {}
+          SendReadiness::NotReady => return Ok(ApplicationWork::Drained),
+        }
+
+        let complete_request = socket
           .send_slice(REQUEST)
-          .map(|length| length == REQUEST.len())
+          .map(|length| {
+            let Ok(count) = console_core_number_conversion::index(length);
+            count == REQUEST.len()
+          })
           .map_err(|_send| TestFault::ClientSend)?;
 
         complete_request
@@ -290,21 +294,27 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
         self.client_state = Client::Reading;
       }
       Client::Reading => {
-        let readable = match socket.can_receive().then_some(socket) {
-          Some(ready) => ready,
-          None => return Ok(ApplicationWork::Drained),
-        };
+        let Ok(can_receive) = socket.can_receive();
+
+        match can_receive {
+          ReceiveReadiness::Ready => {}
+          ReceiveReadiness::NotReady => return Ok(ApplicationWork::Drained),
+        }
+
         let mut received = [0; RESPONSE.len()];
-        let complete_response = readable
+        let complete_response = socket
           .receive_slice(&mut received)
-          .map(|length| length == RESPONSE.len())
+          .map(|length| {
+            let Ok(count) = console_core_number_conversion::index(length);
+            count == RESPONSE.len()
+          })
           .map_err(|_receive| TestFault::ClientReceive)?;
 
         (complete_response && received == RESPONSE)
           .then_some(())
           .ok_or(TestFault::WrongPayload)?;
 
-        readable.close();
+        let Ok(()) = socket.close();
         self.client_state = Client::Finished;
       }
       Client::Finished => {}
@@ -314,11 +324,44 @@ impl<'fixture> Host for SimulatedHost<'fixture, '_> {
   }
 }
 
+fn configure_address(interface: &mut Interface, subnet: InternetSubnet) -> Result<(), TestFault> {
+  let configured = Cell::new(Err(TestFault::AddressCapacity));
+  interface
+    .update_internet_addresses(|addresses| {
+      configured.set(
+        addresses
+          .try_push(subnet)
+          .map_err(|_full| TestFault::AddressCapacity),
+      );
+    })
+    .map_err(|_invalid| TestFault::InvalidAddress)?;
+
+  configured.into_inner()
+}
+
+fn server_interface(
+  device: &mut Ethernet<'_>,
+  server: InternetAddress,
+  prefix: u8,
+) -> Result<Interface, TestFault> {
+  let Ok(mut configuration) = Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
+    2, 0, 0, 0, 0, 2,
+  ])));
+  configuration.random_seed = 191;
+  let mut interface = Interface::new(configuration, Instant::ZERO)
+    .run(device)
+    .map_err(|_mismatch| TestFault::MediumMismatch)?;
+  let Ok(subnet) = InternetSubnet::new(server, prefix);
+  configure_address(&mut interface, subnet)?;
+
+  Ok(interface)
+}
+
 fn exchange(
   client: InternetAddress,
   server: InternetAddress,
   prefix: u8,
-) -> Result<(), Cause<Fault<TestFault>>> {
+) -> Result<(), Cause<ServiceError<TestFault>>> {
   let closed = Cell::new(0);
   let signals = WakeSignals::default();
   let mut client_receive = [0; 128];
@@ -327,58 +370,45 @@ fn exchange(
   let mut server_transmit = [0; 128];
   let mut client_storage = [SocketStorage::EMPTY];
   let mut server_storage = [SocketStorage::EMPTY];
-  let mut client_sockets = SocketSet::new(&mut client_storage);
-  let mut server_sockets = SocketSet::new(&mut server_storage);
+  let Ok(mut client_sockets) = SocketSet::new(&mut client_storage);
+  let Ok(mut server_sockets) = SocketSet::new(&mut server_storage);
+  let Ok(client_input) = SocketBuffer::new(&mut client_receive);
+  let Ok(client_output) = SocketBuffer::new(&mut client_transmit);
+  let Ok(socket) = Socket::new(client_input, client_output);
   let client_socket = client_sockets
-    .try_add(Socket::new(
-      SocketBuffer::new(&mut client_receive),
-      SocketBuffer::new(&mut client_transmit),
-    ))
+    .try_add(socket)
     .map_err(|_client| TestFault::SocketCapacity)?;
-  let mut listener = Socket::new(
-    SocketBuffer::new(&mut server_receive),
-    SocketBuffer::new(&mut server_transmit),
-  );
+  let Ok(server_input) = SocketBuffer::new(&mut server_receive);
+  let Ok(server_output) = SocketBuffer::new(&mut server_transmit);
+  let Ok(mut listener) = Socket::new(server_input, server_output);
   listener
     .listen(SERVER_PORT)
-    .map_err(|_listen| TestFault::Listen)?;
+    .map_err(|_listen| TestFault::OpenListener)?;
   let server_socket = server_sockets
     .try_add(listener)
     .map_err(|_server| TestFault::SocketCapacity)?;
   let mut server_device = Ethernet::default();
-  let mut server_configuration =
-    Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
-      2, 0, 0, 0, 0, 2,
-    ])));
-  server_configuration.random_seed = 191;
-  let mut server_interface =
-    Interface::new(server_configuration, &mut server_device, Instant::ZERO);
-  let configured = Cell::new(Err(TestFault::AddressCapacity));
-  server_interface.update_internet_addresses(|addresses| {
-    configured.set(
-      addresses
-        .try_push(InternetSubnet::new(server, prefix))
-        .map_err(|_address| TestFault::AddressCapacity),
-    );
-  });
-  configured.into_inner()?;
+  let server_interface = server_interface(&mut server_device, server, prefix)?;
+  let Ok(client_address) = InternetSubnet::new(client, prefix);
+  let Ok(server_address) = InternetEndpoint::new(server, SERVER_PORT);
   let mut host = SimulatedHost {
     closed: &closed,
     observed_at: 0,
     client_state: Client::Starting,
-    client_address: InternetSubnet::new(client, prefix),
-    server_address: InternetEndpoint::new(server, SERVER_PORT),
+    client_address,
+    server_address,
     client_socket,
     server_socket,
     server_device,
     server_interface,
     server_sockets,
   };
-  let mut configuration = Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
+  let Ok(mut configuration) = Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
     2, 0, 0, 0, 0, 1,
   ])));
   configuration.random_seed = 179;
-  serve(&signals, configuration, client_sockets).run(&mut host)?;
+  let service = serve(&signals, configuration, client_sockets);
+  service.run(&mut host)?;
   (host.client_state == Client::Finished)
     .then_some(())
     .ok_or(TestFault::DidNotSettle)?;
@@ -390,17 +420,14 @@ fn exchange(
 
 #[test]
 fn a_service_exchanges_stream_data_over_ethernet_for_both_internet_protocol_versions()
--> Result<(), Cause<Fault<TestFault>>> {
-  exchange(
-    InternetAddress::v4(192, 0, 2, 1),
-    InternetAddress::v4(192, 0, 2, 2),
-    24,
-  )?;
-  exchange(
-    InternetAddress::v6(0xfe80, 0, 0, 0, 0, 0, 0, 1),
-    InternetAddress::v6(0xfe80, 0, 0, 0, 0, 0, 0, 2),
-    64,
-  )
+-> Result<(), Cause<ServiceError<TestFault>>> {
+  let Ok(v4) = InternetAddress::v4([192, 0, 2, 1]);
+  let Ok(internet_address_v4) = InternetAddress::v4([192, 0, 2, 2]);
+  exchange(v4, internet_address_v4, 24)?;
+  let Ok(v6) = InternetAddress::v6([0xfe80, 0, 0, 0, 0, 0, 0, 1]);
+  let Ok(internet_address_v6) = InternetAddress::v6([0xfe80, 0, 0, 0, 0, 0, 0, 2]);
+
+  exchange(v6, internet_address_v6, 64)
 }
 
 struct ReversingClock<'fixture> {
@@ -410,21 +437,21 @@ struct ReversingClock<'fixture> {
 
 impl<'fixture> Host for ReversingClock<'fixture> {
   type NetworkDevice = Ethernet<'fixture>;
-  type Fault = TestFault;
+  type Error = TestFault;
 
-  fn open_device(&mut self) -> Result<Self::NetworkDevice, Self::Fault> {
+  fn open_device(&mut self) -> Result<Self::NetworkDevice, Self::Error> {
     Ok(Ethernet {
       closed: Some(self.closed),
       ..Ethernet::default()
     })
   }
 
-  fn close_device(device: Self::NetworkDevice) -> Result<(), Self::Fault> {
+  fn close_device(device: Self::NetworkDevice) -> Result<(), Self::Error> {
     match device.closed {
       Some(closed) => {
         closed.set(closed.get().saturating_add(1));
       }
-      ::core::option::Option::None => {}
+      None => {}
     }
 
     Ok(())
@@ -435,17 +462,19 @@ impl<'fixture> Host for ReversingClock<'fixture> {
     _device: &mut Self::NetworkDevice,
     _signals: &WakeSignals,
     _plan: Wait,
-  ) -> Result<Observation, Self::Fault> {
+  ) -> Result<Observation, Self::Error> {
     let now = self.time;
     self.time = self.time.saturating_sub(1);
-    Ok(Observation::Ready(Instant::from_millis(now)))
+    let Ok(instant) = Instant::from_millis(now);
+
+    Ok(Observation::Ready(instant))
   }
 
   fn process_application_work(
     &mut self,
     _: &mut Interface,
     _: &mut SocketSet<'_>,
-  ) -> Result<ApplicationWork, Self::Fault> {
+  ) -> Result<ApplicationWork, Self::Error> {
     Ok(ApplicationWork::Drained)
   }
 }
@@ -458,16 +487,37 @@ fn a_reversing_clock_stops_the_service_and_releases_the_device() {
     time: 20,
   };
   let mut storage = [];
-  let configuration = Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
+  let Ok(configuration) = Configuration::new(HardwareAddress::Ethernet(EthernetAddress([
     2, 0, 0, 0, 0, 1,
   ])));
   let signals = WakeSignals::default();
-  let service = serve(&signals, configuration, SocketSet::new(&mut storage));
+  let Ok(socket_set) = SocketSet::new(&mut storage);
+  let service = serve(&signals, configuration, socket_set);
   assert_eq!(closed.get(), 0);
   let result = service.run(&mut host);
   assert!(matches!(
     result,
-    Err(Cause::Fail(Fault::ClockMovedBackward))
+    Err(Cause::Fail(ServiceError::ClockMovedBackward))
   ));
+  assert_eq!(closed.get(), 1);
+}
+
+#[test]
+fn a_medium_mismatch_releases_the_device_before_the_first_wait() {
+  let closed = Cell::new(0);
+  let mut host = ReversingClock {
+    closed: &closed,
+    time: 20,
+  };
+  let signals = WakeSignals::default();
+  let Ok(configuration) = Configuration::new(HardwareAddress::Internet);
+  let mut storage = [];
+  let Ok(sockets) = SocketSet::new(&mut storage);
+  let result = serve(&signals, configuration, sockets).run(&mut host);
+  assert!(matches!(
+    result,
+    Err(Cause::Fail(ServiceError::MediumMismatch))
+  ));
+  assert_eq!(host.time, 20);
   assert_eq!(closed.get(), 1);
 }

@@ -1,0 +1,164 @@
+//! A single synchronous writer. Only a successful write replaces the last
+//! checkpoint. The exclusive borrow covers both submission and completion.
+
+use crate::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition, portable::Effect,
+};
+
+pub struct Checkpoint<T> {
+  saved: Option<T>,
+}
+
+pub trait Record {
+  const SERVICES: &'static [Service];
+
+  fn covers(&self, candidate: &Self) -> Result<Coverage, Never>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+  Current,
+  Different,
+}
+
+impl From<bool> for Coverage {
+  fn from(covered: bool) -> Self {
+    match covered {
+      true => Self::Current,
+      false => Self::Different,
+    }
+  }
+}
+
+enum Request<T> {
+  Offer(T),
+  Saved(T),
+  Failed,
+}
+
+struct Write<T>(T);
+
+impl<T: Record> EffectDependencies for Write<T> {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(T::SERVICES)
+  }
+}
+
+struct Writer<T>(core::marker::PhantomData<T>);
+
+impl<T: Record> SingleEffectMachine for Writer<T> {
+  type Input = ();
+  type State = Option<T>;
+  type Request = Request<T>;
+  type Effect = Write<T>;
+
+  fn initialize(
+    _: &(),
+    previous: Option<Self::State>,
+  ) -> Result<SingleTransition<Self::State, Write<T>>, Never> {
+    Ok(SingleTransition {
+      state: previous.flatten(),
+      effect: None,
+    })
+  }
+
+  fn handle(
+    saved: Self::State,
+    request: Request<T>,
+  ) -> Result<SingleTransition<Self::State, Write<T>>, Never> {
+    let (state, effect) = match request {
+      Request::Offer(candidate) => {
+        let Ok(coverage) = match &saved {
+          Some(record) => record.covers(&candidate),
+          None => Ok(Coverage::Different),
+        };
+
+        match coverage {
+          Coverage::Current => (saved, None),
+          Coverage::Different => (saved, Some(Write(candidate))),
+        }
+      }
+      Request::Saved(record) => (Some(record), None),
+      Request::Failed => (saved, None),
+    };
+
+    Ok(SingleTransition { state, effect })
+  }
+}
+
+impl<T: Record> Checkpoint<T> {
+  pub fn empty() -> Result<Self, Never> {
+    let Ok(initial) = Writer::initialize(&(), None);
+    Ok(Self {
+      saved: initial.state,
+    })
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn record<Dependency, Failure>(
+    &mut self,
+    candidate: T,
+    write: impl FnOnce(&T, &mut Dependency) -> Result<(), Failure>,
+  ) -> impl Effect<(), Failure, Dependency> {
+    move |service: &mut Dependency| {
+      let Ok(turn) = Writer::handle(self.saved.take(), Request::Offer(candidate));
+      let (reply, result) = match turn.effect {
+        Some(Write(value)) => match write(&value, service) {
+          Ok(()) => (Request::Saved(value), Ok(())),
+          Err(fault) => (Request::Failed, Err(fault)),
+        },
+        None => {
+          self.saved = turn.state;
+          return Ok(());
+        }
+      };
+      let Ok(done) = Writer::handle(turn.state, reply);
+      self.saved = done.state;
+
+      result
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  struct Position(u32);
+
+  impl Record for Position {
+    const SERVICES: &'static [Service] = &[Service::Session];
+
+    fn covers(&self, candidate: &Self) -> Result<Coverage, Never> {
+      Ok(Coverage::from(self.0 == candidate.0))
+    }
+  }
+
+  #[test]
+  fn a_failed_write_preserves_the_saved_position_and_allows_retry() {
+    let Ok(mut checkpoint) = Checkpoint::empty();
+    let mut attempts = 0_u32;
+    let write = |_: &Position, count: &mut u32| {
+      *count = count.saturating_add(1);
+
+      match *count {
+        1 | 3 => Err("offline"),
+        _ => Ok(()),
+      }
+    };
+
+    for (position, expected, writes) in [
+      (0, Err("offline"), 1),
+      (0, Ok(()), 2),
+      (0, Ok(()), 2),
+      (2, Err("offline"), 3),
+      (0, Ok(()), 3),
+      (2, Ok(()), 4),
+      (2, Ok(()), 4),
+    ] {
+      let save = checkpoint.record(Position(position), write);
+      assert_eq!(save.run(&mut attempts), expected);
+      assert_eq!(attempts, writes);
+    }
+  }
+}

@@ -164,7 +164,7 @@ fn listening(stop: &OwnedFd) -> Result<Bus, ConnectionError> {
   Ok(bus)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn hold<Dependency: console_operating_system_linux::latch::Wakeups>(
   clock: LiveClock,
   say: Publisher,

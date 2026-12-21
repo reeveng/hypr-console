@@ -13,9 +13,9 @@ use core::mem;
 use core::ops::Range;
 
 use console_core_font_database::{Pitch, Style};
-use std::collections::hash_map::Entry;
-use console_core_writing_scripts::{Script, UnicodeScript};
 use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
+use console_core_writing_scripts::{Script, UnicodeScript};
+use std::collections::hash_map::Entry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shaping {
@@ -81,7 +81,10 @@ const NUM_SHAPE_PLANS: u32 = 6;
 
 #[derive(Default)]
 pub struct ShapeBuffer {
-  shape_plan_cache: VecDeque<(console_core_font_database::ID, console_core_text_shaping::ShapePlan)>,
+  shape_plan_cache: VecDeque<(
+    console_core_font_database::ID,
+    console_core_text_shaping::ShapePlan,
+  )>,
 
   harfrust_buffer: Option<console_core_text_shaping::UnicodeBuffer>,
 
@@ -188,20 +191,35 @@ fn shape_fallback(
 ) -> Result<Vec<u32>, console_core_never::Never> {
   let mut buffer = match scratch.harfrust_buffer.take() {
     Some(recycled) => recycled,
-    None => console_core_text_shaping::UnicodeBuffer::new(),
+    None => {
+      let Ok(explicit_value) = console_core_text_shaping::UnicodeBuffer::new();
+      explicit_value
+    }
   };
   let direction = match options.span_direction {
     crate::TextDirection::LeftToRight => console_core_text_shaping::Direction::LeftToRight,
     crate::TextDirection::RightToLeft => console_core_text_shaping::Direction::RightToLeft,
   };
-  buffer.set_direction(direction);
+  ({
+    let Ok(explicit_value) = buffer.set_direction(direction);
+    explicit_value
+  });
 
   match Membership::from(run.contains('\t')) {
-    Membership::Included => buffer.push_str(&run.replace('\t', " ")),
-    Membership::Excluded => buffer.push_str(run),
+    Membership::Included => {
+      let Ok(explicit_value) = buffer.push_str(&run.replace('\t', " "));
+      explicit_value
+    }
+    Membership::Excluded => {
+      let Ok(explicit_value) = buffer.push_str(run);
+      explicit_value
+    }
   }
 
-  buffer.guess_segment_properties();
+  ({
+    let Ok(explicit_value) = buffer.guess_segment_properties();
+    explicit_value
+  });
 
   let Ok(attrs) = attrs_list.get_span(options.start_run);
   let Ok(feature_start) = console_core_number_conversion::index(0);
@@ -213,38 +231,71 @@ fn shape_fallback(
     .map(|feature| {
       let Ok(bytes) = feature.tag.as_bytes();
       let Ok(tag) = console_core_text_shaping::Tag::new(bytes);
-      console_core_text_shaping::Feature::new(tag, feature.value, feature_start..feature_end)
+
+      {
+        let Ok(explicit_value) =
+          console_core_text_shaping::Feature::new(tag, feature.value, feature_start..feature_end);
+        explicit_value
+      }
     })
     .collect();
 
   let Ok(shaper) = font.shaper();
   let Ok(plan) = shape_plan(&mut scratch.shape_plan_cache, font, &buffer, &features);
-  let shaped = shaper.shape(
-    buffer,
-    console_core_text_shaping::ShapeOptions::new().plan(plan).features(&features),
-  );
+  let shaped = {
+    let Ok(explicit_value) = shaper.shape(buffer, {
+      let Ok(explicit_value) = ({
+        let Ok(explicit_value) = ({
+          let Ok(explicit_value) = console_core_text_shaping::ShapeOptions::new();
+          explicit_value
+        })
+        .plan(plan);
+        explicit_value
+      })
+      .features(&features);
+      explicit_value
+    });
+    explicit_value
+  };
   let Ok(missing) = append_shaped_glyphs(glyphs, font, attrs_list, options, &shaped);
-  scratch.harfrust_buffer = Some(shaped.clear());
+  scratch.harfrust_buffer = Some({
+    let Ok(explicit_value) = shaped.clear();
+    explicit_value
+  });
 
   Ok(missing)
 }
 
 fn shape_plan<'a>(
-  cache: &'a mut VecDeque<(console_core_font_database::ID, console_core_text_shaping::ShapePlan)>,
+  cache: &'a mut VecDeque<(
+    console_core_font_database::ID,
+    console_core_text_shaping::ShapePlan,
+  )>,
   font: &Font,
   buffer: &console_core_text_shaping::UnicodeBuffer,
   features: &[console_core_text_shaping::Feature],
 ) -> Result<Option<&'a console_core_text_shaping::ShapePlan>, console_core_never::Never> {
   let Ok(id) = font.id();
   let Ok(instance) = font.shaper_instance();
-  let language = buffer.language();
-  let key = console_core_text_shaping::ShapePlanKey::new(Some(buffer.script()), buffer.direction())
-    .features(features)
-    .instance(Some(instance))
-    .language(language.as_ref());
+  let Ok(language) = buffer.language();
+  let Ok(script) = buffer.script();
+  let Ok(direction) = buffer.direction();
+  let Ok(plan_key) = console_core_text_shaping::ShapePlanKey::new(Some(script), direction);
+  let Ok(plan_key_with_features) = plan_key.features(features);
+  let Ok(plan_key_with_instance) = plan_key_with_features.instance(Some(instance));
+  let Ok(plan_key_with_language) = plan_key_with_instance.language(language.as_ref());
   let existing = cache
     .iter()
-    .position(|(font_id, plan)| *font_id == id && key.matches(plan))
+    .position(|(font_id, plan)| {
+      *font_id == id
+        && matches!(
+          {
+            let Ok(explicit_value) = plan_key_with_language.matches(plan);
+            explicit_value
+          },
+          console_core_text_shaping::explicit_answers::GlyphMatch::Matched
+        )
+    })
     .map(|index| {
       let Ok(position) = console_core_number_conversion::fitted::<_, u32>(index);
       position
@@ -259,13 +310,16 @@ fn shape_plan<'a>(
   }
 
   let Ok(shaper) = font.shaper();
-  let plan = console_core_text_shaping::ShapePlan::new(
+  let plan = match console_core_text_shaping::ShapePlan::new(
     shaper,
-    buffer.direction(),
-    Some(buffer.script()),
+    direction,
+    Some(script),
     language.as_ref(),
     features,
-  );
+  ) {
+    Ok(created) => created,
+    Err(_unavailable_plan) => return Ok(None),
+  };
   let Ok(limit) = console_core_number_conversion::index(NUM_SHAPE_PLANS);
 
   match ::core::cmp::PartialOrd::partial_cmp(&(cache.len()), &(limit)) {
@@ -290,14 +344,20 @@ fn append_shaped_glyphs(
   let Ok(font_id) = font.id();
   let Ok(font_monospace_em_width) = font.monospace_em_width();
   let font_scale = f32::from(metrics.units_per_em);
-  let ascent = metrics.ascent / font_scale;
-  let descent = -metrics.descent / font_scale;
+  let ascent = metrics.ascent.0 / font_scale;
+  let descent = -metrics.descent.0 / font_scale;
   let em_distance = |units| {
     let Ok(value) = console_core_number_conversion::narrow_f32(f64::from(units));
     value / font_scale
   };
-  let infos = shaped.glyph_infos();
-  let positions = shaped.glyph_positions();
+  let infos = {
+    let Ok(explicit_value) = shaped.glyph_infos();
+    explicit_value
+  };
+  let positions = {
+    let Ok(explicit_value) = shaped.glyph_positions();
+    explicit_value
+  };
   let mut missing = Vec::new();
   let Ok(first_glyph) = console_core_number_conversion::fitted::<_, u32>(glyphs.len());
   let Ok(glyph_start) = console_core_number_conversion::index(first_glyph);
@@ -769,8 +829,8 @@ fn fill_missing_basic_glyphs(
     glyph.glyph_id = glyph_id;
     glyph.font_id = font_id;
     glyph.font_monospace_em_width = em_width;
-    glyph.ascent = metrics.ascent / scale;
-    glyph.descent = -metrics.descent / scale;
+    glyph.ascent = metrics.ascent.0 / scale;
+    glyph.descent = -metrics.descent.0 / scale;
     glyph.x_advance = advance + attrs.letter_spacing_opt.map_or(0.0, |spacing| spacing.0);
     glyph.cache_key_flags = flags;
   }
@@ -803,8 +863,8 @@ fn shape_skip_glyphs(
   let Ok(metrics) = font.metrics();
   let Ok(glyph_metrics) = crate::font::advances_per_em(&face);
   let scale = f32::from(metrics.units_per_em);
-  let ascent = metrics.ascent / scale;
-  let descent = -metrics.descent / scale;
+  let ascent = metrics.ascent.0 / scale;
+  let descent = -metrics.descent.0 / scale;
 
   glyphs.extend(run.char_indices().map(|(index, codepoint)| {
     let Ok(offset) = console_core_number_conversion::fitted::<_, u32>(index);
@@ -974,14 +1034,14 @@ fn decoration_metrics(
 
     Ok((
       DecorationMetrics {
-        offset: metrics.underline.map_or(-0.125, |d| d.offset / upem),
-        thickness: metrics.underline.map_or(1.0 / 14.0, |d| d.thickness / upem),
+        offset: metrics.underline.map_or(-0.125, |d| d.offset.0 / upem),
+        thickness: metrics.underline.map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
       },
       DecorationMetrics {
-        offset: metrics.strikeout.map_or(0.3, |d| d.offset / upem),
-        thickness: metrics.strikeout.map_or(1.0 / 14.0, |d| d.thickness / upem),
+        offset: metrics.strikeout.map_or(0.3, |d| d.offset.0 / upem),
+        thickness: metrics.strikeout.map_or(1.0 / 14.0, |d| d.thickness.0 / upem),
       },
-      metrics.ascent / upem,
+      metrics.ascent.0 / upem,
     ))
   }
 }
@@ -2785,7 +2845,8 @@ impl ShapeLine {
               None => return Ok(()),
             })
             .level
-            .direction() == Ok(console_core_text_direction::Direction::RightToLeft));
+            .direction()
+              == Ok(console_core_text_direction::Direction::RightToLeft));
 
           let mut ending_line = VisualLine::default();
           let start = match Equality::from(congruent) {
@@ -2832,14 +2893,9 @@ impl ShapeLine {
             u32::saturating_add(starting_line.spaces, ending_line.spaces);
         }
         (None, true, true) => {
-          current_visual_line.ranges.push(
-            match self.ellipsis_vlrange(match self.direction {
-              crate::TextDirection::RightToLeft => console_core_text_direction::Level::RIGHT_TO_LEFT,
-              crate::TextDirection::LeftToRight => console_core_text_direction::Level::LEFT_TO_RIGHT,
-            }) {
-              Ok(value) => value,
-            },
-          );
+          let Ok(level) = self.ellipsis_level_between(None, None);
+          let Ok(ellipsis) = self.ellipsis_vlrange(level);
+          current_visual_line.ranges.push(ellipsis);
           current_visual_line.elision = Elision::Pending;
           current_visual_line.w.0 = ellipsis_w_2;
           current_visual_line.spaces = 0;

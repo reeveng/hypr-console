@@ -11,7 +11,7 @@
 
 [package]
 edition = "2024"
-rust-version = "1.89"
+rust-version.workspace = true
 name = "console-core-video-decoding-aomedia-video-1"
 version = "0.6.0"
 authors = [
@@ -106,12 +106,6 @@ workspace = true
 workspace = true
 
 [dependencies.console-core-iteration]
-workspace = true
-
-[target.'cfg(target_arch = "x86_64")'.dependencies.console-core-aomedia-video-1-digital-signal-processing-x86]
-workspace = true
-
-[target.'cfg(target_arch = "aarch64")'.dependencies.console-core-aomedia-video-1-digital-signal-processing-aarch64]
 workspace = true
 
 [dependencies.console-core-video-interpolation]

@@ -55,20 +55,29 @@ impl Tables {
     let decode = |code: u8| {
       let Ok(position) = index(code);
 
-      self.linear.get(position).copied().ok_or(io::ErrorKind::InvalidData)
+      self
+        .linear
+        .get(position)
+        .copied()
+        .ok_or(io::ErrorKind::InvalidData)
     };
     let red = decode(red_code)?;
     let green = decode(green_code)?;
     let blue = decode(blue_code)?;
     let channel = |[red_weight, green_weight, blue_weight]: [u32; 3]| {
-      let light = red_weight.saturating_mul(red)
+      let light = red_weight
+        .saturating_mul(red)
         .saturating_add(green_weight.saturating_mul(green))
         .saturating_add(blue_weight.saturating_mul(blue))
         .saturating_add(16_384)
         .wrapping_shr(15);
       let Ok(position) = index(light);
 
-      self.pq.get(position).copied().ok_or(io::ErrorKind::InvalidData)
+      self
+        .pq
+        .get(position)
+        .copied()
+        .ok_or(io::ErrorKind::InvalidData)
     };
     let output_red = channel([20559, 10790, 1419])?;
     let output_green = channel([2264, 30134, 370])?;
@@ -230,7 +239,10 @@ mod tests {
     let white = u32::from_le_bytes(pixel);
     let channel = 594_u32;
 
-    assert_eq!(white, channel.wrapping_shl(20) | channel.wrapping_shl(10) | channel);
+    assert_eq!(
+      white,
+      channel.wrapping_shl(20) | channel.wrapping_shl(10) | channel
+    );
     staging.paint(&tables, &mut pixel, &mut (), |(), _| Ok(()))?;
     let black = tables.pixel([0; 4])?;
     let Ok([_, _, _, _, transfer, ..]) = metadata();
@@ -245,11 +257,15 @@ mod tests {
   fn test_edid(payload: [u8; 12]) -> io::Result<[[u8; 128]; 2]> {
     let mut blocks = [[0u8; 128]; 2];
     let [base, extension] = &mut blocks;
-    let header = base.first_chunk_mut::<8>().ok_or(io::ErrorKind::InvalidData)?;
+    let header = base
+      .first_chunk_mut::<8>()
+      .ok_or(io::ErrorKind::InvalidData)?;
     *header = [0, 255, 255, 255, 255, 255, 255, 0];
     let [.., advertised, _] = base;
     *advertised = 1;
-    let data = extension.first_chunk_mut::<12>().ok_or(io::ErrorKind::InvalidData)?;
+    let data = extension
+      .first_chunk_mut::<12>()
+      .ok_or(io::ErrorKind::InvalidData)?;
     *data = payload;
 
     for [bytes @ .., checksum_byte] in &mut blocks {

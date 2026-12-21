@@ -164,7 +164,7 @@ fn path_conflict_count(
         for path_segment in &path_segments {
             for other_segment in &other_segments {
                 if segments_conflict(path_segment, other_segment) {
-                    conflicts += 1;
+                    conflicts = ::core::primitive::usize::wrapping_add(conflicts, 1);
                 }
             }
         }
@@ -181,7 +181,7 @@ fn nearest_side_of_rect(point: &LayoutPoint, info: &NodeBoundsInfo) -> RectSide 
         (RectSide::Left, (point.x - info.rect.left).abs()),
         (RectSide::Right, (point.x - info.rect.right).abs()),
     ];
-    let mut best = distances[0];
+    let mut best = *match &distances { [element, ..] => element };
 
     for candidate in distances.into_iter().skip(1) {
         if candidate.1 < best.1 {

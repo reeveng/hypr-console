@@ -95,7 +95,6 @@ fn widened_core_cannot_bypass_local_handlers_or_precedence() {
         if family::supports_diagram_type(&parsed.metadata().diagram_type) {
             continue;
         }
-        // The unavailable local handler precedes both model-resource and backend planning.
         let policy = merman_render::RenderResourcePolicy::default()
             .with_limit(merman_render::ResourceLimitId::MaxModelItems, 1)
             .unwrap();

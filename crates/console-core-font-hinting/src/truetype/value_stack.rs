@@ -3,9 +3,9 @@
 use super::error::HintErrorKind;
 use crate::Validation;
 use HintErrorKind::{ValueStackOverflow, ValueStackUnderflow};
-use console_core_never::Never;
 use console_core_font_reading::tables::glyf::bytecode::InlineOperands;
 use console_core_font_reading::types::F26Dot6;
+use console_core_never::Never;
 
 pub struct ValueStack<'a> {
   values: &'a mut [i32],

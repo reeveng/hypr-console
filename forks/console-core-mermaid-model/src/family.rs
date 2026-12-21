@@ -8,13 +8,11 @@ use serde::Serialize;
 use std::fmt;
 use std::sync::OnceLock;
 
-/// Closed, catalog-owned identity for one logical Mermaid diagram family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct DiagramFamilyId(&'static str);
 
 impl DiagramFamilyId {
-    /// Returns the stable string identifier used by public metadata and serde output.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.0
@@ -27,9 +25,6 @@ impl fmt::Display for DiagramFamilyId {
     }
 }
 
-/// Public Cargo selector for one logical family, regardless of this build's availability.
-///
-/// Aliases share the selector of their owning family. Infrastructure models have no selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct DiagramFamilySelector {
@@ -44,7 +39,6 @@ pub struct DiagramHeaderFact {
     pub detail: &'static str,
 }
 
-/// Pinned public metadata spelling and its enumeration order, independent of availability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MetadataDefinition {
@@ -74,7 +68,6 @@ const fn header(order: u16, label: &'static str, detail: &'static str) -> Header
     }
 }
 
-/// Data-only identity for a pinned diagram type, including source aliases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FamilyVariantIdentity {
@@ -94,19 +87,16 @@ pub struct FamilyConfigDefinition {
     pub frontmatter_order: u16,
 }
 
-/// One logical family and the pinned type identities sharing its payload contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DiagramFamilyDefinition {
     pub id: DiagramFamilyId,
     pub selector: Option<&'static str>,
-    /// Payload availability, including payloads shared across logical families.
     pub model_available: bool,
     pub config: Option<FamilyConfigDefinition>,
     pub variants: &'static [FamilyVariantIdentity],
 }
 
-/// Portable identity and payload capability; source and output availability have their own owners.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct ModelFamilyCapability {
@@ -117,7 +107,6 @@ pub struct ModelFamilyCapability {
     pub has_model: bool,
 }
 
-/// Iterates all pinned identities, including aliases whose payload is unavailable in this build.
 #[must_use]
 pub fn diagram_family_identities() -> impl Iterator<
     Item = (
@@ -130,7 +119,6 @@ pub fn diagram_family_identities() -> impl Iterator<
         .flat_map(|family| family.variants.iter().map(move |variant| (family, variant)))
 }
 
-/// Finds a pinned diagram-type spelling without requiring its model or any source provider.
 #[must_use]
 pub fn find_variant(
     diagram_type: &str,
@@ -141,46 +129,36 @@ pub fn find_variant(
     diagram_family_identities().find(|(_, variant)| variant.id == diagram_type)
 }
 
-/// Returns the public metadata spelling associated with a pinned diagram type.
 #[must_use]
 pub fn diagram_type_metadata_id(diagram_type: &str) -> Option<&'static str> {
     find_variant(diagram_type).and_then(|(_, variant)| variant.metadata.map(|metadata| metadata.id))
 }
 
-/// Returns logical family ownership, retaining aliases and shared-model distinctions.
 #[must_use]
 pub fn diagram_type_family_id(diagram_type: &str) -> Option<DiagramFamilyId> {
     find_variant(diagram_type).map(|(family, _)| family.id)
 }
 
-/// Returns the stable logical family spelling independently of payload availability.
 #[must_use]
 pub fn diagram_type_family_kind(diagram_type: &str) -> Option<&'static str> {
     diagram_type_family_id(diagram_type).map(DiagramFamilyId::as_str)
 }
 
-/// Returns the declared model kind independently of parser, handler, or payload availability.
 #[must_use]
 pub fn diagram_type_render_model_kind(diagram_type: &str) -> Option<&'static str> {
     find_variant(diagram_type).and_then(|(_, variant)| variant.render_model_kind)
 }
 
-/// Returns whether this package contains the declared payload, independently of source parsers.
-///
-/// Flowchart and Swimlane share one payload. Selecting Agentflow also makes that shared data
-/// available, without selecting either language's source parser or output handler.
 #[must_use]
 pub fn has_diagram_model(diagram_type: &str) -> bool {
     find_variant(diagram_type).is_some_and(|(family, _)| family.model_available)
 }
 
-/// Checks the pinned model-kind association without promising any executable provider.
 #[must_use]
 pub fn render_model_kind_supports_diagram_type(model_kind: &str, diagram_type: &str) -> bool {
     diagram_type_render_model_kind(diagram_type) == Some(model_kind)
 }
 
-/// Returns each logical family's positive selector once, excluding infrastructure models.
 #[must_use]
 pub fn diagram_family_selectors() -> &'static [DiagramFamilySelector] {
     static SELECTORS: OnceLock<Vec<DiagramFamilySelector>> = OnceLock::new();
@@ -197,7 +175,6 @@ pub fn diagram_family_selectors() -> &'static [DiagramFamilySelector] {
     })
 }
 
-/// Returns every known diagram type in pinned order, including unavailable model payloads.
 #[must_use]
 pub fn model_family_capabilities() -> &'static [ModelFamilyCapability] {
     static CAPABILITIES: OnceLock<Vec<ModelFamilyCapability>> = OnceLock::new();
@@ -245,7 +222,6 @@ macro_rules! define_family_catalog {
             }
         ),+ $(,)?
     ) => {
-        /// Closed pinned diagram-type IDs used by executable owners to bind their providers.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
         pub enum DiagramTypeId {
             $($(
@@ -283,7 +259,6 @@ macro_rules! define_family_catalog {
             }
         }
 
-        /// The single pinned declaration of family identities, aliases, and data relationships.
         pub const FAMILY_CATALOG: &[DiagramFamilyDefinition] = &[
             $(
                 DiagramFamilyDefinition {

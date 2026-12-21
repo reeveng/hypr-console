@@ -21,7 +21,7 @@ pub fn project_semantic(
 ) -> Result<Value, CompatProjectionError> {
     let diagram_type = meta.diagram_type;
 
-    // Keep the established preserve_order removals without serializing discarded facts.
+
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
     struct Compatibility<'a> {
@@ -62,7 +62,7 @@ pub fn project_semantic(
         Some(root) => {
             root.remove("presentation");
             root.remove("warningFacts");
-            root.insert("type".into(), Value::String(diagram_type.to_string()));
+            root.insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("type"), Value::String(diagram_type.to_string()));
 
             for collection in ["vertices", "subGraphs", "connectors"] {
                 {
@@ -70,11 +70,11 @@ pub fn project_semantic(
                         Some(items) => {
                             for item in items {
                                 match item.as_object_mut() {
-                                    Some(item) => {
-                                        item.remove("parentId");
+                                    Some(item_2) => {
+                                        item_2.remove("parentId");
 
                                         {
-                                            match item.get_mut("metadata").and_then(Value::as_object_mut) {
+                                            match item_2.get_mut("metadata").and_then(Value::as_object_mut) {
                                                 Some(metadata) => {
                                                     metadata.retain(|key, _| {
                                                         !matches!(
@@ -97,7 +97,7 @@ pub fn project_semantic(
                                                         ::core::primitive::bool::then_some(metadata.is_empty(), ())
                                                     } {
                                                         ::core::option::Option::Some(()) => {
-                                                            item.remove("metadata");
+                                                            item_2.remove("metadata");
                                                         },
                                                         ::core::option::Option::None => {},
                                                     }

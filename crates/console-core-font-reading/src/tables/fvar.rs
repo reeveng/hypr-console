@@ -405,7 +405,7 @@ mod tests {
     let font = FontRef::new(test_case)?;
     let fvar = font.fvar()?;
     let axis = *match <[_]>::get(
-      &*match fvar.axes() {
+      match fvar.axes() {
         ::core::result::Result::Ok(read_value) => read_value,
         ::core::result::Result::Err(read_error) => {
           return ::core::result::Result::Err(read_error);

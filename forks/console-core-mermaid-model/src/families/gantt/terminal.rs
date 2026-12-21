@@ -3,7 +3,6 @@ use super::{GanttClickEvent, GanttDiagramModel, GanttTask};
 use super::{GanttDiagramRenderModel, GanttRenderTask};
 use std::collections::HashMap;
 
-/// Borrowed diagram fields shared by canonical and full Gantt terminal output.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GanttTerminalMetadata<'a> {
@@ -90,7 +89,6 @@ impl<'a> Tasks<'a> {
     }
 }
 
-/// One borrowed source for Gantt terminal metadata and task endpoint facts.
 #[derive(Debug, Clone, Copy)]
 pub struct GanttTerminalView<'a> {
     model: Model<'a>,
@@ -109,7 +107,10 @@ impl<'a> GanttTerminalView<'a> {
     pub fn from_model(model: &'a GanttDiagramModel, config: &'a crate::MermaidConfig) -> Self {
         Self {
             model: Model::Canonical(model),
-            display_mode: config.get_str("gantt.displayMode").unwrap_or_default(),
+            display_mode: match config.get_str("gantt.displayMode") {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => "",
+            },
         }
     }
 
@@ -153,7 +154,6 @@ impl<'a> GanttTerminalView<'a> {
         self.task_slice().get(index)
     }
 
-    /// Counts the owning model plus the admitted display-mode text retained by this view.
     #[must_use]
     pub fn complexity(self) -> crate::resources::ModelComplexity {
         use crate::resources::ModelComplexity;
@@ -249,12 +249,14 @@ impl<'a> Iterator for GanttTerminalTaskIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let task = self.tasks.get(self.index)?;
-        self.index += 1;
+
+        match (1, &mut self.index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(task)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.tasks.len() - self.index;
+        let remaining = self.tasks.len().wrapping_sub(self.index);
         (remaining, Some(remaining))
     }
 }

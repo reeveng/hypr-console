@@ -11,7 +11,6 @@ use crate::family::{
     FamilyThemeEvidence, FamilyThemeOutcomes, FamilyThemeResidualReason, InheritedFontStackPlan,
 };
 
-/// Resolves Timeline's base typography once for layout, CSS emission, and evidence.
 #[derive(Debug)]
 pub(crate) struct TimelineTypographyThemePlan {
     css_binding: super::TimelineCssBinding,

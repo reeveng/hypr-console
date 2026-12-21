@@ -4,11 +4,8 @@ use super::ThemeCompileValidationError;
 use super::canvas::{CanvasPaint, InsetsPx, ThemeColorValue};
 use super::typography::{Specified, TextStylePatch};
 
-/// Upper bound for semantic rules in one compiled theme recipe.
 pub(crate) const MAX_THEME_RULES: usize = 512;
-/// Upper bound for ordinal palettes in one compiled theme recipe.
 pub(crate) const MAX_THEME_ORDINAL_PALETTES: usize = 64;
-/// Upper bound for colors in one ordinal palette.
 pub(crate) const MAX_THEME_PALETTE_COLORS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -28,7 +25,6 @@ pub enum ThemeTarget {
     Axis,
     AxisTitle,
     AxisLabel,
-    /// XY Chart tick marks; excludes axis lines and tick-label text.
     AxisTick,
     Legend,
     Table,
@@ -69,10 +65,6 @@ pub enum ThemeTarget {
 }
 
 impl ThemeTarget {
-    /// Stable enumeration view for catalogs and bindings.
-    ///
-    /// Keep the collection behind a slice so adding a semantic target does not expose the
-    /// collection length as part of the Rust type contract.
     pub const ALL: &'static [Self] = &[
         Self::Canvas,
         Self::Node,
@@ -184,7 +176,6 @@ impl ThemeTarget {
         }
     }
 
-    /// Parses one known semantic target identifier.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|target| target.id() == id)
@@ -528,14 +519,6 @@ impl Default for ThemeStrokePatch {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeGeometryPatch {
-    /// Geometry radius in pixels, interpreted by the selected family and target.
-    ///
-    /// Flowchart/Swimlane Node rules adjust existing rectangle corner channels; they do not
-    /// convert a Diamond into a rounded path. A numeric request is not applicable to an
-    /// explicitly preserved Diamond polygon. Unverified writers and unsupported operations
-    /// retain residuals. Sequence Actor rules round ordinary participant rectangles; custom
-    /// classes and composite actor glyphs retain residuals. Quadrant ChartSeries rules instead
-    /// control point radius.
     pub radius: Specified<f32>,
 }
 
@@ -729,9 +712,6 @@ pub struct ThemeRule {
 }
 
 impl ThemeRule {
-    /// Creates a base rule that applies to every variant of the target.
-    ///
-    /// Use [`Self::with_variant`] to restrict the rule to one named variant.
     #[must_use]
     pub fn new(target: ThemeTarget, style: ThemeStylePatch) -> Self {
         Self {
@@ -749,7 +729,6 @@ impl ThemeRule {
         self
     }
 
-    /// Restricts this rule to one named semantic variant.
     #[must_use]
     pub fn with_variant(mut self, variant: ThemeVariant) -> Self {
         self.variant = Some(variant);

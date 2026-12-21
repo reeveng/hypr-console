@@ -1,6 +1,5 @@
 use crate::family::DiagramFamilyId;
 
-/// A bitset declaration containing bits outside the selected family's paint vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid {family} paint ownership bits {bits:#010b}; valid mask is {valid_mask:#010b}")]
 pub struct PaintInputMaskError {
@@ -37,7 +36,6 @@ pub enum GitGraphPaintInput {
     TagBorder,
 }
 
-/// Declared Mermaid paint authority in the pinned GitGraph input order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct GitGraphPaintInputs(u8);
 
@@ -95,7 +93,6 @@ pub enum ErPaintInput {
     EvenRow,
 }
 
-/// Declared Mermaid paint authority in the pinned ER input order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ErPaintInputs(u8);
 
@@ -138,7 +135,6 @@ impl TryFrom<u8> for ErPaintInputs {
     }
 }
 
-/// Family-specific paint facts; an absent mask and a present empty mask are distinct data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FamilyPaintInputs {
     GitGraph(GitGraphPaintInputs),
@@ -146,7 +142,6 @@ pub enum FamilyPaintInputs {
 }
 
 impl FamilyPaintInputs {
-    /// The logical family whose presentation may consume this declaration.
     #[must_use]
     pub const fn family_id(self) -> DiagramFamilyId {
         match self {
@@ -155,7 +150,6 @@ impl FamilyPaintInputs {
         }
     }
 
-    /// The full model kind against which a presentation owner checks this declaration.
     #[must_use]
     pub const fn render_model_kind(self) -> &'static str {
         self.family_id().as_str()

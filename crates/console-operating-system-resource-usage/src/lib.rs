@@ -77,7 +77,7 @@ pub trait ResourceUsage {
   fn usage(&mut self) -> Result<Usage, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn usage<Provider: ResourceUsage + ?Sized>() -> impl Effect<Usage, Never, Provider> {
   |provider: &mut Provider| provider.usage()
 }

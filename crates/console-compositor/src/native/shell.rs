@@ -55,7 +55,8 @@ pub(crate) struct ClientWindow {
 }
 
 pub(crate) fn snapshot(at: &Path) -> Result<(Shell, String), Error> {
-  let (Observation::Shell(shell), text) = receive(at, Command::Shell)?;
+  let (Observation::Shell(shell), text) =
+    receive(&mut super::LocalDatagrams, at, Command::Shell)?;
   Ok((shell, text))
 }
 

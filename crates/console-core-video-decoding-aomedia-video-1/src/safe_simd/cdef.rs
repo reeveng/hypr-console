@@ -30,7 +30,7 @@ use crate::src::strided::Strided;
 #[cfg(target_arch = "x86_64")]
 use console_core_aomedia_video_1_digital_signal_processing::cdef::DirectionBounds;
 #[cfg(target_arch = "x86_64")]
-use console_core_aomedia_video_1_digital_signal_processing_x86::find_cdef_direction;
+use console_core_aomedia_video_1_digital_signal_processing::x86::find_cdef_direction;
 #[cfg(target_arch = "x86_64")]
 use console_core_geometry::Size;
 #[cfg(target_arch = "x86_64")]

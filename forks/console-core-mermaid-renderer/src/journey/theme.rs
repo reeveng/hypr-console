@@ -145,7 +145,7 @@ impl JourneyTaskTheme {
             let style = theme_2.style_with_work_meter(
                 ThemeTarget::JourneyTask,
                 ThemeVariant::Default,
-                Some(task_index + 1),
+                Some(task_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -155,19 +155,19 @@ impl JourneyTaskTheme {
 
                 match property {
                     ResolvedStyleProperty::Radius => {
-                        *occurrence_radius_winners
+                        match (1, &mut *occurrence_radius_winners
                             .entry(origin.rule_index())
-                            .or_default() += 1;
+                            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     }
                     ResolvedStyleProperty::Fill => {
-                        *occurrence_fill_winners
+                        match (1, &mut *occurrence_fill_winners
                             .entry(origin.rule_index())
-                            .or_default() += 1;
+                            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     }
                     ResolvedStyleProperty::Stroke => {
-                        *occurrence_stroke_winners
+                        match (1, &mut *occurrence_stroke_winners
                             .entry(origin.rule_index())
-                            .or_default() += 1;
+                            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     }
                     ResolvedStyleProperty::StrokeWidth | ResolvedStyleProperty::StrokeDasharray | ResolvedStyleProperty::StrokeLinecap | ResolvedStyleProperty::StrokeLinejoin | ResolvedStyleProperty::Opacity | ResolvedStyleProperty::FillOpacity | ResolvedStyleProperty::StrokeOpacity | ResolvedStyleProperty::Padding | ResolvedStyleProperty::Typography(_) | ResolvedStyleProperty::Effect => {}
                 }
@@ -234,7 +234,7 @@ impl JourneyTaskTheme {
                         missing_palette_slot = true;
                     }
                 } else if let Some(color) =
-                    theme_2.series_color(ThemeTarget::JourneyTask, task.num.max(0) as usize + 1)
+                    theme_2.series_color(ThemeTarget::JourneyTask, (::core::num::Wrapping(task.num.max(0) as usize) + ::core::num::Wrapping(1)).0)
                 {
                     expectation.palette = Some(JourneyTaskPalettePaint::typed(
                         color.as_css(),
@@ -684,7 +684,7 @@ fn journey_section_expectations(
                 .map(JourneyTaskPalettePaint::source_owned)
         } else {
             theme
-                .series_color(ThemeTarget::JourneyTask, section_num.max(0) as usize + 1)
+                .series_color(ThemeTarget::JourneyTask, (::core::num::Wrapping(section_num.max(0) as usize) + ::core::num::Wrapping(1)).0)
                 .map(|color| {
                     JourneyTaskPalettePaint::typed(
                         color.as_css(),
@@ -710,7 +710,6 @@ fn journey_section_expectations(
     (sections, missing_palette_slot)
 }
 
-/// Writer-owned proof that every Journey task emitted its resolved terminal state exactly once.
 #[derive(Debug)]
 pub(crate) struct JourneyTaskThemeReceipt {
     expectations: Box<[JourneyTaskTerminalExpectation]>,

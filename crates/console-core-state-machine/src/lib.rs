@@ -63,10 +63,14 @@ extern crate std;
 #[cfg(feature = "alloc")]
 use alloc::{collections::BTreeSet, vec, vec::Vec};
 
+pub mod checkpoint;
 mod dependency;
 #[cfg(feature = "alloc")]
 mod interleavings;
+pub mod observation;
 pub mod portable;
+#[cfg(feature = "alloc")]
+pub mod refresh;
 #[cfg(feature = "alloc")]
 mod schema;
 mod single;
@@ -84,7 +88,7 @@ pub use single::{SingleEffectMachine, SingleTransition};
 #[cfg(feature = "alloc")]
 pub use snapshot::{SerializableMachine, Version, restore, snapshot};
 #[cfg(feature = "alloc")]
-pub use transcript::{Step, Trace, Transcript, run, run_from};
+pub use transcript::{Observation, Step, Trace, Transcript, run, run_from, verify};
 
 pub use console_core_never::Never;
 
@@ -151,6 +155,15 @@ impl<S, E> Transition<S, E> {
       state,
       effects: Vec::new(),
     })
+  }
+
+  #[doc = "Check every effect against the resulting state before handing any work to a driver. The policy may capture permissions derived from the previous state and request. On denial the entire transition is discarded."]
+  pub fn authorize<F>(self, policy: impl Fn(&S, &E) -> Result<(), F>) -> Result<Self, F> {
+    for effect in &self.effects {
+      policy(&self.state, effect)?;
+    }
+
+    Ok(self)
   }
 
   pub fn offered(self, to: &mut Queue<E>) -> Result<S, Never> {

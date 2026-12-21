@@ -138,7 +138,7 @@ impl Keyboard for LocalKeyboard {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn automatic<KeyboardService: Keyboard>(
   action: AutomaticAction,
 ) -> impl portable::Effect<Option<Answer>, Never, KeyboardService> {
@@ -153,7 +153,7 @@ pub fn automatic<KeyboardService: Keyboard>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn apply_automatic<KeyboardService: Keyboard>(
   action: AutomaticAction,
 ) -> impl portable::Effect<(), Never, KeyboardService> {
@@ -189,7 +189,7 @@ fn automatic_command(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send<SocketService: Connection>(
   asked: Command,
 ) -> impl portable::Effect<Answer, Never, SocketService> {
@@ -420,7 +420,7 @@ mod tests {
     )?;
     let here = folder.join("keyboard.sock");
     let hearing = console_operating_system_linux::unix_datagram::LocalDatagrams::run(
-      console_operating_system_linux::unix_datagram::bind((&here).as_ref()),
+      console_operating_system_linux::unix_datagram::bind(here.as_ref()),
     )?;
     let Ok(word) = Command::Show.word();
 

@@ -36,7 +36,7 @@ impl IconTransform {
     #[must_use]
     fn then(self, child: Self) -> Self {
         Self {
-            rotate: ::core::primitive::u8::wrapping_rem(self.rotate + child.rotate, 4),
+            rotate: ::core::primitive::u8::wrapping_rem(::core::primitive::u8::wrapping_add(self.rotate, child.rotate), 4),
             h_flip: self.h_flip ^ child.h_flip,
             v_flip: self.v_flip ^ child.v_flip,
         }
@@ -234,9 +234,10 @@ pub(super) fn resolve_packs(
 
     for pack in packs {
         let registration_name = pack.registration_name.clone();
+        let map_err = pack.resolve_inner(&mut working)
+            .map_err(|error| error.with_registration_name(registration_name.as_deref()))?;
         resolved.push(
-            pack.resolve_inner(&mut working)
-                .map_err(|error| error.with_registration_name(registration_name.as_deref()))?,
+            map_err,
         );
     }
 
@@ -1019,7 +1020,7 @@ impl<'de> Visitor<'de> for IconMapVisitor<'_, '_> {
             self.state.charge_icon()?;
             let icon = map.next_value_seed(IconSeed {
                 state: self.state,
-                depth: self.depth + 1,
+                depth: self.depth.wrapping_add(1),
                 name,
             })?;
             index.insert(icon.name.clone(), icons.len());
@@ -1131,7 +1132,7 @@ impl<'de> Visitor<'de> for IconVisitor<'_, '_> {
                 }
                 _ => map.next_value_seed(SkipValueSeed {
                     state: self.state,
-                    depth: self.depth + 1,
+                    depth: self.depth.wrapping_add(1),
                 })?,
             }
         }
@@ -1212,7 +1213,7 @@ impl<'de> Visitor<'de> for AliasMapVisitor<'_, '_> {
             self.state.charge_alias()?;
             let alias = map.next_value_seed(AliasSeed {
                 state: self.state,
-                depth: self.depth + 1,
+                depth: self.depth.wrapping_add(1),
                 name,
             })?;
 
@@ -1344,7 +1345,7 @@ impl<'de> Visitor<'de> for AliasVisitor<'_, '_> {
                 }
                 _ => map.next_value_seed(SkipValueSeed {
                     state: self.state,
-                    depth: self.depth + 1,
+                    depth: self.depth.wrapping_add(1),
                 })?,
             }
         }
@@ -1796,7 +1797,7 @@ impl<'de> Visitor<'de> for SkipValueVisitor<'_, '_> {
         while sequence
             .next_element_seed(SkipSequenceElementSeed {
                 state: self.state,
-                depth: self.depth + 1,
+                depth: self.depth.wrapping_add(1),
             })?
             .is_some()
         {}
@@ -1814,7 +1815,7 @@ impl<'de> Visitor<'de> for SkipValueVisitor<'_, '_> {
         while next_unique_key(&mut map, &mut seen, self.state, JsonKeyPolicy::Generic)?.is_some() {
             map.next_value_seed(SkipValueSeed {
                 state: self.state,
-                depth: self.depth + 1,
+                depth: self.depth.wrapping_add(1),
             })?;
         }
 

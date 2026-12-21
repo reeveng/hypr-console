@@ -1,12 +1,10 @@
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::sync::{Mutex, TryLockError};
 
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Handler, Row};
 use console_panel_user_interface::tasks::Task;
-use console_program_contract::{Command, ExitStatus};
+use console_program_contract::ExitStatus;
 
 const ADD: &str = "Add Fingerprint";
 const SCANNING: &str = "Scan your right index finger after approval";
@@ -52,15 +50,11 @@ impl Enrollment {
     })
   }
 
-  pub(super) fn row(&self) -> Result<Row, Never> {
-    let Ok(name) = Program::FprintdEnroll.name();
-
-    match LocalPrograms::run(installed(name)) {
-      Ok(Installed::Yes) => {}
-      Ok(Installed::No) => return Row::text(ADD, Aside("Requires fprintd")),
-    }
-
-    let Ok(command) = Command::external(Program::FprintdEnroll, &[]);
+  pub(super) fn row<P: crate::Security>(&self) -> Result<Row, Never> {
+    let command = match P::enroll() {
+      Ok(Some(command)) => command,
+      Ok(None) => return Row::text(ADD, Aside("Requires fprintd")),
+    };
     let Ok(task) = Task::of(command.clone());
     let finished = self.finished.clone();
     let Ok(task_with_feedback) = task.then(move |answer| {

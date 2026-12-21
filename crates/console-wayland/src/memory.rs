@@ -61,7 +61,7 @@ pub struct Shared {
 }
 
 impl Shared {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn of<Dependency: SharedMemory>(length: u64) -> impl Effect<Self, io::Error, Dependency> {
     move |memory: &mut Dependency| {
       match length {
@@ -86,7 +86,7 @@ impl Shared {
     Ok(self.held.as_fd())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn duplicate<Dependency: SharedMemory>(
     &self,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -135,7 +135,7 @@ impl Shared {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read_pixels_at<Dependency: SharedMemory>(
     &self,
     pixels: &mut [u8],
@@ -144,7 +144,7 @@ impl Shared {
     move |memory: &mut Dependency| memory.read(&self.held, pixels, offset)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn write_pixels_at<Dependency: SharedMemory>(
     &self,
     pixels: &[u8],
@@ -153,7 +153,7 @@ impl Shared {
     move |memory: &mut Dependency| memory.write(&self.held, pixels, offset)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn write_pixels<Dependency: SharedMemory>(
     &self,
     pixels: &[u8],

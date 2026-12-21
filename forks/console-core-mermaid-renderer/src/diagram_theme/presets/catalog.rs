@@ -718,7 +718,6 @@ pub(crate) fn materialize_spec_wire(
     materialize_theme_design_with_resource_policy(&build_design(preset), resources)
 }
 
-/// Builds the editable source; its caller admits the design before export or compilation.
 #[must_use]
 pub(crate) fn build_design(preset: ThemePreset) -> ThemeDesignV1 {
     let entry = entry_for_preset(preset);
@@ -896,7 +895,7 @@ pub(super) fn build_cross_family_recipe(palette: PresetPalette) -> ThemeDesignV1
         color_token(
             &mut design,
             &format!("series.{index}"),
-            &format!("Series {}", index + 1),
+            &format!("Series {}", ::core::primitive::usize::wrapping_add(index, 1)),
             "Series palette",
             "One color in the shared ordinal palette; dedicated chart rules may override it.",
             color,
@@ -1258,7 +1257,7 @@ pub(super) fn build_cross_family_recipe(palette: PresetPalette) -> ThemeDesignV1
         color_token(
             &mut design,
             &format!("task-label.{index}"),
-            &format!("Task label {}", index + 1),
+            &format!("Task label {}", ::core::primitive::usize::wrapping_add(index, 1)),
             "Diagram details",
             "Kanban task-label text for the corresponding repeating category color.",
             color,

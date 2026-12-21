@@ -108,7 +108,7 @@ impl WallpaperFiles for LocalWallpaperFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn file_status<Dependency: FileSystem>(
   path: &Path,
 ) -> impl Effect<FileStatus, Never, Dependency> {
@@ -122,7 +122,7 @@ pub fn file_status<Dependency: FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn tree<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Dependency> {
   |files: &mut Dependency| {
     match console_repository::root().run(files) {
@@ -143,7 +143,7 @@ pub fn tree<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Depen
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn table<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Dependency> {
   |files: &mut Dependency| {
     let Ok(tree) = tree().run(files);
@@ -151,7 +151,7 @@ pub fn table<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn user<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(ours) = Base::Share.ours().run(places);
@@ -159,7 +159,7 @@ pub fn user<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn dropped<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(home) = console_core_places::home().run(places);
@@ -167,7 +167,7 @@ pub fn dropped<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, D
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn count_dropped<Dependency: WallpaperFiles>() -> impl Effect<u32, Never, Dependency> {
   |wallpapers: &mut Dependency| count_dropped_files(wallpapers)
 }
@@ -222,7 +222,7 @@ fn count_dropped_files(wallpapers: &mut impl WallpaperFiles) -> Result<u32, Neve
 
 pub(crate) const SELECTION: &str = "sky.toml";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn config_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(ours) = Base::Configuration.ours().run(places);
@@ -230,7 +230,7 @@ pub fn config_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Neve
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn picture<Dependency: WallpaperFiles>(
   name: &str,
 ) -> impl Effect<Option<(PathBuf, PathBuf)>, Never, Dependency> {
@@ -262,7 +262,7 @@ fn find_picture(
   Ok(None)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn every<Dependency: WallpaperFiles>() -> impl Effect<Vec<String>, Never, Dependency> {
   |wallpapers: &mut Dependency| list_wallpapers(wallpapers)
 }

@@ -476,7 +476,7 @@ fn parse_xychart_statement(
     statement_start: usize,
     diagram_type: &str,
 ) -> Result<ParsedXyChartStatement> {
-    let statement_span = SourceSpan::new(statement_start, statement_start + statement_text.len());
+    let statement_span = SourceSpan::new(statement_start, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement_text.len())).0);
 
     macro_rules! parse_keyword {
         ($keyword:literal, $parse:expr, $variant:path) => {
@@ -490,7 +490,7 @@ fn parse_xychart_statement(
     parse_keyword!("title", parse_text_source, ParsedXyChartStatement::Title);
 
     if let Some(rest) = strip_keyword(statement_text, "accTitle") {
-        let rest_start = statement_start + statement_text.len().saturating_sub(rest.len());
+        let rest_start = (::core::num::Wrapping(statement_start) + ::core::num::Wrapping(statement_text.len().saturating_sub(rest.len()))).0;
         return parse_colon_value_source(rest, rest_start, "accTitle")
             .map(ParsedXyChartStatement::AccessibilityTitle);
     }
@@ -555,7 +555,7 @@ fn construct_xychart_semantic_source_controlled(
     let mut state = XyChartState::new(config);
     let header_trimmed = header.text.trim();
     let header_start = header.trimmed_start();
-    let header_span = SourceSpan::new(header_start, header_start + header_trimmed.len());
+    let header_span = SourceSpan::new(header_start, header_start.wrapping_add(header_trimmed.len()));
 
     if let Err(error) = parse_header(&header.text, header_start, &mut state) {
         let error = normalize_xychart_error(error, diagram_type, header_span);
@@ -589,7 +589,7 @@ fn construct_xychart_semantic_source_controlled(
         }
 
         let statement_span =
-            SourceSpan::new(statement_start, statement_start + statement_text.len());
+            SourceSpan::new(statement_start, statement_start.wrapping_add(statement_text.len()));
         let parsed = match parse_xychart_statement(statement_text, statement_start, diagram_type) {
             Ok(parsed) => parsed,
             Err(error) => {
@@ -896,11 +896,11 @@ fn parse_header(stmt: &str, statement_start: usize, state: &mut XyChartState) ->
     }
 
     if !rest.starts_with(char::is_whitespace) {
-        let rem_start = trimmed_start + prefix.len();
+        let rem_start = trimmed_start.wrapping_add(prefix.len());
         return Err(Error::diagram_parse_exact(
             "xychart".to_string(),
             format!("unexpected token after {prefix}: {rem}"),
-            SourceSpan::new(rem_start, trimmed_start + t.len()),
+            SourceSpan::new(rem_start, trimmed_start.wrapping_add(t.len())),
         ));
     }
 
@@ -909,11 +909,11 @@ fn parse_header(stmt: &str, statement_start: usize, state: &mut XyChartState) ->
         return Ok(());
     }
 
-    let rem_start = trimmed_start + t.len().saturating_sub(rem.len());
+    let rem_start = trimmed_start.wrapping_add(t.len().saturating_sub(rem.len()));
     Err(Error::diagram_parse_exact(
         "xychart".to_string(),
         format!("invalid chart orientation: {rem}"),
-        SourceSpan::new(rem_start, rem_start + rem.len()),
+        SourceSpan::new(rem_start, rem_start.wrapping_add(rem.len())),
     ))
 }
 
@@ -1000,8 +1000,8 @@ impl<'a> SpannedSlice<'a> {
         let trimmed_len = text.trim_end().len();
         Self {
             text: &text[..trimmed_len],
-            start: self.start + leading,
-            end: self.start + leading + trimmed_len,
+            start: self.start.wrapping_add(leading),
+            end: self.start.wrapping_add(leading).wrapping_add(trimmed_len),
         }
     }
 
@@ -1038,7 +1038,7 @@ fn parse_text_prefix_source<'a>(
 ) -> Result<(SpannedText, SpannedSlice<'a>)> {
     let leading = leading_whitespace_len(input);
     let text = &input[leading..];
-    let text_start = input_start + leading;
+    let text_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0;
 
     if text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1053,13 +1053,13 @@ fn parse_text_prefix_source<'a>(
             return Err(Error::diagram_parse_insertion_point(
                 "xychart".to_string(),
                 "unterminated markdown string".to_string(),
-                input_start + input.len(),
+                (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
             ));
         };
 
         #[cfg(feature = "editor-facts")]
         let value_start = text_start + 2;
-        let tail_start = 2 + end + 2;
+        let tail_start = end.wrapping_add(2).wrapping_add(2);
         return Ok((
             SpannedText {
                 text: body[..end].to_string(),
@@ -1070,8 +1070,8 @@ fn parse_text_prefix_source<'a>(
             },
             SpannedSlice::new(
                 &text[tail_start..],
-                text_start + tail_start,
-                input_start + input.len(),
+                (::core::num::Wrapping(text_start) + ::core::num::Wrapping(tail_start)).0,
+                (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
             ),
         ));
     }
@@ -1081,13 +1081,13 @@ fn parse_text_prefix_source<'a>(
             return Err(Error::diagram_parse_insertion_point(
                 "xychart".to_string(),
                 "unterminated string".to_string(),
-                input_start + input.len(),
+                (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
             ));
         };
 
         #[cfg(feature = "editor-facts")]
         let value_start = text_start + 1;
-        let tail_start = 1 + end + 1;
+        let tail_start = end.wrapping_add(1).wrapping_add(1);
         return Ok((
             SpannedText {
                 text: body[..end].to_string(),
@@ -1098,8 +1098,8 @@ fn parse_text_prefix_source<'a>(
             },
             SpannedSlice::new(
                 &text[tail_start..],
-                text_start + tail_start,
-                input_start + input.len(),
+                (::core::num::Wrapping(text_start) + ::core::num::Wrapping(tail_start)).0,
+                (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
             ),
         ));
     }
@@ -1141,7 +1141,7 @@ fn parse_text_prefix_source<'a>(
             return Err(Error::diagram_parse_exact(
                 "xychart".to_string(),
                 format!("unexpected token in text: {ch}"),
-                SourceSpan::new(text_start + offset, text_start + offset + ch.len_utf8()),
+                SourceSpan::new(::core::primitive::usize::wrapping_add(text_start, offset), ::core::primitive::usize::wrapping_add(text_start, offset).wrapping_add(ch.len_utf8())),
             ));
         }
 
@@ -1166,8 +1166,8 @@ fn parse_text_prefix_source<'a>(
         },
         SpannedSlice::new(
             &text[tail_rel..],
-            text_start + tail_rel,
-            input_start + input.len(),
+            ::core::primitive::usize::wrapping_add(text_start, tail_rel),
+            (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
         ),
     ))
 }
@@ -1195,7 +1195,7 @@ fn range_suffix_start(input: &str) -> Option<usize> {
 }
 
 fn parse_colon_value_source(input: &str, input_start: usize, keyword: &str) -> Result<SpannedText> {
-    let input_2 = SpannedSlice::new(input, input_start, input_start + input.len()).trim();
+    let input_2 = SpannedSlice::new(input, input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0).trim();
 
     let Some(value) = input_2.text.strip_prefix(':') else {
         return Err(Error::diagram_parse_insertion_point(
@@ -1205,17 +1205,17 @@ fn parse_colon_value_source(input: &str, input_start: usize, keyword: &str) -> R
         ));
     };
 
-    let value_2 = SpannedSlice::new(value, input_2.start + 1, input_2.end)
+    let value_2 = SpannedSlice::new(value, input_2.start.wrapping_add(1), input_2.end)
         .trim()
         .to_text();
     Ok(value_2)
 }
 
 fn parse_acc_descr_source(input: &str, input_start: usize) -> Result<SpannedText> {
-    let input_2 = SpannedSlice::new(input, input_start, input_start + input.len()).trim();
+    let input_2 = SpannedSlice::new(input, input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0).trim();
 
     if input_2.text.starts_with(':') {
-        let value = SpannedSlice::new(&input_2.text[1..], input_2.start + 1, input_2.end)
+        let value = SpannedSlice::new(&input_2.text[1..], input_2.start.wrapping_add(1), input_2.end)
             .trim()
             .to_text();
         return Ok(value);
@@ -1238,9 +1238,9 @@ fn parse_acc_descr_source(input: &str, input_start: usize) -> Result<SpannedText
     };
 
     let body_source =
-        SpannedSlice::new(&body[..close], input_2.start + 1, input_2.start + 1 + close).trim();
+        SpannedSlice::new(&body[..close], input_2.start.wrapping_add(1), input_2.start.wrapping_add(1).wrapping_add(close)).trim();
     let trailing =
-        SpannedSlice::new(&body[close + 1..], input_2.start + 1 + close + 1, input_2.end).trim();
+        SpannedSlice::new(&body[close.wrapping_add(1)..], input_2.start.wrapping_add(1).wrapping_add(close).wrapping_add(1), input_2.end).trim();
 
     if !trailing.text.is_empty() {
         return Err(Error::diagram_parse_exact(
@@ -1284,7 +1284,7 @@ fn parse_number(s: &str) -> Option<f64> {
 }
 
 fn parse_x_axis_source(rest: &str, rest_start: usize) -> Result<ParsedAxisStatement> {
-    let input = SpannedSlice::new(rest, rest_start, rest_start + rest.len()).trim();
+    let input = SpannedSlice::new(rest, rest_start, (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0).trim();
 
     if input.text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1360,7 +1360,7 @@ fn parse_x_axis_source(rest: &str, rest_start: usize) -> Result<ParsedAxisStatem
 }
 
 fn parse_y_axis_source(rest: &str, rest_start: usize) -> Result<ParsedAxisStatement> {
-    let input = SpannedSlice::new(rest, rest_start, rest_start + rest.len()).trim();
+    let input = SpannedSlice::new(rest, rest_start, (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0).trim();
 
     if input.text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1428,7 +1428,7 @@ fn parse_y_axis_source(rest: &str, rest_start: usize) -> Result<ParsedAxisStatem
 }
 
 fn parse_plot_stmt_source(rest: &str, rest_start: usize) -> Result<ParsedPlotStatement> {
-    let input = SpannedSlice::new(rest, rest_start, rest_start + rest.len()).trim();
+    let input = SpannedSlice::new(rest, rest_start, (::core::num::Wrapping(rest_start) + ::core::num::Wrapping(rest.len())).0).trim();
 
     if input.text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1476,7 +1476,7 @@ fn try_parse_range_source(
     input: &str,
     input_start: usize,
 ) -> Result<Option<(f64, f64, SourceSpan)>> {
-    let input_2 = SpannedSlice::new(input, input_start, input_start + input.len()).trim();
+    let input_2 = SpannedSlice::new(input, input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0).trim();
 
     let (first, after_first) = {
         let optional_first = take_number_token(input_2.text);
@@ -1487,7 +1487,7 @@ fn try_parse_range_source(
         }
     };
 
-    let after_first_start = input_2.start + first.len();
+    let after_first_start = input_2.start.wrapping_add(first.len());
     let after_first_2 = SpannedSlice::new(after_first, after_first_start, input_2.end).trim();
 
     if !after_first_2.text.starts_with("-->") {
@@ -1498,12 +1498,12 @@ fn try_parse_range_source(
         Error::diagram_parse_exact(
             "xychart".to_string(),
             format!("invalid number: {first}"),
-            SourceSpan::new(input_2.start, input_2.start + first.len()),
+            SourceSpan::new(input_2.start, input_2.start.wrapping_add(first.len())),
         )
     })?;
     let second_input = SpannedSlice::new(
         &after_first_2.text[3..],
-        after_first_2.start + 3,
+        after_first_2.start.wrapping_add(3),
         after_first_2.end,
     )
     .trim();
@@ -1524,11 +1524,11 @@ fn try_parse_range_source(
         return Err(Error::diagram_parse_exact(
             "xychart".to_string(),
             format!("invalid number: {}", &second_input.text[..token_len]),
-            SourceSpan::new(second_input.start, second_input.start + token_len),
+            SourceSpan::new(second_input.start, second_input.start.wrapping_add(token_len)),
         ));
     };
 
-    let trailing_start = second_input.start + second.len();
+    let trailing_start = second_input.start.wrapping_add(second.len());
     let trailing_2 = SpannedSlice::new(trailing, trailing_start, second_input.end).trim();
 
     if !trailing_2.text.is_empty() {
@@ -1543,10 +1543,10 @@ fn try_parse_range_source(
         Error::diagram_parse_exact(
             "xychart".to_string(),
             format!("invalid number: {second}"),
-            SourceSpan::new(second_input.start, second_input.start + second.len()),
+            SourceSpan::new(second_input.start, second_input.start.wrapping_add(second.len())),
         )
     })?;
-    let source_end = second_input.start + second.len();
+    let source_end = second_input.start.wrapping_add(second.len());
     Ok(Some((
         first_value,
         second_value,
@@ -1560,12 +1560,12 @@ fn take_number_token(input: &str) -> Option<(&str, &str)> {
 
     for (i, ch) in input.char_indices() {
         if i == 0 && (ch == '+' || ch == '-') {
-            idx = i + ch.len_utf8();
+            idx = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
             continue;
         }
 
         if ch.is_ascii_digit() || ch == '.' {
-            idx = i + ch.len_utf8();
+            idx = (::core::num::Wrapping(i) + ::core::num::Wrapping(ch.len_utf8())).0;
             continue;
         }
 
@@ -1584,7 +1584,7 @@ fn take_number_token(input: &str) -> Option<(&str, &str)> {
 
 fn parse_text_list_source(input: &str, input_start: usize) -> Result<(Vec<String>, SourceSpan)> {
     let (inner, inner_start) = extract_bracket_inner_spanned(input, input_start)?;
-    let source = SpannedSlice::new(inner, inner_start, inner_start + inner.len()).trim();
+    let source = SpannedSlice::new(inner, inner_start, (::core::num::Wrapping(inner_start) + ::core::num::Wrapping(inner.len())).0).trim();
 
     if source.text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1608,7 +1608,8 @@ fn parse_text_list_source(input: &str, input_start: usize) -> Result<(Vec<String
             ));
         }
 
-        categories.push(parse_text_source(part_2.text, part_2.start)?.text);
+        let text_source = parse_text_source(part_2.text, part_2.start)?;
+        categories.push(text_source.text);
     }
 
     Ok((categories, SourceSpan::new(source.start, source.end)))
@@ -1620,9 +1621,9 @@ fn parse_data_point_list_in_brackets_spanned(
 ) -> Result<(Vec<ParsedDataPoint>, SourceSpan)> {
     let leading = input.len().saturating_sub(input.trim_start().len());
     let t = input.trim_start();
-    let t_start = input_start + leading;
+    let t_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(leading)).0;
     let (inner, inner_start) = extract_bracket_inner_spanned(t, t_start)?;
-    let source = SpannedSlice::new(inner, inner_start, inner_start + inner.len()).trim();
+    let source = SpannedSlice::new(inner, inner_start, (::core::num::Wrapping(inner_start) + ::core::num::Wrapping(inner.len())).0).trim();
 
     if source.text.is_empty() {
         return Err(Error::diagram_parse_insertion_point(
@@ -1655,7 +1656,7 @@ fn parse_data_point_list_in_brackets_spanned(
 fn parse_data_point_spanned(part: SpannedSlice<'_>) -> Result<ParsedDataPoint> {
     if let Some(quote_rel) = part.text.find('"') {
         let number_source =
-            SpannedSlice::new(&part.text[..quote_rel], part.start, part.start + quote_rel).trim();
+            SpannedSlice::new(&part.text[..quote_rel], part.start, part.start.wrapping_add(quote_rel)).trim();
         let number_part = number_source.text;
 
         if number_part.is_empty() {
@@ -1671,11 +1672,11 @@ fn parse_data_point_spanned(part: SpannedSlice<'_>) -> Result<ParsedDataPoint> {
             Error::diagram_parse_exact(
                 "xychart".to_string(),
                 format!("invalid number: {number_part}"),
-                SourceSpan::new(number_start, number_start + number_part.len()),
+                SourceSpan::new(number_start, number_start.wrapping_add(number_part.len())),
             )
         })?;
         let label =
-            parse_data_point_label_spanned(&part.text[quote_rel..], part.start + quote_rel)?;
+            parse_data_point_label_spanned(&part.text[quote_rel..], part.start.wrapping_add(quote_rel))?;
         return Ok(ParsedDataPoint {
             value,
             label: label.text,
@@ -1716,7 +1717,7 @@ fn parse_data_point_label_spanned(input: &str, input_start: usize) -> Result<Spa
         ));
     };
 
-    let rest = &body[end + 1..];
+    let rest = &body[end.wrapping_add(1)..];
 
     if !rest.trim().is_empty() {
         let leading = rest.len().saturating_sub(rest.trim_start().len());
@@ -1724,8 +1725,8 @@ fn parse_data_point_label_spanned(input: &str, input_start: usize) -> Result<Spa
             "xychart".to_string(),
             "unexpected trailing tokens after data label".to_string(),
             SourceSpan::new(
-                input_start + 1 + end + 1 + leading,
-                input_start + input.len(),
+                (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(end)).0.wrapping_add(1).wrapping_add(leading),
+                (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
             ),
         ));
     }
@@ -1741,7 +1742,7 @@ fn parse_data_point_label_spanned(input: &str, input_start: usize) -> Result<Spa
 
 fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&str, usize)> {
     let t = input.trim_start();
-    let t_start = input_start + input.len().saturating_sub(t.len());
+    let t_start = (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len().saturating_sub(t.len()))).0;
 
     if !t.starts_with('[') {
         return Err(Error::diagram_parse_insertion_point(
@@ -1762,11 +1763,12 @@ fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&st
         if in_md {
             if rest.starts_with("`\"") {
                 in_md = false;
-                idx += 2;
+                idx = idx.wrapping_add(2);
                 continue;
             }
 
-            idx += ch.len_utf8();
+            match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1778,20 +1780,23 @@ fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&st
                 _ => {},
             }
 
-            idx += ch.len_utf8();
+            match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if rest.starts_with("\"`") {
             in_md = true;
-            idx += 2;
+            idx = idx.wrapping_add(2);
             continue;
         }
 
         match ch {
             '"' => {
                 in_quote = true;
-                idx += ch.len_utf8();
+
+                match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             _ => {},
@@ -1802,7 +1807,7 @@ fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&st
                 return Err(Error::diagram_parse_exact(
                     "xychart".to_string(),
                     "unbalanced '['".to_string(),
-                    SourceSpan::new(t_start + idx, t_start + idx + ch.len_utf8()),
+                    SourceSpan::new((::core::num::Wrapping(t_start) + ::core::num::Wrapping(idx)).0, (::core::num::Wrapping(t_start) + ::core::num::Wrapping(idx)).0.wrapping_add(ch.len_utf8())),
                 ));
             },
             _ => {},
@@ -1811,31 +1816,31 @@ fn extract_bracket_inner_spanned(input: &str, input_start: usize) -> Result<(&st
         match ch {
             ']' => {
                 let inner = &t[1..idx];
-                let rest_2 = &t[idx + 1..];
+                let rest_2 = &t[idx.wrapping_add(1)..];
 
                 if !rest_2.trim().is_empty() {
                     let trailing_start = rest_2.len().saturating_sub(rest_2.trim_start().len());
                     let trailing = rest_2.trim();
-                    let start = t_start + idx + 1 + trailing_start;
+                    let start = (::core::num::Wrapping(t_start) + ::core::num::Wrapping(idx)).0.wrapping_add(1).wrapping_add(trailing_start);
                     return Err(Error::diagram_parse_exact(
                         "xychart".to_string(),
                         "unexpected trailing tokens after ']'".to_string(),
-                        SourceSpan::new(start, start + trailing.len()),
+                        SourceSpan::new(start, start.wrapping_add(trailing.len())),
                     ));
                 }
 
-                return Ok((inner, t_start + 1));
+                return Ok((inner, ::core::primitive::usize::wrapping_add(t_start, 1)));
             },
             _ => {},
         }
 
-        idx += ch.len_utf8();
+        match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     Err(Error::diagram_parse_insertion_point(
         "xychart".to_string(),
         "unbalanced ']'".to_string(),
-        t_start + t.len(),
+        (::core::num::Wrapping(t_start) + ::core::num::Wrapping(t.len())).0,
     ))
 }
 
@@ -1854,11 +1859,12 @@ fn split_top_level_commas_spanned(input: &str, input_start: usize) -> Vec<Spanne
         if in_md {
             if rest.starts_with("`\"") {
                 in_md = false;
-                i += 2;
+                i = i.wrapping_add(2);
                 continue;
             }
 
-            i += ch.len_utf8();
+            match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1870,20 +1876,23 @@ fn split_top_level_commas_spanned(input: &str, input_start: usize) -> Vec<Spanne
                 _ => {},
             }
 
-            i += ch.len_utf8();
+            match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if rest.starts_with("\"`") {
             in_md = true;
-            i += 2;
+            i = i.wrapping_add(2);
             continue;
         }
 
         match ch {
             '"' => {
                 in_quote = true;
-                i += ch.len_utf8();
+
+                match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             _ => {},
@@ -1893,23 +1902,25 @@ fn split_top_level_commas_spanned(input: &str, input_start: usize) -> Vec<Spanne
             ',' => {
                 out.push(SpannedSlice::new(
                     &input[start..i],
-                    input_start + start,
-                    input_start + i,
+                    (::core::num::Wrapping(input_start) + ::core::num::Wrapping(start)).0,
+                    (::core::num::Wrapping(input_start) + ::core::num::Wrapping(i)).0,
                 ));
-                i += ch.len_utf8();
+
+                match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 start = i;
                 continue;
             },
             _ => {},
         }
 
-        i += ch.len_utf8();
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out.push(SpannedSlice::new(
         &input[start..],
-        input_start + start,
-        input_start + input.len(),
+        (::core::num::Wrapping(input_start) + ::core::num::Wrapping(start)).0,
+        (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0,
     ));
     out
 }
@@ -1927,7 +1938,7 @@ struct XyChartSyntaxFragments {
 impl SpannedStatement {
     #[must_use]
     fn trimmed_start(&self) -> usize {
-        self.start + self.text.len().saturating_sub(self.text.trim_start().len())
+        self.start.wrapping_add(self.text.len().saturating_sub(self.text.trim_start().len()))
     }
 }
 
@@ -2012,7 +2023,7 @@ fn split_statements_spanned_controlled(
             'inner_for_2: for (comment_idx, comment_ch) in iter.by_ref() {
                 match comment_ch {
                     '\n' => {
-                        next_statement_start = comment_idx + comment_ch.len_utf8();
+                        next_statement_start = (::core::num::Wrapping(comment_idx) + ::core::num::Wrapping(comment_ch.len_utf8())).0;
                         break 'inner_for_2;
                     },
                     _ => {},
@@ -2043,7 +2054,7 @@ fn split_statements_spanned_controlled(
                     text: std::mem::take(&mut cur),
                     start: cur_start,
                 });
-                cur_start = idx + ch.len_utf8();
+                cur_start = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
                 continue;
             }
             _ => {}
@@ -2054,7 +2065,7 @@ fn split_statements_spanned_controlled(
                 text: std::mem::take(&mut cur),
                 start: cur_start,
             });
-            cur_start = idx + ch.len_utf8();
+            cur_start = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
             continue;
         }
 

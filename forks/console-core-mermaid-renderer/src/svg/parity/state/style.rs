@@ -835,26 +835,26 @@ fn state_normalize_br_tags(raw: &str) -> String {
     let mut cur = 0usize;
     let mut i = 0usize;
 
-    while i + 2 < bytes.len() {
+    while i.wrapping_add(2) < bytes.len() {
         if bytes[i] != b'<' {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let b1 = bytes[i + 1];
-        let b2 = bytes[i + 2];
+        let b1 = bytes[i.wrapping_add(1)];
+        let b2 = bytes[i.wrapping_add(2)];
 
         if !matches!(b1, b'b' | b'B') || !matches!(b2, b'r' | b'R') {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let next = bytes.get(i + 3).copied();
+        let next = bytes.get(i.wrapping_add(3)).copied();
 
         if let Some(n) = next
             && !matches!(n, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')
         {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
@@ -871,7 +871,7 @@ fn state_normalize_br_tags(raw: &str) -> String {
         };
 
         out.push('\n');
-        i = i + end_rel + 1;
+        i = i.wrapping_add(end_rel).wrapping_add(1);
         cur = i;
     }
 

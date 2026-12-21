@@ -111,7 +111,7 @@ impl Clock {
     Ok(Self { began })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn sample<'clock, Dependency: WallClock>(
     &self,
   ) -> impl crate::Effect<Time, Never, &'clock Dependency> {
@@ -219,7 +219,7 @@ struct Linux<'a, C: Interpreter> {
   clock: Clock,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<Subject, Context>(
   called: &str,
   input: &Subject::Input,
@@ -238,7 +238,7 @@ where
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn execute<Subject, Context>(
   called: &str,
   input: &Subject::Input,
@@ -301,7 +301,7 @@ where
   result
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn forwarding<E: Send + 'static, Dependency: Workers>(
   pool: Receiver<Received>,
   carrying: SyncSender<Arrived<E>>,

@@ -266,7 +266,9 @@ fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(
       Ok(work) => {
         let Ok(scratch) = work.path();
 
-        stage_covers(cache, scratch, found)
+        let Ok(()) = stage_covers(cache, scratch, found);
+
+        LocalFiles::run(work.cleanup())
       }
       Err(fault) => {
         eprintln!("downloads-find: preparing cover scratch: {fault}");

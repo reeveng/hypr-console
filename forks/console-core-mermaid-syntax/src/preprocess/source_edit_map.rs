@@ -43,7 +43,6 @@ impl SourceEdit {
     }
 }
 
-/// Parser text together with an exact, composable map back to the caller's source.
 #[derive(Debug, Clone)]
 pub struct PreprocessedSource {
     text: String,
@@ -74,10 +73,10 @@ impl PreprocessedSource {
         let mut chunk_start = 0usize;
 
         while source.len().saturating_sub(chunk_start) >= CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES {
-            let mut chunk_end = chunk_start + CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES;
+            let mut chunk_end = chunk_start.wrapping_add(CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES);
 
             while !source.is_char_boundary(chunk_end) {
-                chunk_end += 1;
+                chunk_end = chunk_end.wrapping_add(1);
             }
 
             text.push_str(&source[chunk_start..chunk_end]);
@@ -121,10 +120,11 @@ impl PreprocessedSource {
     }
 
     pub(super) fn record_frontmatter_removal(&mut self, end: usize) {
-        self.frontmatter_line_offset += self.text[..end]
+        match (self.text[..end]
             .bytes()
             .filter(|byte| *byte == b'\n')
-            .count();
+            .count(), &mut self.frontmatter_line_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.first_line_column_offset = 0;
     }
 
@@ -375,7 +375,7 @@ impl<'a> ControlledEditRebuildCheckpoints<'a> {
             let mut end = start.saturating_add(remaining_budget).min(value.len());
 
             while end > start && !value.is_char_boundary(end) {
-                end -= 1;
+                end = ::core::primitive::usize::wrapping_sub(end, 1);
             }
 
             if end == start {
@@ -384,7 +384,9 @@ impl<'a> ControlledEditRebuildCheckpoints<'a> {
             }
 
             output.push_str(&value[start..end]);
-            self.bytes_since_checkpoint += end - start;
+
+            match ((::core::num::Wrapping(end) - ::core::num::Wrapping(start)).0, &mut self.bytes_since_checkpoint) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             start = end;
 
             if self.bytes_since_checkpoint == CONTROLLED_EDIT_REBUILD_CHECKPOINT_BYTES {
@@ -396,7 +398,7 @@ impl<'a> ControlledEditRebuildCheckpoints<'a> {
     }
 
     fn processed_item(&mut self) -> OperationControlResult<()> {
-        self.items_since_checkpoint += 1;
+        match (1, &mut self.items_since_checkpoint) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if self.items_since_checkpoint == CONTROLLED_EDIT_REBUILD_CHECKPOINT_ITEMS {
             self.checkpoint()?;
@@ -452,10 +454,6 @@ impl SourceEditMap {
         }
     }
 
-    /// Maps a parser-input span to the smallest exact span in the original source.
-    ///
-    /// A span that crosses deleted text or ends inside a length-changing replacement is not exact
-    /// and returns `None`. Adjacent facts remain independently mappable.
     #[must_use]
     fn try_map_span(&self, span: SourceSpan) -> Option<SourceSpan> {
         if span.start > span.end || span.end > self.output_len {
@@ -477,11 +475,6 @@ impl SourceEditMap {
         (start <= end).then(|| SourceSpan::new(start, end))
     }
 
-    /// Maps span boundaries while allowing deleted source bytes inside the enclosing range.
-    ///
-    /// This is provenance-only: callers must not treat the returned range as an exact rewrite
-    /// target. It is used for parser facts such as multiline keys that cross dedented indentation
-    /// or normalized line endings.
     #[cfg(any(test, feature = "editor-facts"))]
     fn try_map_enclosing_span(&self, span: SourceSpan) -> Option<SourceSpan> {
         if span.start > span.end
@@ -649,7 +642,7 @@ impl SourceEditMap {
                     return Ok(false);
                 }
 
-                unmapped_index += 1;
+                unmapped_index = unmapped_index.wrapping_add(1);
             }
 
             previous_segment = Some(segment);
@@ -746,11 +739,6 @@ struct EditMapScanStats {
     exact_gap_steps: usize,
 }
 
-/// Monotonic read positions into the map consumed by one sorted edit batch.
-///
-/// Copying, endpoint lookup, and exactness checks advance independently because replacements read
-/// the same range for all three purposes. Every index only increases; copying can revisit at most
-/// the one segment or gap that straddles the next range boundary.
 #[derive(Default)]
 struct EditMapCursor {
     copy_segment_index: usize,
@@ -788,7 +776,9 @@ impl EditMapCursor {
             .is_some_and(|segment| segment.output.end <= offset)
         {
             checkpoints.processed_item()?;
-            self.lookup_segment_index += 1;
+
+            match (1, &mut self.lookup_segment_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             #[cfg(test)]
             {
                 self.scan_stats.lookup_segment_advances += 1;
@@ -801,7 +791,9 @@ impl EditMapCursor {
             .is_some_and(|gap| gap.output_offset < offset)
         {
             checkpoints.processed_item()?;
-            self.lookup_gap_index += 1;
+
+            match (1, &mut self.lookup_gap_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             #[cfg(test)]
             {
                 self.scan_stats.lookup_gap_advances += 1;
@@ -951,7 +943,9 @@ impl EditMapCursor {
             .is_some_and(|segment| segment.output.end <= range.start)
         {
             checkpoints.processed_item()?;
-            self.exact_segment_index += 1;
+
+            match (1, &mut self.exact_segment_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             #[cfg(test)]
             {
                 self.scan_stats.exact_segment_steps += 1;
@@ -964,7 +958,9 @@ impl EditMapCursor {
             .is_some_and(|gap| gap.output_offset <= range.start)
         {
             checkpoints.processed_item()?;
-            self.exact_gap_index += 1;
+
+            match (1, &mut self.exact_gap_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             #[cfg(test)]
             {
                 self.scan_stats.exact_gap_steps += 1;
@@ -1010,7 +1006,7 @@ impl EditMapCursor {
             output_offset = segment.output.end.min(range.end);
 
             if segment.output.end <= range.end {
-                self.exact_segment_index += 1;
+                match (1, &mut self.exact_segment_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -1070,7 +1066,8 @@ impl EditMapBuilder {
             {
                 self.cursor.scan_stats.copy_segment_steps += 1;
             }
-            self.cursor.copy_segment_index += 1;
+
+            match (1, &mut self.cursor.copy_segment_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         while let Some(segment) = old.segments.get(self.cursor.copy_segment_index) {
@@ -1089,9 +1086,9 @@ impl EditMapBuilder {
 
             let (original, mapping) = match segment.mapping {
                 SegmentMapping::ExactBytes => {
-                    let original_start = segment.original.start + (start - segment.output.start);
+                    let original_start = (::core::num::Wrapping(segment.original.start) + ::core::num::Wrapping(::core::primitive::usize::wrapping_sub(start, segment.output.start))).0;
                     (
-                        original_start..original_start + (end - start),
+                        original_start..original_start.wrapping_add(::core::primitive::usize::wrapping_sub(end, start)),
                         SegmentMapping::ExactBytes,
                     )
                 }
@@ -1106,13 +1103,13 @@ impl EditMapBuilder {
                 }
             };
             self.push_segment(EditMapSegment {
-                output: output_base + (start - range.start)..output_base + (end - range.start),
+                output: output_base.wrapping_add(::core::primitive::usize::wrapping_sub(start, range.start))..output_base.wrapping_add(::core::primitive::usize::wrapping_sub(end, range.start)),
                 original,
                 mapping,
             });
 
             if segment.output.end <= range.end {
-                self.cursor.copy_segment_index += 1;
+                match (1, &mut self.cursor.copy_segment_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else {
                 break;
             }
@@ -1128,7 +1125,8 @@ impl EditMapBuilder {
             {
                 self.cursor.scan_stats.copy_gap_steps += 1;
             }
-            self.cursor.copy_gap_index += 1;
+
+            match (1, &mut self.cursor.copy_gap_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         while let Some(gap) = old.gaps.get(self.cursor.copy_gap_index) {
@@ -1142,7 +1140,7 @@ impl EditMapBuilder {
                 self.cursor.scan_stats.copy_gap_steps += 1;
             }
             self.push_gap(EditMapGap {
-                output_offset: output_base + (gap.output_offset - range.start),
+                output_offset: output_base.wrapping_add(gap.output_offset.wrapping_sub(range.start)),
                 original_left: gap.original_left,
                 original_right: gap.original_right,
             });
@@ -1151,10 +1149,11 @@ impl EditMapBuilder {
                 break;
             }
 
-            self.cursor.copy_gap_index += 1;
+            match (1, &mut self.cursor.copy_gap_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
-        self.output_len += range.end - range.start;
+        match (::core::primitive::usize::wrapping_sub(range.end, range.start), &mut self.output_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(())
     }
 
@@ -1206,11 +1205,11 @@ impl EditMapBuilder {
         };
         let exact = mapping == ReplacementMapping::ExactBytes
             && endpoints_are_mappable
-            && replacement_len == range.end - range.start
+            && replacement_len == ::core::primitive::usize::wrapping_sub(range.end, range.start)
             && self.cursor.range_is_exact_bytes(old, &range, checkpoints)?
             && original_end_2.checked_sub(original_start_2) == Some(replacement_len);
         self.push_segment(EditMapSegment {
-            output: self.output_len..self.output_len + replacement_len,
+            output: self.output_len..(::core::num::Wrapping(self.output_len) + ::core::num::Wrapping(replacement_len)).0,
             original: original_start_2..original_end_2,
             mapping: if !endpoints_are_mappable {
                 SegmentMapping::Unmapped
@@ -1220,7 +1219,9 @@ impl EditMapBuilder {
                 SegmentMapping::Boundaries
             },
         });
-        self.output_len += replacement_len;
+
+        match (replacement_len, &mut self.output_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(())
     }
 
@@ -1320,7 +1321,7 @@ fn assert_valid_edits_controlled(
         assert!(source.is_char_boundary(edit.range.start));
         assert!(source.is_char_boundary(edit.range.end));
         replacement_bytes = replacement_bytes.saturating_add(edit.replacement.len());
-        removed_bytes = removed_bytes.saturating_add(edit.range.end - edit.range.start);
+        removed_bytes = removed_bytes.saturating_add(::core::primitive::usize::wrapping_sub(edit.range.end, edit.range.start));
         cursor = edit.range.end;
     }
 

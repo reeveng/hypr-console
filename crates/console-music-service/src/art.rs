@@ -22,12 +22,12 @@
 
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_atomic_writes::{Effect, Writer, whole};
-use console_core_audio_metadata::{Picture, PictureType};
+use console_core_audio_decoding::metadata::{Picture, PictureType};
 use console_core_never::Never;
 use console_core_places::{Base, Locations};
 use std::path::{Path, PathBuf};
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn of<Places: Locations, Files: FileSystem + Writer>(
   song: &Path,
   turn: u64,
@@ -94,7 +94,7 @@ fn publish(
   Ok(Some(at))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn picture<Files: FileSystem>(song: &Path) -> impl Effect<Option<Vec<u8>>, Never, Files> {
   move |files: &mut Files| {
     let file = match crate::tags::read_file(song).run(files) {
@@ -151,7 +151,7 @@ mod tests {
   use super::*;
   use console_content_types::MimeType;
   use console_core_atomic_writes::LocalFiles;
-  use console_core_audio_metadata::{PictureMime, Tag, TagType};
+  use console_core_audio_decoding::metadata::{PictureMime, Tag, TagType};
 
   #[test]
   fn the_front_cover_is_the_picture_copied_out_of_a_song_that_carries_two()
@@ -177,7 +177,7 @@ mod tests {
       data: b"the front".to_vec(),
     });
 
-    let tagged = console_core_audio_metadata::tagged_wave(&silence, &tag)?;
+    let tagged = console_core_audio_decoding::metadata::tagged_wave(&silence, &tag)?;
 
     LocalFiles::run(console_core_atomic_writes::whole(&song, &tagged))?;
 

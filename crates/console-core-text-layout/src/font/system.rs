@@ -7,11 +7,11 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use console_core_font_database::{FaceInfo, Pitch, Query, Style};
 pub use console_core_localization::Effect;
 use console_core_localization::{LocalLocale, locale};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
-use console_core_font_database::{FaceInfo, Pitch, Query, Style};
 use std::collections::hash_map::Entry;
 
 pub use console_core_font_database;
@@ -37,7 +37,9 @@ impl fmt::Debug for LocalFontEnvironment {
 
 impl LocalFontEnvironment {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.run(&mut Self(console_core_font_database::LocalFontSources::default()))
+    effect.run(&mut Self(
+      console_core_font_database::LocalFontSources::default(),
+    ))
   }
 }
 
@@ -238,13 +240,20 @@ pub struct FontSystem {
 
   db: console_core_font_database::Database,
 
-  font_cache: HashMap<(console_core_font_database::ID, console_core_font_database::Weight), Option<Arc<Font>>>,
+  font_cache: HashMap<
+    (
+      console_core_font_database::ID,
+      console_core_font_database::Weight,
+    ),
+    Option<Arc<Font>>,
+  >,
 
   monospace_font_ids: Vec<console_core_font_database::ID>,
 
   per_script_monospace_font_ids: HashMap<[u8; 4], Vec<console_core_font_database::ID>>,
 
-  font_codepoint_support_info_cache: HashMap<console_core_font_database::ID, FontCachedCodepointSupportInfo>,
+  font_codepoint_support_info_cache:
+    HashMap<console_core_font_database::ID, FontCachedCodepointSupportInfo>,
 
   font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
@@ -272,13 +281,13 @@ impl fmt::Debug for FontSystem {
 impl FontSystem {
   const FONT_MATCHES_CACHE_SIZE_LIMIT: u32 = 256;
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: FontEnvironment>()
   -> impl Effect<Self, console_core_never::Never, Dependency> {
     Self::new_with_fonts(core::iter::empty())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new_with_fonts<Dependency: FontEnvironment>(
     fonts: impl IntoIterator<Item = console_core_font_database::Source>,
   ) -> impl Effect<Self, console_core_never::Never, Dependency> {
@@ -327,8 +336,10 @@ impl FontSystem {
   fn scripts_by_monospace_font(
     db: &console_core_font_database::Database,
     monospace_font_ids: &[console_core_font_database::ID],
-  ) -> Result<HashMap<[u8; 4], Vec<console_core_font_database::ID>>, console_core_never::Never> {
-    let mut by_script: HashMap<[u8; 4], BTreeSet<console_core_font_database::ID>> = HashMap::default();
+  ) -> Result<HashMap<[u8; 4], Vec<console_core_font_database::ID>>, console_core_never::Never>
+  {
+    let mut by_script: HashMap<[u8; 4], BTreeSet<console_core_font_database::ID>> =
+      HashMap::default();
 
     for &id in monospace_font_ids {
       let face_scripts = {
@@ -420,11 +431,15 @@ impl FontSystem {
     Ok(&self.locale)
   }
 
-  pub const fn db(&self) -> Result<&console_core_font_database::Database, console_core_never::Never> {
+  pub const fn db(
+    &self,
+  ) -> Result<&console_core_font_database::Database, console_core_never::Never> {
     Ok(&self.db)
   }
 
-  pub fn db_mut(&mut self) -> Result<&mut console_core_font_database::Database, console_core_never::Never> {
+  pub fn db_mut(
+    &mut self,
+  ) -> Result<&mut console_core_font_database::Database, console_core_never::Never> {
     {
       self.font_matches_cache.clear();
       Ok(&mut self.db)
@@ -581,7 +596,8 @@ impl FontSystem {
           console_core_font_database::Source::File(path) => {
             let _loaded = db.load_font_file(path).run(sources);
           }
-          console_core_font_database::Source::Binary(_) | console_core_font_database::Source::SharedFile(_, _) => {
+          console_core_font_database::Source::Binary(_)
+          | console_core_font_database::Source::SharedFile(_, _) => {
             let Ok(_loaded) = db.load_font_source(source);
           }
         }
@@ -605,7 +621,8 @@ fn load_shaper(
   id: console_core_font_database::ID,
   weight: console_core_font_database::Weight,
 ) -> Result<Option<Font>, console_core_never::Never> {
-  let Ok(backing) = console_core_font_database::LocalFontSources::run(db.make_shared_face_data(id));
+  let Ok(backing) =
+    console_core_font_database::LocalFontSources::run(db.make_shared_face_data(id));
   let candidate = backing.and_then(|_| {
     let Ok(found) = Font::new(db, id, weight);
     found
@@ -648,6 +665,20 @@ impl<T> DerefMut for BorrowedWithFontSystem<'_, T> {
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -664,7 +695,11 @@ mod tests {
       &[]
     }
 
-    fn script_fallback(&self, _script: console_core_writing_scripts::Script, _locale: &str) -> &[&'static str] {
+    fn script_fallback(
+      &self,
+      _script: console_core_writing_scripts::Script,
+      _locale: &str,
+    ) -> &[&'static str] {
       &[]
     }
   }
@@ -686,19 +721,5 @@ mod tests {
     assert_eq!(fonts.font_cache.len(), 1);
 
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

@@ -23,8 +23,6 @@ impl<'a> ParsedStyleDeclaration<'a> {
         &self.property
     }
 
-    /// Returns the source spelling of the property for compatibility callers that
-    /// must borrow the original declaration instead of allocating a decoded name.
     #[must_use]
     pub(crate) const fn property_source(&self) -> &'a str {
         self.property_source
@@ -35,7 +33,6 @@ impl<'a> ParsedStyleDeclaration<'a> {
         self.property_source
     }
 
-    /// Returns the declaration value including a trailing `!important`, if present.
     #[must_use]
     pub(crate) const fn source_value(&self) -> &'a str {
         self.source_value
@@ -176,7 +173,7 @@ fn literal_css_font_family_list_is_valid(value: &str) -> bool {
                     return false;
                 }
 
-                let trailing_backslashes = raw[..raw.len() - 1]
+                let trailing_backslashes = raw[..raw.len().wrapping_sub(1)]
                     .bytes()
                     .rev()
                     .take_while(|byte| *byte == b'\\')
@@ -341,12 +338,6 @@ pub(crate) fn visit_parsed_style_declarations<'a>(
     });
 }
 
-/// Visits CSS declaration boundaries with the same parser used by the style ownership helpers.
-///
-/// The callback returns whether parsing should continue. Callers that enforce a declaration cap can
-/// stop immediately after the first over-limit declaration without maintaining another CSS scanner.
-/// Untrusted callers must enforce a byte ceiling before entry; checkpoints occur at declaration
-/// boundaries because `cssparser` does not expose token-progress callbacks.
 pub(crate) fn visit_style_declaration_boundaries_with_checkpoints<'a, E>(
     declaration_list: &'a str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
@@ -377,10 +368,6 @@ pub(crate) fn visit_style_declaration_boundaries_with_checkpoints<'a, E>(
     Ok(())
 }
 
-/// Resolves a sequence whose items are already individual CSS declarations.
-///
-/// Unlike [`css_font_family_ownership`], this preserves the writer's fail-closed behavior for a
-/// malformed item that smuggles in an extra semicolon-delimited declaration.
 #[must_use]
 pub(crate) fn css_font_family_declaration_ownership<'a>(
     declarations: impl IntoIterator<Item = &'a str>,
@@ -390,11 +377,6 @@ pub(crate) fn css_font_family_declaration_ownership<'a>(
     )
 }
 
-/// Resolves a sequence whose items are already individual CSS declarations.
-///
-/// Class labels use this for parent style attributes before the declaration list is embedded in
-/// the terminal fragment. Malformed items are ignored, matching the existing font-family helper
-/// instead of allowing a partial declaration to claim the typed value.
 #[must_use]
 pub(crate) fn css_font_size_declaration_ownership<'a>(
     declarations: impl IntoIterator<Item = &'a str>,
@@ -788,20 +770,22 @@ impl CssFontSizeContext {
 
 #[must_use]
 pub(crate) fn resolve_mermaid_font_size_px(raw: &str, context: CssFontSizeContext) -> Option<f64> {
-    parse_css_value(raw, CssValuePolicy::MermaidSourceStyle)?
+    let css_value = parse_css_value(raw, CssValuePolicy::MermaidSourceStyle)?;
+
+    css_value
         .analysis
         .resolve_font_size_px(context)
 }
 
 #[must_use]
 pub(crate) fn parse_svg_number_or_px(raw: &str) -> Option<f64> {
-    parse_css_value(raw, CssValuePolicy::MermaidSourceStyle)?
+    let css_value = parse_css_value(raw, CssValuePolicy::MermaidSourceStyle)?;
+
+    css_value
         .analysis
         .svg_number_or_px()
 }
 
-/// Recognizes literal zero font sizes without applying the positive measurement fallback.
-/// Functions and unknown units remain unresolved rather than being evaluated here.
 #[must_use]
 pub(crate) fn css_font_size_is_zero(raw: &str) -> bool {
     let parsed = {
@@ -915,7 +899,7 @@ pub(crate) fn is_supported_css_text_decoration_value(value: &str) -> bool {
     let mut count = 0;
 
     for token in value.split_ascii_whitespace() {
-        count += 1;
+        count = ::core::primitive::i32::wrapping_add(count, 1);
 
         if !matches!(
             token.to_ascii_lowercase().as_str(),
@@ -1004,7 +988,6 @@ pub(crate) struct CssValueAnalysis {
 }
 
 impl CssValueAnalysis {
-    /// A positive rem size needs a document-root size that diagram configuration cannot supply.
     #[must_use]
     pub(crate) fn depends_on_root_font_size(&self) -> bool {
         self.is_single_component()
@@ -1040,7 +1023,9 @@ impl CssValueAnalysis {
             return None;
         }
 
-        match self.scalar.as_ref()? {
+        let scalar = self.scalar.as_ref()?;
+
+        match scalar {
             CssScalar::Ident(value) => Some(value.as_str()),
             CssScalar::Number(_)
             | CssScalar::Percentage(_)
@@ -1061,7 +1046,8 @@ impl CssValueAnalysis {
             return None;
         }
 
-        let value = match self.scalar.as_ref()? {
+        let scalar = self.scalar.as_ref()?;
+        let value = match scalar {
             CssScalar::Number(value) | CssScalar::Px(value) => *value,
             CssScalar::Percentage(_)
             | CssScalar::Em(_)
@@ -1077,7 +1063,8 @@ impl CssValueAnalysis {
             return None;
         }
 
-        let value = match self.scalar.as_ref()? {
+        let scalar = self.scalar.as_ref()?;
+        let value = match scalar {
             CssScalar::Number(value) | CssScalar::Px(value) => *value,
             CssScalar::Percentage(factor) => context.inherited_px * factor,
             CssScalar::Em(scale) => context.inherited_px * scale,
@@ -1193,7 +1180,7 @@ fn parse_css_value_from_parser<'i>(
             0,
             &mut has_dynamic_reference_function,
         )?;
-        component_count += 1;
+        component_count = ::core::primitive::usize::wrapping_add(component_count, 1);
 
         match component_count {
             1 => {
@@ -1255,23 +1242,23 @@ fn parse_css_number_prefix(raw: &str) -> Option<f64> {
         .get(end)
         .is_some_and(|byte| matches!(byte, b'+' | b'-'))
     {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     let integer_start = end;
 
     while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     let mut has_digit = end > integer_start;
 
     if bytes.get(end) == Some(&b'.') {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
         let fraction_start = end;
 
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         has_digit |= end > fraction_start;
@@ -1286,19 +1273,19 @@ fn parse_css_number_prefix(raw: &str) -> Option<f64> {
         .is_some_and(|byte| matches!(byte, b'e' | b'E'))
     {
         let exponent_marker = end;
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
 
         if bytes
             .get(end)
             .is_some_and(|byte| matches!(byte, b'+' | b'-'))
         {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         let exponent_start = end;
 
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(exponent_start)); _explicit_ordering } {
@@ -1371,7 +1358,7 @@ fn validate_css_component<'i>(
                 consume_safe_component_values(
                     nested,
                     policy,
-                    depth + 1,
+                    ::core::primitive::u8::wrapping_add(depth, 1),
                     has_dynamic_reference_function,
                 )
             })?;
@@ -1391,7 +1378,7 @@ fn validate_css_component<'i>(
                 consume_safe_component_values(
                     nested,
                     policy,
-                    depth + 1,
+                    ::core::primitive::u8::wrapping_add(depth, 1),
                     has_dynamic_reference_function,
                 )
             })?;
@@ -1462,7 +1449,7 @@ fn ensure_source_closed_block<'i>(
 fn source_closes_initial_block(raw_block: &str, close: char) -> bool {
     const SENTINEL: &str = "__merman_css_closed_block_sentinel__";
 
-    let mut probe = String::with_capacity(raw_block.len() + SENTINEL.len() + 1);
+    let mut probe = String::with_capacity(raw_block.len().wrapping_add(SENTINEL.len()).wrapping_add(1));
     probe.push_str(raw_block);
     probe.push(' ');
     probe.push_str(SENTINEL);

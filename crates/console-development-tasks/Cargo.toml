@@ -30,7 +30,7 @@ console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
-console-package-manager-nix.workspace = true
+console-package-manager = { workspace = true, features = ["user"] }
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
 console-repository.workspace = true

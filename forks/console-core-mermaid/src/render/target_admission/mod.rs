@@ -1,6 +1,5 @@
 use super::{RenderEvidence, ThemeEvidenceSummary};
 
-/// Artifact kind covered by one target-owned admission receipt.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -13,9 +12,9 @@ pub enum RenderArtifactKind {
 
 #[cfg(feature = "svg")]
 impl RenderArtifactKind {
-    /// Complete target vocabulary for this API revision, independent of enabled Cargo features.
     pub const ALL: &'static [Self] = &[Self::Svg, Self::Png, Self::Jpeg, Self::Pdf];
 
+    #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::Svg => "svg",
@@ -26,12 +25,10 @@ impl RenderArtifactKind {
     }
 }
 
-/// Terminal portability classification produced by the target adapter itself.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TargetAdmissionStatus {
-    /// This operation did not request target compatibility observation.
     Unverified,
     Portable,
     HostDependent,
@@ -47,6 +44,7 @@ impl TargetAdmissionStatus {
         Self::Rejected,
     ];
 
+    #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::Unverified => "unverified",
@@ -56,19 +54,18 @@ impl TargetAdmissionStatus {
         }
     }
 
+    #[must_use]
     pub const fn is_portable(self) -> bool {
         matches!(self, Self::Portable)
     }
 }
 
-/// Font-source summary observed by one concrete output target.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TargetFontSource {
     None,
     System,
-    /// Caller-owned native font context; not a theme-retained or ambient-system classification.
     NativeContext,
 }
 
@@ -76,6 +73,7 @@ pub enum TargetFontSource {
 impl TargetFontSource {
     pub const ALL: &'static [Self] = &[Self::None, Self::System, Self::NativeContext];
 
+    #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -85,7 +83,6 @@ impl TargetFontSource {
     }
 }
 
-/// Machine-readable reason attached to document and target admission evidence.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -102,11 +99,8 @@ pub enum TargetAdmissionReason {
     NativeRootCapabilityUnsupported,
     NativeFilterReceiptMismatch,
     PdfNativeFilterNotLocalized,
-    /// Native filter offsets can differ under a local rotation, shear or reflection.
     NativeDirectionalFilterTransformResidual,
-    /// An inferred PDF viewport can clip painted content without a source clipping decision.
     PdfImplicitViewportClippingResidual,
-    /// Converted HTML label paint can differ under source CSS. This is not a safety receipt.
     FallbackCssResidual,
 }
 
@@ -130,6 +124,7 @@ impl TargetAdmissionReason {
         Self::FallbackCssResidual,
     ];
 
+    #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
             Self::ThemeEvidenceIncomplete => "theme_evidence_incomplete",
@@ -170,11 +165,6 @@ impl Validation {
     }
 }
 
-/// Coarse document-stage evidence frozen before any target-specific export.
-///
-/// This report deliberately does not use [`TargetAdmissionStatus`]. Document proof and target
-/// admission are separate monotonic stages: targets may add constraints, but cannot erase a
-/// document rejection or host dependency.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentPortabilityReport {
@@ -189,50 +179,49 @@ pub struct DocumentPortabilityReport {
 
 #[cfg(feature = "svg")]
 impl DocumentPortabilityReport {
+    #[must_use]
     pub const fn family_id(&self) -> merman_model::family::DiagramFamilyId {
         self.family_id
     }
 
+    #[must_use]
     pub const fn theme_evidence(&self) -> ThemeEvidenceSummary {
         self.theme_evidence
     }
 
+    #[must_use]
     pub const fn resource_closure_complete(&self) -> bool {
         self.resource_closure_complete
     }
 
+    #[must_use]
     pub const fn prepared_math_evidence_valid(&self) -> bool {
         self.prepared_math_evidence.evidence_valid()
     }
 
+    #[must_use]
     pub const fn prepared_math_terminal_proof_complete(&self) -> bool {
         self.prepared_math_evidence.terminal_proof_complete()
     }
 
+    #[must_use]
     pub const fn is_host_dependent(&self) -> bool {
         self.host_dependent
     }
 
-    /// Returns whether the document-stage evidence is internally valid.
-    ///
-    /// A valid document may still depend on host fonts or measurement. Use
-    /// [`Self::is_host_dependent`] and the target admission receipt when deciding whether an
-    /// artifact is portable.
+    #[must_use]
     pub const fn is_evidence_valid(&self) -> bool {
         self.resource_closure_complete
             && self.prepared_math_evidence.terminal_proof_complete()
             && matches!(self.validation, Validation::Valid)
     }
 
+    #[must_use]
     pub fn reasons(&self) -> &[TargetAdmissionReason] {
         &self.reasons
     }
 }
 
-/// Target-local outcome of the completed export.
-///
-/// Output objects retain this result beside their immutable bytes. Content identities, when needed,
-/// are computed by the consumer that observes or persists those bytes.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetAdmissionReceipt {
@@ -244,6 +233,7 @@ pub struct TargetAdmissionReceipt {
 
 #[cfg(feature = "svg")]
 impl TargetAdmissionReceipt {
+    #[must_use]
     fn new(
         artifact_kind: RenderArtifactKind,
         status: TargetAdmissionStatus,
@@ -258,24 +248,27 @@ impl TargetAdmissionReceipt {
         }
     }
 
+    #[must_use]
     pub const fn artifact_kind(&self) -> RenderArtifactKind {
         self.artifact_kind
     }
 
+    #[must_use]
     pub const fn status(&self) -> TargetAdmissionStatus {
         self.status
     }
 
+    #[must_use]
     pub fn reasons(&self) -> &[TargetAdmissionReason] {
         &self.reasons
     }
 
+    #[must_use]
     pub const fn font_source(&self) -> TargetFontSource {
         self.font_source
     }
 }
 
-/// Strict-portability rejection returned when target-owned evidence is not Portable.
 #[cfg(feature = "svg")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetAdmissionError {
@@ -284,10 +277,12 @@ pub struct TargetAdmissionError {
 
 #[cfg(feature = "svg")]
 impl TargetAdmissionError {
+    #[must_use]
     fn new(receipt: TargetAdmissionReceipt) -> Self {
         Self { receipt }
     }
 
+    #[must_use]
     pub const fn receipt(&self) -> &TargetAdmissionReceipt {
         &self.receipt
     }
@@ -315,6 +310,7 @@ impl std::fmt::Display for TargetAdmissionError {
 impl std::error::Error for TargetAdmissionError {}
 
 #[cfg(feature = "svg")]
+#[must_use]
 fn classify_target_admission(validation: Validation, host_dependent: bool) -> TargetAdmissionStatus {
     match (validation, host_dependent) {
         (Validation::Rejected, _) => TargetAdmissionStatus::Rejected,
@@ -331,18 +327,22 @@ fn classify_common_document_evidence(
 ) -> (Validation, bool) {
     let mut validation = Validation::Valid;
     let mut host_dependent = false;
+
     if !theme_evidence.is_satisfied() {
         validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::ThemeEvidenceIncomplete);
     }
+
     if host_measurements {
         host_dependent = true;
         reasons.push(TargetAdmissionReason::HostDependentTextLayout);
     }
+
     (validation, host_dependent)
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 pub(super) fn document_portability_report(
     svg: &merman_render::svg::ResvgCompatibleSvg,
     evidence: &RenderEvidence,
@@ -355,6 +355,7 @@ pub(super) fn document_portability_report(
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 fn portability_report(
     evidence: &RenderEvidence,
     native_svg: Option<&merman_render::svg::ResvgCompatibleSvg>,
@@ -374,6 +375,7 @@ fn portability_report(
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 fn portability_report_from_summary(
     family_id: merman_model::family::DiagramFamilyId,
     theme_evidence: ThemeEvidenceSummary,
@@ -384,6 +386,7 @@ fn portability_report_from_summary(
     let mut reasons = Vec::new();
     let (mut validation, host_dependent) =
         classify_common_document_evidence(theme_evidence, host_measurements, &mut reasons);
+
     match terminal_status {
         merman_render::svg::StandaloneSvgTerminalStatus::Unverified => {
             reasons.push(TargetAdmissionReason::SvgTerminalUnverified);
@@ -394,17 +397,21 @@ fn portability_report_from_summary(
         }
         merman_render::svg::StandaloneSvgTerminalStatus::Compatible => {}
     }
+
     let prepared_math_evidence = native_svg
         .map(merman_render::__private::prepared_math_evidence)
         .unwrap_or_else(merman_render::__private::PreparedMathEvidenceSummary::not_applicable);
+
     if !prepared_math_evidence.evidence_valid() {
         validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PreparedMathEvidenceInvalid);
     }
+
     if !prepared_math_evidence.terminal_proof_complete() {
         validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::PreparedMathTerminalProofIncomplete);
     }
+
     DocumentPortabilityReport {
         family_id,
         theme_evidence,
@@ -445,6 +452,7 @@ fn export_font_source(fonts: merman_export::ExportFontPlan) -> TargetFontSource 
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 pub(super) fn standalone_svg_admission(
     svg: &merman_render::svg::StandaloneSvgArtifact,
     evidence: &RenderEvidence,
@@ -454,6 +462,7 @@ pub(super) fn standalone_svg_admission(
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 pub(super) fn standalone_svg_admission_from_summary(
     svg: &merman_render::svg::StandaloneSvgArtifact,
     family_id: merman_model::family::DiagramFamilyId,
@@ -471,6 +480,7 @@ pub(super) fn standalone_svg_admission_from_summary(
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 pub(super) fn document_svg_admission(
     svg: &merman_render::svg::ResvgCompatibleSvg,
     document: &DocumentPortabilityReport,
@@ -483,6 +493,7 @@ pub(super) fn document_svg_admission(
 }
 
 #[cfg(feature = "svg")]
+#[must_use]
 fn svg_admission(
     terminal_status: merman_render::svg::StandaloneSvgTerminalStatus,
     report: Option<&merman_render::svg::SvgFinalizationReport>,
@@ -491,17 +502,21 @@ fn svg_admission(
     let mut host_dependent = document.is_host_dependent();
     let mut reasons = document.reasons.into_vec();
     let mut validation = document.validation;
-    if report.is_some_and(|report| report.fallback_css_residual()) {
+
+    if report.is_some_and(|report_2| report_2.fallback_css_residual()) {
         validation = Validation::Rejected;
         reasons.push(TargetAdmissionReason::FallbackCssResidual);
     }
+
     let unverified = terminal_status == merman_render::svg::StandaloneSvgTerminalStatus::Unverified;
+
     if !unverified
         && !report.is_some_and(merman_render::__private::svg_text_fonts_are_self_contained)
     {
         host_dependent = true;
         reasons.push(TargetAdmissionReason::SvgFontsNotSelfContained);
     }
+
     let status = match (validation, unverified) {
         (Validation::Valid, true) => TargetAdmissionStatus::Unverified,
         (Validation::Valid, false) | (Validation::Rejected, _) => {
@@ -664,6 +679,7 @@ pub(super) fn enforce_portability_requirement(
     {
         return enforce_required_portability(receipt);
     }
+
     Ok(())
 }
 
@@ -674,6 +690,7 @@ pub(super) fn enforce_required_portability(
     if !receipt.status().is_portable() {
         return Err(TargetAdmissionError::new(receipt.clone()));
     }
+
     Ok(())
 }
 

@@ -23,18 +23,23 @@ pub fn project(
     let mut boundaries = json!(&model.boundaries);
 
     match boundaries.as_array_mut() {
-        Some(boundaries) => {
-            for boundary in boundaries {
-                let Some(boundary) = boundary.as_object_mut() else {
-                    continue;
+        Some(boundaries_2) => {
+            for boundary in boundaries_2 {
+                let boundary_2 = {
+                    let optional_boundary = boundary.as_object_mut();
+
+                    match optional_boundary {
+                        Some(matched_boundary) => matched_boundary,
+                        ::core::option::Option::None => continue,
+                    }
                 };
 
                 match {
-                    ::core::primitive::bool::then_some(boundary.get("alias").and_then(Value::as_str) == Some("global"), ())
+                    ::core::primitive::bool::then_some(boundary_2.get("alias").and_then(Value::as_str) == Some("global"), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        boundary.entry("tags".to_string()).or_insert(Value::Null);
-                        boundary.entry("link".to_string()).or_insert(Value::Null);
+                        boundary_2.entry("tags".to_string()).or_insert(Value::Null);
+                        boundary_2.entry("link".to_string()).or_insert(Value::Null);
                     },
                     ::core::option::Option::None => {},
                 }

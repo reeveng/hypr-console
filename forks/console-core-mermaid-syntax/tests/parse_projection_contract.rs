@@ -440,7 +440,6 @@ fn recovery_can_change_successful_models_without_changing_the_diagram_type() {
     assert_parse_paths(&engine, source);
     assert_known_type_parse_paths(&engine, "gitGraph", source);
 
-    // Complete directives and ordinary input retain the same policy result in both modes.
     for source in ["gitGraph\ncommit\n", "gitGraph\n%%{init: {}}%%\ncommit\n"] {
         assert_pair(
             &engine.parse_diagram_sync(source, ParseOptions::strict()),
@@ -669,7 +668,6 @@ fn every_catalog_family_and_alias_admits_configuration_with_the_same_precedence(
                 fact.diagram_type
             );
             if let Some(namespace) = fact.config_namespace {
-                // Selected Mermaid filters these init namespaces; their frontmatter survives.
                 let use_max_width = matches!(namespace, "zenuml" | "wardley-beta");
                 assert_eq!(
                     authored[namespace]["useMaxWidth"], use_max_width,

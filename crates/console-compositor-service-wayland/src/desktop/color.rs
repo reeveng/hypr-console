@@ -89,9 +89,7 @@ pub(super) struct Color {
 impl Color {
   pub(super) fn commit(&self, surface: &WlSurface) -> Result<(), Never> {
     match surface.data::<SurfaceColor>() {
-      Some(data) => data
-        .0
-        .store(self.pending == Encoding::Pq, Ordering::SeqCst),
+      Some(data) => data.0.store(self.pending == Encoding::Pq, Ordering::SeqCst),
       None => {}
     }
 

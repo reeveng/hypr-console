@@ -570,6 +570,20 @@ fn radial_pos(
   Ok(take_max.or(take_min))
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -586,19 +600,5 @@ mod tests {
       Ok(Some(0.75))
     );
     assert_eq!(radial_pos(Point::new(4.0, 9.0), &circles, stop), Ok(None));
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

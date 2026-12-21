@@ -728,19 +728,16 @@ impl Iterator for PackedPointNumbersIter<'_> {
       Equality::Unequal => {}
     }
 
-    match (1, &mut self.seen) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u16::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.seen);
+      *explicit_arithmetic_place = ::core::primitive::u16::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
-    let checked_value_2 = self.last_val.checked_add({
-      let checked_value_3 = self.current_run.next()?;
-      checked_value_3
-    })?;
+    let delta = self.current_run.next()?;
+    let checked_value_2 = self.last_val.checked_add(delta)?;
     self.last_val = checked_value_2;
     Some(self.last_val)
   }
@@ -984,20 +981,19 @@ impl<'a> PackedDeltaFetcher<'a> {
 
     let Ok(value_54) = console_core_number_conversion::index(self.pos);
 
-    let control = *match <[_]>::get(&*self.data, value_54) {
+    let control = *match <[_]>::get(self.data, value_54) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
       }
     };
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     self.run_count = ::core::primitive::u64::wrapping_add(
@@ -1040,7 +1036,9 @@ impl<'a> PackedDeltaFetcher<'a> {
       None => {}
     }
 
-    for _ in 0..n {
+    let max_runs = n;
+
+    for _ in 0..max_runs {
       match n {
         0 => break,
         _remaining => {}
@@ -1050,34 +1048,31 @@ impl<'a> PackedDeltaFetcher<'a> {
       let take = n.min(self.run_count);
       let Ok(width) = self.value_type.byte_width();
 
-      match (
-        ::core::primitive::u64::wrapping_mul(take, width),
-        &mut self.pos,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          ::core::primitive::u64::wrapping_mul(take, width),
+          &mut self.pos,
+        );
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
-      match (take, &mut self.run_count) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut self.run_count);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
-      match (take, &mut n) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut n);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -1122,7 +1117,9 @@ impl<'a> PackedDeltaFetcher<'a> {
 
     let mut idx = 0u64;
 
-    for _ in 0..remaining {
+    let max_runs = remaining;
+
+    for _ in 0..max_runs {
       match remaining {
         0 => break,
         _remaining => {}
@@ -1140,13 +1137,12 @@ impl<'a> PackedDeltaFetcher<'a> {
 
       match self.value_type {
         DeltaRunType::Zero => {
-          match (take, &mut idx) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut idx);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
         DeltaRunType::I8 => {
@@ -1167,13 +1163,12 @@ impl<'a> PackedDeltaFetcher<'a> {
             idx = ::core::primitive::u64::wrapping_add(idx, 1);
           }
 
-          match (take, &mut self.pos) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut self.pos);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
         DeltaRunType::I16 => {
@@ -1200,13 +1195,13 @@ impl<'a> PackedDeltaFetcher<'a> {
             ::core::primitive::u64::wrapping_mul(take, 2),
           );
 
-          match (value_62, &mut self.pos) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (value_62, &mut self.pos);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
         DeltaRunType::I32 => {
@@ -1238,33 +1233,31 @@ impl<'a> PackedDeltaFetcher<'a> {
             ::core::primitive::u64::wrapping_mul(take, 4),
           );
 
-          match (value_65, &mut self.pos) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (value_65, &mut self.pos);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
       }
 
-      match (take, &mut self.run_count) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut self.run_count);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
-      match (take, &mut remaining) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (take, &mut remaining);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -1294,28 +1287,26 @@ fn count_all_deltas(data: FontData) -> core::result::Result<u64, console_core_ne
       1,
     );
 
-    match (run_count, &mut count) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (run_count, &mut count);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
-    match (
-      ::core::primitive::u64::wrapping_add(
-        ::core::primitive::u64::wrapping_mul(run_count, width),
-        1,
-      ),
-      &mut offset,
-    ) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+        ::core::primitive::u64::wrapping_add(
+          ::core::primitive::u64::wrapping_mul(run_count, width),
+          1,
+        ),
+        &mut offset,
+      );
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -1434,13 +1425,13 @@ impl<'a> DeltaRunIter<'a> {
             .cursor
             .advance_by(::core::primitive::u64::wrapping_mul(remaining, width));
 
-          match (remaining, &mut wanted) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (remaining, &mut wanted);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_sub(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
 
           let Ok(next_control) = self.read_next_control();
@@ -1466,19 +1457,18 @@ impl<'a> DeltaRunIter<'a> {
 
       let consumed = wanted;
 
-      match (
-        {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(consumed);
-          migrated_value
-        },
-        &mut self.remaining_in_run,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(consumed);
+            migrated_value
+          },
+          &mut self.remaining_in_run,
+        );
+        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
       let ::core::result::Result::Ok(()) = self
@@ -1543,13 +1533,13 @@ impl Iterator for DeltaRunIter<'_> {
       _ => {}
     }
 
-    match (1, &mut self.remaining_in_run) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+        (1, &mut self.remaining_in_run);
+      *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     match self.value_type {
@@ -1613,13 +1603,12 @@ impl<'a> Iterator for TupleVariationHeaderIter<'a> {
       Equality::Unequal => {}
     }
 
-    match (1, &mut self.current) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.current);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let next = TupleVariationHeader::read(self.data, self.axis_count);
@@ -1686,7 +1675,7 @@ where
     }
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -1754,13 +1743,12 @@ where
       Equality::Unequal => {}
     }
 
-    match (1, &mut self.current) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.current);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let next = match self.header_iter.next() {
@@ -1844,7 +1832,7 @@ where
       let data_end = data_start.checked_add(data_len)?;
       self.data_offset = data_end;
 
-      match {
+      {
         let Ok(explicit_value) = compute_scalar(
           &header,
           {
@@ -1855,25 +1843,26 @@ where
           &self.parent.shared_tuples,
           self.coords,
         );
-        explicit_value
-      } {
-        Some(scalar) => {
-          let Ok(value_85) = self.serialized_data.slice(data_start..data_end);
 
-          let var_data = value_85?;
-          return Some((
-            TupleVariation {
-              axis_count: self.parent.axis_count,
-              header,
-              shared_tuples: self.parent.shared_tuples.clone(),
-              serialized_data: var_data,
-              shared_point_numbers: self.parent.shared_point_numbers.clone(),
-              _marker: core::marker::PhantomData,
-            },
-            scalar,
-          ));
+        match explicit_value {
+          Some(scalar) => {
+            let Ok(value_85) = self.serialized_data.slice(data_start..data_end);
+
+            let var_data = value_85?;
+            return Some((
+              TupleVariation {
+                axis_count: self.parent.axis_count,
+                header,
+                shared_tuples: self.parent.shared_tuples.clone(),
+                serialized_data: var_data,
+                shared_point_numbers: self.parent.shared_point_numbers.clone(),
+                _marker: core::marker::PhantomData,
+              },
+              scalar,
+            ));
+          }
+          None => {}
         }
-        None => {}
       }
     }
 
@@ -2497,13 +2486,12 @@ fn read_sparse_deltas<Output: ?Sized>(
       }
     }
 
-    match (run_count, &mut cur) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (run_count, &mut cur);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -2522,11 +2510,10 @@ fn compute_scalar<'a>(
   let Ok(tuple_idx) = header.tuple_index();
   let peak = match tuple_idx.tuple_records_index() {
     Some(shared_index) => match match {
-      let checked_value_4 = match shared_tuples.as_ref() {
+      match shared_tuples.as_ref() {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
-      };
-      checked_value_4
+      }
     }
     .get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(shared_index);
@@ -2901,7 +2888,9 @@ impl DeltaSetIndexMap<'_> {
       3 => {
         let at = data_2.read_at::<Uint24>(offset)?;
 
-        <::core::primitive::u32 as ::core::convert::From<::console_core_font_types::Uint24>>::from(at)
+        <::core::primitive::u32 as ::core::convert::From<::console_core_font_types::Uint24>>::from(
+          at,
+        )
       }
       4 => data_2.read_at::<u32>(offset)?,
       _ => {
@@ -2973,26 +2962,26 @@ impl ItemVariationStore<'_> {
       let scalar = region.compute_scalar(coords);
       let Ok(value_25) = scalar.to_bits();
 
-      match (
-        ::core::primitive::i64::wrapping_mul(
-          {
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i64>(region_delta);
-            migrated_value
-          },
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(value_25);
-            migrated_value
-          },
-        ),
-        &mut accum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          ::core::primitive::i64::wrapping_mul(
+            {
+              let Ok(migrated_value) =
+                console_core_number_conversion::wrapped::<_, i64>(region_delta);
+              migrated_value
+            },
+            {
+              let Ok(migrated_value) =
+                console_core_number_conversion::wrapped::<_, i64>(value_25);
+              migrated_value
+            },
+          ),
+          &mut accum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -3269,7 +3258,7 @@ impl<'a> VariationRegion<'a> {
     scalar
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   fn active_region_axes(
     &self,
   ) -> core::result::Result<
@@ -3301,7 +3290,7 @@ impl<'a> VariationRegion<'a> {
 }
 
 impl<'a> ItemVariationData<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -3439,13 +3428,12 @@ impl Iterator for ItemDeltas<'_> {
 
     let pos = self.pos;
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u16::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u16::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let value = match (pos >= self.word_delta_count, self.long_words) {
@@ -3815,7 +3803,7 @@ mod tests {
         .collect::<Vec<_>>();
       assert_eq!(
         ::core::convert::AsRef::<[_]>::as_ref(&got),
-        &*match <[_]>::get(&expected, skip..) {
+        match <[_]>::get(&expected, skip..) {
           ::core::option::Option::Some(indexed_value) => indexed_value,
           ::core::option::Option::None =>
             return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
@@ -4436,14 +4424,8 @@ mod tests {
       DeltaSetIndexMap::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
       >>::from(&*data))?;
-    assert_eq!(
-      match map.get(0x0001_0002) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
-      DeltaSetIndex { outer: 1, inner: 2 }
-    );
+    let sample = map.get(0x0001_0002)?;
+    assert_eq!(sample, DeltaSetIndex { outer: 1, inner: 2 });
     ::core::result::Result::Ok(())
   }
 }

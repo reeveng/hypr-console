@@ -5,8 +5,8 @@ use super::{
   definition::Definition,
   error::HintErrorKind,
 };
-use console_core_never::Never;
 use console_core_font_reading::tables::glyf::bytecode::Decoder;
+use console_core_never::Never;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 #[cfg_attr(

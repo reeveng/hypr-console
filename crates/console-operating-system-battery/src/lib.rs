@@ -19,17 +19,17 @@ pub trait Battery {
   fn power_source(&mut self) -> Result<PowerSource, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn charge<Provider: Battery + ?Sized>() -> impl Effect<Charge, Never, Provider> {
   |provider: &mut Provider| provider.charge()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn mains<Provider: Battery + ?Sized>() -> impl Effect<Mains, Never, Provider> {
   |provider: &mut Provider| provider.mains()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn power_source<Provider: Battery + ?Sized>() -> impl Effect<PowerSource, Never, Provider> {
   |provider: &mut Provider| provider.power_source()
 }

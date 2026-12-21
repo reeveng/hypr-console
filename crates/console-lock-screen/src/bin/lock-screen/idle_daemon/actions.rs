@@ -73,7 +73,7 @@ fn idle_sleep() -> Result<Command, Never> {
 }
 
 impl Actions {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(super) fn start<Threads: Workers, Programs: Commands>()
   -> impl Effect<Self, Threads::StartError, (Threads, Programs)> {
     |(workers, programs): &mut (Threads, Programs)| Self::start_with(workers, programs)
@@ -160,7 +160,7 @@ fn report(action: &str, result: io::Result<()>) -> Result<(), Never> {
 fn show(next: Display) -> io::Result<()> {
   let treatment = match next {
     Display::On => "undim",
-    Display::Dimmed => {
+    Display::Dim => {
       display_power(DisplayPower::On)?;
       "dim"
     }
@@ -331,14 +331,14 @@ mod tests {
     let Ok(capacity) = index(WORKERS);
     let (sent, received) = sync_channel(capacity);
     let mut actions = Actions::start().run(&mut (HostWorkers, Recording(sent)))?;
-    actions.display(Display::Dimmed)?;
+    actions.display(Display::Dim)?;
     actions.lock()?;
     actions.suspend()?;
     let Ok(()) = actions.close();
 
     let observed: Vec<Requested> = received.try_iter().collect();
     assert_eq!(observed.len(), capacity);
-    assert!(observed.contains(&Requested::Display(Display::Dimmed)));
+    assert!(observed.contains(&Requested::Display(Display::Dim)));
     assert!(observed.contains(&Requested::Lock));
     assert!(observed.contains(&Requested::Suspend));
 

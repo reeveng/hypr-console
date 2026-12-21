@@ -1,14 +1,6 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 
-/// Escapes one identifier for use in a CSS selector embedded in SVG XML text.
-///
-/// This follows the CSSOM identifier serialization rules while using hexadecimal escapes for XML
-/// text metacharacters. The latter keeps the serialized stylesheet well-formed without changing
-/// the identifier CSS resolves after parsing. This boundary is only for CSS identifiers; XML
-/// attributes and CSS `url(#fragment)` values use their own escaping paths.
-///
-/// Borrows the identifier when serialization preserves its spelling.
 #[must_use]
 pub(crate) fn escape_css_identifier(identifier: &str) -> Cow<'_, str> {
     let first = identifier.chars().next();

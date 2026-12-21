@@ -13,6 +13,8 @@ use console_operating_system_files::transactions::{self, PathAccess};
 use crate::{Effect, LocalFiles};
 
 mod privileged;
+mod temporary_path;
+pub use temporary_path::TemporaryPath;
 
 pub struct ReadDir {
   path: PathBuf,
@@ -373,7 +375,7 @@ fn read_descriptor(at: &Path) -> io::Result<std::os::fd::OwnedFd> {
 
 #[doc = "Attempt one kernel copy to the start of the destination without moving"]
 #[doc = "either file cursor. The caller must handle short copies and unsupported files."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn copy_range<'input, 'output>(
   range: std::ops::Range<u64>,
 ) -> impl Effect<
@@ -406,7 +408,7 @@ pub fn copy_range<'input, 'output>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn copy<Dependency: FileSystem>(
   from: impl AsRef<Path>,
   to: impl AsRef<Path>,
@@ -414,7 +416,7 @@ pub fn copy<Dependency: FileSystem>(
   move |files: &mut Dependency| files.copy(from.as_ref(), to.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn rename<Dependency: FileSystem>(
   from: impl AsRef<Path>,
   to: impl AsRef<Path>,
@@ -422,7 +424,7 @@ pub fn rename<Dependency: FileSystem>(
   move |files: &mut Dependency| files.rename(from.as_ref(), to.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn hard_link<Dependency: FileSystem>(
   from: impl AsRef<Path>,
   to: impl AsRef<Path>,
@@ -430,7 +432,7 @@ pub fn hard_link<Dependency: FileSystem>(
   move |files: &mut Dependency| files.hard_link(from.as_ref(), to.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn symbolic_link<Dependency: FileSystem>(
   from: impl AsRef<Path>,
   to: impl AsRef<Path>,
@@ -438,7 +440,7 @@ pub fn symbolic_link<Dependency: FileSystem>(
   move |files: &mut Dependency| files.symbolic_link(from.as_ref(), to.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_owner<Dependency: FileSystem>(
   at: impl AsRef<Path>,
   owner: Ownership,
@@ -446,33 +448,33 @@ pub fn set_owner<Dependency: FileSystem>(
   move |files: &mut Dependency| files.set_owner(at.as_ref(), owner)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_folders<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.create_folders(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove_folder_tree<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.remove_folder_tree(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_directory<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.create_directory(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_private_directory(at: &Path) -> impl Effect<(), io::Error, LocalFiles> {
   create_private(at, PrivateCreation::Leaf)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn create_private_folders(at: &Path) -> impl Effect<(), io::Error, LocalFiles> {
   create_private(at, PrivateCreation::Tree)
 }
@@ -490,7 +492,7 @@ enum PrivateCreation {
     reason = "PathAccess::Ordinary chooses the unprivileged builder. The privileged creation path pins a directory descriptor"
   )
 )]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn create_private(
   at: &Path,
   creation: PrivateCreation,
@@ -515,69 +517,83 @@ fn create_private(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove_directory<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.remove_directory(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove_file<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |files: &mut Dependency| files.remove_file(at.as_ref())
 }
 
-#[must_use]
+pub fn missing_is_gone(fault: io::Error) -> io::Result<()> {
+  match fault.kind().cmp(&io::ErrorKind::NotFound) {
+    ::core::cmp::Ordering::Equal => Ok(()),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn remove_file_if_present<Dependency: FileSystem>(
+  at: impl AsRef<Path>,
+) -> impl Effect<(), io::Error, Dependency> {
+  move |files: &mut Dependency| files.remove_file(at.as_ref()).or_else(missing_is_gone)
+}
+
+#[must_use = "this effect does nothing until it is run"]
 pub fn metadata<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<Metadata, io::Error, Dependency> {
   move |files: &mut Dependency| files.metadata(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn link_metadata<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<Metadata, io::Error, Dependency> {
   move |files: &mut Dependency| files.link_metadata(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn canonicalize<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<PathBuf, io::Error, Dependency> {
   move |files: &mut Dependency| files.canonicalize(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_link<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<PathBuf, io::Error, Dependency> {
   move |files: &mut Dependency| files.read_link(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn file_metadata<'file>() -> impl Effect<Metadata, io::Error, &'file File> {
   |file: &mut &'file File| console_operating_system_files::metadata(file)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sync_file<'file>() -> impl Effect<(), io::Error, &'file File> {
   |file: &mut &'file File| file.sync_all()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_file_length<'file>(bytes: u64) -> impl Effect<(), io::Error, &'file File> {
   move |file: &mut &'file File| file.set_len(bytes)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_file_modified<'file>(when: SystemTime) -> impl Effect<(), io::Error, &'file File> {
   move |file: &mut &'file File| file.set_modified(when)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_file_permissions<'file>(
   permissions: Permissions,
 ) -> impl Effect<(), io::Error, &'file File> {
@@ -613,7 +629,7 @@ impl AppendFile {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_append(
   at: impl AsRef<Path>,
   file: AppendFile,
@@ -638,7 +654,7 @@ pub fn open_append(
 }
 
 #[doc = "Open a readable and writable lock record while preserving its inode and bytes."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_lock_record(
   at: &Path,
   record: LockRecord,
@@ -658,7 +674,7 @@ pub fn open_lock_record(
 }
 
 #[doc = "Replace the contents of an open lock record while keeping its inode. The caller coordinates readers and writers."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write_lock_record<'file>(
   contents: fmt::Arguments<'_>,
 ) -> impl Effect<(), io::Error, &'file File> {
@@ -671,8 +687,9 @@ pub fn write_lock_record<'file>(
 }
 
 #[doc = "Read at most LIMIT bytes from the start of an open regular lock file."]
-#[must_use]
-pub fn read_lock_record<'file, const LIMIT: usize>() -> impl Effect<String, io::Error, &'file File> {
+#[must_use = "this effect does nothing until it is run"]
+pub fn read_lock_record<'file, const LIMIT: usize>() -> impl Effect<String, io::Error, &'file File>
+{
   |file: &mut &'file File| {
     use rustix::fs;
     use rustix::io::{Errno, pread};
@@ -723,27 +740,27 @@ pub fn read_lock_record<'file, const LIMIT: usize>() -> impl Effect<String, io::
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn lock<'file>() -> impl Effect<(), io::Error, &'file File> {
   |file: &mut &'file File| file.lock()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn try_lock<'file>() -> impl Effect<(), TryLockError, &'file File> {
   |file: &mut &'file File| file.try_lock()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn try_lock_shared<'file>() -> impl Effect<(), TryLockError, &'file File> {
   |file: &mut &'file File| file.try_lock_shared()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn unlock<'file>() -> impl Effect<(), io::Error, &'file File> {
   |file: &mut &'file File| file.unlock()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Dependency: FileSystem>(
   at: impl AsRef<Path>,
   options: &OpenOptions,
@@ -751,14 +768,14 @@ pub fn open<Dependency: FileSystem>(
   move |files: &mut Dependency| files.open(at.as_ref(), options)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_read_only<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<File, io::Error, Dependency> {
   move |files: &mut Dependency| files.open_read_only(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_staged_copy(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
   move |_files: &mut LocalFiles| {
     use rustix::fs::{Mode, OFlags};
@@ -775,7 +792,7 @@ pub fn open_staged_copy(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
 }
 
 #[doc = "Open an existing kernel attribute for replacement without creating an inode."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_kernel_attribute(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
   move |_files: &mut LocalFiles| {
     use rustix::fs::{Mode, OFlags};
@@ -787,7 +804,7 @@ pub fn open_kernel_attribute(at: &Path) -> impl Effect<File, io::Error, LocalFil
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_pipe_writer(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
   move |_files: &mut LocalFiles| {
     use crate::location::{Location, checked};
@@ -800,21 +817,21 @@ pub fn open_pipe_writer(at: &Path) -> impl Effect<File, io::Error, LocalFiles> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<Vec<u8>, io::Error, Dependency> {
   move |files: &mut Dependency| files.read(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_text<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<String, io::Error, Dependency> {
   move |files: &mut Dependency| files.read_text(at.as_ref())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_directory<Dependency: FileSystem>(
   at: impl AsRef<Path>,
 ) -> impl Effect<ReadDir, io::Error, Dependency> {

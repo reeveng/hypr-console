@@ -249,13 +249,13 @@ impl Service for LocalResources {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_<ServiceProvider: Service>() -> impl Effect<Option<PathBuf>, Never, ServiceProvider>
 {
   ServiceProvider::log_path
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_log<ServiceProvider: Service>(
   at: &Path,
 ) -> impl Effect<Option<Vec<Moment>>, std::io::Error, ServiceProvider> {
@@ -648,7 +648,7 @@ fn crashes() -> Result<Vec<(String, f64)>, Never> {
   Ok(counted.into_iter().collect())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sample<ServiceProvider: Service>(at: u64) -> impl Effect<Moment, Never, ServiceProvider> {
   move |service: &mut ServiceProvider| service.sample(at)
 }
@@ -666,7 +666,7 @@ fn measure(at: u64) -> Result<Moment, Never> {
   Ok(moment)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_power(
   kind: Sample,
   refresh_millihertz: Option<u32>,
@@ -767,7 +767,7 @@ fn power_reading(
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn append<ServiceProvider: Service>(
   at: &Path,
   moment: &Moment,

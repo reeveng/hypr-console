@@ -162,7 +162,7 @@ fn controller_receives_registered_shortcuts_instead_of_the_window() -> Result<()
   let _keys = app.seat.get_keyboard(&app.queue.handle(), ());
   let _window = app.window("target")?;
   host.send(host::Event::Enter { x: 20., y: 20. })?;
-  let feed = ShortcutFeed::register(
+  let feed = console_compositor::native::LocalDatagrams::run(ShortcutFeed::register(
     &server.display.with_extension("control"),
     vec![Shortcut {
       code: 30,
@@ -171,11 +171,14 @@ fn controller_receives_registered_shortcuts_instead_of_the_window() -> Result<()
       locked: Default::default(),
       repeating: Default::default(),
     }],
-  )?;
+  ))?;
   host.send(host::Event::Key)?;
   until(
     || {
-      let pressed = feed.pressed()?;
+      let pressed = console_compositor::native::run_shared(
+        console_compositor::native::ShortcutFeed::pressed(),
+        &feed,
+      )?;
 
       Ok(pressed == Some(0))
     },
@@ -258,6 +261,109 @@ fn task_manager_disconnects_only_the_selected_client() -> Result<()> {
 }
 
 #[test]
+fn overview_resizes_a_named_tile_in_either_axis_without_changing_focus() -> Result<()> {
+  use console_compositor::{
+    ActiveWindow, Coordinates, DispatchResult, Operation, RequestedDirection, WindowChange, ask,
+  };
+  let mut server = Server::borderless(None)?;
+  let mut desktop = ConsoleClient {
+    at: server.display.with_extension("control"),
+    places: LocalPlaces,
+  };
+  let mut app = Client::connect(&server)?;
+  let _first = app.window("first")?;
+  let first_window = ask(ActiveWindow).run(&mut desktop)?;
+  let first = first_window.ok_or("no first window")?;
+  let _second = app.window("second")?;
+  let second_window = ask(ActiveWindow).run(&mut desktop)?;
+  let second = second_window.ok_or("no second window")?;
+  let resize = |x, y| Operation::ChangeWindow {
+    address: &first.address,
+    change: WindowChange::Resize {
+      x,
+      y,
+      coordinates: Coordinates::Relative,
+    },
+  };
+  let widened = resize(80, 0).apply().run(&mut desktop)?;
+  assert_eq!(widened, DispatchResult::Success);
+  server.tiles(&[("first", 0, 0, 480, 480), ("second", 480, 0, 320, 480)])?;
+  let focus_after_width = ask(ActiveWindow).run(&mut desktop)?;
+  let after_width = focus_after_width.ok_or("lost focus")?;
+  assert_eq!(after_width.address, second.address);
+
+  let placed = Operation::PlaceBeside {
+    address: &second.address,
+    anchor: &first.address,
+    side: RequestedDirection::Down,
+  }
+  .apply()
+  .run(&mut desktop)?;
+  assert_eq!(placed, DispatchResult::Success);
+  server.tiles(&[("first", 0, 0, 800, 240), ("second", 0, 240, 800, 240)])?;
+  let taller = resize(0, 60).apply().run(&mut desktop)?;
+  assert_eq!(taller, DispatchResult::Success);
+  server.tiles(&[("first", 0, 0, 800, 300), ("second", 0, 300, 800, 180)])?;
+  let focus_after_height = ask(ActiveWindow).run(&mut desktop)?;
+  let after_height = focus_after_height.ok_or("lost focus")?;
+  assert_eq!(after_height.address, second.address);
+  server.stop()
+}
+
+#[test]
+fn overview_validates_the_stack_before_reinserting_its_windows() -> Result<()> {
+  use console_compositor::{
+    ActiveWindow, DispatchResult, Operation, RequestedDirection, Script, ask,
+  };
+  let mut server = Server::borderless(None)?;
+  let mut desktop = ConsoleClient {
+    at: server.display.with_extension("control"),
+    places: LocalPlaces,
+  };
+  let mut app = Client::connect(&server)?;
+  let _first = app.window("first")?;
+  let active = ask(ActiveWindow).run(&mut desktop)?;
+  let first = active.ok_or("no first window")?;
+  let _second = app.window("second")?;
+  let next = ask(ActiveWindow).run(&mut desktop)?;
+  let second = next.ok_or("no second window")?;
+  let _third = app.window("third")?;
+  let last = ask(ActiveWindow).run(&mut desktop)?;
+  let third = last.ok_or("no third window")?;
+  let move_stack = |lower: &str| {
+    Script::operations(&[
+      Operation::PlaceBeside {
+        address: &first.address,
+        anchor: &second.address,
+        side: RequestedDirection::Right,
+      },
+      Operation::PlaceBeside {
+        address: lower,
+        anchor: &second.address,
+        side: RequestedDirection::Down,
+      },
+    ])
+  };
+  let Ok(stale) = move_stack("unknown");
+  let rejected = stale.run().run(&mut desktop)?;
+  assert!(matches!(rejected, DispatchResult::Failure(_)));
+  server.tiles(&[
+    ("first", 0, 0, 400, 480),
+    ("second", 400, 0, 400, 240),
+    ("third", 400, 240, 400, 240),
+  ])?;
+  let Ok(move_all) = move_stack(&third.address);
+  let placed = move_all.run().run(&mut desktop)?;
+  assert_eq!(placed, DispatchResult::Success);
+  server.tiles(&[
+    ("first", 400, 0, 400, 480),
+    ("second", 0, 0, 400, 240),
+    ("third", 0, 240, 400, 240),
+  ])?;
+  server.stop()
+}
+
+#[test]
 fn overview_can_drop_beside_a_window_and_move_the_workspace_to_another_output() -> Result<()> {
   use console_compositor::{
     Action, ActiveWindow, DispatchResult, Operation, RequestedDirection, Script, TileChange,
@@ -267,7 +373,11 @@ fn overview_can_drop_beside_a_window_and_move_the_workspace_to_another_output() 
   let config = directory.join("console/compositor.json");
   write_configuration(
     &config,
-    &json!({"version": 1, "virtual_outputs": [{"width": 320, "height": 200}]}),
+    &json!({
+      "version": 1,
+      "tiling": super::BORDERLESS_TILES,
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
   )?;
   let mut server = Server::launch_at(directory, None, None)?;
   let mut desktop = ConsoleClient {
@@ -441,7 +551,7 @@ fn pins_follow_regular_workspaces_until_the_window_is_tiled() -> Result<()> {
 #[test]
 fn preselection_places_the_next_tile_above_the_focused_window() -> Result<()> {
   use console_compositor::{DispatchResult, Operation, RequestedDirection};
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut app = Client::connect(&server)?;
   let _first = app.window("first")?;
   let mut desktop = ConsoleClient {
@@ -550,7 +660,10 @@ fn exact_window_rule_and_typed_launch_reach_the_matching_window() -> Result<()> 
     ..Placement::default()
   };
   let pid = i32::try_from(std::process::id())?;
-  let reply = console_compositor::native::send(&socket, Command::PlaceLaunch { pid, placement })?;
+  let reply = console_compositor::native::LocalDatagrams::run(console_compositor::native::send(
+    &socket,
+    Command::PlaceLaunch { pid, placement },
+  ))?;
   assert_eq!(
     reply.get("status").and_then(serde_json::Value::as_str),
     Some("applied")
@@ -558,7 +671,10 @@ fn exact_window_rule_and_typed_launch_reach_the_matching_window() -> Result<()> 
   let mut app = Client::connect(&server)?;
   let _first = app.window("notes")?;
   let _other = app.window("other")?;
-  let shell = console_compositor::native::send(&socket, Command::Shell)?;
+  let shell = console_compositor::native::LocalDatagrams::run(console_compositor::native::send(
+    &socket,
+    Command::Shell,
+  ))?;
   let windows = shell
     .get("windows")
     .and_then(serde_json::Value::as_array)
@@ -830,10 +946,10 @@ fn rootless_x11_windows_share_the_desktop_and_close_independently() -> Result<()
     .globals
     .bind::<XwaylandShellV1, _, _>(&app.queue.handle(), 1..=1, ());
 
-  match private_shell {
-    Ok(_exposed) => return Err(Failure::from("private Xwayland shell exposed")),
-    Err(hidden) => drop(hidden),
-  }
+  assert!(
+    matches!(private_shell, Err(_hidden)),
+    "private Xwayland shell exposed"
+  );
 
   let _native = app.window("native")?;
 

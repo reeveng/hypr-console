@@ -103,7 +103,6 @@ pub(crate) enum WardleyTextRole {
     Deaccelerator,
 }
 
-/// Optional application outcomes collected at the existing text writer events.
 #[derive(Debug, Default)]
 pub(crate) struct WardleySurfaceReceipt {
     requested: bool,
@@ -131,7 +130,6 @@ impl WardleySurfaceReceipt {
     }
 }
 
-/// Final inherited Wardley font shared by annotation measurement, SVG inheritance, and evidence.
 #[derive(Debug)]
 pub(crate) struct WardleyTypographyThemePlan {
     paint_binding: WardleyPaintBinding,

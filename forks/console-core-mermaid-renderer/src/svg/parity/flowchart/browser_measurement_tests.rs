@@ -136,7 +136,6 @@ fn browser_svg_profile_captures_sanitized_source_placement_as_independent_litera
     };
     for shape in ["brace-r", "braces"] {
         let text = format!("This is **bold** <br>and <strong>strong</strong> for {shape} shape");
-        // The full label is four wrapped rows. Its metrics cannot supply a literal primitive.
         profile.raw.insert(
             text.clone(),
             TextMetrics {
@@ -155,7 +154,6 @@ fn browser_svg_profile_captures_sanitized_source_placement_as_independent_litera
             1.000_000_953_674_316_4,
             "{shape}: independently captured row-zero createText offset"
         );
-        // Equivalent HTML spellings and different faces must not alias the captured request.
         let uncaptured = text.replace("<br>", "<br/>");
         assert!(std::panic::catch_unwind(|| profile.svg_text_box(&uncaptured, &style)).is_err());
         let bold = TextStyle {
@@ -177,8 +175,6 @@ fn intrinsic_browser_label_metrics(
         .min_by(|left, right| left.width.total_cmp(&right.width))
         .unwrap();
     for (captured, min_width) in captures {
-        // Mermaid 12.2 labelHelper applies minWidth after measuring the text; circles
-        // opt out. Undo only that known floor, leaving the renderer to apply it again.
         assert_eq!(
             (captured.width, captured.height, captured.line_count),
             (
@@ -327,7 +323,6 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
             artifact.layout_json().unwrap()["layout"]["FlowchartV2"].clone(),
         )
         .unwrap();
-        // The public JSON projection omits this internal renderer ownership flag.
         layout.uses_elk_adapter_dom = true;
         let (metadata, semantic, _) = parsed.into_parts();
         let RenderSemanticModel::Flowchart(model) = semantic else {
@@ -340,8 +335,6 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
             .collect::<Vec<_>>();
         semantic_node_ids.sort_unstable();
         let semantic_edge_count = model.edges.len();
-        // The public layout JSON omits private occurrence owners. These browser fixtures have
-        // distinct edge IDs, so bind the deserialized layout back to semantic owners by ID.
         let semantic_edge_indices = model
             .edges
             .iter()
@@ -450,10 +443,6 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
                 fixture: name.to_owned(),
                 raw: labels,
                 svg_faces,
-                // The plain <br> planner probes individual lines, beyond the captured full
-                // label request. Chromium 151 Range bounds with the actual paragraph font
-                // verify these rows; the last is exactly the recorded 112.828125px FO width.
-                // The captured 63px height is three 21px line boxes, not the 16px glyph bbox.
                 html_lines: if name
                     == "upstream_docs_examples_larger_flowchart_with_some_styling_009"
                 {
@@ -559,9 +548,6 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
         .unwrap();
         let actual = crate::xml_dom::Document::parse(&svg).unwrap();
         let expected = crate::xml_dom::Document::parse(&reference).unwrap();
-        // The current renderer intentionally namespaces generated DOM ids by diagram and
-        // emission order. Those ids differ from historical Mermaid fixtures, while semantic
-        // node/edge ids remain stable and are checked below.
         let mut actual_node_ids = actual
             .descendants()
             .filter(|node| node.attribute("data-et") == Some("node"))
@@ -592,8 +578,6 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
             assert_eq!(actual_count, expected_count, "{name}: {label}");
         }
         if name.ends_with("newshapesset6_lr_md_html_false_094") {
-            // Joining outer lines restores only the whitespace introduced by wrapping.
-            // Inner spans retain their literal text, including escaped <strong> markup.
             let labels = |document: &crate::xml_dom::Document<'_>| {
                 document
                     .descendants()
@@ -671,15 +655,11 @@ fn flowchart_browser_measured_terminals_preserve_upstream_geometry() {
             };
             let observed_coordinates = coordinates(observed);
             let expected_coordinates = coordinates(edge);
-            // The writer serializes coordinates to three decimal places.
             let same_coordinates = observed_coordinates.len() == expected_coordinates.len()
                 && observed_coordinates
                     .iter()
                     .zip(&expected_coordinates)
                     .all(|(actual, expected)| (actual - expected).abs() <= 0.000_501);
-            // RoughJS control points also depend on browser text/shape path geometry.
-            // Keep hand-drawn command topology and marker identity checked, while the
-            // companion provider test checks its numeric pre-paint routes separately.
             let check_coordinates = edge.attribute("data-look") != Some("handDrawn");
             if commands(observed) != commands(edge) || (check_coordinates && !same_coordinates) {
                 mismatches.push(format!(

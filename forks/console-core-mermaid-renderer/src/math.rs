@@ -42,25 +42,9 @@ use std::process::{Command, Stdio};
 #[cfg(test)]
 use std::sync::Mutex;
 
-/// Optional math renderer used to transform label HTML and (optionally) provide measurements.
-///
-/// Implementations should be:
-/// - deterministic (stable output across runs),
-/// - side-effect free (no global mutations),
-/// - non-panicking (return `None` to decline handling).
 pub(crate) trait MathRenderer: std::fmt::Debug {
-    /// Attempts to render math fragments within an HTML label string.
-    ///
-    /// If the renderer declines to handle the input, it should return `None`.
-    ///
-    /// The returned string is treated as raw HTML and will still be sanitized by merman before
-    /// emitting into an SVG `<foreignObject>`.
     fn render_html_label(&self, text: &str, config: &PresentationConfig) -> Option<String>;
 
-    /// Attempts to render a Sequence `drawKatex(...)` label.
-    ///
-    /// Sequence uses a bare `foreignObject` with `width: fit-content` rather than Flowchart's
-    /// HTML-label shell, so math backends may support a slightly different surface here.
     #[cfg(any(test, merman_internal_theme_acceptance))]
     fn render_sequence_html_label(
         &self,
@@ -70,10 +54,6 @@ pub(crate) trait MathRenderer: std::fmt::Debug {
         self.render_html_label(text, config)
     }
 
-    /// Optionally measures the rendered HTML label in pixels.
-    ///
-    /// This is intended to mirror upstream Mermaid's DOM measurement behavior for math labels.
-    /// The default implementation returns `None`.
     #[must_use]
     fn measure_html_label(
         &self,
@@ -86,11 +66,6 @@ pub(crate) trait MathRenderer: std::fmt::Debug {
         None
     }
 
-    /// Optionally measures a Sequence `drawKatex(...)` label in pixels.
-    ///
-    /// Mermaid Sequence does not wrap KaTeX labels in the flowchart HTML-label shell; it appends
-    /// a bare `<foreignObject><div style="width: fit-content;">...</div></foreignObject>`.
-    /// This hook lets Sequence callers avoid inheriting flowchart-specific table-cell metrics.
     #[must_use]
     fn measure_sequence_html_label(
         &self,
@@ -100,11 +75,6 @@ pub(crate) trait MathRenderer: std::fmt::Debug {
         None
     }
 
-    /// Optionally measures a Sequence math label under its resolved terminal text style.
-    ///
-    /// This default preserves source compatibility for existing host backends. Implementations
-    /// that can honor the resolved role font size may override it; older implementations retain
-    /// their existing Sequence-specific measurement behavior.
     #[must_use]
     fn measure_sequence_html_label_with_style(
         &self,
@@ -116,7 +86,6 @@ pub(crate) trait MathRenderer: std::fmt::Debug {
     }
 }
 
-/// Explicit no-op math renderer for hosts that want a backend which declines every label.
 #[cfg(any(test, merman_internal_theme_acceptance))]
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct NoopMathRenderer;
@@ -148,8 +117,8 @@ pub(crate) fn parse_delimited_math_line(text: &str) -> Option<DelimitedMathLine<
     let mut search_from = 0usize;
 
     while let Some(start_rel) = text[search_from..].find("$$") {
-        let start = search_from + start_rel;
-        let content_start = start + 2;
+        let start = search_from.wrapping_add(start_rel);
+        let content_start = start.wrapping_add(2);
 
         let end_rel = {
             let optional_end_rel = text[content_start..].find("$$");
@@ -160,8 +129,8 @@ pub(crate) fn parse_delimited_math_line(text: &str) -> Option<DelimitedMathLine<
             }
         };
 
-        let end_start = content_start + end_rel;
-        let end = end_start + 2;
+        let end_start = content_start.wrapping_add(end_rel);
+        let end = end_start.wrapping_add(2);
         fragments.push(DelimitedMathFragment {
             leading_text: &text[search_from..start],
             #[cfg(feature = "math")]
@@ -217,8 +186,9 @@ fn measure_mixed_math_line(
     math_renderer: &(dyn MathRenderer + Send + Sync),
 ) -> Option<(f64, f64)> {
     let start = line.find("$$")?;
-    let content_start = start + 2;
-    let end_start = line[content_start..].rfind("$$")? + content_start;
+    let content_start = ::core::primitive::usize::wrapping_add(start, 2);
+    let rfind = line[content_start..].rfind("$$")?;
+    let end_start = (::core::num::Wrapping(rfind) + ::core::num::Wrapping(content_start)).0;
 
     if line[content_start..end_start].contains("$$") {
         return None;
@@ -227,7 +197,7 @@ fn measure_mixed_math_line(
     let mut width = 0.0_f64;
     let mut height = 0.0_f64;
 
-    for text in [&line[..start], &line[end_start + 2..]] {
+    for text in [&line[..start], &line[end_start.wrapping_add(2)..]] {
         if text.is_empty() {
             continue;
         }
@@ -238,7 +208,7 @@ fn measure_mixed_math_line(
     }
 
     let math_metrics = math_renderer.measure_html_label(
-        &line[start..end_start + 2],
+        &line[start..end_start.wrapping_add(2)],
         config,
         style,
         Some(10_000.0),
@@ -267,7 +237,7 @@ fn measure_mixed_math_label(
     let mut line_count = 0usize;
 
     for line in crate::text::split_html_br_lines(request.raw_label) {
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
         let (line_width, line_height) = if line.contains("$$") {
             saw_math = true;
             measure_mixed_math_line(
@@ -297,7 +267,6 @@ fn measure_mixed_math_label(
     })
 }
 
-/// Measures a Mermaid HTML label after delegating its math fragments to the active backend.
 #[must_use]
 pub(crate) fn math_label_metrics_for_layout(
     request: MathLabelMetricsRequest<'_>,
@@ -318,7 +287,6 @@ pub(crate) fn math_label_metrics_for_layout(
         .or_else(|| measure_mixed_math_label(&request, math_renderer))
 }
 
-/// Renders, sanitizes, and XML-normalizes a shared Mermaid math label fragment.
 #[must_use]
 pub(crate) fn render_math_html_label(
     text: &str,
@@ -347,11 +315,6 @@ pub(crate) fn mark_math_html_native_unavailable(mut html: String) -> String {
     html
 }
 
-/// Pure-Rust math renderer backed by RaTeX.
-///
-/// The first Flowchart surface is intentionally narrow: labels where each non-empty line is a
-/// single `$$...$$` formula. Sequence additionally supports formulas embedded in surrounding
-/// prose, matching Mermaid's `drawKatex(...)` shell.
 #[cfg(feature = "math")]
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct RatexMathRenderer;
@@ -592,16 +555,6 @@ struct NodeProbeResponse {
     max_line_height_px: Option<f64>,
 }
 
-/// Optional KaTeX backend that shells out to a local Node.js toolchain.
-///
-/// This backend is intended for parity work where a real browser DOM is available. It mirrors
-/// Mermaid's flowchart HTML-label KaTeX path closely by:
-/// - rendering through Mermaid's resolved `katex` dependency when installed, or the host's
-///   local `katex` package otherwise, and
-/// - measuring the wrapped `<foreignObject>` HTML through local `puppeteer`.
-///
-/// The backend is completely opt-in; if the configured Node.js environment is unavailable or the
-/// probe fails, it simply returns `None` and lets callers fall back to the default text path.
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct NodeKatexMathRenderer {

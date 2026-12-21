@@ -134,7 +134,6 @@ pub(super) fn sequence_actor_lifeline_start_y(
     }
 }
 
-/// Mermaid's Neo participant row: glyph, gap, measured text, gap to the lifeline.
 pub(crate) const SEQUENCE_GLYPH_BAND_HEIGHT: f64 = 44.0;
 
 #[must_use]

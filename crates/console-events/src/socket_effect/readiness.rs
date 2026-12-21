@@ -8,6 +8,7 @@ use console_core_synchronization::nonpoison::unpoison;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use console_core_effect::async_effect::{Completer, Deferred, deferred};
 use console_operating_system_linux::latch::{self, Ready};
@@ -26,6 +27,8 @@ struct Interest {
 pub(crate) struct Readiness {
   events: OwnedFd,
   interest: Mutex<Interest>,
+  #[doc = "The watch publishes its ticket after epoll removal. Only the next registration reclaims an abandoned weak reply sender."]
+  retired: AtomicU64,
   #[cfg(test)]
   changed: std::sync::Condvar,
 }
@@ -41,6 +44,7 @@ impl Readiness {
     Ok(Self {
       events,
       interest: Mutex::new(Interest::default()),
+      retired: AtomicU64::new(FINISHED),
       #[cfg(test)]
       changed: std::sync::Condvar::new(),
     })
@@ -51,10 +55,11 @@ impl Readiness {
     socket: &UnixStream,
     interest: EventFlags,
   ) -> io::Result<()> {
-    let (_watch, ready) = self.register(socket, interest)?;
-    ready
-      .await
-      .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))
+    let (watch, ready) = self.register(socket, interest)?;
+    let result = ready.await;
+    drop(watch);
+
+    result.ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))
   }
 
   fn register<'a>(
@@ -64,9 +69,8 @@ impl Readiness {
   ) -> io::Result<(Watch<'a>, Deferred<()>)> {
     let mut interest = self.interest.lock();
 
-    let next = interest
-      .parked
-      .is_none()
+    let retired = self.retired.load(Ordering::SeqCst);
+    let next = (interest.next == retired)
       .then_some(interest.next)
       .ok_or(io::ErrorKind::WouldBlock)?;
     let ticket = next.checked_add(1).ok_or(io::ErrorKind::Other)?;
@@ -78,7 +82,9 @@ impl Readiness {
       direction | EventFlags::ONESHOT,
     )?;
     interest.next = ticket;
-    interest.parked = Some((ticket, wake));
+    let previous = interest.parked.replace((ticket, wake));
+    drop(interest);
+    drop(previous);
     #[cfg(test)]
     self.changed.notify_all();
 
@@ -162,7 +168,10 @@ impl Readiness {
 
   fn take(&self, ticket: u64) -> Result<Option<Completer<()>>, Never> {
     let mut interest = self.interest.lock();
-    let completed = interest.parked.take_if(|(pending, _)| *pending == ticket);
+    let retired = self.retired.load(Ordering::SeqCst);
+    let completed = interest
+      .parked
+      .take_if(|(pending, _)| *pending == ticket && ticket != retired);
 
     Ok(completed.map(|(_, wake)| wake))
   }
@@ -178,7 +187,9 @@ impl Readiness {
         .parked
         .as_ref()
         .map(|(ticket, _)| *ticket)
-        .filter(|ticket| Some(*ticket) > previous)
+        .filter(|ticket| {
+          Some(*ticket) > previous && *ticket != self.retired.load(Ordering::SeqCst)
+        })
     };
     let waiting = self
       .changed
@@ -198,12 +209,36 @@ struct Watch<'a> {
 
 impl Drop for Watch<'_> {
   fn drop(&mut self) {
-    let Ok(cancelled) = self.readiness.take(self.ticket);
-    drop(cancelled);
-
     match epoll::delete(&self.readiness.events, self.socket) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("removing socket readiness: {fault}"),
     }
+
+    self.readiness.retired.store(self.ticket, Ordering::SeqCst);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cancellation_retires_the_ticket_even_while_the_driver_holds_interest() -> io::Result<()> {
+    let (socket, _peer) = UnixStream::pair()?;
+    let readiness = Readiness::new()?;
+    let (watch, reply) = readiness.register(&socket, EventFlags::IN)?;
+    let first = watch.ticket;
+    let driver = readiness.interest.lock();
+    drop(reply);
+    drop(watch);
+    drop(driver);
+
+    let (next, _pending) = readiness.register(&socket, EventFlags::IN)?;
+    let Ok(late) = readiness.take(first);
+    assert!(late.is_none());
+    let Ok(current) = readiness.take(next.ticket);
+    assert!(current.is_some());
+
+    Ok(())
   }
 }

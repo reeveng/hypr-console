@@ -1,26 +1,33 @@
 use console_application_settings_controls::rows::{OFF, ON, choices, turned};
 use console_core_controls::Switch;
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_lock_screen::idle;
-use console_lock_screen::{LocalPreferences, LockScreen, Method};
+
+use console_lock_screen::{LockScreen, Method};
 use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
-use console_panel_user_interface::page::{Aside, Handler, Row, Showing};
-use console_response_times::measuring::{self, Measuring};
+use console_panel_user_interface::page::{Aside, Handler, Row};
+use console_response_times::measuring::Measuring;
 
 use crate::enrollment::Enrollment;
 
 const LOCK_SCREEN: &str = "Lock Screen";
 
 pub fn lock_screen(chosen: LockScreen) -> Result<Row, Never> {
-  lock_switch(LOCK_SCREEN, chosen, |lock| {
-    LocalPreferences::run(console_lock_screen::choose(lock))
-  })
+  lock_screen_with::<console_application_settings_controls::Linux>(chosen)
+}
+
+pub fn lock_screen_with<P: crate::Security>(chosen: LockScreen) -> Result<Row, Never> {
+  lock_switch_with::<P>(LOCK_SCREEN, chosen, P::choose_lock)
 }
 
 pub fn lock_switch(
+  label: &str,
+  chosen: LockScreen,
+  save: fn(LockScreen) -> Result<(), Never>,
+) -> Result<Row, Never> {
+  lock_switch_with::<console_application_settings_controls::Linux>(label, chosen, save)
+}
+
+pub fn lock_switch_with<P: crate::LockTiming>(
   label: &str,
   chosen: LockScreen,
   save: fn(LockScreen) -> Result<(), Never>,
@@ -33,52 +40,15 @@ pub fn lock_switch(
     let Ok(turned) = chosen.flipped();
     let Ok(()) = save(turned);
 
-    let Ok(()) = apply_lock_timing(showing);
+    let Ok(()) = P::apply_timing(showing);
   });
 
   turned(label, state, turning)
 }
 
-pub fn apply_lock_timing(
-  showing: &dyn Showing,
-) -> core::result::Result<(), console_core_never::Never> {
-  {
-    let Ok(command) = Program::Systemctl.arguments(&["--user", "try-restart", idle::SERVICE]);
-    let submitted = console_panel_user_interface::running::LocalThreads::run(
-      console_panel_user_interface::running::on_exit(command, |result| match result {
-        console_panel_user_interface::running::Exit::Success => {}
-        console_panel_user_interface::running::Exit::Failure { said } => {
-          let Ok(()) = report_lock_timing_failure(&said);
-        }
-      }),
-    );
+pub use crate::linux::apply_lock_timing;
 
-    match submitted {
-      Ok(()) => {}
-      Err(fault) => {
-        let Ok(()) = report_lock_timing_failure(&fault.to_string());
-      }
-    }
-
-    showing.refresh();
-  };
-
-  Ok(())
-}
-
-fn report_lock_timing_failure(said: &str) -> Result<(), console_core_never::Never> {
-  console_core_logging::warn!("applying screen and lock preferences: {said}");
-  console_notifications::LocalNotifications::run(console_notifications::saying::report(
-    console_notifications::Application("Settings"),
-    "idle-settings",
-    console_notifications::saying::Content {
-      summary: "Could not apply inactivity settings",
-      body: said,
-    },
-  ))
-}
-
-fn unlock_method(preferred: Option<Method>) -> Result<Row, Never> {
+fn unlock_method<P: crate::Security>(preferred: Option<Method>) -> Result<Row, Never> {
   const OPTIONS: [Option<Method>; 4] = [
     None,
     Some(Method::Fingerprint),
@@ -104,8 +74,8 @@ fn unlock_method(preferred: Option<Method>) -> Result<Row, Never> {
     {
       match OPTIONS.get(index) {
         Some(method) => {
-          let Ok(()) = LocalPreferences::run(console_lock_screen::prefer(*method));
-          let Ok(()) = apply_lock_timing(showing);
+          let Ok(()) = P::prefer(*method);
+          let Ok(()) = P::apply_timing(showing);
         }
         ::core::option::Option::None => {}
       };
@@ -118,10 +88,10 @@ const LOGIN_PATTERN: &str = "Login Pattern";
 
 const TURN_OFF_LOGIN_PATTERN: &str = "Turn Off Login Pattern";
 
-fn login_rows(stored: Result<StoredPattern, PatternStoreError>) -> Result<Vec<Row>, Never> {
-  let Ok(setter) = InternalProgram::SettingsLoginPattern.name();
-  let Ok(chooses) = Handler::run(&[setter]);
-  let Ok(forgets) = Handler::run(&[setter, "off"]);
+fn login_rows<P: crate::Security>(
+  stored: Result<StoredPattern, PatternStoreError>,
+) -> Result<Vec<Row>, Never> {
+  let Ok((chooses, forgets)) = P::pattern_actions();
 
   match stored {
     Ok(StoredPattern::Hash(_)) => {
@@ -143,41 +113,20 @@ fn login_rows(stored: Result<StoredPattern, PatternStoreError>) -> Result<Vec<Ro
   }
 }
 
-fn password_row() -> Result<Row, Never> {
-  const LABEL: &str = "Change Account Password";
-  let Ok(name) = Program::Passwd.name();
-  let Ok(terminal) = Program::Alacritty.name();
-
-  match (
-    LocalPrograms::run(console_core_external_programs::installed(name)),
-    LocalPrograms::run(console_core_external_programs::installed(terminal)),
-  ) {
-    (
-      Ok(console_core_external_programs::Installed::Yes),
-      Ok(console_core_external_programs::Installed::Yes),
-    ) => {
-      let Ok(run) = Handler::run(&[terminal, "--hold", "-e", name]);
-      Row::new(LABEL, Aside(""), run)
-    }
-    (Ok(console_core_external_programs::Installed::No), _) => {
-      Row::text(LABEL, Aside("Password tool unavailable"))
-    }
-    (_, Ok(console_core_external_programs::Installed::No)) => {
-      Row::text(LABEL, Aside("Terminal unavailable"))
-    }
-  }
-}
-
 const MEASUREMENTS: &str = "Measurements";
 
 pub fn measurements(measuring: Measuring) -> Result<Row, Never> {
+  measurements_with::<console_application_settings_controls::Linux>(measuring)
+}
+
+pub fn measurements_with<P: crate::Security>(measuring: Measuring) -> Result<Row, Never> {
   let state = match measuring {
     Measuring::On => Switch::On,
     Measuring::Off => Switch::Off,
   };
   let Ok(turning) = Handler::and_stay(move |showing| {
     let Ok(turned) = measuring.flipped();
-    let Ok(()) = measuring::LocalDefaults::run(measuring::choose(turned));
+    let Ok(()) = P::measure(turned);
 
     showing.refresh();
   });
@@ -185,17 +134,19 @@ pub fn measurements(measuring: Measuring) -> Result<Row, Never> {
   turned(MEASUREMENTS, state, turning)
 }
 
-pub(super) fn security_rows(enrollment: &Enrollment) -> Result<Vec<Row>, Never> {
-  let Ok(pattern) = LocalPreferences::run(console_lock_screen::session_pattern());
-  let Ok(preferred) = LocalPreferences::run(console_lock_screen::preferred());
-  let Ok(chosen) = LocalPreferences::run(console_lock_screen::for_method(&pattern, preferred));
-  let Ok(lock) = lock_screen(chosen);
-  let Ok(method) = unlock_method(preferred);
-  let Ok(pattern_rows) = login_rows(pattern);
-  let Ok(fingerprint) = enrollment.row();
-  let Ok(password) = password_row();
-  let Ok(measuring) = measuring::LocalDefaults::run(measuring::current());
-  let Ok(switch) = measurements(measuring);
+pub(super) fn security_rows<P: crate::Security>(
+  enrollment: &Enrollment,
+) -> Result<Vec<Row>, Never> {
+  let Ok(pattern) = P::pattern();
+  let Ok(preferred) = P::preferred();
+  let Ok(chosen) = P::lock(&pattern, preferred);
+  let Ok(lock) = lock_screen_with::<P>(chosen);
+  let Ok(method) = unlock_method::<P>(preferred);
+  let Ok(pattern_rows) = login_rows::<P>(pattern);
+  let Ok(fingerprint) = enrollment.row::<P>();
+  let Ok(password) = P::password();
+  let Ok(measuring) = P::measurements();
+  let Ok(switch) = measurements_with::<P>(measuring);
 
   let mut rows = vec![lock, method];
   rows.extend(pattern_rows);

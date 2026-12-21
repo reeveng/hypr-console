@@ -226,7 +226,12 @@ pub(super) fn render_sequence_top_actors_and_lifelines(
         let (y1, y2) = ctx
             .edges_by_id
             .get(format!("lifeline-{actor_id}").as_str())
-            .and_then(|e| Some((e.points.first()?.y, e.points.get(1)?.y)))
+            .and_then(|e| {
+                let point = e.points.first()?;
+                let e_point = e.points.get(1)?;
+
+                Some((point.y, e_point.y))
+            })
             .unwrap_or((top_y + top.height, bottom_y));
 
         let shadow = paint.write_definition(

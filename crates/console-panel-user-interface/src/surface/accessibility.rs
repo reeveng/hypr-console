@@ -79,7 +79,7 @@ impl ActionHandler for Requests {
       Ok(()) | Err(TrySendError::Full(_)) => {
         let Ok(()) = frames::tell(Notice::Accessibility);
       }
-      Err(TrySendError::Disconnected(_panel_has_ended)) => return,
+      Err(TrySendError::Disconnected(expired)) => drop(expired),
     }
   }
 }
@@ -511,12 +511,10 @@ impl Snapshot {
         },
       );
 
-      match {
-        ::core::cmp::Ord::cmp(
-          &::core::convert::identity(which),
-          &::core::convert::identity(choices.chosen),
-        )
-      } {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(which),
+        &::core::convert::identity(choices.chosen),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           choice.add_action(Action::Click);
         }
@@ -972,12 +970,10 @@ pub(super) fn perform(
         ..
       })),
     ) => {
-      let step = match {
-        ::core::cmp::Ord::cmp(
-          &::core::convert::identity(action),
-          &::core::convert::identity(Action::Increment),
-        )
-      } {
+      let step = match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(action),
+        &::core::convert::identity(Action::Increment),
+      ) {
         ::core::cmp::Ordering::Equal => 1,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => -1,
       };
@@ -1000,12 +996,10 @@ pub(super) fn perform(
     }
     (Action::ScrollUp | Action::ScrollDown, None) => {
       let page = room.max(crate::fitting::ROW);
-      let offset = match {
-        ::core::cmp::Ord::cmp(
-          &::core::convert::identity(action),
-          &::core::convert::identity(Action::ScrollUp),
-        )
-      } {
+      let offset = match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(action),
+        &::core::convert::identity(Action::ScrollUp),
+      ) {
         ::core::cmp::Ordering::Equal => page.saturating_neg(),
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => page,
       };
@@ -1040,7 +1034,7 @@ fn set_level(rows: &[Row], row: u32, data: Option<ActionData>) -> Result<(), Nev
     }
   };
 
-  match { (value).classify() } {
+  match (value).classify() {
     ::core::num::FpCategory::Normal
     | ::core::num::FpCategory::Subnormal
     | ::core::num::FpCategory::Zero => {
@@ -1050,12 +1044,10 @@ fn set_level(rows: &[Row], row: u32, data: Option<ActionData>) -> Result<(), Nev
       let Ok(from) = console_core_number_conversion::fitted::<u32, i32>(at);
       let Ok(to) = console_core_number_conversion::fitted::<u32, i32>(requested.min(most.get()));
 
-      match {
-        ::core::cmp::Ord::cmp(
-          &::core::convert::identity(from),
-          &::core::convert::identity(to),
-        )
-      } {
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(from),
+        &::core::convert::identity(to),
+      ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           level(to.saturating_sub(from));
         }

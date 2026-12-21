@@ -46,7 +46,6 @@ pub enum RenderEnvironmentError {
     ThemeResource(#[from] ThemeResourceLimitExceeded),
 }
 
-/// A render phase that may select a distinct complete text-measurement profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextMeasurementPhase {
     Layout,
@@ -74,7 +73,6 @@ impl TextMeasurementPhase {
     }
 }
 
-/// Stable name for one complete [`TextMeasurer`] profile.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MeasurementProfileId(Arc<str>);
 
@@ -102,7 +100,6 @@ impl fmt::Display for MeasurementProfileId {
     }
 }
 
-/// Observable identity for a measurer and its ordered decorator chain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextMeasurementProfileIdentity {
     profile: MeasurementProfileId,
@@ -180,7 +177,6 @@ pub enum InvalidMeasurementProfileIdentity {
     EmptyDecorator,
 }
 
-/// A named, complete measurer profile. Specialized trait methods remain part of the profile.
 #[derive(Clone)]
 pub struct TextMeasurementProfile {
     identity: TextMeasurementProfileIdentity,
@@ -233,11 +229,6 @@ enum BuiltinTextMeasurementProfile {
     Deterministic,
 }
 
-/// Crate-private proof that one operation resolves to a concrete built-in profile route.
-///
-/// The public `TextMeasurer` extension surface cannot construct or name this value. Sequence may
-/// carry it between two stages of the same render operation, but a custom or host-backed measurer
-/// cannot replay built-in authority to validate cached measurements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BuiltinTextMeasurementOperationCarrier {
     profile: BuiltinTextMeasurementProfile,
@@ -282,11 +273,6 @@ impl BuiltinTextMeasurementOperationCarrier {
     }
 }
 
-/// Private authority for one complete rich HTML measurement operation.
-///
-/// Only [`RoutedTextMeasurer`] can attach a built-in profile after resolving the operation's
-/// owning phase. Arbitrary `TextMeasurer` implementations receive [`Self::opaque`], so custom and
-/// host routes cannot copy or replay built-in authority through the public trait surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InlineHtmlMeasurementCarrier {
     builtin: Option<BuiltinTextMeasurementProfile>,
@@ -333,12 +319,6 @@ struct BuiltinInlineRawLineWidthState {
     grapheme_input_byte_charge: Rc<Cell<usize>>,
 }
 
-/// Streaming width of a decoded, single HTML line for a qualified built-in wrapping route.
-///
-/// Retain only the final extendable grapheme rather than remeasure every growing candidate.
-/// The input is already decoded text: literal `<br>` spellings are never interpreted as markup.
-/// U+00AD retains its shaping boundary with zero advance until a discretionary break is selected.
-/// Other scalar-count semantics stay unchanged for uniform-advance profiles.
 #[derive(Debug, Clone)]
 pub(crate) struct BuiltinHtmlLineWidth {
     source: BuiltinHtmlLineWidthSource,
@@ -433,13 +413,6 @@ impl BuiltinHtmlLineWidth {
     }
 }
 
-/// Streaming `getComputedTextLength()` state for a qualified built-in SVG text route.
-///
-/// Flowchart's createText wrapper probes every growing word prefix. Retaining completed grapheme
-/// width plus only the extendable final grapheme avoids rescanning the complete prefix while
-/// preserving sequence-aware Unicode width across arbitrary chunk boundaries. Host-backed and
-/// opaque custom measurers cannot construct this state, so their observable callback sequence
-/// remains unchanged.
 #[derive(Debug, Clone)]
 #[cfg_attr(
     not(feature = "all-diagrams"),
@@ -584,7 +557,6 @@ fn deterministic_profile() -> TextMeasurementProfile {
     )
 }
 
-/// Why a configured host attempt used its named fallback profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostFallbackReason {
     Missing,
@@ -592,21 +564,16 @@ pub enum HostFallbackReason {
     Error,
 }
 
-/// The exact [`TextMeasurer`] operation performed through a phase facade and its required host
-/// result shape. Both types are generated from the independently versioned host
-/// text-measurement protocol shared by every binding.
 pub use crate::generated::text_measurement_abi::{
     TEXT_MEASUREMENT_PROTOCOL_VERSION, TextMeasurementOperation, TextMeasurementResultKind,
 };
 
-/// The concrete backend kind that produced one result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextMeasurementSource {
     Profile,
     Host,
 }
 
-/// Actual provenance recorded after one measurement completes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextMeasurementProvenance {
     pub phase: TextMeasurementPhase,
@@ -616,7 +583,6 @@ pub struct TextMeasurementProvenance {
     pub fallback_reason: Option<HostFallbackReason>,
 }
 
-/// One distinct provenance key and its total call count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextMeasurementSummary {
     provenance: TextMeasurementProvenance,
@@ -635,7 +601,6 @@ impl TextMeasurementSummary {
     }
 }
 
-/// Bounded snapshot of measurement provenance aggregated by distinct route outcome.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextMeasurementReport {
     entries: Vec<TextMeasurementSummary>,
@@ -788,7 +753,6 @@ impl TextMeasurementRecorder {
     }
 }
 
-/// A host callback failure or invalid result converted to explicit fallback provenance.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct HostTextMeasurementError {
@@ -797,7 +761,6 @@ pub struct HostTextMeasurementError {
 }
 
 impl HostTextMeasurementError {
-    /// Creates an error reported by the host callback or its transport.
     #[must_use]
     pub fn new(message: impl Into<String>) -> Self {
         Self {
@@ -806,7 +769,6 @@ impl HostTextMeasurementError {
         }
     }
 
-    /// Creates an error for a callback value that violates the measurement contract.
     #[doc(hidden)]
     #[must_use]
     pub fn invalid_value(message: impl Into<String>) -> Self {
@@ -853,16 +815,9 @@ pub enum HostTextMeasurement {
 
 pub type HostMeasurementResult = Result<Option<HostTextMeasurement>, HostTextMeasurementError>;
 
-/// Fallible, operation-aware host counterpart of [`TextMeasurer`].
-///
-/// Returning `Ok(None)` declines exactly the requested operation. Returning a result variant that
-/// does not match `request.operation`, or an invalid value, uses the configured fallback and is
-/// recorded as [`HostFallbackReason::Invalid`].
 pub trait HostTextMeasurer: Send + Sync {
     fn measure(&self, request: HostTextMeasurementRequest<'_>) -> HostMeasurementResult;
 
-    /// Measures within the active render operation. Existing host adapters may ignore control;
-    /// native adapters use it to checkpoint bounded shaping and wrapping work.
     fn measure_with_control(
         &self,
         request: HostTextMeasurementRequest<'_>,
@@ -882,7 +837,6 @@ enum TextMeasurementRouteConfig {
     },
 }
 
-/// Observable configured route for one phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextMeasurementRoute {
     pub phase: TextMeasurementPhase,
@@ -891,7 +845,6 @@ pub struct TextMeasurementRoute {
     pub fallback: Option<TextMeasurementProfileIdentity>,
 }
 
-/// Immutable routing policy for all text-measurement phases in one environment.
 #[derive(Clone)]
 pub struct TextMeasurementPolicy {
     routes: [TextMeasurementRouteConfig; 4],
@@ -990,7 +943,6 @@ impl Default for TextMeasurementPolicy {
     }
 }
 
-/// Session-aware facade that routes specialized operations to their named phases.
 pub struct RoutedTextMeasurer<'a> {
     default_phase: TextMeasurementPhase,
     policy: &'a TextMeasurementPolicy,
@@ -1690,10 +1642,6 @@ fn decode_host_wrapped_with_raw_width(
     }
 }
 
-/// Checks a host callback value against the complete operation request.
-///
-/// The validator is the single authority for result shape and numeric bounds across direct
-/// renderer hosts and every binding transport.
 pub fn validate_host_text_measurement(
     request: &HostTextMeasurementRequest<'_>,
     measurement: &HostTextMeasurement,
@@ -1778,7 +1726,6 @@ fn default_theme_resource_ceiling() -> Arc<ThemeResourcePolicy> {
     Arc::clone(CEILING.get_or_init(|| Arc::new(ThemeResourcePolicy::interactive())))
 }
 
-/// Immutable render services and the policy used to capture one operation context.
 #[derive(Clone)]
 pub struct RenderEnvironment {
     text_measurement: TextMeasurementPolicy,
@@ -1817,11 +1764,6 @@ impl fmt::Debug for RenderEnvironment {
 }
 
 impl RenderEnvironment {
-    /// Creates a target-independent environment with fixed time, UTC, and a fixed seed.
-    ///
-    /// When the `math` capability is compiled, the environment also installs its built-in math
-    /// renderer. Builds without that capability leave the service absent so family admission can
-    /// return a typed missing-capability error.
     #[must_use]
     pub fn deterministic() -> Self {
         Self {
@@ -1840,9 +1782,6 @@ impl RenderEnvironment {
         }
     }
 
-    /// Creates an environment backed by native clock, timezone, and randomness adapters.
-    ///
-    /// Timing remains an explicit opt-in because it adds work and observable diagnostics.
     pub fn try_native() -> Result<Self, RuntimePolicyError> {
         Ok(Self::deterministic().with_runtime_policy({ let checked_value = RuntimePolicy::try_native()?; checked_value }))
     }
@@ -1853,20 +1792,12 @@ impl RenderEnvironment {
         self
     }
 
-    /// Restricts optional renderer capabilities for every operation begun by this environment.
-    ///
-    /// This is primarily useful to artifact owners whose public feature contract can be narrower
-    /// than Cargo's resolved dependency feature union.
     #[must_use]
     pub const fn with_capability_policy(mut self, policy: RenderCapabilityPolicy) -> Self {
         self.capability_policy = policy;
         self
     }
 
-    /// Installs the math renderer compiled into this renderer, if present.
-    ///
-    /// Facades use this to select the canonical compiled capability instead of duplicating Cargo
-    /// feature checks in each transport layer.
     #[must_use]
     pub fn with_compiled_math_renderer(mut self) -> Self {
         self.math_backend = default_math_backend();
@@ -1911,10 +1842,6 @@ impl RenderEnvironment {
         self
     }
 
-    /// Retains the font catalog mode authorized for layout evidence and native export.
-    ///
-    /// Theme compilation supplies exact retained assets for custom catalogs. The unchanged default
-    /// path uses [`FontCatalog::system_fonts`], which does not enumerate or freeze host fonts.
     #[must_use]
     pub fn with_font_catalog(mut self, catalog: FontCatalog) -> Self {
         self.font_catalog = catalog;
@@ -1948,10 +1875,6 @@ impl RenderEnvironment {
         &self.theme_admission_policy
     }
 
-    /// Sets the host-owned ceiling for compiled theme resources admitted by every new session.
-    ///
-    /// A compiled theme contributes only a prior restriction. Session creation takes the
-    /// pointwise minimum, so a theme can never widen this host authority.
     #[must_use]
     pub fn with_theme_resource_ceiling(mut self, ceiling: ThemeResourcePolicy) -> Self {
         self.theme_resource_ceiling = Arc::new(ceiling);
@@ -1977,12 +1900,10 @@ impl RenderEnvironment {
         self.theme_portability
     }
 
-    /// Captures time, timezone rules, random seed, and provenance exactly once.
     pub fn begin_session(&self) -> Result<RenderSession, RenderEnvironmentError> {
         self.begin_session_with_control(OperationControl::new())
     }
 
-    /// Captures one unthemed render session using caller-owned cancellation/deadline state.
     pub fn begin_session_with_control(
         &self,
         control: OperationControl,
@@ -1997,10 +1918,6 @@ impl RenderEnvironment {
         )
     }
 
-    /// Captures one operation while atomically binding the selected compiled theme.
-    ///
-    /// The environment owns the runtime ceiling. Theme-declared requirements and compiler-time
-    /// restrictions are intersected with it before the session captures any backend evidence.
     pub fn begin_session_with_theme(
         &self,
         theme: &DiagramTheme,
@@ -2015,11 +1932,6 @@ impl RenderEnvironment {
         )
     }
 
-    /// Begins one unthemed render session from caller-captured operation state.
-    ///
-    /// This entry point deliberately does not call [`RuntimePolicy::begin_operation`]. Facades
-    /// that already own the source-to-output operation use it to keep parsing and rendering on
-    /// the same runtime context and cancellation/deadline control.
     pub fn begin_session_in_context(
         &self,
         operation_context: OperationContext,
@@ -2034,10 +1946,6 @@ impl RenderEnvironment {
         )
     }
 
-    /// Begins one themed render session from caller-captured operation state.
-    ///
-    /// The caller remains the sole owner of runtime context and cancellation while the
-    /// environment atomically resolves theme admission and resources for that same operation.
     pub fn begin_session_with_theme_in_context(
         &self,
         theme: &DiagramTheme,
@@ -2203,10 +2111,6 @@ impl SessionThemeResources {
     }
 }
 
-/// Session-owned theme resources and the exact policy that admitted them.
-///
-/// Keeping these values together prevents a retained catalog or compiled theme from being paired
-/// with a different host/theme policy intersection after admission.
 struct ResolvedSessionThemeResources {
     resources: SessionThemeResources,
     effective_policy: Arc<ThemeResourcePolicy>,
@@ -2262,7 +2166,6 @@ impl ResolvedSessionThemeResources {
     }
 }
 
-/// Opaque operation session. Family code receives only the narrow projection it needs.
 pub struct RenderSession {
     text_measurement: TextMeasurementPolicy,
 
@@ -2360,13 +2263,11 @@ impl RenderSession {
         self.resource_policy
     }
 
-    /// Borrows the immutable operation policy for internal validation without copying it.
     #[must_use]
     pub(crate) const fn resource_policy_ref(&self) -> &RenderResourcePolicy {
         &self.resource_policy
     }
 
-    /// Returns the immutable host/theme resource intersection captured for this operation.
     #[must_use]
     pub(crate) fn effective_theme_resource_policy(&self) -> Arc<ThemeResourcePolicy> {
         Arc::clone(self.resolved_theme_resources.effective_policy())
@@ -2412,7 +2313,6 @@ impl RenderSession {
         self.resolved_theme_resources.portability_requirement()
     }
 
-    /// Returns the effective host/theme portability requirement frozen for this operation.
     #[must_use]
     pub const fn portability_requirement(&self) -> ThemePortabilityRequirement {
         self.portability_requirement
@@ -2447,7 +2347,6 @@ impl RenderSession {
         )
     }
 
-    /// Reports effective operation availability after policy and backend/service resolution.
     #[must_use]
     pub(crate) fn supports_capability(&self, capability: RenderCapability) -> bool {
         if !self.capability_policy.allows(capability) {
@@ -2469,7 +2368,6 @@ impl RenderSession {
         &self.work_meter
     }
 
-    /// Checks the operation-owned control at an SVG/render phase boundary.
     pub(crate) fn checkpoint(&self, phase: OperationPhase) -> crate::Result<()> {
         self.work_meter().checkpoint(phase).map_err(Into::into)
     }
@@ -2479,7 +2377,6 @@ impl RenderSession {
         self.math_backend().map(ConfiguredMathBackend::renderer)
     }
 
-    /// Returns the operation-selected math backend, retaining whether it is native-capable.
     #[must_use]
     pub(crate) fn math_backend(&self) -> Option<&ConfiguredMathBackend> {
         self.supports_capability(RenderCapability::Math)
@@ -2492,7 +2389,6 @@ impl RenderSession {
         self.icon_registry.as_ref()
     }
 
-    /// Freezes the observable policy and provenance accumulated so far.
     #[must_use]
     pub fn report(&self) -> RenderSessionReport {
         RenderSessionReport {
@@ -2521,7 +2417,6 @@ impl RenderSession {
     }
 }
 
-/// Immutable environment evidence accumulated by an operation session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderSessionReport {
     measurement_routes: [TextMeasurementRoute; 4],
@@ -2604,7 +2499,6 @@ impl RenderSessionReport {
         self.theme_host_admission_report.as_ref()
     }
 
-    /// Returns the effective host/theme portability requirement frozen for this operation.
     #[must_use]
     pub const fn portability_requirement(&self) -> ThemePortabilityRequirement {
         self.portability_requirement
@@ -2630,16 +2524,11 @@ impl RenderSessionReport {
         &self.used_trusted_theme_lanes
     }
 
-    /// Returns the deterministic owner-accounted layout and geometry work consumed so far.
-    ///
-    /// This value is useful for resource-policy calibration. It is not elapsed time, an
-    /// instruction count, or a portable latency estimate.
     #[must_use]
     pub const fn layout_work_units(&self) -> usize {
         self.layout_work_units
     }
 
-    /// Returns the peak owner-accounted prepared-text bytes retained by the operation.
     #[must_use]
     pub const fn prepared_text_retained_bytes_peak(&self) -> usize {
         self.prepared_text_retained_bytes_peak

@@ -2,10 +2,6 @@ use crate::{SourceSpan, detect::DetectTypeError};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// An internal engine subsystem failed without assigning blame to authored Mermaid input.
-///
-/// Callers can classify the stable [`Error::Internal`] variant while treating the human-readable
-/// message as diagnostic context.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct InternalFailure {
@@ -18,7 +14,6 @@ impl InternalFailure {
         &self.message
     }
 
-    /// Creates an internal subsystem failure without attributing it to authored input.
     #[must_use]
     pub fn new(message: impl Into<String>) -> Self {
         Self {
@@ -37,11 +32,6 @@ pub enum ParseDiagnosticSpanKind {
     Fallback,
 }
 
-/// Structured parser diagnostic carried by [`Error::DiagramParse`].
-///
-/// `message()` is the human-readable text that older callers previously matched through a
-/// top-level `Error::DiagramParse { message, .. }` field. Prefer the structured accessors when an
-/// integration can use spans or stable diagnostic codes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseDiagnostic {
     message: String,
@@ -212,11 +202,6 @@ pub enum Error {
     #[error("Unsupported diagram type: {diagram_type}")]
     UnsupportedDiagram { diagram_type: String },
 
-    /// Parser failure for a detected diagram.
-    ///
-    /// This API now carries `diagnostic: ParseDiagnostic` instead of a top-level `message`
-    /// field. Call `diagnostic.message()` for the display text and `diagnostic.span()` /
-    /// `diagnostic.span_kind()` when projecting editor or CLI diagnostics.
     #[error("Diagram parse error ({diagram_type}): {}", diagnostic.message())]
     DiagramParse {
         diagram_type: String,

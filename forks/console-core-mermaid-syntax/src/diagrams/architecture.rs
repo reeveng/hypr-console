@@ -747,7 +747,7 @@ impl<'a> ArchitectureLineCursor<'a> {
         let start = self.offset;
         let rest = &self.source[start..];
         let end = if let Some(newline) = rest.find('\n') {
-            start + newline + 1
+            start.wrapping_add(newline).wrapping_add(1)
         } else {
             self.source.len()
         };
@@ -763,8 +763,8 @@ impl<'a> ArchitectureLineCursor<'a> {
 #[must_use]
 fn trimmed_statement_with_offset(raw: &str, raw_start: usize) -> (&str, usize) {
     let line = strip_inline_comment(raw);
-    let leading = line.len() - line.trim_start().len();
-    (line.trim(), raw_start + leading)
+    let leading = line.len().wrapping_sub(line.trim_start().len());
+    (line.trim(), (::core::num::Wrapping(raw_start) + ::core::num::Wrapping(leading)).0)
 }
 
 #[must_use]
@@ -806,13 +806,15 @@ pub(crate) fn parse_architecture_semantic_model_controlled(
     #[cfg(feature = "editor-facts")] editor_demand: EditorFactsDemand,
     control: &OperationControl,
 ) -> OperationControlResult<crate::family::SemanticConstruction<ArchitectureDiagramModel>> {
-    Ok(parse::parse_semantic_model_controlled(
+    let semantic_model_controlled = parse::parse_semantic_model_controlled(
         code,
         &metadata.diagram_type,
         #[cfg(feature = "editor-facts")]
         editor_demand,
         control,
-    )?
+    )?;
+
+    Ok(semantic_model_controlled
     .map_model(|mut model| {
         sanitize_common_db_fields(&mut model, &metadata.semantic_config);
         model

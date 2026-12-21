@@ -28,21 +28,12 @@ use merman_model::{
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
 
-/// Hard recursion cap used by the SVG backend on WebAssembly targets.
 pub const WASM_RESVG_TREE_DEPTH_HARD_CAP: usize = 64;
-/// Maximum XML nesting accepted by icon-body input admission.
-///
-/// This bounds icon parsing and sanitization independently of the eventual output consumer.
-/// Native conversion separately enforces its target's resolved SVG backend tree limits.
 pub const MAX_PORTABLE_ICON_BODY_XML_DEPTH: usize = 32;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub const MAX_RESVG_TREE_DEPTH: usize = 256;
 pub const SVG_BACKEND_TREE_DEPTH_HARD_CAP_ID: &str = "svg_backend_tree_depth";
-/// Maximum resolved usvg nodes accepted independently of caller-selected policies.
-///
-/// This matches usvg's own parser capability while rejecting expansion before it can allocate the
-/// upstream parser's full tree.
 pub const MAX_RESVG_TREE_NODES: usize = 1_000_000;
 pub const SVG_BACKEND_TREE_NODES_HARD_CAP_ID: &str = "svg_backend_tree_nodes";
 
@@ -70,13 +61,10 @@ pub enum ResourceLimitPhase {
     GeometryOutput,
 }
 
-/// Stable reason why a resource check failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ResourceLimitCause {
-    /// The requested work exceeded the configured policy ceiling.
     Ceiling,
-    /// Computing cumulative work overflowed the platform counter.
     ArithmeticOverflow,
 }
 
@@ -132,10 +120,6 @@ impl std::fmt::Display for ResourceLimitPhase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RenderResourceLimitId {
     MaxSvgBytes,
-    /// SVG input, postprocessing, and native reference-expansion budget.
-    ///
-    /// Ordinary diagram producers use source, model, layout-work, and serialized-byte bounds;
-    /// they do not count their emitted XML elements.
     MaxSvgElements,
     MaxLayoutWorkUnits,
     MaxPreparedTextRetainedBytes,
@@ -531,7 +515,6 @@ impl RenderResourcePolicy {
         }
     }
 
-    /// Returns the pointwise minimum of two policies while preserving this policy's host profile.
     #[must_use]
     pub fn meet(&self, restriction: &Self) -> Self {
         let input = self.input.meet(&restriction.input);
@@ -549,7 +532,6 @@ impl RenderResourcePolicy {
         self.with_effective_values(input, render_effective_values)
     }
 
-    /// Applies a request policy only when every requested ceiling is at least as strict.
     pub fn restrict_with(
         &self,
         restriction: &Self,
@@ -702,10 +684,6 @@ impl RenderResourcePolicy {
         self.check_render_limit(phase, RenderResourceLimitId::MaxSvgBytes, bytes)
     }
 
-    /// Checks native SVG backend tree admission after reference expansion.
-    ///
-    /// Ordinary SVG producers and browser publication must not inherit these backend hard caps.
-    /// Their explicit SVG admission and postprocessing stages use `max_svg_elements` separately.
     pub fn check_svg_structure(
         &self,
         elements: usize,
@@ -860,11 +838,6 @@ fn map_input_restriction_error(
     }
 }
 
-/// Failure returned by controlled render work accounting.
-///
-/// Cancellation is deliberately kept separate from a resource rejection. Adapter kernels may
-/// expose only a neutral interruption signal, so the owning work control retains this structured
-/// cause until the outer renderer maps it to [`crate::Error`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum OperationWorkError {
     #[error(transparent)]
@@ -877,7 +850,6 @@ pub(crate) enum OperationWorkError {
     ForeignResourceTerminal(OperationLedgerError),
 }
 
-/// One cumulative derived-geometry budget shared by layout and SVG emission.
 #[derive(Debug)]
 #[cfg_attr(
     not(feature = "all-diagrams"),
@@ -895,10 +867,6 @@ pub(crate) struct OperationWorkMeter {
     prepared_text_retained_bytes_peak: std::sync::atomic::AtomicUsize,
 }
 
-/// Immutable operation-owned admission for retained SVG bytes, separate from producer charges.
-///
-/// A document writer may reuse admitted capacity while observing cancellation at bounded work
-/// intervals. The ceiling and its error provenance share the originating meter's lifetime.
 pub(crate) struct SvgByteBudget<'a> {
     meter: &'a OperationWorkMeter,
     maximum: Option<usize>,
@@ -909,7 +877,6 @@ impl SvgByteBudget<'_> {
         self.meter.checkpoint(OperationPhase::Emit)
     }
 
-    /// Checks exact serialized length without charging a producer contribution or observing twice.
     fn appended_len(&self, current: usize, additional: usize) -> Result<usize, OperationWorkError> {
         let required = current.checked_add(additional).ok_or_else(|| {
             OperationWorkError::ResourceLimitExceeded(accumulation_overflow(
@@ -928,10 +895,6 @@ impl SvgByteBudget<'_> {
         Ok(required)
     }
 
-    /// Admits a geometrically grown capacity after the caller has observed operation control.
-    ///
-    /// Writes fitting the existing admitted capacity need neither a new reservation nor another
-    /// policy lookup. Checking the requested length first preserves exact ceiling/overflow errors.
     pub(crate) fn reservation_capacity(
         &self,
         current_len: usize,
@@ -959,7 +922,6 @@ pub(crate) struct SvgByteReservation {
     pub(crate) limit_error: Option<ResourceLimitExceeded>,
 }
 
-/// Operation-local ownership of prepared-text bytes admitted by the shared resource meter.
 #[derive(Debug)]
 #[must_use = "keep the reservation alive while its prepared-text bytes are retained"]
 pub(crate) struct PreparedTextRetainedReservation {
@@ -973,13 +935,12 @@ impl PreparedTextRetainedReservation {
         self.retained_bytes
     }
 
-    /// Releases the unused portion of a conservative reservation.
     pub(crate) fn reconcile_downward(&mut self, retained_bytes: usize) {
         assert!(
             retained_bytes <= self.retained_bytes,
             "prepared-text retained-byte reconciliation cannot grow a reservation"
         );
-        let released = self.retained_bytes - retained_bytes;
+        let released = (::core::num::Wrapping(self.retained_bytes) - ::core::num::Wrapping(retained_bytes)).0;
         self.meter.release_prepared_text_retained_bytes(released);
         self.retained_bytes = retained_bytes;
     }
@@ -1031,7 +992,6 @@ impl OperationWorkMeter {
         &self.control
     }
 
-    /// Replays the operation's first cancellation, ceiling, or overflow terminal.
     pub(crate) fn checkpoint(&self, phase: OperationPhase) -> Result<(), OperationWorkError> {
         self.control
             .terminal_checkpoint_at(phase)
@@ -1070,16 +1030,10 @@ impl OperationWorkMeter {
         }
     }
 
-    /// Charges work atomically. A rejected charge leaves the cumulative usage unchanged.
     pub(crate) fn charge(&self, additional: usize) -> Result<(), OperationWorkError> {
         self.charge_work(additional, OperationPhase::Layout)
     }
 
-    /// Charges render-time geometry work while preserving the shared layout-work ceiling.
-    ///
-    /// RoughJS generation happens during SVG emission, but it still consumes the same
-    /// `max_layout_work_units` budget as other derived geometry. Keeping the operation phase as
-    /// `Emit` makes cancellation and resource failures point at the stage that actually ran.
     pub(crate) fn charge_emit_work(&self, additional: usize) -> Result<(), OperationWorkError> {
         self.charge_work(additional, OperationPhase::Emit)
     }
@@ -1141,7 +1095,6 @@ impl OperationWorkMeter {
         )
     }
 
-    /// Atomically reserves operation-local bytes retained by one prepared-text owner.
     pub(crate) fn reserve_prepared_text_retained_bytes(
         self: &std::sync::Arc<Self>,
         retained_bytes: usize,
@@ -1179,10 +1132,6 @@ impl OperationWorkMeter {
         }
     }
 
-    /// Checks whether additional prepared-artifact bytes fit without retaining them.
-    ///
-    /// Prepared producers use this before invoking or copying an opaque backend result. The
-    /// owning sidecar still performs the atomic reservation once the exact artifact exists.
     pub(crate) fn preflight_prepared_text_retained_bytes(
         &self,
         additional_bytes: usize,
@@ -1203,7 +1152,6 @@ impl OperationWorkMeter {
             .map_err(OperationWorkError::ResourceLimitExceeded)
     }
 
-    /// Returns the currently unreserved prepared-artifact budget for bounded policies.
     #[must_use]
     pub(crate) fn remaining_prepared_text_retained_bytes(&self) -> Option<usize> {
         let maximum = self
@@ -1226,11 +1174,6 @@ impl OperationWorkMeter {
         debug_assert!(previous >= released_bytes);
     }
 
-    /// Checks whether one exact append fits the whole-document SVG ceiling without charging it.
-    ///
-    /// Producer-owned contribution accounting remains separate because `current_svg_bytes`
-    /// already includes earlier emitted contributions. Callers that also precharge a disjoint
-    /// contribution must do so exactly once after this append check succeeds.
     pub(crate) fn check_svg_append(
         &self,
         current_svg_bytes: usize,
@@ -1243,11 +1186,6 @@ impl OperationWorkMeter {
             .map(|_| ())
     }
 
-    /// Prepares immutable whole-document admission used to cap backing-buffer growth.
-    ///
-    /// This is intentionally independent of the producer-owned projected-byte ledger: the
-    /// bounded document sink validates its retained bytes directly and must not subtract or charge
-    /// separately owned contributions.
     #[must_use]
     pub(crate) fn svg_byte_budget(&self) -> SvgByteBudget<'_> {
         SvgByteBudget {
@@ -1266,12 +1204,6 @@ impl OperationWorkMeter {
         )
     }
 
-    /// Charges one producer-owned, disjoint projected contribution to the SVG byte ledger.
-    ///
-    /// The final whole-document SVG check remains authoritative. This earlier cumulative charge
-    /// prevents independently prepared expansions, such as icons or repeated source-style payloads,
-    /// from allocating their complete strings before the operation-level output policy can reject
-    /// them. Callers must not charge bytes already owned by another contribution.
     pub(crate) fn charge_svg_bytes(&self, additional: usize) -> Result<(), OperationWorkError> {
         let phase = OperationPhase::Emit;
         self.resource_checkpoint(phase)?;
@@ -1347,11 +1279,6 @@ impl OperationWorkMeter {
             .map_err(|error| self.terminate_resource_error(error, phase, current, additional))
     }
 
-    /// Checks an absolute SVG byte projection without consuming the cumulative icon reservation.
-    ///
-    /// Whole-document postprocessors use this after a streaming size pass. A rejection is still an
-    /// operation terminal, but a successful preflight must not double-count icon bytes already
-    /// included in the projected document.
     pub(crate) fn preflight_svg_byte_count(
         &self,
         actual: usize,
@@ -1565,7 +1492,6 @@ impl OperationWorkMeter {
         })
     }
 
-    /// Returns the unreserved SVG budget for bounded policies after all successful charges.
     #[cfg(test)]
     pub(crate) fn remaining_svg_bytes(&self) -> Option<usize> {
         let maximum = self.policy.value(ResourceLimitId::MaxSvgBytes)?;
@@ -1575,11 +1501,6 @@ impl OperationWorkMeter {
         Some(maximum.saturating_sub(used))
     }
 
-    /// Atomically reserves up to `requested` additional SVG bytes.
-    ///
-    /// Bounded policies return a deterministic limit error alongside a partial reservation when
-    /// the full amount does not fit. The caller may still succeed if its bounded producer emits no
-    /// more than the reserved bytes, then reconcile the conservative reservation to actual output.
     pub(crate) fn reserve_svg_bytes_up_to(
         &self,
         requested: usize,
@@ -1639,7 +1560,6 @@ impl OperationWorkMeter {
         }
     }
 
-    /// Reconciles an earlier conservative SVG reservation with the bytes actually retained.
     pub(crate) fn reconcile_svg_bytes(
         &self,
         reserved: usize,
@@ -1649,12 +1569,12 @@ impl OperationWorkMeter {
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(actual), &::core::convert::identity(reserved)); _explicit_ordering } {
             ::core::cmp::Ordering::Greater => {
-                return self.charge_svg_bytes(actual - reserved);
+                return self.charge_svg_bytes((::core::num::Wrapping(actual) - ::core::num::Wrapping(reserved)).0);
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
         }
 
-        let released = reserved - actual;
+        let released = (::core::num::Wrapping(reserved) - ::core::num::Wrapping(actual)).0;
 
         match released {
             0 => {},

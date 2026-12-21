@@ -119,14 +119,9 @@ pub(super) fn make_directories_with_mode(at: &Path, mode: Mode) -> Result<OwnedF
     directory = match component {
       Component::RootDir | Component::CurDir => directory,
       Component::ParentDir => {
-        let parent =
-          rustix::fs::openat(&directory, "..", DIRECTORY | OFlags::CLOEXEC, Mode::empty())?;
-        parent
+        rustix::fs::openat(&directory, "..", DIRECTORY | OFlags::CLOEXEC, Mode::empty())?
       }
-      Component::Normal(name) => {
-        let child = descend(&directory, name, mode)?;
-        child
-      }
+      Component::Normal(name) => descend(&directory, name, mode)?,
       Component::Prefix(_prefix) => return Err(Errno::INVAL),
     };
   }

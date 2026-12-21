@@ -123,7 +123,7 @@ pub const SPEEDS: [(&str, f64); 4] = [
 
 pub fn ordinary() -> Result<u32, Never> {
   match SPEEDS.iter().position(|(_, rate)| {
-    <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&*rate, &ORDINARY.1)
+    <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(rate, &ORDINARY.1)
       == ::core::option::Option::Some(::core::cmp::Ordering::Equal)
   }) {
     Some(at) => fitted(at),
@@ -212,6 +212,15 @@ pub fn format_position(along: Along) -> Result<String, Never> {
       Ok(format!("{at} of {whole}"))
     }
     0 => Ok(at),
+  }
+}
+
+impl From<bool> for Ended {
+  fn from(ended: bool) -> Self {
+    match ended {
+      true => Self::Yes,
+      false => Self::No,
+    }
   }
 }
 
@@ -451,14 +460,5 @@ mod tests {
   fn the_shoulder_step_is_much_longer_than_the_dpad_step() {
     const _: () = assert!(STRIDE > STEP * 5);
     assert_eq!(STRIDE.div_euclid(STEP), 12);
-  }
-}
-
-impl From<bool> for Ended {
-  fn from(ended: bool) -> Self {
-    match ended {
-      true => Self::Yes,
-      false => Self::No,
-    }
   }
 }

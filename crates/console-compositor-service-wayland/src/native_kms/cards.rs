@@ -65,7 +65,7 @@ pub(super) enum SignalSetup {
 
 pub(super) enum SecondaryCards {
   Available,
-  Missing,
+  Absent,
 }
 
 fn name(card: Card, connector: &str) -> Result<String, Never> {
@@ -136,7 +136,7 @@ impl Cards {
           let _previous = devices.insert(Some(*index), device);
         }
         Err(fault) => {
-          secondary_cards = SecondaryCards::Missing;
+          secondary_cards = SecondaryCards::Absent;
           console_core_logging::warn!("compositor: could not activate secondary {path}: {fault}");
         }
       }

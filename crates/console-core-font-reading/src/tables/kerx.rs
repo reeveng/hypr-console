@@ -342,16 +342,12 @@ impl<'a> FontRead<'a> for Subtable2<'a> {
     .ok_or(ReadError::OutOfBounds)?;
     let Ok(value_3) = data.slice(left_offset..);
 
-    let left_offset_table = LookupU16::read({
-      let left_lookup_data = value_3.ok_or(ReadError::OutOfBounds)?;
-      left_lookup_data
-    })?;
+    let left_data = value_3.ok_or(ReadError::OutOfBounds)?;
+    let left_offset_table = LookupU16::read(left_data)?;
     let Ok(value_4) = data.slice(right_offset..);
 
-    let right_offset_table = LookupU16::read({
-      let right_lookup_data = value_4.ok_or(ReadError::OutOfBounds)?;
-      right_lookup_data
-    })?;
+    let right_data = value_4.ok_or(ReadError::OutOfBounds)?;
+    let right_offset_table = LookupU16::read(right_data)?;
     let array = safe_read_array_to_end(&data, array_offset)?;
     Ok(Self {
       data,
@@ -437,18 +433,18 @@ impl<'a> FontRead<'a> for Subtable4<'a> {
       migrated_value
     };
     let actions = match action_type {
-      0 => Subtable4Actions::ControlPoints({
-        let short_values = safe_read_array_to_end(&data, offset)?;
-        short_values
-      }),
-      1 => Subtable4Actions::AnchorPoints({
-        let long_values = safe_read_array_to_end(&data, offset)?;
-        long_values
-      }),
-      2 => Subtable4Actions::ControlPointCoords({
-        let control_points = safe_read_array_to_end(&data, offset)?;
-        control_points
-      }),
+      0 => {
+        let entries = safe_read_array_to_end(&data, offset)?;
+        Subtable4Actions::ControlPoints(entries)
+      }
+      1 => {
+        let entries = safe_read_array_to_end(&data, offset)?;
+        Subtable4Actions::AnchorPoints(entries)
+      }
+      2 => {
+        let entries = safe_read_array_to_end(&data, offset)?;
+        Subtable4Actions::ControlPointCoords(entries)
+      }
       _ => {
         return Err(ReadError::MalformedData(
           "invalid action type in kerx subtable 4",
@@ -530,10 +526,11 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
         })
         .checked_sub(Subtable::HEADER_LEN)
         .ok_or(ReadError::OutOfBounds)?;
-        Some({
-          let kerning_vector = safe_read_array_to_end(&data, kerning_vector_offset)?;
-          kerning_vector
-        })
+
+        {
+          let entries = safe_read_array_to_end(&data, kerning_vector_offset)?;
+          Some(entries)
+        }
       }
     };
     let Ok(value_6) = data.slice(row_index_table_offset..);
@@ -807,17 +804,22 @@ mod tests {
 
     for left in 0u32..4 {
       for right in 0u32..4 {
-        let kerning = match subtable.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
-        ) {
-          Some(kerning) => kerning,
-          None => {
-            return Err(crate::test_support::Failure::from(alloc::format!(
-              "expected kerning value for {left} and {right}"
-            )));
-          }
-        };
+        let kerning =
+          match subtable.kerning(
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(left),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(right),
+          ) {
+            Some(kerning) => kerning,
+            None => {
+              return Err(crate::test_support::Failure::from(alloc::format!(
+                "expected kerning value for {left} and {right}"
+              )));
+            }
+          };
         values.push(kerning);
       }
     }
@@ -839,9 +841,9 @@ mod tests {
       Subtable4Actions::ControlPoints(matched_action) => matched_action,
       crate::tables::kerx::Subtable4Actions::AnchorPoints(..)
       | crate::tables::kerx::Subtable4Actions::ControlPointCoords(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected subtable 4 control points action"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected subtable 4 control points action",
+        ));
       }
     };
 
@@ -853,14 +855,14 @@ mod tests {
       .map(|values| {
         (
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [element, ..] => element,
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [_, element, ..] => element,
             })
             .get();
@@ -885,9 +887,9 @@ mod tests {
       Subtable4Actions::AnchorPoints(matched_action) => matched_action,
       crate::tables::kerx::Subtable4Actions::ControlPoints(..)
       | crate::tables::kerx::Subtable4Actions::ControlPointCoords(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected subtable 4 anchor points action"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected subtable 4 anchor points action",
+        ));
       }
     };
 
@@ -899,14 +901,14 @@ mod tests {
       .map(|values| {
         (
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [element, ..] => element,
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [_, element, ..] => element,
             })
             .get();
@@ -931,9 +933,9 @@ mod tests {
       Subtable4Actions::ControlPointCoords(matched_action) => matched_action,
       crate::tables::kerx::Subtable4Actions::ControlPoints(..)
       | crate::tables::kerx::Subtable4Actions::AnchorPoints(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected subtable 4 coords action"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected subtable 4 coords action",
+        ));
       }
     };
 
@@ -945,28 +947,28 @@ mod tests {
       .map(|values| {
         [
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [element, ..] => element,
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [_, element, ..] => element,
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [_, _, element, ..] => element,
             })
             .get();
             value
           }),
           ({
-            let Ok(value) = (*match &*values {
+            let Ok(value) = (*match values {
               [_, _, _, element, ..] => element,
             })
             .get();
@@ -993,9 +995,9 @@ mod tests {
     match &subtable {
       Subtable6::ShortValues(..) => (),
       crate::tables::kerx::Subtable6::LongValues(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected short values in subtable 6"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected short values in subtable 6",
+        ));
       }
     };
 
@@ -1017,9 +1019,9 @@ mod tests {
     match &subtable {
       Subtable6::LongValues(..) => (),
       crate::tables::kerx::Subtable6::ShortValues(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected long values in subtable 6"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected long values in subtable 6",
+        ));
       }
     };
 
@@ -1041,9 +1043,9 @@ mod tests {
     match &subtable {
       Subtable6::LongValues(..) => (),
       crate::tables::kerx::Subtable6::ShortValues(..) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected long values in subtable 6"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected long values in subtable 6",
+        ));
       }
     };
 
@@ -1056,17 +1058,22 @@ mod tests {
 
     for left in 0u32..4 {
       for right in 0u32..4 {
-        let kerning = match subtable.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right),
-        ) {
-          Some(kerning) => kerning,
-          None => {
-            return Err(crate::test_support::Failure::from(format!(
-              "expected kerning value for {left} and {right}"
-            )));
-          }
-        };
+        let kerning =
+          match subtable.kerning(
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(left),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(right),
+          ) {
+            Some(kerning) => kerning,
+            None => {
+              return Err(crate::test_support::Failure::from(format!(
+                "expected kerning value for {left} and {right}"
+              )));
+            }
+          };
         values.push(kerning);
       }
     }
@@ -1266,41 +1273,15 @@ mod tests {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset);
         migrated_value
       })]);
-      match (
-        {
-          let Ok(explicit_index) =
-            console_core_number_conversion::fitted::<_, u64>(row_table.len());
-          explicit_index
-        },
-        &mut offset,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
-      };
+      let Ok(row_bytes) = console_core_number_conversion::fitted::<_, u64>(row_table.len());
+      offset = offset.wrapping_add(row_bytes);
 
       buf.extend([({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset);
         migrated_value
       })]);
-      match (
-        {
-          let Ok(explicit_index) =
-            console_core_number_conversion::fitted::<_, u64>(column_table.len());
-          explicit_index
-        },
-        &mut offset,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
-      };
+      let Ok(column_bytes) = console_core_number_conversion::fitted::<_, u64>(column_table.len());
+      offset = offset.wrapping_add(column_bytes);
 
       buf.extend([({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(offset);
@@ -1308,13 +1289,13 @@ mod tests {
       })]);
       match self {
         Self::SixLongVector => {
-          match (::core::primitive::u64::wrapping_mul(9, 4), &mut offset) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (::core::primitive::u64::wrapping_mul(9, 4), &mut offset);
+            *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
 
           buf.extend([({

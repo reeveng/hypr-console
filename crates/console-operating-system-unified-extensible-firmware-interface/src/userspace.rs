@@ -15,7 +15,7 @@ use core::fmt;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 use console_kernel::interrupts::{Address, KERNEL_DATA, USER_CODE, USER_DATA, USER_SYSCALL};
-use console_kernel_handles::{
+use console_kernel::handles::{
   Boot, ByteCount, CreatedProcess, HandleError, HandleValue, Kernel, MappingAccess, ProcessId,
   Right, Rights, Share,
 };

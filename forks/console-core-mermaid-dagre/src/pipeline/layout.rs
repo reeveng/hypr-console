@@ -17,9 +17,6 @@ use crate::{
 };
 use crate::{LayoutError, NoopWorkControl, WorkControl, WorkError};
 
-/// Runs the canonical Mermaid-compatible Dagre pipeline transactionally.
-///
-/// The caller graph is updated only after the temporary layout graph completes successfully.
 pub fn layout(
     g: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
 ) -> Result<(), LayoutError> {
@@ -27,10 +24,6 @@ pub fn layout(
     layout_controlled(g, &mut work_control)
 }
 
-/// Runs the canonical Dagre pipeline under caller-owned work control.
-///
-/// All algorithm-local mutation happens on a temporary graph. The caller graph is updated only
-/// after every checked charge and layout phase succeeds.
 pub fn layout_controlled(
     g: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
@@ -41,20 +34,14 @@ pub fn layout_controlled(
     Ok(())
 }
 
-/// Runs the source-backed Dagre ranking phases without ordering or coordinate assignment.
-///
-/// The complete SVG pipeline doubles `minlen` before ranking to reserve edge-label proxy ranks.
-/// Terminal renderers own label geometry, so this seam deliberately keeps caller `minlen` values
-/// in semantic rank units while reusing the same cycle breaking, nesting graph, non-compound
-/// ranker, empty-rank cleanup, and normalization phases.
 pub(crate) fn rank_plan_controlled(
     input: &graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<rank::RankPlan, LayoutError> {
     let mut ranked_graph = build_layout_graph(input, work_control)?;
 
-    // Self-loops do not constrain ranks in Dagre. Remove them before cycle breaking exactly as the
-    // complete pipeline does, but do not materialize positioning-only self-edge dummies.
+
+
     work_control.charge(edge_snapshot_work_units(&ranked_graph)?)?;
     self_edges::remove_self_edges_with_count(&mut ranked_graph);
 
@@ -84,8 +71,8 @@ pub(crate) fn rank_plan_controlled(
         ::core::option::Option::None => {},
     }
 
-    // Capture original edge identities rather than the temporary reversed keys created by
-    // `acyclic::run`. Nesting edges are introduced after cycle breaking and are never caller-owned.
+
+
     work_control.charge(edge_snapshot_work_units(&ranked_graph)?)?;
     let mut reversed_edges = Vec::new();
 
@@ -149,11 +136,6 @@ struct RankPhaseOutcome {
     ran_acyclic: bool,
 }
 
-/// Runs the cycle-breaking, nesting, and configured ranker phases shared by every layout surface.
-///
-/// Callers own any surface-specific preprocessing before this seam. The complete SVG pipeline has
-/// already doubled `minlen` for edge-label proxy ranks, while terminal ranking passes semantic
-/// `minlen` values through unchanged.
 fn run_rank_phases(
     g: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
@@ -192,8 +174,8 @@ fn run_rank_phases(
         },
     };
 
-    // Mermaid's Dagre adapter always uses a compound graph. The nesting pass both supplies cluster
-    // constraints and connects otherwise disconnected components for network-simplex.
+
+
     match {
         ::core::primitive::bool::then_some(g.options().compound && !tiny_simple_chain, ())
     } {
@@ -205,8 +187,8 @@ fn run_rank_phases(
 
     match ::core::primitive::bool::then_some(tiny_simple_chain, ()) {
         ::core::option::Option::Some(()) => {
-            // Network-simplex's simplify phase floors a simple edge `minlen` to one. Keep the same
-            // semantics in the fixed-cost shortcut used by both complete and rank-only layout.
+
+
             g.for_each_node_mut(|_id, node| node.rank = Some(0));
 
             match first_edge {
@@ -214,7 +196,7 @@ fn run_rank_phases(
                     let minlen = g
                         .edge_by_key(&edge_key)
                         .map_or(1, |edge| edge.minlen.max(1));
-                    let minlen = i32::try_from(minlen).map_err(|_| WorkError::ArithmeticOverflow)?;
+                    let minlen_2 = i32::try_from(minlen).map_err(|_| WorkError::ArithmeticOverflow)?;
 
                     match g.node_mut(&edge_key.v) {
                         Some(node) => {
@@ -226,7 +208,7 @@ fn run_rank_phases(
                     {
                         match g.node_mut(&edge_key.w) {
                             Some(node) => {
-                                node.rank = Some(minlen);
+                                node.rank = Some(minlen_2);
                             },
                             ::core::option::Option::None => {},
                         };
@@ -236,12 +218,12 @@ fn run_rank_phases(
             }
         },
         ::core::option::Option::None => {
-            // Dagre ranks a non-compound view. Nesting border nodes remain leaves in that view and
-            // carry cluster constraints, while compound labels themselves never receive a leaf rank.
+
+
             let mut rank_graph = build_non_compound_rank_graph(g, work_control)?;
             rank::rank_controlled(&mut rank_graph, work_control)?;
-            // Dagre's JavaScript graph views share node-label objects. Rust graphs do not, so copy leaf
-            // ranks back explicitly before surface-specific cleanup and normalization.
+
+
             work_control.charge(node_snapshot_work_units(g)?)?;
 
             for id in g.node_ids() {
@@ -281,9 +263,9 @@ fn run_rank_phases(
     })
 }
 
-// Dagre runs its mutating phases on a temporary graph built from a whitelist of layout inputs.
-// Keeping the same ownership boundary prevents rank doubling, dummy metadata, and other
-// algorithm-local state from leaking into a later layout of the caller's graph.
+
+
+
 fn build_layout_graph(
     input: &graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
@@ -295,19 +277,19 @@ fn build_layout_graph(
             input.directed_array_index_adjacency_entry_count()
         },
         ::core::option::Option::None => {
-            // The layout copy is always directed. An undirected source has no maintained directed
-            // adjacency counter, so meter and inspect its edge slots before deriving the target's
-            // unique ordered endpoint entries.
+
+
+
             work_control.charge(checked_mul(input.edge_slot_count(), 2)?)?;
             directed_copy_array_index_adjacency_entry_count(input)?
         },
     };
-    // Pinned Dagre performs one `setNode` and one `setParent` operation per input node. The latter
-    // also recreates parentless ordinary root properties, which the optimized reconstruction
-    // replays after the atomic parent batch below.
+
+
+
     let node_iteration_work = checked_mul(input.node_order_slot_count(), 2)?;
-    // Every numeric node is inserted into the temporary graph's global node order and root
-    // compound bucket. Parent-bucket moves are charged separately by the atomic batch owner.
+
+
     let numeric_update_count = checked_mul(input.array_index_node_count(), 2)?;
     let numeric_order_work = checked_ordered_key_updates(input.node_count(), numeric_update_count)?;
     let numeric_adjacency_work =
@@ -361,9 +343,9 @@ fn build_layout_graph(
         );
 
         if let Some(parent) = input.parent(id) {
-            // Pinned Dagre calls `setNode(v)` and then `setParent(v, parent(v))` in the same
-            // `nodes()` iteration. Graphlib's `setParent` creates an unseen parent immediately,
-            // so preserve that observable node order before batching the parent links themselves.
+
+
+
             match {
                 ::core::primitive::bool::then_some(!layout.has_node(parent), ())
             } {
@@ -381,7 +363,8 @@ fn build_layout_graph(
                 .node_ix(parent)
                 .expect("every copied parent must exist in the layout graph");
             parent_assignments.push((child_ix, parent_ix));
-            numeric_parent_assignments += usize::from(graphlib::is_javascript_array_index(id));
+
+            match (usize::from(graphlib::is_javascript_array_index(id)), &mut numeric_parent_assignments) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else if !graphlib::is_javascript_array_index(id) {
             ordinary_root_replays.push(
                 layout
@@ -390,18 +373,18 @@ fn build_layout_graph(
             );
         }
     });
-    // `layout` was created above and has not received any parent links yet. Graphlib still
-    // validates that construction-only contract atomically, while its work bound can use the
-    // exact zero existing-link count instead of treating every allocated slot as a forest edge.
+
+
+
     let parent_work = checked_unparented_parent_batch_work(
         layout.node_slot_count(),
         0,
         parent_assignments.len(),
         numeric_parent_assignments,
     )?;
-    // Without an implicitly created parent, removing all parented nodes from the completed root
-    // bucket already leaves ordinary roots in input order. Charge and replay only when the early
-    // parent insertion can make the official delete/recreate sequence observable.
+
+
+
     let root_replay_work = match ::core::primitive::bool::then_some(created_unseen_parent, ()) {
         ::core::option::Option::Some(()) => {
             checked_mul(ordinary_root_replays.len(), 2)?
@@ -430,13 +413,13 @@ fn build_layout_graph(
         ::core::option::Option::None => {},
     }
 
-    // Pinned Mermaid's dagre-d3-es calls `setParent(v, undefined)` for every parentless node.
-    // Graphlib deletes and recreates that root property, so ordinary string roots follow input
-    // node order even when an earlier child caused its unseen parent to be created out of turn.
-    // Numeric roots need no replay because JavaScript always enumerates array-index keys in
-    // ascending numeric order. Applying all parent removals first and then replaying every final
-    // ordinary root in input order preserves the same observable root enumeration without an
-    // ancestor walk per parent assignment.
+
+
+
+
+
+
+
     match ::core::primitive::bool::then_some(created_unseen_parent, ()) {
         ::core::option::Option::Some(()) => {
             for root_ix in ordinary_root_replays {
@@ -488,15 +471,15 @@ fn directed_copy_array_index_adjacency_entry_count(
             ::core::option::Option::None => {},
         }
 
-        let updates = usize::from(
+        let updates = ::core::primitive::usize::wrapping_add(usize::from(
             input
                 .node_id_by_ix(v_ix)
                 .is_some_and(graphlib::is_javascript_array_index),
-        ) + usize::from(
+        ), usize::from(
             input
                 .node_id_by_ix(w_ix)
                 .is_some_and(graphlib::is_javascript_array_index),
-        );
+        ));
         entry_count = entry_count.and_then(|total| total.checked_add(updates));
     });
     entry_count.ok_or(WorkError::ArithmeticOverflow)
@@ -507,9 +490,9 @@ fn update_input_graph(
     layout: &graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), WorkError> {
-    // Inspecting the derived point cardinality is itself an edge-slot scan. Charge that bounded
-    // preflight before traversing the temporary graph, then charge the complete mutation tranche
-    // before touching the caller-owned graph.
+
+
+
     work_control.charge(layout.edge_slot_count())?;
     let edge_point_work = layout.edges().try_fold(0usize, |total, key| {
         checked_add(
@@ -594,17 +577,17 @@ fn run_layout(
     g: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), LayoutError> {
-    // Mirror Dagre's `makeSpaceForEdgeLabels` so edge-label proxy ranks become integers
-    // (we later materialize label nodes in `normalize::run`).
+
+
     work_control.charge(g.edge_count())?;
     let spaced_minlens = g
         .edges()
         .map(|edge_key| {
             let minlen = g.edge_by_key(edge_key).map_or(1, |edge| edge.minlen);
-            let minlen = checked_mul(minlen, 2)?;
+            let minlen_2 = checked_mul(minlen, 2)?;
 
             match {
-                ::core::primitive::bool::then_some(minlen > i32::MAX as usize, ())
+                ::core::primitive::bool::then_some(minlen_2 > i32::MAX as usize, ())
             } {
                 ::core::option::Option::Some(()) => {
                     return Err(WorkError::ArithmeticOverflow);
@@ -612,7 +595,7 @@ fn run_layout(
                 ::core::option::Option::None => {},
             }
 
-            Ok((edge_key.clone(), minlen))
+            Ok((edge_key.clone(), minlen_2))
         })
         .collect::<Result<Vec<_>, WorkError>>()?;
     g.graph_mut().ranksep /= 2.0;
@@ -642,20 +625,20 @@ fn run_layout(
             ::core::option::Option::None => {},
         }
     });
-    // Dagre removes self-loops before ranking/normalization and re-inserts them during positioning
-    // via dummy "selfedge" nodes. This avoids invalid rank constraints and gives self-loops a
-    // deterministic, spacing-aware offset in BK positioning.
+
+
+
     work_control.charge(edge_snapshot_work_units(g)?)?;
     let self_edge_count = self_edges::remove_self_edges_with_count(g);
     let RankPhaseOutcome {
         tiny_simple_chain,
         ran_acyclic,
     } = run_rank_phases(g, work_control)?;
-    // Mirror Dagre's `injectEdgeLabelProxies` / `removeEdgeLabelProxies` to compute label ranks.
-    // These label ranks are used by `normalize::run` to materialize `edge-label` dummy nodes with
-    // the correct width/height, letting BK positioning account for edge labels.
+
+
+
     let mut edge_proxy_nodes: Vec<String> = Vec::new();
-    // Only clone edge keys when a proxy is actually needed.
+
     let mut to_proxy: Vec<(graphlib::EdgeKey, i32)> = Vec::new();
     work_control.charge(g.edge_slot_count())?;
     g.for_each_edge(|ek, edge| {
@@ -684,7 +667,7 @@ fn run_layout(
                 ::core::option::Option::None => return,
             }
         };
-        let rank = (w_rank - v_rank) / 2 + v_rank;
+        let rank = ::core::primitive::i32::wrapping_add(::core::primitive::i32::wrapping_div(::core::primitive::i32::wrapping_sub(w_rank, v_rank), 2), v_rank);
         to_proxy.push((ek.clone(), rank));
     });
 
@@ -707,7 +690,7 @@ fn run_layout(
     work_control.charge(remove_empty_ranks_work_units(g)?)?;
     util::remove_empty_ranks(g);
 
-    // Match upstream Dagre: `nestingGraph.cleanup` must happen before ordering/positioning.
+
     match {
         ::core::primitive::bool::then_some(g.options().compound && !tiny_simple_chain, ())
     } {
@@ -721,7 +704,7 @@ fn run_layout(
     work_control.charge(checked_mul(g.node_order_slot_count(), 2)?)?;
     util::normalize_ranks(g);
 
-    // Finish every label-rank writeback before the single graph-wide proxy retirement pass.
+
     charge_graph_scan(g, work_control)?;
     remove_edge_label_proxies(g, edge_proxy_nodes);
 
@@ -771,7 +754,7 @@ fn run_layout(
                     ::core::option::Option::None => {},
                 }
 
-                next_order += 1;
+                next_order = (::core::num::Wrapping(next_order) + ::core::num::Wrapping(1)).0;
             }
 
             order::build_current_layer_matrix_ix_controlled(g, work_control)?
@@ -787,9 +770,9 @@ fn run_layout(
         },
     };
 
-    // Match Mermaid's Dagre companion exactly: self-edge dummies join the accepted order before
-    // the LR/RL width-height transform, so coordinate adjustment treats them like every other
-    // positioned node. The common no-self-edge path skips the matrix scan and its planning Vec.
+
+
+
     match self_edge_count {
         0 => {},
         _ => {
@@ -799,12 +782,12 @@ fn run_layout(
 
     debug_assert!(layering.has_dense_unique_orders());
 
-    // Positioning runs in TB coordinates; `coordinate_system::adjust` maps LR/RL/BT into TB.
+
     coordinate_system::adjust_controlled(g, work_control)?;
 
     let rank_sep = g.graph().ranksep;
-    // Position Y scans every layer slot once for maximum height and once for assignment. Charge
-    // the complete indexed artifact before the first coordinate mutation.
+
+
     work_control.charge(checked_add(
         layering.rank_count(),
         checked_mul(layering.slot_count(), 2)?,
@@ -832,7 +815,7 @@ fn run_layout(
         prev_y += max_h;
 
         match {
-            ::core::primitive::bool::then_some(idx + 1 < layering.rank_count(), ())
+            ::core::primitive::bool::then_some(idx.wrapping_add(1) < layering.rank_count(), ())
         } {
             ::core::option::Option::Some(()) => {
                 prev_y += rank_sep;
@@ -862,13 +845,13 @@ fn run_layout(
         }
     }
 
-    // Convert dummy self-edge nodes into self-loop edge point sequences and remove the dummy nodes.
+
     charge_graph_scan(g, work_control)?;
     self_edges::position_self_edges(g);
 
-    // Match upstream Dagre: `removeBorderNodes` runs after positioning and before `normalize.undo`.
-    // It sets compound-node geometry (x/y/width/height) from border nodes, then removes all
-    // border dummy nodes.
+
+
+
     match {
         ::core::primitive::bool::then_some(g.options().compound && !tiny_simple_chain, ())
     } {
@@ -885,8 +868,8 @@ fn run_layout(
     fixup_edge_label_coords(g);
     coordinate_system::undo_controlled(g, work_control)?;
 
-    // Translate so the minimum top-left is at (marginx, marginy), matching Dagre's
-    // `translateGraph(...)` behavior.
+
+
     let translation_and_route_plan_work = checked_add(graph_scan_work_units(g)?, g.edge_count())?;
     work_control.charge(translation_and_route_plan_work)?;
     let mut min_x: f64 = f64::INFINITY;
@@ -924,11 +907,11 @@ fn run_layout(
                 .and_then(|next| next.checked_add(2))
         });
 
-        // Match Dagre's `translateGraph(...)`: it computes min/max based on nodes and edge-label
-        // boxes, but does not include intermediate edge points. This can leave some internal spline
-        // control points with negative coordinates (which Mermaid preserves in `data-points`), while
-        // the rendered path remains within the viewBox because `curveBasis` does not pass through
-        // those interior points.
+
+
+
+
+
         match (lbl.x, lbl.y) {
             (Some(x), Some(y)) => {
                 min_x = min_x.min(x - lbl.width / 2.0);
@@ -939,19 +922,19 @@ fn run_layout(
             (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {},
         }
     });
-    let translation_edge_work = translation_edge_work.ok_or(WorkError::ArithmeticOverflow)?;
-    let edge_route_materialization_work =
+    let translation_edge_work_2 = translation_edge_work.ok_or(WorkError::ArithmeticOverflow)?;
+    let edge_route_materialization_work_2 =
         edge_route_materialization_work.ok_or(WorkError::ArithmeticOverflow)?;
 
     match {
         ::core::primitive::bool::then_some(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite(), ())
     } {
         ::core::option::Option::Some(()) => {
-            let translation_work = checked_add(g.node_count(), translation_edge_work)?;
+            let translation_work = checked_add(g.node_count(), translation_edge_work_2)?;
             work_control.charge(translation_work)?;
-            // Dagre shifts the graph by `-(min - margin)` so the smallest x/y becomes `margin`.
-            // This is observable in Mermaid flowchart-v2 SVG output where `diagramPadding: 0`
-            // still yields a `viewBox` starting at x=8 (the Dagre margin).
+
+
+
             let margin_x = g.graph().marginx;
             let margin_y = g.graph().marginy;
             min_x -= margin_x;
@@ -1001,9 +984,9 @@ fn run_layout(
         ::core::option::Option::None => {},
     }
 
-    // Match Dagre's `assignNodeIntersects`: preserve normalized internal points exactly, or aim
-    // directly at the opposite node center when normalization produced none.
-    work_control.charge(edge_route_materialization_work)?;
+
+
+    work_control.charge(edge_route_materialization_work_2)?;
 
     for e in edge_keys {
         let Some((sx, sy, sw, sh)) = g
@@ -1047,11 +1030,11 @@ fn run_layout(
             _ => (Point { x: tx, y: ty }, Point { x: sx, y: sy }),
         };
 
-        // Mermaid's Dagre companion throws when either route point is exactly at the center of
-        // its endpoint rectangle. Preserve that observable failure boundary, but keep the caller
-        // graph transactional and return a typed Rust error.
+
+
+
         match {
-            ::core::primitive::bool::then_some(first.x == sx && first.y == sy, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&first.x, &sx) == ::core::option::Option::Some(::core::cmp::Ordering::Equal) && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&first.y, &sy) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 return Err(LayoutError::DegenerateEdgeGeometry {
@@ -1063,7 +1046,7 @@ fn run_layout(
         }
 
         match {
-            ::core::primitive::bool::then_some(last.x == tx && last.y == ty, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&last.x, &tx) == ::core::option::Option::Some(::core::cmp::Ordering::Equal) && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&last.y, &ty) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 return Err(LayoutError::DegenerateEdgeGeometry {
@@ -1074,7 +1057,7 @@ fn run_layout(
             ::core::option::Option::None => {},
         }
 
-        let mut pts: Vec<Point> = Vec::with_capacity(internal.len() + 2);
+        let mut pts: Vec<Point> = Vec::with_capacity(internal.len().wrapping_add(2));
 
         pts.push(util::intersect_rect(
             util::Rect {
@@ -1101,7 +1084,7 @@ fn run_layout(
         if (lbl.width > 0.0 || lbl.height > 0.0)
             && lbl.x.is_none()
             && lbl.y.is_none()
-            && let Some(mid) = lbl.points.get(lbl.points.len() / 2).copied()
+            && let Some(mid) = lbl.points.get(lbl.points.len().wrapping_div(2)).copied()
         {
             let mut ex = mid.x;
             let ey = mid.y;
@@ -1140,8 +1123,8 @@ fn assign_rank_min_max(
     work_control: &mut dyn WorkControl,
     skip_compound_phase: bool,
 ) -> Result<(), WorkError> {
-    // Dagre derives compound-node rank spans from the nesting border nodes after ranks have been
-    // normalized. Both the complete layout and the rank-only seam share this exact ownership.
+
+
     match {
         ::core::primitive::bool::then_some(!g.options().compound || skip_compound_phase, ())
     } {
@@ -1174,8 +1157,8 @@ fn assign_rank_min_max(
         };
         let (min_rank, max_rank) = {
             let outcome_min_rank = (
-                g.node(border_top).and_then(|node| node.rank),
-                g.node(border_bottom).and_then(|node| node.rank),
+                g.node(border_top).and_then(|node_2| node_2.rank),
+                g.node(border_bottom).and_then(|node_3| node_3.rank),
             );
 
             match outcome_min_rank {
@@ -1187,9 +1170,9 @@ fn assign_rank_min_max(
 
         {
             match g.node_mut(&id) {
-                Some(node) => {
-                    node.min_rank = Some(min_rank);
-                    node.max_rank = Some(max_rank);
+                Some(node_4) => {
+                    node_4.min_rank = Some(min_rank);
+                    node_4.max_rank = Some(max_rank);
                 },
                 ::core::option::Option::None => {},
             };
@@ -1238,9 +1221,9 @@ fn prepare_normalization(
     g: &graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<Vec<graphlib::EdgeKey>, WorkError> {
-    // The stable edge snapshot is itself input-dependent work. Admit the slot scan and one key
-    // clone per live edge before allocating the plan, then admit every planned edge mutation and
-    // derived dummy node before normalization changes the temporary graph.
+
+
+
     work_control.charge(edge_snapshot_work_units(g)?)?;
     let mut to_normalize = Vec::new();
     let mut materialization_work = 0usize;
@@ -1256,7 +1239,7 @@ fn prepare_normalization(
         };
 
         match {
-            ::core::primitive::bool::then_some(w_rank == v_rank + 1, ())
+            ::core::primitive::bool::then_some(w_rank == ::core::primitive::i32::wrapping_add(v_rank, 1), ())
         } {
             ::core::option::Option::Some(()) => {
                 continue;
@@ -1264,7 +1247,7 @@ fn prepare_normalization(
             ::core::option::Option::None => {},
         }
 
-        let gap = usize::try_from((i64::from(w_rank) - i64::from(v_rank) - 1).max(0))
+        let gap = usize::try_from(::core::primitive::i64::wrapping_sub(::core::primitive::i64::wrapping_sub(i64::from(w_rank), i64::from(v_rank)), 1).max(0))
             .map_err(|_| WorkError::ArithmeticOverflow)?;
         materialization_work = checked_add(materialization_work, checked_add(1, gap)?)?;
         to_normalize.push(edge.clone());
@@ -1280,11 +1263,6 @@ fn remove_empty_ranks_work_units(
     checked_add(g.node_count(), checked_n_log_n(g.node_count())?)
 }
 
-/// Writes proxy ranks back before retiring every proxy through one graph-wide removal pass.
-///
-/// Generated proxies retain the upstream writeback order. Caller-provided defensive leftovers are
-/// processed afterwards in stable node order, matching the former two-loop behavior when multiple
-/// proxies target the same edge.
 fn remove_edge_label_proxies(
     g: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>,
     generated_proxy_ids: Vec<String>,
@@ -1377,9 +1355,6 @@ fn write_edge_label_proxy_rank(
     }
 }
 
-/// Restore non-centered edge-label geometry after `makeSpaceForEdgeLabels` and normalization.
-///
-/// Source: `@dagrejs/dagre` `layout.js::fixupEdgeLabelCoords` at the pinned Dagre revision.
 fn fixup_edge_label_coords(graph: &mut graphlib::Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     graph.for_each_edge_mut(|_key, edge| {
         let mut x = match edge.x {

@@ -1,22 +1,34 @@
+use crate::explicit_answers::{
+  Alternatives, DecompositionPreference, Flag, LowerBound, Requirements,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+
 use crate::hb::unicode::Codepoint;
 
+use super::Shaper;
 use super::buffer::*;
 use super::font_funcs::FontFuncsDispatch;
-use super::Shaper;
 use super::ot_shape_plan::ShapePlan;
 use super::ot_shaper::{ComposeFn, DecomposeFn, MAX_COMBINING_MARKS};
 use super::unicode::{CharExt, hb_unicode_funcs_t};
 use console_core_font_reading::types::GlyphId;
 
+pub(super) fn compose_after_base(
+  _: &hb_ot_shape_normalize_context_t,
+  crate::arguments::Composition { base, next }: crate::arguments::Composition,
+) -> Result<Option<Codepoint>, console_core_never::Never> {
+  match base.general_category() {
+    super::unicode::GeneralCategory::SPACING_MARK
+    | super::unicode::GeneralCategory::ENCLOSING_MARK
+    | super::unicode::GeneralCategory::NON_SPACING_MARK => Ok(None),
+    _ => super::unicode::compose(crate::arguments::Composition { base, next }),
+  }
+}
+
 impl GlyphInfo {
-  declare_buffer_var!(
-    u32,
-    1,
-    0,
-    NORMALIZER_GLYPH_INDEX_VAR,
-    normalizer_glyph_index,
-    set_normalizer_glyph_index
-  );
+  pub(crate) const NORMALIZER_GLYPH_INDEX_VAR: super::buffer::GlyphStorage =
+    super::buffer::GlyphStorage(0b0000_1111);
 }
 
 pub struct hb_ot_shape_normalize_context_t<'a, 'x, 'u> {
@@ -28,22 +40,50 @@ pub struct hb_ot_shape_normalize_context_t<'a, 'x, 'u> {
 }
 
 impl hb_ot_shape_normalize_context_t<'_, '_, '_> {
-  fn nominal_glyph(&mut self, codepoint: u32) -> Option<GlyphId> {
-    self.font_funcs.nominal_glyph(codepoint)
+  fn nominal_glyph(
+    &mut self,
+    codepoint: u32,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
+    let Ok(explicit_value) = self.font_funcs.nominal_glyph(codepoint);
+
+    Ok(explicit_value)
   }
 
-  fn variant_glyph(&mut self, codepoint: u32, selector: u32) -> Option<GlyphId> {
-    self.font_funcs.variant_glyph(codepoint, selector)
+  fn variant_glyph(
+    &mut self,
+    crate::arguments::VariationGlyph {
+      codepoint,
+      selector,
+    }: crate::arguments::VariationGlyph,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
+    let Ok(explicit_value) = self
+      .font_funcs
+      .variant_glyph(crate::arguments::VariationGlyph {
+        codepoint,
+        selector,
+      });
+
+    Ok(explicit_value)
   }
 
-  fn set_current_glyph(&mut self) {
-    let info = self.buffer.cur_mut(0);
-    match self.font_funcs.nominal_glyph(info.glyph_id) {
-      Some(glyph_id) => {
-        info.set_normalizer_glyph_index(u32::from(glyph_id));
+  fn set_current_glyph(&mut self) -> Result<(), console_core_never::Never> {
+    let info = match self.buffer.cur_mut(0) {
+      Ok(glyph) => glyph,
+      Err(limit) => return self.buffer.record_limit(limit),
+    };
+
+    {
+      let Ok(explicit_value) = self.font_funcs.nominal_glyph(info.glyph_id);
+
+      match explicit_value {
+        Some(glyph_id) => {
+          info.layout = bytemuck::cast::<u32, _>(u32::from(glyph_id));
+        }
+        None => {}
       }
-      None => {}
     }
+
+    Ok(())
   }
 }
 
@@ -53,265 +93,375 @@ pub const HB_OT_SHAPE_NORMALIZATION_MODE_DECOMPOSED: i32 = 1;
 pub const HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS: i32 = 2;
 pub const HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT: i32 = 3;
 pub const HB_OT_SHAPE_NORMALIZATION_MODE_AUTO: i32 = 4;
-#[allow(dead_code)]
-pub const HB_OT_SHAPE_NORMALIZATION_MODE_DEFAULT: i32 = HB_OT_SHAPE_NORMALIZATION_MODE_AUTO;
 
+#[must_use]
 fn decompose_unicode(
   _: &hb_ot_shape_normalize_context_t,
   ab: Codepoint,
-) -> Option<(Codepoint, Codepoint)> {
-  super::unicode::decompose(ab)
+) -> Result<Option<(Codepoint, Codepoint)>, console_core_never::Never> {
+  let Ok(explicit_value) = super::unicode::decompose(ab);
+
+  Ok(explicit_value)
 }
 
+#[must_use]
 fn compose_unicode(
   _: &hb_ot_shape_normalize_context_t,
-  a: Codepoint,
-  b: Codepoint,
-) -> Option<Codepoint> {
-  super::unicode::compose(a, b)
+  crate::arguments::Composition { base: a, next: b }: crate::arguments::Composition,
+) -> Result<Option<Codepoint>, console_core_never::Never> {
+  let Ok(explicit_value) =
+    super::unicode::compose(crate::arguments::Composition { base: a, next: b });
+
+  Ok(explicit_value)
 }
 
-fn output_char(buffer: &mut hb_buffer_t, unichar: u32, glyph: u32) {
-  buffer.cur_mut(0).set_normalizer_glyph_index(glyph);
-  buffer.output_glyph(unichar);
+fn output_char(
+  buffer: &mut hb_buffer_t,
+  OutputCharArguments { unichar, glyph }: OutputCharArguments,
+) -> Result<(), ::console_core_never::Never> {
+  ({
+    let explicit_value = match buffer.cur_mut(0) {
+      Ok(glyph_2) => glyph_2,
+      Err(limit) => return buffer.record_limit(limit),
+    };
+    explicit_value
+  })
+  .layout = bytemuck::cast::<u32, _>(glyph);
+  let Ok(()) = buffer.output_glyph(unichar);
 
   let mut flags = buffer.scratch_flags;
-  buffer.prev_mut().init_unicode_props(&mut flags);
+  let Ok(()) = ({
+    let explicit_value = match buffer.prev_mut() {
+      Ok(glyph_3) => glyph_3,
+      Err(limit) => return buffer.record_limit(limit),
+    };
+    explicit_value
+  })
+  .init_unicode_props(&mut flags);
   buffer.scratch_flags = flags;
+  Ok(())
 }
 
-fn next_char(buffer: &mut hb_buffer_t, glyph: u32) {
-  buffer.cur_mut(0).set_normalizer_glyph_index(glyph);
-  buffer.next_glyph();
+struct OutputCharArguments {
+  unichar: u32,
+  glyph: u32,
 }
 
-fn skip_char(buffer: &mut hb_buffer_t) {
-  buffer.skip_glyph();
+fn next_char(buffer: &mut hb_buffer_t, glyph: u32) -> Result<(), ::console_core_never::Never> {
+  ({
+    let explicit_value = match buffer.cur_mut(0) {
+      Ok(glyph_2) => glyph_2,
+      Err(limit) => return buffer.record_limit(limit),
+    };
+    explicit_value
+  })
+  .layout = bytemuck::cast::<u32, _>(glyph);
+  let Ok(()) = buffer.next_glyph();
+  Ok(())
 }
 
-/// Returns 0 if didn't decompose, number of resulting characters otherwise.
-fn decompose(ctx: &mut hb_ot_shape_normalize_context_t, shortest: bool, ab: Codepoint) -> u32 {
-  let Some((a, b)) = (ctx.decompose)(ctx, ab) else {
-    return 0;
-  };
-
-  let a_glyph = ctx.nominal_glyph(a);
-  let b_glyph = match b != 0 {
-    true => match ctx.nominal_glyph(b) {
-      Some(glyph_id) => Some(glyph_id),
-      None => return 0,
-    },
-    false => None,
-  };
-
-  match a_glyph {
-    Some(a_glyph) => match shortest {
-      true => {
-        output_char(ctx.buffer, a, u32::from(a_glyph));
-        match b_glyph {
-          Some(b_glyph) => {
-            output_char(ctx.buffer, b, u32::from(b_glyph));
-            return 2;
-          }
-          None => {}
-        }
-        return 1;
-      }
-      false => {}
-    },
-    None => {}
-  }
-
-  let ret = decompose(ctx, shortest, a);
-  match ret != 0 {
-    true => {
-      match b_glyph {
-        Some(b_glyph) => {
-          output_char(ctx.buffer, b, u32::from(b_glyph));
-          return ret + 1;
-        }
-        None => {}
-      }
-      return ret;
-    }
-    false => {}
-  }
-
-  match a_glyph {
-    Some(a_glyph) => {
-      output_char(ctx.buffer, a, u32::from(a_glyph));
-      match b_glyph {
-        Some(b_glyph) => {
-          output_char(ctx.buffer, b, u32::from(b_glyph));
-          return 2;
-        }
-        None => {}
-      }
-      return 1;
-    }
-    None => {}
-  }
-
-  0
+fn skip_char(buffer: &mut hb_buffer_t) -> Result<(), ::console_core_never::Never> {
+  let Ok(()) = buffer.skip_glyph();
+  Ok(())
 }
 
-fn decompose_current_character(ctx: &mut hb_ot_shape_normalize_context_t, shortest: bool) {
-  let u = ctx.buffer.cur(0).as_codepoint();
-  let glyph = ctx.nominal_glyph(u);
+#[doc = " Returns 0 if didn't decompose, number of resulting characters otherwise."]
+fn decompose(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  decomposition_preference: DecompositionPreference,
+  ab: Codepoint,
+) -> Result<u32, console_core_never::Never> {
+  let mut current = ab;
+  let mut suffix = alloc::vec::Vec::new();
+  let mut best = None;
 
-  match glyph {
-    Some(glyph) => match shortest {
-      true => {
-        next_char(ctx.buffer, u32::from(glyph));
-        return;
-      }
-      false => {}
-    },
-    None => {}
-  }
+  for _level in 0..MAX_COMBINING_MARKS {
+    let (base, mark) = match (ctx.decompose)(ctx, current) {
+      Some(pair) => pair,
+      None => break,
+    };
+    let Ok(base_glyph) = ctx.nominal_glyph(base);
 
-  match decompose(ctx, shortest, u) > 0 {
-    true => {
-      skip_char(ctx.buffer);
-      return;
-    }
-    false => {}
-  }
+    match mark {
+      0 => {}
+      _ => {
+        let Ok(mark_glyph) = ctx.nominal_glyph(mark);
 
-  match glyph {
-    Some(glyph) => {
-      next_char(ctx.buffer, u32::from(glyph));
-      return;
-    }
-    None => {}
-  }
-
-  match ctx.buffer.cur(0).is_unicode_space() {
-    true => {
-      let space_type = u.space_fallback();
-      match space_type != hb_unicode_funcs_t::NOT_SPACE {
-        true => {
-          let space_glyph = ctx.nominal_glyph(0x0020).or(ctx.buffer.invisible);
-
-          match space_glyph {
-            Some(space_glyph) => {
-              ctx
-                .buffer
-                .cur_mut(0)
-                .set_unicode_space_fallback_type(space_type);
-              next_char(ctx.buffer, u32::from(space_glyph));
-              ctx.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_SPACE_FALLBACK;
-              return;
-            }
-            None => {}
-          }
+        match mark_glyph {
+          Some(glyph) => suffix.push(OutputCharArguments {
+            unichar: mark,
+            glyph: u32::from(glyph),
+          }),
+          None => break,
         }
-        false => {}
       }
     }
-    false => {}
-  }
 
-  match u == 0x2011 {
-    true => match ctx.nominal_glyph(0x2010) {
-      Some(other_glyph) => {
-        next_char(ctx.buffer, u32::from(other_glyph));
-        return;
+    match base_glyph {
+      Some(glyph) => {
+        let Ok(depth) = console_core_number_conversion::fixed_index(suffix.len());
+        best = Some((
+          OutputCharArguments {
+            unichar: base,
+            glyph: u32::from(glyph),
+          },
+          depth,
+        ));
+
+        match decomposition_preference {
+          DecompositionPreference::Shortest => break,
+          DecompositionPreference::Full => {}
+        }
       }
       None => {}
-    },
-    false => {}
+    }
+
+    current = base;
   }
 
-  next_char(ctx.buffer, 0);
+  let (base, count) = match best {
+    Some(found) => found,
+    None => return Ok(0),
+  };
+  let Ok(()) = output_char(ctx.buffer, base);
+  let Ok(depth) = console_core_number_conversion::index(count);
+  let mut emitted = 1u32;
+
+  for mark in suffix.into_iter().take(depth).rev() {
+    let Ok(()) = output_char(ctx.buffer, mark);
+    emitted = emitted.wrapping_add(1);
+  }
+
+  Ok(emitted)
+}
+
+fn decompose_current_character(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  decomposition_preference: DecompositionPreference,
+) -> Result<(), console_core_never::Never> {
+  match decompose_current_character_checked(ctx, decomposition_preference) {
+    Ok(()) => Ok(()),
+    Err(limit) => ctx.buffer.record_limit(limit),
+  }
+}
+
+fn decompose_current_character_checked(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  decomposition_preference: DecompositionPreference,
+) -> Result<(), crate::BufferLimit> {
+  let shortest = matches!(decomposition_preference, DecompositionPreference::Shortest);
+
+  let current_2 = ctx.buffer.cur(0)?;
+  let Ok(u) = (current_2).as_codepoint();
+  let Ok(glyph) = ctx.nominal_glyph(u);
+
+  match glyph {
+    Some(glyph_2) => match Flag::from(shortest) {
+      Flag::Set => {
+        let Ok(()) = next_char(ctx.buffer, u32::from(glyph_2));
+        return Ok(());
+      }
+      Flag::Clear => {}
+    },
+    None => {}
+  }
+
+  match crate::explicit_answers::UpperBound::from(
+    ({
+      let Ok(explicit_value) = decompose(ctx, DecompositionPreference::from(shortest), u);
+      explicit_value
+    }) > 0,
+  ) {
+    crate::explicit_answers::UpperBound::Above => {
+      let Ok(()) = skip_char(ctx.buffer);
+      return Ok(());
+    }
+    crate::explicit_answers::UpperBound::NotAbove => {}
+  }
+
+  match glyph {
+    Some(glyph_3) => {
+      let Ok(()) = next_char(ctx.buffer, u32::from(glyph_3));
+      return Ok(());
+    }
+    None => {}
+  }
+
+  let current_3 = ctx.buffer.cur(0)?;
+  let Ok(is_unicode_space) = (current_3).is_unicode_space();
+
+  match is_unicode_space {
+    crate::explicit_answers::UnicodeSpaceClass::UnicodeSpace => {
+      let space_type = u.space_fallback();
+
+      let mapped = map_space(ctx, space_type)?;
+
+      match mapped {
+        crate::explicit_answers::Application::Applied => return Ok(()),
+        crate::explicit_answers::Application::Skipped => {}
+      }
+    }
+    crate::explicit_answers::UnicodeSpaceClass::Other => {}
+  }
+
+  match u {
+    0x2011 => {
+      let Ok(explicit_value) = ctx.nominal_glyph(0x2010);
+
+      match explicit_value {
+        Some(other_glyph) => {
+          let Ok(()) = next_char(ctx.buffer, u32::from(other_glyph));
+          return Ok(());
+        }
+        None => {}
+      }
+    }
+    _ => {}
+  }
+
+  let Ok(()) = next_char(ctx.buffer, 0);
+
+  Ok(())
 }
 
 fn handle_variation_selector_cluster(
   ctx: &mut hb_ot_shape_normalize_context_t,
-  end: usize,
-  _: bool,
-) {
-  while ctx.buffer.idx < end - 1 && ctx.buffer.state() == BufferState::Ready {
-    match ctx.buffer.cur(1).as_codepoint().is_variation_selector() {
-      true => {
-        let base = ctx.buffer.cur(0).as_codepoint();
-        let selector = ctx.buffer.cur(1).as_codepoint();
-        match ctx.variant_glyph(base, selector) {
-          Some(glyph_id) => {
-            ctx
-              .buffer
-              .cur_mut(0)
-              .set_normalizer_glyph_index(u32::from(glyph_id));
-            let unicode = ctx.buffer.cur(0).glyph_id;
-            ctx.buffer.replace_glyphs(2, 1, &[unicode]);
-          }
-          None => {
-            ctx.set_current_glyph();
-            ctx.buffer.next_glyph();
+  end: u64,
+  _: DecompositionPreference,
+) -> Result<(), ::console_core_never::Never> {
+  match handle_variation_selector_cluster_checked(ctx, end) {
+    Ok(()) => Ok(()),
+    Err(limit) => ctx.buffer.record_limit(limit),
+  }
+}
 
-            ctx.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK;
+fn handle_variation_selector_cluster_checked(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<(), crate::BufferLimit> {
+  let glyph_steps = ctx.buffer.idx..end.saturating_sub(1);
 
-            ctx.buffer.cur_mut(0).set_variation_selector(true);
+  for _glyph_step in glyph_steps {
+    match Requirements::from(
+      ctx.buffer.idx < end.wrapping_sub(1)
+        && ({
+          let Ok(explicit_value) = ctx.buffer.state();
+          explicit_value
+        }) == BufferState::Ready,
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
 
-            match ctx.buffer.not_found_variation_selector.is_some() {
-              true => {
-                ctx.buffer.cur_mut(0).clear_default_ignorable();
-              }
-              false => {}
-            }
-
-            ctx.set_current_glyph();
-            ctx.buffer.next_glyph();
-          }
-        }
-
-        while ctx.buffer.idx < end && ctx.buffer.cur(0).as_codepoint().is_variation_selector() {
-          ctx.set_current_glyph();
-          ctx.buffer.next_glyph();
-        }
+    match Flag::from(
+      ({
+        let current = ctx.buffer.cur(1)?;
+        let Ok(explicit_value) = (current).as_codepoint();
+        explicit_value
+      })
+      .is_variation_selector()
+        == crate::explicit_answers::VariationRole::Selector,
+    ) {
+      Flag::Set => {
+        map_variation_cluster(ctx, end)?;
       }
-      false => {
-        ctx.set_current_glyph();
-        ctx.buffer.next_glyph();
+      Flag::Clear => {
+        let Ok(()) = ctx.set_current_glyph();
+        let Ok(()) = ctx.buffer.next_glyph();
       }
     }
   }
 
-  match ctx.buffer.idx < end {
-    true => {
-      ctx.set_current_glyph();
-      ctx.buffer.next_glyph();
-    }
-    false => {}
+  {
+    match LowerBound::from(ctx.buffer.idx < end) {
+      LowerBound::Below => {
+        let Ok(()) = ctx.set_current_glyph();
+        let Ok(()) = ctx.buffer.next_glyph();
+      }
+      LowerBound::NotBelow => {}
+    };
+
+    Ok(())
   }
 }
 
 fn decompose_multi_char_cluster(
   ctx: &mut hb_ot_shape_normalize_context_t,
-  end: usize,
-  short_circuit: bool,
-) {
+  end: u64,
+  decomposition_preference: DecompositionPreference,
+) -> Result<(), console_core_never::Never> {
+  let short_circuit = matches!(decomposition_preference, DecompositionPreference::Shortest);
+
   let mut i = ctx.buffer.idx;
-  while i < end && ctx.buffer.state() == BufferState::Ready {
-    match ctx.buffer.info[i].as_codepoint().is_variation_selector() {
-      true => {
-        handle_variation_selector_cluster(ctx, end, short_circuit);
-        return;
-      }
-      false => {}
+
+  let i_steps = i..end;
+
+  for _i_step in i_steps {
+    match Requirements::from(
+      ({
+        let Ok(explicit_value) = ctx.buffer.state();
+        explicit_value
+      }) == BufferState::Ready,
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
     }
-    i += 1;
+
+    match Flag::from(
+      ({
+        let Ok(explicit_value) = match ctx.buffer.info.font_record(i) {
+          Ok(part) => part,
+          Err(_out_of_bounds) => return ctx.buffer.record_limit(crate::BufferLimit::GlyphIndex),
+        }
+        .as_codepoint();
+        explicit_value
+      })
+      .is_variation_selector()
+        == crate::explicit_answers::VariationRole::Selector,
+    ) {
+      Flag::Set => {
+        let Ok(()) = handle_variation_selector_cluster(
+          ctx,
+          end,
+          DecompositionPreference::from(short_circuit),
+        );
+        return Ok(());
+      }
+      Flag::Clear => {}
+    }
+
+    i = i.wrapping_add(1);
   }
 
-  while ctx.buffer.idx < end && ctx.buffer.state() == BufferState::Ready {
-    decompose_current_character(ctx, short_circuit);
+  let idx_steps = ctx.buffer.idx..end;
+
+  for _idx_step in idx_steps {
+    match Requirements::from(
+      ctx.buffer.idx < end
+        && ({
+          let Ok(explicit_value) = ctx.buffer.state();
+          explicit_value
+        }) == BufferState::Ready,
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
+
+    let Ok(()) = decompose_current_character(ctx, DecompositionPreference::from(short_circuit));
   }
+
+  Ok(())
 }
 
-fn compare_combining_class(pa: &GlyphInfo, pb: &GlyphInfo) -> bool {
-  let a = pa.modified_combining_class();
-  let b = pb.modified_combining_class();
-  a > b
+#[must_use]
+fn compare_combining_class(
+  pa: &GlyphInfo,
+  pb: &GlyphInfo,
+) -> Result<crate::explicit_answers::CombiningOrder, console_core_never::Never> {
+  let Ok(a) = pa.modified_combining_class();
+  let Ok(b) = pb.modified_combining_class();
+
+  Ok(crate::explicit_answers::CombiningOrder::from(a > b))
 }
 
 pub fn _hb_ot_shape_normalize<'a, 'x>(
@@ -319,230 +469,542 @@ pub fn _hb_ot_shape_normalize<'a, 'x>(
   buffer: &'x mut hb_buffer_t,
   _face: &'a Shaper<'a>,
   font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
-) {
-  match buffer.is_empty() {
-    true => {
-      return;
-    }
-    false => {}
+) -> Result<(), console_core_never::Never> {
+  match hb_ot_shape_normalize_checked(plan, buffer, font_funcs) {
+    Ok(()) => Ok(()),
+    Err(limit) => buffer.record_limit(limit),
+  }
+}
+
+fn hb_ot_shape_normalize_checked<'a, 'x>(
+  plan: &'a ShapePlan,
+  buffer: &'x mut hb_buffer_t,
+  font_funcs: &'x mut FontFuncsDispatch<'a, '_>,
+) -> Result<(), crate::BufferLimit> {
+  let Ok(is_empty) = buffer.is_empty();
+
+  match is_empty {
+    crate::explicit_answers::Emptiness::Empty => return Ok(()),
+    crate::explicit_answers::Emptiness::NonEmpty => {}
   }
 
-  buffer.assert_unicode_vars();
+  let Ok(()) = buffer.assert_unicode_vars();
 
   let mut mode = plan.shaper.normalization_preference;
-  match mode == HB_OT_SHAPE_NORMALIZATION_MODE_AUTO {
-    true => match plan.has_gpos_mark {
-      true => {
+
+  match Equality::from(mode == HB_OT_SHAPE_NORMALIZATION_MODE_AUTO) {
+    Equality::Equal => match Flag::from(plan.has_gpos_mark) {
+      Flag::Set => {
         mode = HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS;
       }
-      false => {
+      Flag::Clear => {
         mode = HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS;
       }
     },
-    false => {}
+    Equality::Unequal => {}
   }
 
   let mut ctx = hb_ot_shape_normalize_context_t {
     plan,
     buffer,
     font_funcs,
-    decompose: plan.shaper.decompose.unwrap_or(decompose_unicode),
-    compose: plan.shaper.compose.unwrap_or(compose_unicode),
+    decompose: match plan.shaper.decompose {
+      Some(found_value) => found_value,
+      None => |explicit_argument_0, explicit_argument_1| {
+        let Ok(explicit_value) = decompose_unicode(explicit_argument_0, explicit_argument_1);
+        explicit_value
+      },
+    },
+    compose: match plan.shaper.compose {
+      Some(found_value) => found_value,
+      None => |context, pair| {
+        let Ok(composed) = compose_unicode(context, pair);
+        composed
+      },
+    },
   };
 
+  let marks = decompose_clusters(&mut ctx, mode)?;
+
+  match marks {
+    Flag::Set => order_marks(&mut ctx)?,
+    Flag::Clear => {}
+  }
+
+  update_joiners(ctx.buffer)?;
+
+  match Requirements::from(
+    matches!(marks, Flag::Set)
+      && ({
+        let Ok(explicit_value) = ctx.buffer.state();
+        explicit_value
+      }) == BufferState::Ready
+      && (mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS
+        || mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT),
+  ) {
+    Requirements::Unmet => return Ok(()),
+    Requirements::Met => {}
+  }
+
+  recompose_clusters(&mut ctx)
+}
+
+fn map_space(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  space_type: u8,
+) -> Result<crate::explicit_answers::Application, crate::BufferLimit> {
+  use crate::explicit_answers::Application;
+
+  match space_type {
+    hb_unicode_funcs_t::NOT_SPACE => return Ok(Application::Skipped),
+    _ => {}
+  }
+
+  let Ok(space) = ctx.nominal_glyph(0x0020);
+  let glyph = match space.or(ctx.buffer.invisible) {
+    Some(id) => id,
+    None => return Ok(Application::Skipped),
+  };
+  let current = ctx.buffer.cur_mut(0)?;
+  let Ok(()) = current.set_unicode_space_fallback_type(space_type);
+  let Ok(()) = next_char(ctx.buffer, u32::from(glyph));
+  ctx.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_SPACE_FALLBACK;
+  Ok(Application::Applied)
+}
+
+fn output_variation(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  variant: Option<GlyphId>,
+) -> Result<(), crate::BufferLimit> {
+  match variant {
+    Some(glyph_id) => {
+      let current_4 = ctx.buffer.cur_mut(0)?;
+      (current_4).layout = bytemuck::cast::<u32, _>(u32::from(glyph_id));
+      let current_5 = ctx.buffer.cur(0)?;
+      let unicode = (current_5).glyph_id;
+      let Ok(()) = ctx.buffer.replace_glyphs(
+        crate::arguments::GlyphCounts {
+          num_in: 2,
+          num_out: 1,
+        },
+        &[unicode],
+      );
+    }
+    None => {
+      let Ok(()) = ctx.set_current_glyph();
+      let Ok(()) = ctx.buffer.next_glyph();
+
+      ctx.buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_VARIATION_SELECTOR_FALLBACK;
+
+      let current_6 = ctx.buffer.cur_mut(0)?;
+      let Ok(()) =
+        (current_6).set_variation_selector(crate::explicit_answers::VariationMapping::Custom);
+
+      match crate::explicit_answers::Presence::from(
+        ctx.buffer.not_found_variation_selector.is_some(),
+      ) {
+        crate::explicit_answers::Presence::Present => {
+          let current_7 = ctx.buffer.cur_mut(0)?;
+          let Ok(()) = (current_7).clear_default_ignorable();
+        }
+        crate::explicit_answers::Presence::Absent => {}
+      }
+
+      let Ok(()) = ctx.set_current_glyph();
+      let Ok(()) = ctx.buffer.next_glyph();
+    }
+  }
+
+  Ok(())
+}
+
+fn scan_marks(
+  buffer: &hb_buffer_t,
+  kind: crate::explicit_answers::MarkClass,
+) -> Result<u64, crate::BufferLimit> {
+  let mut end = buffer.idx.wrapping_add(1);
+
+  for index in end..buffer.len {
+    let info = buffer.info.glyph_record(index)?;
+    let Ok(class) = info.is_unicode_mark();
+
+    match Equality::from(class == kind) {
+      Equality::Equal => end = end.wrapping_add(1),
+      Equality::Unequal => break,
+    }
+  }
+
+  Ok(end)
+}
+
+fn copy_simple_glyphs(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<(), crate::BufferLimit> {
+  let mut done = 0;
+
+  for _step in ctx.buffer.idx..end {
+    let current = ctx.buffer.cur(done)?;
+    let Ok(mapped) = ctx.nominal_glyph(current.glyph_id);
+    let id = match mapped {
+      Some(glyph) => u32::from(glyph),
+      None => break,
+    };
+    let output = ctx.buffer.cur_mut(done)?;
+    output.layout = bytemuck::cast::<u32, _>(id);
+    done = done.wrapping_add(1);
+  }
+
+  let Ok(()) = ctx.buffer.next_glyphs(done);
+  Ok(())
+}
+
+fn decompose_clusters(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  mode: hb_ot_shape_normalization_mode_t,
+) -> Result<Flag, crate::BufferLimit> {
   let always_short_circuit = mode == HB_OT_SHAPE_NORMALIZATION_MODE_NONE;
   let might_short_circuit = always_short_circuit
     || (mode != HB_OT_SHAPE_NORMALIZATION_MODE_DECOMPOSED
       && mode != HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT);
+  let single = DecompositionPreference::from(might_short_circuit);
+  let cluster = DecompositionPreference::from(always_short_circuit);
+  let mut marks = Flag::Clear;
 
-  let mut all_simple = true;
-  {
-    ctx.buffer.clear_output();
-    let count = ctx.buffer.len;
-    ctx.buffer.idx = 0;
-    loop {
-      let mut end = ctx.buffer.idx + 1;
-      while end < count && !ctx.buffer.info[end].is_unicode_mark() {
-        end += 1;
+  let Ok(()) = ctx.buffer.clear_output();
+  let count = ctx.buffer.len;
+  ctx.buffer.idx = 0;
+
+  for _step in 0..=count {
+    let mut end = scan_marks(ctx.buffer, crate::explicit_answers::MarkClass::Other)?;
+
+    match LowerBound::from(end < count) {
+      LowerBound::Below => {
+        end = end.wrapping_sub(1);
       }
-
-      match end < count {
-        true => {
-          end -= 1;
-        }
-        false => {}
-      }
-
-      match might_short_circuit {
-        true => {
-          let len = end - ctx.buffer.idx;
-          let mut done = 0;
-          while done < len {
-            let codepoint = ctx.buffer.cur(done).glyph_id;
-            let glyph_id = match ctx.nominal_glyph(codepoint) {
-              Some(glyph_id) => u32::from(glyph_id),
-              None => break,
-            };
-            let cur = ctx.buffer.cur_mut(done);
-            cur.set_normalizer_glyph_index(glyph_id);
-            done += 1;
-          }
-          ctx.buffer.next_glyphs(done);
-        }
-        false => {}
-      }
-
-      while ctx.buffer.idx < end && ctx.buffer.state() == BufferState::Ready {
-        decompose_current_character(&mut ctx, might_short_circuit);
-      }
-
-      match ctx.buffer.idx == count || ctx.buffer.state() != BufferState::Ready {
-        true => {
-          break;
-        }
-        false => {}
-      }
-
-      all_simple = false;
-
-      end = ctx.buffer.idx + 1;
-      while end < count && ctx.buffer.info[end].is_unicode_mark() {
-        end += 1;
-      }
-
-      decompose_multi_char_cluster(&mut ctx, end, always_short_circuit);
-
-      match ctx.buffer.idx >= count || ctx.buffer.state() != BufferState::Ready {
-        true => {
-          break;
-        }
-        false => {}
-      }
+      LowerBound::NotBelow => {}
     }
 
-    ctx.buffer.sync();
-  }
-
-  match !all_simple {
-    true => {
-      let count = ctx.buffer.len;
-      let mut i = 0;
-      while i < count {
-        match ctx.buffer.info[i].modified_combining_class() == 0 {
-          true => {
-            i += 1;
-            continue;
-          }
-          false => {}
-        }
-
-        let mut end = i + 1;
-        while end < count && ctx.buffer.info[end].modified_combining_class() != 0 {
-          end += 1;
-        }
-
-        match end - i <= MAX_COMBINING_MARKS {
-          true => {
-            ctx.buffer.sort(i, end, compare_combining_class);
-
-            match ctx.plan.shaper.reorder_marks {
-              Some(reorder_marks) => {
-                reorder_marks(ctx.plan, ctx.buffer, i, end);
-              }
-              None => {}
-            }
-          }
-          false => {}
-        }
-
-        i = end + 1;
-      }
+    match single {
+      DecompositionPreference::Shortest => copy_simple_glyphs(ctx, end)?,
+      DecompositionPreference::Full => {}
     }
-    false => {}
-  }
-  match ctx.buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_CGJ != 0 {
-    true => {
-      for i in 1..ctx.buffer.len.saturating_sub(1) {
-        match ctx.buffer.info[i].glyph_id == 0x034F {
-          true => {
-            let last = ctx.buffer.info[i - 1].modified_combining_class();
-            let next = ctx.buffer.info[i + 1].modified_combining_class();
-            match next == 0 || last <= next {
-              true => {
-                ctx.buffer.info[i].unhide();
-              }
-              false => {}
-            }
-          }
-          false => {}
-        }
+
+    let idx_steps = ctx.buffer.idx..end;
+
+    'over__idx_step_2: for _idx_step in idx_steps {
+      match Requirements::from(
+        ctx.buffer.idx < end
+          && ({
+            let Ok(explicit_value) = ctx.buffer.state();
+            explicit_value
+          }) == BufferState::Ready,
+      ) {
+        Requirements::Met => {}
+        Requirements::Unmet => break 'over__idx_step_2,
       }
+
+      let Ok(()) = decompose_current_character(ctx, single);
     }
-    false => {}
+
+    match Alternatives::from(
+      ctx.buffer.idx == count
+        || ({
+          let Ok(explicit_value) = ctx.buffer.state();
+          explicit_value
+        }) != BufferState::Ready,
+    ) {
+      Alternatives::Any => break,
+      Alternatives::None => {}
+    }
+
+    marks = Flag::Set;
+
+    let checked_value = scan_marks(ctx.buffer, crate::explicit_answers::MarkClass::Mark)?;
+    end = checked_value;
+    let Ok(()) = decompose_multi_char_cluster(ctx, end, cluster);
+
+    match Alternatives::from(
+      ctx.buffer.idx >= count
+        || ({
+          let Ok(explicit_value) = ctx.buffer.state();
+          explicit_value
+        }) != BufferState::Ready,
+    ) {
+      Alternatives::Any => break,
+      Alternatives::None => {}
+    }
   }
 
-  match !all_simple
-    && ctx.buffer.state() == BufferState::Ready
-    && (mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS
-      || mode == HB_OT_SHAPE_NORMALIZATION_MODE_COMPOSED_DIACRITICS_NO_SHORT_CIRCUIT)
-  {
-    true => {
-      let count = ctx.buffer.len;
-      let mut starter = 0;
-      ctx.buffer.clear_output();
-      ctx.buffer.next_glyph();
-      while ctx.buffer.idx < count && ctx.buffer.state() == BufferState::Ready {
-        let cur = ctx.buffer.cur(0);
-        match cur.is_unicode_mark()
-          && (starter == ctx.buffer.out_len - 1
-            || ctx.buffer.prev().modified_combining_class() < cur.modified_combining_class())
-        {
-          true => {
-            let a = ctx.buffer.out_info()[starter].as_codepoint();
-            let b = cur.as_codepoint();
-            match (ctx.compose)(&ctx, a, b) {
-              Some(composed) => match ctx.nominal_glyph(composed) {
-                Some(glyph_id) => {
-                  ctx.buffer.next_glyph();
-                  match ctx.buffer.state() {
-                    BufferState::Failed(_) => {
-                      return;
-                    }
-                    BufferState::Ready => {}
-                  }
+  let Ok(()) = ctx.buffer.sync();
 
-                  ctx.buffer.merge_out_clusters(starter, ctx.buffer.out_len);
-                  ctx.buffer.out_len -= 1;
+  Ok(marks)
+}
 
-                  let mut flags = ctx.buffer.scratch_flags;
-                  let info = &mut ctx.buffer.out_info_mut()[starter];
-                  info.glyph_id = composed;
-                  info.set_normalizer_glyph_index(u32::from(glyph_id));
-                  info.init_unicode_props(&mut flags);
-                  ctx.buffer.scratch_flags = flags;
+fn order_marks(ctx: &mut hb_ot_shape_normalize_context_t) -> Result<(), crate::BufferLimit> {
+  let count = ctx.buffer.len;
+  let mut i = 0;
 
-                  continue;
-                }
-                None => {}
+  let i_steps = i..count;
+
+  for _i_step in i_steps {
+    match Requirements::from(i < count) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
+
+    let current = ctx.buffer.info.glyph_record(i)?;
+    let Ok(class) = current.modified_combining_class();
+
+    match Equality::from(class == 0) {
+      Equality::Equal => {
+        i = u64::wrapping_add(i, 1);
+        continue;
+      }
+      Equality::Unequal => {}
+    }
+
+    let mut end = u64::wrapping_add(i, 1);
+
+    'inner_for_2: for _ in (::core::ops::Range {
+      start: end,
+      end: count,
+    }) {
+      let glyph_end = ctx.buffer.info.glyph_record(end)?;
+      let Ok(explicit_value) = (*glyph_end).modified_combining_class();
+
+      match explicit_value {
+        0 => break 'inner_for_2,
+        _ => {}
+      }
+
+      end = (::core::num::Wrapping(end) + ::core::num::Wrapping(1)).0;
+    }
+
+    match crate::explicit_answers::Maximum::from(end.wrapping_sub(i) <= MAX_COMBINING_MARKS) {
+      crate::explicit_answers::Maximum::Within => {
+        let Ok(()) = ctx
+          .buffer
+          .sort(i..end, |explicit_argument_0, explicit_argument_1| {
+            matches!(
+              {
+                let Ok(explicit_value) =
+                  compare_combining_class(explicit_argument_0, explicit_argument_1);
+                explicit_value
               },
-              None => {}
-            }
-          }
-          false => {}
-        }
+              crate::explicit_answers::CombiningOrder::Precedes
+            )
+          });
 
-        ctx.buffer.next_glyph();
-
-        match ctx.buffer.prev().modified_combining_class() == 0 {
-          true => {
-            starter = ctx.buffer.out_len - 1;
+        match ctx.plan.shaper.reorder_marks {
+          Some(reorder_marks) => {
+            reorder_marks(ctx.plan, ctx.buffer, i, end);
           }
-          false => {}
+          None => {}
         }
       }
-
-      ctx.buffer.sync();
+      crate::explicit_answers::Maximum::Outside => {}
     }
-    false => {}
+
+    i = end.wrapping_add(1);
   }
+
+  Ok(())
+}
+
+fn recompose_clusters(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+) -> Result<(), crate::BufferLimit> {
+  let count = ctx.buffer.len;
+  let mut starter = 0;
+  let Ok(()) = ctx.buffer.clear_output();
+  let Ok(()) = ctx.buffer.next_glyph();
+
+  let idx_steps = ctx.buffer.idx..count;
+
+  for _idx_step in idx_steps {
+    match Requirements::from(
+      ctx.buffer.idx < count
+        && ({
+          let Ok(explicit_value) = ctx.buffer.state();
+          explicit_value
+        }) == BufferState::Ready,
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => break,
+    }
+
+    let cur = ctx.buffer.cur(0)?;
+
+    let Ok(is_unicode_mark) = cur.is_unicode_mark();
+
+    match Requirements::from(
+      matches!(is_unicode_mark, crate::explicit_answers::MarkClass::Mark)
+        && (starter == ctx.buffer.out_len.wrapping_sub(1)
+          || ({
+            let previous = ctx.buffer.prev()?;
+            let Ok(explicit_value) = (previous).modified_combining_class();
+            explicit_value
+          }) < ({
+            let Ok(explicit_value) = cur.modified_combining_class();
+            explicit_value
+          })),
+    ) {
+      Requirements::Met => {
+        let Ok(buffer_out_info) = ctx.buffer.out_info();
+        let Ok(starter_index) = console_core_number_conversion::index(starter);
+        let glyph_3 = buffer_out_info
+          .get(starter_index)
+          .ok_or(crate::BufferLimit::GlyphIndex)?;
+        let Ok(a) = glyph_3.as_codepoint();
+        let Ok(b) = cur.as_codepoint();
+
+        let applied = compose_mark(
+          ctx,
+          starter,
+          crate::arguments::Composition { base: a, next: b },
+        )?;
+
+        match applied {
+          crate::explicit_answers::Application::Applied => continue,
+          crate::explicit_answers::Application::Skipped => {}
+        }
+      }
+      Requirements::Unmet => {}
+    }
+
+    let Ok(()) = ctx.buffer.next_glyph();
+
+    match Equality::from(
+      ({
+        let previous_2 = ctx.buffer.prev()?;
+        let Ok(explicit_value) = (previous_2).modified_combining_class();
+        explicit_value
+      }) == 0,
+    ) {
+      Equality::Equal => {
+        starter = ctx.buffer.out_len.wrapping_sub(1);
+      }
+      Equality::Unequal => {}
+    }
+  }
+
+  let Ok(()) = ctx.buffer.sync();
+
+  Ok(())
+}
+
+fn compose_mark(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  starter: u64,
+  pair: crate::arguments::Composition,
+) -> Result<crate::explicit_answers::Application, crate::BufferLimit> {
+  use crate::explicit_answers::Application;
+  let composed = match (ctx.compose)(ctx, pair) {
+    Some(value) => value,
+    None => return Ok(Application::Skipped),
+  };
+  let Ok(mapped) = ctx.nominal_glyph(composed);
+  let glyph_id = match mapped {
+    Some(value) => value,
+    None => return Ok(Application::Skipped),
+  };
+
+  let Ok(()) = ctx.buffer.next_glyph();
+
+  let Ok(explicit_value_3) = ctx.buffer.state();
+
+  match explicit_value_3 {
+    BufferState::Failed(limit) => return Err(limit),
+    BufferState::Ready => {}
+  }
+
+  let Ok(()) = ctx.buffer.merge_out_clusters(starter..ctx.buffer.out_len);
+  ctx.buffer.out_len = ctx.buffer.out_len.wrapping_sub(1);
+
+  let mut flags = ctx.buffer.scratch_flags;
+  let Ok(buffer_out_info_mut) = ctx.buffer.out_info_mut();
+  let Ok(starter_index_2) = console_core_number_conversion::index(starter);
+  let info = buffer_out_info_mut
+    .get_mut(starter_index_2)
+    .ok_or(crate::BufferLimit::GlyphIndex)?;
+  info.glyph_id = composed;
+  info.layout = bytemuck::cast::<u32, _>(u32::from(glyph_id));
+  let Ok(()) = info.init_unicode_props(&mut flags);
+  ctx.buffer.scratch_flags = flags;
+
+  Ok(Application::Applied)
+}
+
+fn map_variation_cluster(
+  ctx: &mut hb_ot_shape_normalize_context_t,
+  end: u64,
+) -> Result<(), crate::BufferLimit> {
+  let current_2 = ctx.buffer.cur(0)?;
+  let Ok(base) = (current_2).as_codepoint();
+  let current_3 = ctx.buffer.cur(1)?;
+  let Ok(selector) = (current_3).as_codepoint();
+
+  {
+    let Ok(explicit_value) = ctx.variant_glyph(crate::arguments::VariationGlyph {
+      codepoint: base,
+      selector,
+    });
+
+    output_variation(ctx, explicit_value)?;
+  }
+
+  let idx_steps = ctx.buffer.idx..end;
+
+  'over__idx_step_2: for _idx_step in idx_steps {
+    match Requirements::from(
+      ctx.buffer.idx < end
+        && ({
+          let current_8 = ctx.buffer.cur(0)?;
+          let Ok(explicit_value) = (current_8).as_codepoint();
+          explicit_value
+        })
+        .is_variation_selector()
+          == crate::explicit_answers::VariationRole::Selector,
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => break 'over__idx_step_2,
+    }
+
+    let Ok(()) = ctx.set_current_glyph();
+    let Ok(()) = ctx.buffer.next_glyph();
+  }
+
+  Ok(())
+}
+
+fn update_joiners(buffer: &mut hb_buffer_t) -> Result<(), crate::BufferLimit> {
+  match buffer.scratch_flags & HB_BUFFER_SCRATCH_FLAG_HAS_CGJ {
+    0 => return Ok(()),
+    _ => {}
+  }
+
+  for i in 1..buffer.len.saturating_sub(1) {
+    let glyph_i_2 = buffer.info.glyph_record(i)?;
+
+    match Equality::from(glyph_i_2.glyph_id == 0x034F) {
+      Equality::Equal => {
+        let glyph = buffer.info.glyph_record(i.wrapping_sub(1))?;
+        let Ok(last) = (*glyph).modified_combining_class();
+        let glyph_2 = buffer.info.glyph_record(i.wrapping_add(1))?;
+        let Ok(next) = (*glyph_2).modified_combining_class();
+
+        match Alternatives::from(next == 0 || last <= next) {
+          Alternatives::Any => {
+            let glyph_i_3 = buffer.info.glyph_record_mut(i)?;
+            let Ok(()) = (*glyph_i_3).unhide();
+          }
+          Alternatives::None => {}
+        }
+      }
+      Equality::Unequal => {}
+    }
+  }
+
+  Ok(())
 }

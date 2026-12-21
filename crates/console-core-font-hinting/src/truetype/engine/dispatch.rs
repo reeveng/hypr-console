@@ -1,7 +1,7 @@
 //! Instruction decoding and dispatch.
 
-use console_core_never::Never;
 use console_core_font_reading::tables::glyf::bytecode::Opcode;
+use console_core_never::Never;
 
 use super::{super::program::Program, Engine, HintError, HintErrorKind, Instruction};
 
@@ -68,7 +68,7 @@ impl<'a> Engine<'a> {
 
       (!(dispatched == MAX_RUN_INSTRUCTIONS))
         .then_some(())
-        .ok_or_else(|| HintError {
+        .ok_or(HintError {
           program: self.program.current,
           glyph_id: None,
           pc: ins.pc,

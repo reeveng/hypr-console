@@ -145,7 +145,7 @@ pub struct Desktop {
 
 enum NotificationBus {
   Stopped,
-  Listening { _process: BoundToParent },
+  Running { _process: BoundToParent },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,12 +207,12 @@ impl Desktop {
 
   pub fn notifying(&mut self) -> Result<(), Error> {
     match self.capture {
-      Capture::Taken(_) => return Err(Error::AlreadyTaken("start the bus")),
+      Capture::Success(_) => return Err(Error::AlreadyTaken("start the bus")),
       Capture::Pending => {}
     }
 
     match self.talking {
-      NotificationBus::Listening { .. } => return Ok(()),
+      NotificationBus::Running { .. } => return Ok(()),
       NotificationBus::Stopped => {}
     }
 
@@ -256,7 +256,7 @@ impl Desktop {
 
     match listening {
       Outcome::Happened => {
-        self.talking = NotificationBus::Listening { _process: talking };
+        self.talking = NotificationBus::Running { _process: talking };
 
         Ok(())
       }
@@ -266,7 +266,7 @@ impl Desktop {
 
   pub fn filling(&mut self, far: &Progress) -> Result<(), Error> {
     match self.capture {
-      Capture::Taken(_) => Err(Error::AlreadyTaken("fill the strip")),
+      Capture::Success(_) => Err(Error::AlreadyTaken("fill the strip")),
       Capture::Pending => {
         self.filling = Some(far.clone());
 
@@ -277,7 +277,7 @@ impl Desktop {
 
   pub fn not_before(&mut self, at: &Path) -> Result<(), Error> {
     match self.capture {
-      Capture::Taken(_) => Err(Error::AlreadyTaken("say this")),
+      Capture::Success(_) => Err(Error::AlreadyTaken("say this")),
       Capture::Pending => {
         self.not_before = Some(at.to_path_buf());
 
@@ -288,7 +288,7 @@ impl Desktop {
 
   pub fn open(&mut self, command: &str) -> Result<(), Error> {
     match self.capture {
-      Capture::Taken(_) => return Err(Error::AlreadyTaken("open")),
+      Capture::Success(_) => return Err(Error::AlreadyTaken("open")),
       Capture::Pending => {}
     }
 
@@ -416,7 +416,7 @@ impl Desktop {
 
   fn press(&mut self, command: String) -> Result<(), Error> {
     match self.capture {
-      Capture::Taken(_) => Err(Error::AlreadyTaken("press")),
+      Capture::Success(_) => Err(Error::AlreadyTaken("press")),
       Capture::Pending => {
         self.press_these.push(command);
 
@@ -469,7 +469,7 @@ impl Desktop {
         }
 
         match self.talking {
-          NotificationBus::Listening { .. } => {
+          NotificationBus::Running { .. } => {
             nesting.env(
               ADDRESS,
               format!("unix:path={}", self.here.join(BUS).display()),
@@ -532,13 +532,13 @@ impl Desktop {
 
         let picture = read_photo(&shot, &said.stderr)?;
 
-        self.capture = Capture::Taken(picture);
+        self.capture = Capture::Success(picture);
       }
-      Capture::Taken(_) => {}
+      Capture::Success(_) => {}
     }
 
     match &self.capture {
-      Capture::Taken(picture) => Ok(picture),
+      Capture::Success(picture) => Ok(picture),
       Capture::Pending => Err(Error::NestedPictureGone),
     }
   }

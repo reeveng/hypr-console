@@ -159,7 +159,7 @@ pub(crate) enum Matches {
 }
 
 impl Catalog {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn scan<Dependency: DownloadServices>(root: &Path) -> impl Effect<Self, io::Error, Dependency> {
     move |services: &mut Dependency| Self::scan_with(root, services)
   }
@@ -308,7 +308,7 @@ impl Catalog {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn file<'catalog, Dependency: FileSystem>(
     &'catalog self,
     id: &'catalog Id,
@@ -388,7 +388,7 @@ pub(crate) enum Update {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WatchChange {
   Pending,
-  Quiet,
+  Unchanged,
 }
 
 pub(crate) struct Scanner {
@@ -411,7 +411,7 @@ impl CatalogWorkers for LocalCatalogWorkers {
 }
 
 impl Scanner {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn new<Dependency: CatalogWorkers>(
     root: PathBuf,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -459,19 +459,19 @@ impl Scanner {
     Ok(File::from(fd))
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub(crate) fn descriptors(
     &self,
   ) -> core::result::Result<impl Iterator<Item = BorrowedFd<'_>>, console_core_never::Never> {
     Ok(std::iter::once(self.ready.as_fd()).chain(self.watch.iter().map(AsFd::as_fd)))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn refresh<'scanner>() -> impl Effect<(), io::Error, &'scanner Self> {
     |scanner: &mut &'scanner Self| scanner.request(Work::Refresh)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn file_action<'scanner>(
     id: Id,
     action: FileAction,
@@ -487,7 +487,7 @@ impl Scanner {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn changed() -> impl Effect<WatchChange, Never, Self> {
     Self::read_watch
   }
@@ -495,21 +495,21 @@ impl Scanner {
   fn read_watch(&mut self) -> Result<WatchChange, Never> {
     let watch = match self.watch.as_ref() {
       Some(watch) => watch,
-      None => return Ok(WatchChange::Quiet),
+      None => return Ok(WatchChange::Unchanged),
     };
 
     Ok(match rustix::io::read(watch, &mut [0; 8192]) {
-      Ok(0) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => WatchChange::Quiet,
+      Ok(0) | Err(rustix::io::Errno::AGAIN | rustix::io::Errno::INTR) => WatchChange::Unchanged,
       Ok(_events) => WatchChange::Pending,
       Err(fault) => {
         console_core_logging::debug!("reading the downloads folder watch: {fault}");
         self.watch = None;
-        WatchChange::Quiet
+        WatchChange::Unchanged
       }
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn result<'scanner>() -> impl Effect<Option<Update>, Never, &'scanner Self> {
     |scanner: &mut &'scanner Self| scanner.receive_update()
   }

@@ -583,8 +583,7 @@ pub(crate) fn measure_entity_box(
 
         let cell_max_widths_px = if settings.label_wrap_mode == WrapMode::HtmlLike {
             [&type_label, &name_label, &key_label, &comment_label].map(|label_2| {
-                calculate_text_width_like_mermaid_px(measurer, attr_style, label_2.markdown_input())
-                    + 100
+                ::core::primitive::i64::wrapping_add(calculate_text_width_like_mermaid_px(measurer, attr_style, label_2.markdown_input()), 100)
             })
         } else {
             [0; 4]
@@ -685,7 +684,7 @@ fn parse_er_rel_idx_from_edge_name(name: &str) -> Option<usize> {
             break;
         }
 
-        end = idx + ch.len_utf8();
+        end = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     match end {
@@ -901,8 +900,8 @@ fn er_self_loop_points(
 
     if points.len() >= 4 {
         let first_inner = points[1].clone();
-        let last_index = points.len() - 1;
-        let last_inner = points[last_index - 1].clone();
+        let last_index = points.len().wrapping_sub(1);
+        let last_inner = points[last_index.wrapping_sub(1)].clone();
         points[0] = er_intersect_node_rect(node, &first_inner);
         let last_boundary = er_intersect_node_rect(node, &last_inner);
         points[last_index] = last_boundary;
@@ -1037,15 +1036,15 @@ fn calc_label_position(points: &[LayoutPoint]) -> Option<(f64, f64)> {
     let mut total = 0.0;
 
     for i in 1..points.len() {
-        let dx = points[i].x - points[i - 1].x;
-        let dy = points[i].y - points[i - 1].y;
+        let dx = points[i].x - points[i.wrapping_sub(1)].x;
+        let dy = points[i].y - points[i.wrapping_sub(1)].y;
         total += (dx * dx + dy * dy).sqrt();
     }
 
     let mut remaining = total / 2.0;
 
     for i in 1..points.len() {
-        let p0 = &points[i - 1];
+        let p0 = &points[i.wrapping_sub(1)];
         let p1 = &points[i];
         let dx = p1.x - p0.x;
         let dy = p1.y - p0.y;
@@ -1065,7 +1064,9 @@ fn calc_label_position(points: &[LayoutPoint]) -> Option<(f64, f64)> {
     }
 
     let checked_value = points.last()?;
-    Some((checked_value.x, points.last()?.y))
+    let point = points.last()?;
+
+    Some((checked_value.x, point.y))
 }
 
 type Rect = crate::geom::Box2;
@@ -1143,10 +1144,10 @@ fn clip_edge_endpoints(points: &mut [LayoutPoint], from: Rect, to: Rect) {
         points[0] = p;
     }
 
-    let last = points.len() - 1;
+    let last = points.len().wrapping_sub(1);
 
     if to.contains_point(points[last].x, points[last].y)
-        && let Some(p) = intersect_segment_with_rect(&points[last], &points[last - 1], to)
+        && let Some(p) = intersect_segment_with_rect(&points[last], &points[last.wrapping_sub(1)], to)
     {
         points[last] = p;
     }
@@ -1165,7 +1166,6 @@ fn er_marker_id(card: &str, suffix: &str) -> Option<String> {
     }
 }
 
-/// Lays out an ER model with an optional renderer-owned inherited typography override.
 pub(crate) fn layout_er_diagram_typed_with_resolved_typography(
     model: &merman_model::families::er::ErDiagramModel,
     effective_config: &Value,
@@ -1296,7 +1296,7 @@ fn layout_er_diagram_dagre_typed(
             )?;
 
 
-            let height = usize::BITS as usize - slots.saturating_sub(1).leading_zeros() as usize + 1;
+            let height = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping(slots.saturating_sub(1).leading_zeros() as usize)).0, 1);
             let parent_work = work_control.checked_mul(
                 work_control.checked_add(slots, parent_count)?,
                 work_control.checked_mul(height, 12)?,
@@ -1592,7 +1592,7 @@ fn layout_er_diagram_dagre_typed(
     let mut ordinal = 0;
     parent_assignments.retain(|(child, _)| {
         let keep = last_parent_assignment.get(child) == Some(&ordinal);
-        ordinal += 1;
+        ordinal = ::core::primitive::usize::wrapping_add(ordinal, 1);
         keep
     });
 

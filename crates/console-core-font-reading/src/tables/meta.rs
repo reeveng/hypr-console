@@ -106,6 +106,20 @@ impl<'a> FontRead<'a> for ScriptLangTag<'a> {
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -135,16 +149,18 @@ mod tests {
   fn parse_simple() -> ::core::result::Result<(), crate::read::ReadError> {
     let table = MetadataTable::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
-    >>::from(console_core_font_fixtures::meta::SIMPLE_META_TABLE))?;
+    >>::from(
+      console_core_font_fixtures::meta::SIMPLE_META_TABLE
+    ))?;
     let Ok(data_maps) = table.data_maps();
-    let rec1 = *match <[_]>::get(&*data_maps, 0) {
+    let rec1 = *match <[_]>::get(data_maps, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
       }
     };
     let Ok(table_data_maps) = table.data_maps();
-    let rec2 = *match <[_]>::get(&*table_data_maps, 1) {
+    let rec2 = *match <[_]>::get(table_data_maps, 1) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -171,19 +187,5 @@ mod tests {
     check_script_lang_tags(design_languages, &["en-latn", "latn"])?;
     check_script_lang_tags(supported_languages, &["latn"])?;
     ::core::result::Result::Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

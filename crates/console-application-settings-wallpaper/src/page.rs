@@ -1,88 +1,25 @@
 //! The Wallpaper settings tab and its subpages.
 
-use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_internal_programs::InternalProgram;
+use console_application_settings_controls::Reading;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
-use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Showing};
-use console_panel_user_interface::tasks::Task;
-use console_paper::{LocalWallpaper, Request, WallpaperServices};
-use console_wallpaper::choose::{Selection, Set, Wanted};
-use console_wallpaper::{place, rules, scene};
 
-use console_application_settings_controls::rows::computed;
-use console_application_settings_navigation::choosing::{Deeper, Destination, WallpaperView};
+use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page};
+
+use console_wallpaper::choose::{Selection, Set, Wanted};
+use console_wallpaper::rules;
+
+use console_application_settings_controls::rows::previewed;
+use console_application_settings_navigation::choosing::{
+  Deeper, Destination, Under, WallpaperView, under,
+};
 use console_application_settings_navigation::{Navigation, back_up, looking_at, open, went_up};
 
 use crate::wallpaper::{
   self, ActiveWallpaper, Choice, Edit, Found, Offered, Rotation, wallpaper_rows,
 };
 
-const UP: &str = "wallpaper";
-
-#[must_use]
-fn on_the_screen<Wallpaper: WallpaperServices, Observations: ObservationServices>()
--> impl Effect<String, Never, (Wallpaper, Observations)> {
-  |(wallpaper, observations): &mut (Wallpaper, Observations)| {
-    let said = match console_paper::ask(&Request::Query).run(wallpaper) {
-      Ok(said) => {
-        let Ok(()) = before::keep(UP, said.as_bytes()).run(observations);
-        said
-      }
-      Err(fault) => {
-        console_core_logging::warn!("could not query the wallpaper: {fault}");
-        return was_on_the_screen().run(observations);
-      }
-    };
-
-    place::current_picture(&said)
-  }
-}
-
-#[must_use]
-fn was_on_the_screen<Observations: ObservationServices>()
--> impl Effect<String, Never, Observations> {
-  |observations: &mut Observations| {
-    let Ok(said) = last(UP).run(observations);
-
-    place::current_picture(&said)
-  }
-}
-
-fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(), Never> {
-  match place::LocalWallpaperFiles::run(wanted.save()) {
-    Ok(()) => {
-      let Ok(keeping) = console_program_contract::Command::internal(
-        InternalProgram::Wallpaper,
-        &[console_wallpaper::keeping::NOW.spelling],
-      );
-      let Ok(keeps) = Task::of(keeping);
-
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Settings"),
-        going_on,
-        None,
-      ));
-      showing.run(keeps);
-    }
-    Err(why) => {
-      let Ok(()) =
-        console_notifications::LocalNotifications::run(console_notifications::saying::report(
-          console_notifications::Application("Settings"),
-          "wallpaper-choice",
-          console_notifications::saying::Content {
-            summary: "Couldn't change the wallpaper",
-            body: &why.to_string(),
-          },
-        ));
-    }
-  }
-
-  Ok(())
-}
-
-fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
+fn offered<P: crate::Wallpaper>(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
   let written_down = |name: &str| {
     let set = table?;
 
@@ -96,7 +33,7 @@ fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
         by: picture.by.clone(),
       })
   };
-  let Ok(every) = place::LocalWallpaperFiles::run(place::every());
+  let Ok(every) = P::pictures();
 
   Ok(
     every
@@ -113,23 +50,19 @@ fn offered(table: Option<&Set>) -> Result<Vec<Offered>, Never> {
   )
 }
 
-#[derive(Clone, Copy)]
-enum WallpaperReading {
-  Live,
-  Cached,
-}
-
-fn wallpaper_tab(
+fn wallpaper_tab<P: crate::Wallpaper>(
   looking: &Navigation,
-  reading: WallpaperReading,
+  reading: Reading,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let Ok(destination) = looking_at(looking);
-  let Ok(table) = LocalFiles::run(Set::load());
+  let Ok(table) = P::collection();
 
   match destination {
-    Destination::Wallpaper(WallpaperView::Pictures) => wallpaper_sets(looking, table.as_ref()),
+    Destination::Wallpaper(WallpaperView::Pictures) => {
+      wallpaper_sets::<P>(looking, table.as_ref())
+    }
     Destination::Wallpaper(WallpaperView::Picture(picture)) => {
-      wallpaper_rule(looking, table.as_ref(), &picture.name)
+      wallpaper_rule::<P>(looking, table.as_ref(), &picture.name)
     }
     Destination::Settings
     | Destination::Search
@@ -144,21 +77,14 @@ fn wallpaper_tab(
     | Destination::Zones
     | Destination::Zone(_)
     | Destination::Clock => {
-      let Ok(up) = match reading {
-        WallpaperReading::Cached => LocalObservations::run(was_on_the_screen()),
-        WallpaperReading::Live => {
-          let Ok(wallpaper) = LocalWallpaper::new();
-          let Ok(observations) = LocalObservations::new();
-          on_the_screen().run(&mut (wallpaper, observations))
-        }
-      };
+      let Ok(up) = P::current(reading);
 
-      wallpaper_at(looking, table.as_ref(), &up)
+      wallpaper_at::<P>(looking, table.as_ref(), &up)
     }
   }
 }
 
-fn wallpaper_sets(
+fn wallpaper_sets<P: crate::Wallpaper>(
   looking: &Navigation,
   table: Option<&Set>,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
@@ -167,7 +93,7 @@ fn wallpaper_sets(
   let Ok(back) = back_up(looking);
   let Ok(back_2) = Row::back("Wallpaper", back);
   let Ok(title) = Row::naming(wallpaper::SETS, Aside(""));
-  let Ok(pictures) = offered(table);
+  let Ok(pictures) = offered::<P>(table);
   let bundled: std::collections::HashSet<_> = table
     .into_iter()
     .flat_map(|set| &set.pictures)
@@ -185,7 +111,7 @@ fn wallpaper_sets(
 
   for picture in pictures {
     let Ok(at) = fitted(rows.len());
-    let Ok(custom) = place::LocalWallpaperFiles::run(rules::load(&picture.name));
+    let Ok(custom) = P::rule(&picture.name);
     let status = match (custom, bundled.get(picture.name.as_str())) {
       (Some(rule), _) => {
         let Ok(mode) = rule.mode();
@@ -213,7 +139,7 @@ fn wallpaper_sets(
   Ok(rows)
 }
 
-fn wallpaper_rule(
+fn wallpaper_rule<P: crate::Wallpaper>(
   looking: &Navigation,
   table: Option<&Set>,
   name: &str,
@@ -233,7 +159,7 @@ fn wallpaper_rule(
     }
     None => rules::Rule::default(),
   };
-  let Ok(custom) = place::LocalWallpaperFiles::run(rules::load(name));
+  let Ok(custom) = P::rule(name);
   let (rule, source) = match custom.as_ref() {
     Some(rule) => (rule, wallpaper::RuleSource::Customized),
     None => (&default, wallpaper::RuleSource::Default),
@@ -244,20 +170,20 @@ fn wallpaper_rule(
     let name_2 = name.to_string();
     let default_2 = default.clone();
     let Ok(handler) = Handler::and_stay(move |showing| {
-      let Ok(custom_2) = place::LocalWallpaperFiles::run(rules::load(&name_2));
+      let Ok(custom_2) = P::rule(&name_2);
       let mut rule_2 = match custom_2 {
         Some(rule_3) => rule_3,
         None => default_2.clone(),
       };
       let saved = match edit {
-        Edit::Reset => place::LocalWallpaperFiles::run(rules::reset(&name_2)),
+        Edit::Reset => P::reset_rule(&name_2),
         Edit::Automatic => {
           let Ok(()) = rule_2.toggle_mode();
-          place::LocalWallpaperFiles::run(rules::save(&name_2, &rule_2))
+          P::save_rule(&name_2, &rule_2)
         }
         Edit::Condition(category, tag) => {
           let Ok(()) = rule_2.toggle(category, tag);
-          place::LocalWallpaperFiles::run(rules::save(&name_2, &rule_2))
+          P::save_rule(&name_2, &rule_2)
         }
       };
 
@@ -298,16 +224,16 @@ fn picture_label(pictures: &[Offered], name: &str) -> Result<String, Never> {
   })
 }
 
-fn wallpaper_at(
+fn wallpaper_at<P: crate::Wallpaper>(
   looking: &Navigation,
   table: Option<&Set>,
   up: &str,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
-  let Ok(asked) = place::LocalWallpaperFiles::run(Wanted::load());
+  let Ok(asked) = P::choice();
 
   let up_2 = up.to_string();
-  let Ok(pictures) = offered(table);
-  let Ok(scenes) = place::LocalWallpaperFiles::run(scene::every());
+  let Ok(pictures) = offered::<P>(table);
+  let Ok(scenes) = P::scenes();
   let Ok(scenes_2): Result<Vec<_>, Never> = scenes.iter().map(|name| Offered::of(name)).collect();
   let selection = match &asked.selection {
     Selection::Following => ActiveWallpaper::Following,
@@ -317,7 +243,7 @@ fn wallpaper_at(
       None => ActiveWallpaper::Still,
     },
   };
-  let Ok(waiting) = place::LocalWallpaperFiles::run(place::count_dropped());
+  let Ok(waiting) = P::dropped();
   let found = Found {
     pictures: &pictures,
     scenes: &scenes_2,
@@ -325,11 +251,16 @@ fn wallpaper_at(
     up: &up_2,
     dropped: waiting,
   };
-  let Ok(rendering) = console_program_contract::Command::internal(
-    InternalProgram::WallpaperRender,
-    &[console_core_internal_programs::WALLPAPER_DROPPED.spelling],
-  );
-  let Ok(renders) = Task::of(rendering);
+  let jobs = match waiting {
+    0 => Vec::new(),
+    _ => match P::jobs() {
+      Ok(items) => items,
+      Err(fault) => {
+        console_core_logging::warn!("listing wallpapers: {fault}");
+        Vec::new()
+      }
+    },
+  };
   let Ok(taking) = Handler::and_stay(move |showing| {
     let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
       console_notifications::Application("Settings"),
@@ -339,9 +270,13 @@ fn wallpaper_at(
       },
       None,
     ));
-    showing.run(renders.clone());
+    let Ok(()) = console_panel_user_interface::background_job::batch(
+      showing,
+      console_notifications::Application("Settings"),
+      jobs.clone(),
+    );
   });
-  let Ok(finding) = Handler::run(&["files", "Pictures"]);
+  let Ok(finding) = P::browse();
   let Ok(sets) = open(looking, Destination::Wallpaper(WallpaperView::Pictures));
 
   wallpaper_rows(
@@ -354,11 +289,11 @@ fn wallpaper_at(
           Selection::Following,
           "Wallpaper follows time and weather".to_string(),
         ),
-        (Rotation::Keep, []) => (Selection::Still, "Wallpaper stays as it is".to_string()),
-        (Rotation::Keep, [_, ..]) => (Selection::Still, format!("Wallpaper stays on {said}")),
+        (Rotation::Retain, []) => (Selection::Still, "Wallpaper stays as it is".to_string()),
+        (Rotation::Retain, [_, ..]) => (Selection::Still, format!("Wallpaper stays on {said}")),
       };
       let Ok(does) = Handler::and_stay(move |showing| {
-        let Ok(()) = ask_for(
+        let Ok(()) = P::choose(
           showing,
           &Wanted {
             selection: requested.clone(),
@@ -397,7 +332,7 @@ fn wallpaper_at(
       };
       let going_on = format!("{said} is going up");
       let Ok(does) = Handler::and_stay(move |showing| {
-        let Ok(()) = ask_for(showing, &wanted, &going_on);
+        let Ok(()) = P::choose(showing, &wanted, &going_on);
 
         showing.refresh();
       });
@@ -411,38 +346,25 @@ fn wallpaper_at(
 }
 
 pub fn page(title: &str, looking: &Navigation) -> Result<Page, Never> {
+  page_with::<console_application_settings_controls::Linux>(title, looking)
+}
+
+pub fn page_with<P: crate::Wallpaper>(title: &str, looking: &Navigation) -> Result<Page, Never> {
   let drawing = looking.clone();
-  let waiting = looking.clone();
   let backing = looking.clone();
-  let Ok(asked) = computed(move || wallpaper_tab(&drawing, WallpaperReading::Live));
-  let Ok(page) = Page::new(title, asked);
+  let Ok(page) = previewed(title, move |reading| wallpaper_tab::<P>(&drawing, reading));
 
-  let Ok(page_2) = page.meanwhile(move || {
-    let Ok(rows) = wallpaper_tab(&waiting, WallpaperReading::Cached);
-
-    rows
-  });
-  page_2.on_back(move |showing| {
+  page.on_back(move |showing| {
     let Ok(destination) = looking_at(&backing);
 
-    match destination {
-      Destination::Wallpaper(_) => {
+    let Ok(section) = under(&destination);
+
+    match section {
+      Under::Wallpaper => {
         let Ok(()) = went_up(&backing, showing);
         ActionOutcome::Stay
       }
-      Destination::Settings
-      | Destination::Search
-      | Destination::Dictation
-      | Destination::Kind(_)
-      | Destination::QuickWorkspace
-      | Destination::QuickWorkspaceApps(_)
-      | Destination::Meeting(_)
-      | Destination::Languages
-      | Destination::Language(_)
-      | Destination::Alphabets(_)
-      | Destination::Zones
-      | Destination::Zone(_)
-      | Destination::Clock => ActionOutcome::Close,
+      Under::Configuration | Under::Language => ActionOutcome::Close,
     }
   })
 }

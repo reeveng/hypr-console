@@ -177,7 +177,7 @@ struct MappedWindow {
 
 #[test]
 fn mapped_windows_are_listed_and_captured_individually_until_unmapped() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut app = Client::connect(&server)?;
   let window = app.window("thumbnail")?;
   app.draw_color(&window.surface, 12, WINDOW_COLOR)?;

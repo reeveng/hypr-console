@@ -107,7 +107,6 @@ fn source_theme_layers_do_not_leak_between_families_or_render_targets() {
             "fixture must distinguish retained and rematerialized variables"
         );
 
-        // Repeat the default after each override and reuse one renderer across all families.
         for theme in [
             None,
             Some(json!("base")),

@@ -1,17 +1,13 @@
 use serde::Serialize;
 use thiserror::Error;
 
-/// The stable category of a canonical JSON failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CanonicalJsonErrorKind {
-    /// The typed wire contained a value forbidden by RFC 8785 or I-JSON.
     InvalidInput,
-    /// The typed wire could not be serialized.
     Serialization,
 }
 
-/// An error produced while serializing a contract-owned typed wire as canonical JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{message}")]
 pub struct CanonicalJsonError {
@@ -24,7 +20,7 @@ impl CanonicalJsonError {
     pub(crate) fn invalid_input(message: impl Into<String>) -> Self {
         Self {
             kind: CanonicalJsonErrorKind::InvalidInput,
-            message: format!("canonical JSON rejected the input: {}", message.into()),
+            message: format!("canonical JSON rejected the input: {}", <_ as ::core::convert::Into<::std::string::String>>::into(message)),
         }
     }
 
@@ -32,19 +28,18 @@ impl CanonicalJsonError {
     fn serialization(message: impl Into<String>) -> Self {
         Self {
             kind: CanonicalJsonErrorKind::Serialization,
-            message: format!("canonical JSON serialization failed: {}", message.into()),
+            message: format!("canonical JSON serialization failed: {}", <_ as ::core::convert::Into<::std::string::String>>::into(message)),
         }
     }
 
-    /// Returns the stable failure category without exposing encoder-specific text.
     #[must_use]
     pub const fn kind(&self) -> CanonicalJsonErrorKind {
         self.kind
     }
 }
 
-// This stays private so arbitrary Serialize implementations cannot become part of the persisted
-// theme contract. The encoder itself rejects values outside RFC 8785 and I-JSON.
+
+
 pub(crate) fn canonical_json_bytes<T>(value: &T) -> Result<Vec<u8>, CanonicalJsonError>
 where
     T: Serialize,

@@ -8,7 +8,6 @@ use console_core_never::Never;
 use criterion::{BatchSize, BenchmarkId, Criterion};
 use std::hint::black_box;
 use std::num::NonZeroU32;
-use std::time::Instant;
 
 fn update_benchmarks(criterion: &mut Criterion) -> Result<(), Box<dyn std::error::Error>> {
   let Ok(inputs) = parameters();

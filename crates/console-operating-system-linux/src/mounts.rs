@@ -19,12 +19,12 @@ pub enum Change {
   Interrupted,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open() -> impl Effect<File, io::Error, LocalFiles> {
   filesystem::open_read_only(Path::new(TABLE))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wait<'stop, 'table>(
   stopped: BorrowedFd<'stop>,
   table: &'table File,

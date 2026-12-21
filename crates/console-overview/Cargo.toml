@@ -14,7 +14,11 @@ name = "console-overview"
 path = "src/bin/console-overview.rs"
 
 [dependencies]
+console-concurrency.workspace = true
+console-core-state-machine.workspace = true
+console-core-logging.workspace = true
 console-core-atomic-writes.workspace = true
+console-core-picture-scaling.workspace = true
 console-core-pointer.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
@@ -41,3 +45,10 @@ console-response-times.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "overview"
+harness = false

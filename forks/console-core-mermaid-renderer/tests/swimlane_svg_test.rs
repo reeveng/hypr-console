@@ -671,8 +671,6 @@ fn synthetic_edge_labels_keep_layout_anchors_inside_the_root() {
 fn synthetic_lane_palette_follows_visible_container_declaration_slots() {
     let reference = roxmltree::Document::parse(NESTED_MIXED_UPSTREAM_SVG).unwrap();
     let reference_diagram_id = "local_nested_mixed_lane_security";
-    // The Mermaid 12.2 SVG records preorder slots for Outer and ordinary Inner;
-    // prepareLayoutForSwimlanes then appends the synthetic lane after both slots.
     for (id, expected) in [
         (format!("{reference_diagram_id}-Outer"), "color-0"),
         (format!("{reference_diagram_id}-Inner"), "color-1"),
@@ -715,8 +713,6 @@ fn synthetic_lane_palette_follows_visible_container_declaration_slots() {
 
 #[test]
 fn distinct_nested_and_synthetic_lanes_preserve_ownership_ids_and_cross_lane_routes() {
-    // Upstream prepares only top-level groups as Swimlanes, then synthesizes the
-    // loose-node lane after render.ts assigns DOM IDs to the explicit groups.
     for (direction, expected_direction) in
         [("LR", SwimlaneDirection::Lr), ("RL", SwimlaneDirection::Rl)]
     {

@@ -31,7 +31,6 @@ use std::time::Instant;
 ))]
 use web_time::Instant;
 
-/// The broad phase in which an operation observes a terminal condition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OperationPhase {
@@ -69,7 +68,6 @@ impl fmt::Display for OperationPhase {
     }
 }
 
-/// Why an operation stopped at a cooperative checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CancelReason {
     Requested,
@@ -92,7 +90,6 @@ impl fmt::Display for CancelReason {
     }
 }
 
-/// Structured cooperative cancellation returned by an operation checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("operation cancelled during {phase}: {reason}")]
 pub struct OperationCancelled {
@@ -100,7 +97,6 @@ pub struct OperationCancelled {
     pub reason: CancelReason,
 }
 
-/// Result channel for a controlled operation stage.
 pub type OperationControlResult<T> = std::result::Result<T, OperationCancelled>;
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync + 'static>;
@@ -154,11 +150,6 @@ impl OperationState {
     }
 }
 
-/// Cloneable operation-scoped cooperative cancellation and deadline control.
-///
-/// A synchronous callback cannot be forcefully interrupted. It observes a request when it returns
-/// to a checkpoint. Cancellation, deadlines, resource ceilings, and resource arithmetic failures
-/// compete for one sticky terminal outcome per operation scope.
 #[derive(Clone, Debug)]
 pub struct OperationControl {
     state: Arc<OperationState>,
@@ -172,16 +163,11 @@ impl Default for OperationControl {
 }
 
 impl OperationControl {
-    /// Creates active control using the platform monotonic clock.
     #[must_use]
     pub fn new() -> Self {
         Self::with_clock(default_clock())
     }
 
-    /// Creates active control with a supplied monotonic clock.
-    ///
-    /// This remains crate-private; public callers use [`Self::with_deadline`]. Tests use the hook
-    /// to advance a fake monotonic clock without sleeping.
     #[must_use]
     fn with_clock(clock: Clock) -> Self {
         Self {
@@ -190,16 +176,11 @@ impl OperationControl {
         }
     }
 
-    /// Creates control with a fake clock for cross-package lifecycle contract tests.
-    ///
-    /// This hook is available only to explicitly selected test-support consumers.
     #[cfg(feature = "test-support")]
     pub fn with_test_clock(clock: Arc<dyn Fn() -> Instant + Send + Sync + 'static>) -> Self {
         Self::with_clock(clock)
     }
 
-    /// Creates an independently cancellable child that observes this control's cancellation and
-    /// deadline state.
     #[must_use]
     pub fn child(&self) -> Self {
         Self {
@@ -211,7 +192,6 @@ impl OperationControl {
         }
     }
 
-    /// Creates a shared view whose unnamed checkpoints report the supplied operation phase.
     #[must_use]
     pub fn for_phase(&self, phase: OperationPhase) -> Self {
         Self {
@@ -220,7 +200,6 @@ impl OperationControl {
         }
     }
 
-    /// Sets a relative monotonic deadline if one is not already configured.
     #[cfg(any(
         not(all(target_arch = "wasm32", target_os = "unknown")),
         feature = "operation-deadlines",
@@ -232,7 +211,6 @@ impl OperationControl {
         self
     }
 
-    /// Sets a relative monotonic deadline, returning whether this call installed it.
     #[cfg(any(
         not(all(target_arch = "wasm32", target_os = "unknown")),
         feature = "operation-deadlines",
@@ -248,13 +226,11 @@ impl OperationControl {
             .is_ok()
     }
 
-    /// Requests cancellation for this control and its clones.
     pub fn cancel(&self) {
         self.state.attention_required.store(true, Ordering::Release);
         self.state.cancelled.store(true, Ordering::Release);
     }
 
-    /// Returns whether this control or an ancestor has received a cancellation request.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         let mut state = Some(self.state.as_ref());
@@ -275,12 +251,10 @@ impl OperationControl {
         false
     }
 
-    /// Checks cancellation/deadline at an unspecified phase.
     pub fn checkpoint(&self) -> Result<(), OperationCancelled> {
         self.checkpoint_at(self.default_phase)
     }
 
-    /// Replays this scope's observed cancellation without checking for a new terminal.
     #[must_use]
     pub(crate) fn observed_cancellation(&self) -> Option<OperationCancelled> {
         match self.state.terminal.get() {
@@ -289,12 +263,6 @@ impl OperationControl {
         }
     }
 
-    /// Checks cancellation/deadline at a named phase.
-    ///
-    /// This cancellation-only projection is used by parsing and analysis code that cannot produce
-    /// resource terminals. If a target adapter has already recorded a non-cancellation terminal,
-    /// this method does not replace it with a later cancellation. Target adapters use
-    /// [`Self::terminal_checkpoint_at`] to replay the complete terminal value.
     pub fn checkpoint_at(&self, phase: OperationPhase) -> Result<(), OperationCancelled> {
         match {
             ::core::primitive::bool::then_some(!self.state.attention_required(), ())
@@ -308,11 +276,6 @@ impl OperationControl {
         self.observe_cancellation_at(phase).map_or(Ok(()), Err)
     }
 
-    /// Checks cancellation, deadlines, and any previously observed operation terminal.
-    ///
-    /// Target adapters call this before formal charges and controlled work. Speculative estimates
-    /// that may be discarded may use [`Self::checkpoint_at`], but they must not record a resource
-    /// terminal.
     pub fn terminal_checkpoint_at(
         &self,
         phase: OperationPhase,
@@ -333,8 +296,13 @@ impl OperationControl {
             ::core::option::Option::None => {},
         }
 
-        let Some(cancellation) = self.observe_cancellation_at(phase) else {
-            return self.state.terminal.get().cloned().map_or(Ok(()), Err);
+        let cancellation = {
+            let optional_cancellation = self.observe_cancellation_at(phase);
+
+            match optional_cancellation {
+                Some(matched_cancellation) => matched_cancellation,
+                ::core::option::Option::None => return self.state.terminal.get().cloned().map_or(Ok(()), Err),
+            }
         };
 
         Err(self.latch_terminal_error(OperationLedgerError::Cancelled(cancellation)))
@@ -359,13 +327,13 @@ impl OperationControl {
             let terminal = match current.terminal.get() {
                 Some(error) => {
                     match error {
-                        OperationLedgerError::Cancelled(error) if inherited => {
+                        OperationLedgerError::Cancelled(error_2) if inherited => {
                             Some(OperationCancelled {
                                 phase,
-                                reason: error.reason,
+                                reason: error_2.reason,
                             })
                         }
-                        OperationLedgerError::Cancelled(error) => Some(*error),
+                        OperationLedgerError::Cancelled(error_3) => Some(*error_3),
                         OperationLedgerError::ResourceLimitExceeded(_)
                         | OperationLedgerError::ArithmeticOverflow { .. }
                             if !inherited =>
@@ -452,7 +420,7 @@ impl OperationControl {
                         .state
                         .latch_terminal(OperationLedgerError::Cancelled(error))
                     {
-                        OperationLedgerError::Cancelled(error) => Some(error),
+                        OperationLedgerError::Cancelled(error_4) => Some(error_4),
                         OperationLedgerError::ResourceLimitExceeded(_)
                         | OperationLedgerError::ArithmeticOverflow { .. } => None,
                     };
@@ -491,7 +459,6 @@ impl OperationControl {
         self.state.latch_terminal(error)
     }
 
-    /// Records a target-owned resource ceiling as this operation's first terminal outcome.
     #[must_use]
     pub fn terminate_resource_limit(
         &self,
@@ -500,7 +467,6 @@ impl OperationControl {
         self.latch_terminal_error(OperationLedgerError::ResourceLimitExceeded(error))
     }
 
-    /// Records target-owned resource accounting overflow as this operation's first terminal outcome.
     #[must_use]
     pub fn terminate_resource_overflow(
         &self,
@@ -531,7 +497,6 @@ impl OperationControl {
             .is_ok_and(|remaining| remaining == 0)
     }
 
-    /// Schedules deterministic cancellation for tests after the requested successful checkpoints.
     #[cfg(any(test, feature = "test-support"))]
     pub fn cancel_after_checkpoints(&self, successful_checkpoints: usize) {
         self.state.attention_required.store(true, Ordering::Release);
@@ -581,7 +546,6 @@ fn default_clock() -> Clock {
     }
 }
 
-/// Stable adapter domain that owns an operation resource terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum OperationResourceDomain {
@@ -609,14 +573,12 @@ impl fmt::Display for OperationResourceDomain {
     }
 }
 
-/// One explicit policy override captured when a resource terminal is first recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OperationResourceOverride {
     pub id: &'static str,
     pub value: u64,
 }
 
-/// Immutable policy provenance attached to the first operation resource terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperationResourceProvenance {
     pub domain: OperationResourceDomain,
@@ -639,7 +601,6 @@ impl OperationResourceProvenance {
     }
 }
 
-/// Target-neutral description of a checked operation resource rejection.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "operation resource limit `{id}` exceeded during {phase}: {consumed} + {requested} > {limit}"
@@ -654,7 +615,6 @@ pub struct OperationResourceLimitExceeded {
     pub provenance: OperationResourceProvenance,
 }
 
-/// Sticky terminal failure shared by operation controls and target-owned resource adapters.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OperationLedgerError {
     #[error(transparent)]

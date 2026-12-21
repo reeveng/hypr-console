@@ -50,21 +50,15 @@ pub(super) fn resolve_native_font_context(
     Ok(context.cloned())
 }
 
-/// SVG-only host services and rendering limits.
-///
-/// Operation time, timezone, randomness, cancellation, and deadlines deliberately do not live
-/// here. [`Renderer`](super::Renderer) owns those operation-wide concerns and injects the already
-/// captured context into the private SVG session. This keeps `SvgRequest` from becoming a second
-/// operation owner.
 #[derive(Debug, Clone)]
 pub struct SvgEnvironment {
     backend: BackendRenderEnvironment,
     #[cfg(feature = "native-fonts")]
-    // The caller-selected context is retained for measurement/painting identity checks. The
-    // active context is forked per render operation so counters and sticky failures do not leak.
+
+
     pub(super) native_fonts: Option<merman_export::NativeFontContext>,
     #[cfg(feature = "native-fonts")]
-    // Keep the original Arc identity for later measurement/painting compatibility checks.
+
     pub(super) selected_native_fonts: Option<merman_export::NativeFontContext>,
     #[cfg(all(
         feature = "native-fonts",
@@ -72,12 +66,12 @@ pub struct SvgEnvironment {
     ))]
     pub(super) text_measurement_is_default: bool,
     text_measurement_routes: [merman_render::environment::TextMeasurementRoute; 4],
-    // Retain source admission without opening a backend session.
+
     pub(super) input_resources: InputResourcePolicy,
 }
 
 impl SvgEnvironment {
-    /// Creates the deterministic default SVG service set.
+    #[must_use]
     pub fn deterministic() -> Self {
         let text_measurement = TextMeasurementPolicy::deterministic();
         let resources = RenderResourcePolicy::default();
@@ -99,6 +93,7 @@ impl SvgEnvironment {
         }
     }
 
+    #[must_use]
     pub fn with_text_measurement_policy(mut self, policy: TextMeasurementPolicy) -> Self {
         #[cfg(feature = "native-fonts")]
         {
@@ -114,7 +109,6 @@ impl SvgEnvironment {
         self
     }
 
-    /// Selects reusable font assets for measurement and painting in subsequent operations.
     #[cfg(feature = "native-fonts")]
     pub fn with_native_font_context(
         self,
@@ -175,41 +169,44 @@ impl SvgEnvironment {
         Ok(())
     }
 
+    #[must_use]
     pub fn with_capability_policy(mut self, policy: RenderCapabilityPolicy) -> Self {
         self.backend = self.backend.with_capability_policy(policy);
         self
     }
 
+    #[must_use]
     pub fn with_compiled_math_renderer(mut self) -> Self {
         self.backend = self.backend.with_compiled_math_renderer();
         self
     }
 
+    #[must_use]
     pub fn without_math_renderer(mut self) -> Self {
         self.backend = self.backend.without_math_renderer();
         self
     }
 
+    #[must_use]
     pub fn with_icon_registry(mut self, registry: merman_render::svg::IconRegistry) -> Self {
         self.backend = self.backend.with_icon_registry(registry);
         self
     }
 
+    #[must_use]
     pub fn with_resource_policy(mut self, policy: RenderResourcePolicy) -> Self {
         self.input_resources = *policy.input_policy();
         self.backend = self.backend.with_resource_policy(policy);
         self
     }
 
-    /// Sets the host-owned ceiling for resources used while materializing a compiled theme.
-    ///
-    /// Session creation intersects this ceiling with the restriction captured by the theme
-    /// compiler. Neither side can widen the other.
+    #[must_use]
     pub fn with_theme_resource_ceiling(mut self, ceiling: ThemeResourcePolicy) -> Self {
         self.backend = self.backend.with_theme_resource_ceiling(ceiling);
         self
     }
 
+    #[must_use]
     pub fn with_theme_admission_policy(
         mut self,
         policy: merman_render::diagram_theme::ThemeAdmissionPolicy,
@@ -218,6 +215,7 @@ impl SvgEnvironment {
         self
     }
 
+    #[must_use]
     pub fn with_theme_portability_requirement(
         mut self,
         requirement: merman_render::diagram_theme::ThemePortabilityRequirement,
@@ -226,14 +224,14 @@ impl SvgEnvironment {
         self
     }
 
-    /// Returns the portability requirement that will be captured by the next session.
+    #[must_use]
     pub fn theme_portability_requirement(
         &self,
     ) -> merman_render::diagram_theme::ThemePortabilityRequirement {
         self.backend.theme_portability_requirement()
     }
 
-    /// Returns the configured text-measurement routes without creating an operation session.
+    #[must_use]
     pub fn text_measurement_routes(&self) -> [merman_render::environment::TextMeasurementRoute; 4] {
         self.text_measurement_routes.clone()
     }
@@ -245,9 +243,9 @@ impl SvgEnvironment {
         control: OperationControl,
     ) -> Result<merman_render::environment::RenderSession, RenderError> {
         match theme {
-            Some(theme) => self
+            Some(theme_2) => self
                 .backend
-                .begin_session_with_theme_in_context(theme, context, control)
+                .begin_session_with_theme_in_context(theme_2, context, control)
                 .map_err(RenderError::from),
             None => self
                 .backend

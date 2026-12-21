@@ -57,7 +57,7 @@ pub enum Reply<const N: usize> {
   Replaced(Result<(), Error>),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<MachineDriver, ConfigurationFile, const LENGTH: usize>(
   input: &MachineDriver::Input,
   limit: u32,

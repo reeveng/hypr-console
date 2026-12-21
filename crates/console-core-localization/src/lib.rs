@@ -127,7 +127,7 @@ impl LocaleEnvironment for LocalLocale {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn text<Dependency: LocaleEnvironment>(
   what: &impl Localized,
 ) -> impl Effect<String, Never, Dependency> {
@@ -140,7 +140,7 @@ pub fn text<Dependency: LocaleEnvironment>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn language<Dependency: LocaleEnvironment>() -> impl Effect<Language, Never, Dependency> {
   |environment: &mut Dependency| {
     let Ok(asked) = locale_from_environment(environment);
@@ -166,7 +166,7 @@ fn locale_from_environment(environment: &mut impl LocaleEnvironment) -> Result<S
   Ok(String::new())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn locale<Dependency: LocaleEnvironment>() -> impl Effect<String, Never, Dependency> {
   |environment: &mut Dependency| {
     let mut candidates = Vec::with_capacity(4);

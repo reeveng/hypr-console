@@ -55,6 +55,7 @@ desktop = [
     "dep:console-core-color",
     "dep:console-core-geometry",
     "dep:console-core-never",
+    "dep:console-core-operation-slots",
     "dep:console-concurrency",
     "dep:console-core-effect",
     "dep:console-core-fonts",
@@ -128,6 +129,7 @@ console-core-geometry = { workspace = true, optional = true }
 console-core-logging = { optional = true, workspace = true, features = ["std"] }
 console-core-iteration = { workspace = true, optional = true }
 console-core-never = { workspace = true, optional = true }
+console-core-operation-slots = { workspace = true, optional = true }
 console-core-internal-programs = { workspace = true, optional = true }
 console-core-places = { workspace = true, optional = true }
 console-core-time = { workspace = true, optional = true }

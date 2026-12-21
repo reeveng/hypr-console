@@ -29,7 +29,7 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<Dependency: Host>(processes: &Path) -> impl Effect<ExitCode, Never, Dependency> {
   move |host: &mut Dependency| {
     let Ok(runtime) = application_runtime().run(host.places());
@@ -153,12 +153,12 @@ impl<Dependency: Host> Desktop<'_, Dependency> {
     let state = match streaming {
       Output::Closed => "",
       Output::Idle => "idle",
-      Output::Unreadable => "unavailable",
+      Output::Invalid => "unavailable",
       Output::Active => {
         let Ok(protection) = self.holds.protection();
 
         match protection {
-          Protection::Held => "live",
+          Protection::Protected => "live",
           Protection::Limited => "limited",
         }
       }

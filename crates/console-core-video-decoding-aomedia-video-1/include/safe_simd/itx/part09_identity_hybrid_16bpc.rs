@@ -37,16 +37,27 @@ fn inv_identity_add_4x4_16bpc_avx2(
 
   let coefficients = coeff.first_chunk_mut::<16>().ok_or(Rav1dError::EINVAL)?;
   let residuals = square_identity_residuals::<4>(coefficients, |value| {
-    let identity = |coefficient: i32| coefficient.wrapping_add(round_shift(coefficient.wrapping_mul(1697), 12));
+    let identity = |coefficient: i32| {
+      coefficient.wrapping_add(round_shift(coefficient.wrapping_mul(1697), 12))
+    };
     identity(identity(value))
   })?;
   let stride = byte_stride.wrapping_div(2);
-  let extent = console_core_geometry::Size { width: 4, height: 4 };
-  add_to_dst_16bpc_avx2(token, dst, stride, residuals.as_flattened(), extent, bitdepth_max)?;
+  let extent = console_core_geometry::Size {
+    width: 4,
+    height: 4,
+  };
+  add_to_dst_16bpc_avx2(
+    token,
+    dst,
+    stride,
+    residuals.as_flattened(),
+    extent,
+    bitdepth_max,
+  )?;
   coefficients.fill(0);
   Ok(())
 }
-
 
 #[cfg(target_arch = "x86_64")]
 #[arcane]
@@ -61,18 +72,32 @@ fn inv_identity_add_8x8_16bpc_avx2(
 
   let coefficients = coeff.first_chunk_mut::<64>().ok_or(Rav1dError::EINVAL)?;
   let lower = (!bitdepth_max).wrapping_shl(5);
-  let bounds = CoefficientBounds { lower, upper: !lower };
+  let bounds = CoefficientBounds {
+    lower,
+    upper: !lower,
+  };
   let residuals = square_identity_residuals::<8>(coefficients, |value| {
     let row = value.wrapping_mul(2);
-    round_shift(row, 1).clamp(bounds.lower, bounds.upper).wrapping_mul(2)
+    round_shift(row, 1)
+      .clamp(bounds.lower, bounds.upper)
+      .wrapping_mul(2)
   })?;
   let stride = byte_stride.wrapping_div(2);
-  let extent = console_core_geometry::Size { width: 8, height: 8 };
-  add_to_dst_16bpc_avx2(token, dst, stride, residuals.as_flattened(), extent, bitdepth_max)?;
+  let extent = console_core_geometry::Size {
+    width: 8,
+    height: 8,
+  };
+  add_to_dst_16bpc_avx2(
+    token,
+    dst,
+    stride,
+    residuals.as_flattened(),
+    extent,
+    bitdepth_max,
+  )?;
   coefficients.fill(0);
   Ok(())
 }
-
 
 #[cfg(target_arch = "x86_64")]
 #[arcane]
@@ -87,21 +112,35 @@ fn inv_identity_add_16x16_16bpc_avx2(
 
   let coefficients = coeff.first_chunk_mut::<256>().ok_or(Rav1dError::EINVAL)?;
   let lower = (!bitdepth_max).wrapping_shl(5);
-  let bounds = CoefficientBounds { lower, upper: !lower };
+  let bounds = CoefficientBounds {
+    lower,
+    upper: !lower,
+  };
   let residuals = square_identity_residuals::<16>(coefficients, |value| {
     let identity = |coefficient: i32| {
-      coefficient.wrapping_mul(2).wrapping_add(round_shift(coefficient.wrapping_mul(1697), 11))
+      coefficient
+        .wrapping_mul(2)
+        .wrapping_add(round_shift(coefficient.wrapping_mul(1697), 11))
     };
     let column_input = round_shift(identity(value), 2).clamp(bounds.lower, bounds.upper);
     identity(column_input)
   })?;
   let stride = byte_stride.wrapping_div(2);
-  let extent = console_core_geometry::Size { width: 16, height: 16 };
-  add_to_dst_16bpc_avx2(token, dst, stride, residuals.as_flattened(), extent, bitdepth_max)?;
+  let extent = console_core_geometry::Size {
+    width: 16,
+    height: 16,
+  };
+  add_to_dst_16bpc_avx2(
+    token,
+    dst,
+    stride,
+    residuals.as_flattened(),
+    extent,
+    bitdepth_max,
+  )?;
   coefficients.fill(0);
   Ok(())
 }
-
 
 #[cfg(target_arch = "x86_64")]
 #[arcane]
@@ -121,7 +160,6 @@ fn inv_txfm_add_identity_identity_4x8_16bpc_avx2_inner(
   transform_four_wide_16bpc::<8>(token, dst, byte_stride, coeff, plan, bitdepth_max)
 }
 
-
 #[cfg(target_arch = "x86_64")]
 #[arcane]
 fn inv_txfm_add_identity_identity_8x4_16bpc_avx2_inner(
@@ -136,7 +174,9 @@ fn inv_txfm_add_identity_identity_8x4_16bpc_avx2_inner(
     scale: RectangularScale::Apply,
     shift: 0,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_8, rav1d_inv_identity4_1d_c, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_8, rav1d_inv_identity4_1d_c, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<8, 4>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -179,11 +219,12 @@ fn inv_txfm_add_identity_identity_16x8_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, _| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(identity_shift_cols_avx512::<1>(server, residuals, extent)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(identity_shift_cols_avx512::<1>(server, residuals, extent))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -215,7 +256,6 @@ fn inv_txfm_add_identity_identity_4x16_16bpc_avx2_inner(
   transform_four_wide_16bpc::<16>(token, dst, byte_stride, coeff, plan, bitdepth_max)
 }
 
-
 #[cfg(target_arch = "x86_64")]
 #[arcane]
 fn inv_txfm_add_identity_identity_16x4_16bpc_avx2_inner(
@@ -230,7 +270,9 @@ fn inv_txfm_add_identity_identity_16x4_16bpc_avx2_inner(
     scale: RectangularScale::Skip,
     shift: 1,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_16, rav1d_inv_identity4_1d_c, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_16, rav1d_inv_identity4_1d_c, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<16, 4>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -251,11 +293,12 @@ fn inv_txfm_add_identity_identity_16x32_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, _| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(identity_shift_cols_avx512::<2>(server, residuals, extent)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(identity_shift_cols_avx512::<2>(server, residuals, extent))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -285,11 +328,10 @@ fn inv_txfm_add_identity_identity_32x16_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, _| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(identity16_cols_avx512(server, residuals, extent)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => scratch_column_dispatch(identity16_cols_avx512(server, residuals, extent)),
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -341,11 +383,12 @@ fn inv_txfm_add_identity_identity_32x8_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, _| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(identity_shift_cols_avx512::<1>(server, residuals, extent)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(identity_shift_cols_avx512::<1>(server, residuals, extent))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),

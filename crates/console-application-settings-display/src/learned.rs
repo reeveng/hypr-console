@@ -238,7 +238,7 @@ pub enum Standing {
   Invalid(String),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);
@@ -295,7 +295,7 @@ pub fn asked_at(home: &Path) -> Result<PathBuf, Never> {
   Ok(ours.join(ASKED))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn following<Files: Reader>(home: &Path) -> impl Effect<Following, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = asked_at(home);
@@ -308,7 +308,7 @@ pub fn following<Files: Reader>(home: &Path) -> impl Effect<Following, Never, Fi
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn keep<Files: Writer>(home: &Path, levels: &Levels) -> impl Effect<(), Unwritten, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);

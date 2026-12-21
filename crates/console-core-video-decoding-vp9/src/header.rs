@@ -636,10 +636,8 @@ fn inter_frame(
 
   match header.size_source {
     SizeSource::Written => {
-      header.size = {
-        let checked_value_5 = frame_size(reader)?;
-        checked_value_5
-      }
+      let decoded = frame_size(reader)?;
+      header.size = decoded;
     }
     SizeSource::Reference => {}
   }

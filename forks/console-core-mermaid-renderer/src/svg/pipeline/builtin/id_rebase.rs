@@ -243,12 +243,12 @@ impl fmt::Write for ProjectedTextCounter<'_> {
                 b'\'' | b'"' => 6,
                 _ => continue,
             };
-            self.bytes.add(index - plain_start);
+            self.bytes.add(index.wrapping_sub(plain_start));
             self.bytes.add(escaped_bytes);
-            plain_start = index + 1;
+            plain_start = index.wrapping_add(1);
         }
 
-        self.bytes.add(value.len() - plain_start);
+        self.bytes.add(value.len().wrapping_sub(plain_start));
         Ok(())
     }
 }
@@ -304,9 +304,11 @@ impl LogicalStyleText {
 }
 
 fn resolve_style_reference(reference: &BytesRef<'_>) -> Result<char> {
-    match reference
+    let map_err = reference
         .resolve_char_ref()
-        .map_err(|error| rebase_error(format!("invalid style character reference: {error}")))? {
+        .map_err(|error| rebase_error(format!("invalid style character reference: {error}")))?;
+
+    match map_err {
         Some(value) => {
             return Ok(value);
         },
@@ -442,7 +444,7 @@ fn project_start(
         let value = attribute_2
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|error| rebase_error(format!("invalid attribute value: {error}")))?;
-        output.add(1 + key.len() + 2);
+        output.add(key.len().wrapping_add(1).wrapping_add(2));
         let mut escaped = ProjectedTextCounter::xml_attribute(output);
         rewrite_attribute_to(key, &value, ids, prefix, &mut escaped, cadence)?;
         output.add(1);
@@ -781,7 +783,7 @@ fn rewrite_smil_timing_to<W: fmt::Write>(
         let eventbase = &trimmed[..index];
 
         if !ids.contains_id(eventbase)
-            || !trimmed[index + 1..]
+            || !trimmed[index.wrapping_add(1)..]
                 .chars()
                 .next()
                 .is_some_and(|character| character.is_ascii_alphabetic())

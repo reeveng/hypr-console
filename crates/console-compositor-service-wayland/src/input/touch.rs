@@ -23,8 +23,8 @@ enum Decoder {
 }
 
 struct TouchAxes {
-  across: Span,
-  down: Span,
+  x: Span,
+  y: Span,
 }
 
 enum State {
@@ -147,7 +147,7 @@ impl Decoder {
 
     match multi {
       Some((Some((across, _)), Some((down, _)), Some(slots))) => {
-        let decoder = Self::multitouch(touchscreen, TouchAxes { across, down }, slots)?;
+        let decoder = Self::multitouch(touchscreen, TouchAxes { x: across, y: down }, slots)?;
 
         match decoder {
           Some(ready) => return Ok(Some(ready)),
@@ -184,7 +184,7 @@ impl Decoder {
       .zip(vertical)
       .take(count)
       .map(|(x, y)| Point { x, y });
-    let Ok(screen) = Multitouch::new(axes.across, axes.down, slots.value, positions);
+    let Ok(screen) = Multitouch::new(axes.x, axes.y, slots.value, positions);
 
     Ok(Some(Self::Multi(screen)))
   }

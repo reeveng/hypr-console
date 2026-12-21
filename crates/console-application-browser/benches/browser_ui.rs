@@ -94,7 +94,7 @@ fn register(criterion: &mut Criterion) -> Result<(), BenchFault> {
           None => {}
         }
 
-        let duration = match measure(&scenario, colors, iterations) {
+        match measure(&scenario, colors, iterations) {
           Ok(duration) => duration,
           Err(fault) => {
             match first_fault.set(fault) {
@@ -106,8 +106,7 @@ fn register(criterion: &mut Criterion) -> Result<(), BenchFault> {
 
             failed_duration
           }
-        };
-        duration
+        }
       });
     });
 

@@ -53,8 +53,8 @@ pub(crate) fn undo_controlled(
         RankDir::RL => (3usize, 2usize),
     };
 
-    // Point cardinality is not stored separately. Admit the slot-backed planning scan before
-    // reading every live edge's point length, then admit all rankdir-specific mutation passes.
+
+
     charge_nonzero(work_control, g.edge_slot_count())?;
     let mut point_count = Ok(0usize);
     g.for_each_edge(|_key, edge| {

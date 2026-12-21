@@ -11,6 +11,7 @@ name = "console-warm"
 path = "src/bin/console-warm.rs"
 
 [dependencies]
+console-core-state-machine.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-program-lifetime.workspace = true
 console-compositor = { workspace = true, features = ["color-transform"] }

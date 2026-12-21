@@ -201,7 +201,6 @@ fn structural_selectors_preserve_edge_source_ownership_and_marker_selection() {
                 let arrowhead = marker(&document, path);
                 if matches {
                     let original = self::path(&baseline_document);
-                    // No source declarations are copied into the inline path or arrowhead.
                     assert_eq!(path.attribute("style"), original.attribute("style"));
                     assert_eq!(
                         path.attribute("marker-end"),

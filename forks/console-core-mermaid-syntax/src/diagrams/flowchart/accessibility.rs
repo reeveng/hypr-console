@@ -44,10 +44,6 @@ pub(super) struct FlowchartAccessibilityStatement {
     pub(super) complete: bool,
 }
 
-/// One source-backed interpretation of Flowchart accessibility statements.
-///
-/// The masked parser input preserves byte offsets and newlines. Semantic values and editor
-/// directive facts are projections of the same recognized statements, so they cannot drift.
 pub(super) struct FlowchartAccessibilityScan {
     pub(super) parser_input: String,
     pub(super) title: Option<String>,
@@ -94,7 +90,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
         let line_end = next_line_end_controlled(code, start, control)?;
         let line = &code[start..line_end];
         let trimmed = line.trim_start();
-        let prefix_start = start + line.len().saturating_sub(trimmed.len());
+        let prefix_start = start.wrapping_add(line.len().saturating_sub(trimmed.len()));
 
         match trimmed.strip_prefix("accTitle") {
             Some(after_prefix) => {
@@ -126,7 +122,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
 
         let rest = after_prefix.trim_start();
         let whitespace = after_prefix.len().saturating_sub(rest.len());
-        let delimiter_start = prefix_start + "accDescr".len() + whitespace;
+        let delimiter_start = prefix_start.wrapping_add("accDescr".len()).wrapping_add(whitespace);
 
         match rest.strip_prefix(':') {
             Some(value) => {
@@ -149,8 +145,8 @@ pub(super) fn scan_flowchart_accessibility_controlled(
             continue;
         };
 
-        let content_start = delimiter_start + 1;
-        debug_assert_eq!(content_start, line_end - after_open.len());
+        let content_start = delimiter_start.wrapping_add(1);
+        debug_assert_eq!(content_start, (::core::num::Wrapping(line_end) - ::core::num::Wrapping(after_open.len())).0);
         let closing_brace = find_byte_controlled(code, content_start, b'}', control)?;
         let content_end = closing_brace.unwrap_or(code.len());
 
@@ -158,7 +154,7 @@ pub(super) fn scan_flowchart_accessibility_controlled(
             description = Some(code[content_start..content_end].trim().to_string());
         }
 
-        let statement_end = closing_brace.map_or(code.len(), |position| position + 1);
+        let statement_end = closing_brace.map_or(code.len(), |position| ::core::primitive::usize::wrapping_add(position, 1));
         #[cfg(feature = "editor-facts")]
         if editor_demand == EditorFactsDemand::Capture {
             statements.push(FlowchartAccessibilityStatement {
@@ -197,7 +193,7 @@ fn next_line_end_controlled(
 ) -> OperationControlResult<usize> {
     let checked_value = find_byte_controlled(code, start, b'\n', control)?;
     Ok(checked_value
-        .map_or(code.len(), |position| position + 1))
+        .map_or(code.len(), |position| ::core::primitive::usize::wrapping_add(position, 1)))
 }
 
 fn find_byte_controlled(
@@ -212,7 +208,7 @@ fn find_byte_controlled(
         {
             match chunk.iter().position(|byte| *byte == needle) {
                 Some(relative) => {
-                    return Ok(Some(start + chunk_index * 4096 + relative));
+                    return Ok(Some(::core::primitive::usize::wrapping_add((::core::num::Wrapping(start) + ::core::num::Wrapping(chunk_index.wrapping_mul(4096))).0, relative)));
                 },
                 ::core::option::Option::None => {},
             };

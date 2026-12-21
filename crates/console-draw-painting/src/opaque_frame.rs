@@ -8,7 +8,7 @@ use console_core_shapes::{Picture, PictureGeometry, Pixels};
 use crate::{FastPath, Frame, raster::Canvas};
 
 pub(super) enum OpaquePaint {
-  Painted,
+  Rendered,
   Fallback,
 }
 
@@ -42,7 +42,7 @@ pub(super) fn paint(
   );
 
   Ok(match resized {
-    Ok(()) => OpaquePaint::Painted,
+    Ok(()) => OpaquePaint::Rendered,
     Err(_incompatible_pixels) => OpaquePaint::Fallback,
   })
 }

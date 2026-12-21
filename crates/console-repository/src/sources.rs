@@ -52,7 +52,7 @@ impl LocalSources {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn under<Files: FileSystem, DirectoryService: Directories>(
   at: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, (Files, DirectoryService)> {
@@ -90,7 +90,7 @@ fn collect(
   Ok(found)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn of_every_crate<'request, Files: FileSystem, DirectoryService: Directories>(
   root: &'request Path,
   leaving_out: &'request [&'request Path],

@@ -69,7 +69,6 @@ pub(crate) fn is_svg_idref_attribute(name: &str) -> bool {
     )
 }
 
-/// Internal cross-crate adapter for rebasing ids in Merman-produced SVG.
 #[doc(hidden)]
 pub fn rebase_svg_ids(
     svg: &str,
@@ -81,17 +80,11 @@ pub fn rebase_svg_ids(
         .process_to_string(svg, session)
 }
 
-/// Validates sanitized SVG for Merman's known-host static-inline embedding policy.
-///
-/// This policy permits ordinary navigation links and same-document fragment references. It is not
-/// a general DOM-mount admission contract: the host must not inject or inherit a `<base>` URL that
-/// changes how fragment-only references resolve.
 #[doc(hidden)]
 pub fn validate_static_inline_svg(svg: &str, session: &RenderSession) -> Result<()> {
     static_validation::validate_rustdoc_static_svg(svg, SvgPostprocessExecution::new(session))
 }
 
-/// Validates renderer output before static-inline fallback and compatibility transformations.
 #[doc(hidden)]
 pub fn validate_static_inline_svg_admission(svg: &str, session: &RenderSession) -> Result<()> {
     static_validation::validate_rustdoc_admission_svg(svg, SvgPostprocessExecution::new(session))
@@ -118,7 +111,6 @@ struct PipelineRunResult<'a> {
 pub trait SvgPostprocessor: Send + Sync {
     fn name(&self) -> &'static str;
 
-    /// Host CSS injected by this pass after layout, when applicable.
     #[must_use]
     fn scoped_css(&self) -> Option<&str> {
         None
@@ -131,18 +123,6 @@ pub trait SvgPostprocessor: Send + Sync {
     ) -> Result<Cow<'a, str>>;
 }
 
-/// SVG that has passed the terminal resvg compatibility and rendering-resource finalizer.
-///
-/// The inner string cannot be constructed directly. Custom postprocessors operate on an SVG draft
-/// before finalization and therefore cannot claim this type. Structural resources are limited to
-/// same-document fragments, ordinary image elements require approved, syntactically valid inline
-/// raster data URLs, and `feImage` accepts either form. Theme font resources are not embedded.
-///
-/// ```compile_fail
-/// use merman_render::svg::ResvgCompatibleSvg;
-///
-/// let forged = ResvgCompatibleSvg { svg: "<svg/>".to_string() };
-/// ```
 #[derive(Clone)]
 pub struct ResvgCompatibleSvg {
     svg: String,
@@ -155,11 +135,6 @@ pub struct ResvgCompatibleSvg {
     font_source_policy: crate::diagram_theme::FontSourcePolicy,
 }
 
-/// Reference-expansion work retained by a sealed resvg-compatible SVG.
-///
-/// The occurrence slice is ordered by source-document element encounter order. Exporters use it
-/// to charge each inline resource once for every `<use>`-expanded instance before asking usvg to
-/// decode that resource.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgReferencePlan {
     expanded_elements: usize,
@@ -168,30 +143,22 @@ pub struct SvgReferencePlan {
 }
 
 impl SvgReferencePlan {
-    /// Returns the element count after same-document `<use>` expansion.
     #[must_use]
     pub const fn expanded_elements(&self) -> usize {
         self.expanded_elements
     }
 
-    /// Returns the maximum resolved XML-tree depth after `<use>` expansion.
     #[must_use]
     pub const fn max_tree_depth(&self) -> usize {
         self.max_tree_depth
     }
 
-    /// Returns expanded instance counts for source elements in document encounter order.
     #[must_use]
     pub fn raw_element_occurrences(&self) -> &[usize] {
         &self.raw_element_occurrences
     }
 }
 
-/// Immutable evidence produced by the terminal SVG finalizer.
-///
-/// Raw SVG drafts do not carry this report. It is created only after the exact selected artifact
-/// has completed XML, CSS, reference, and resource validation. The retained preset identifies the
-/// pipeline that produced those exact bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgFinalizationReport {
     preset: SvgPipelinePreset,
@@ -230,16 +197,11 @@ impl SvgFinalizationReport {
         &self.resource_closure
     }
 
-    /// Returns the number of character-bearing terminal SVG `<text>` elements considered by font
-    /// admission. Empty Mermaid parity nodes do not select a font face and are excluded.
     #[must_use]
     pub const fn text_element_count(&self) -> usize {
         self.text_element_count
     }
 
-    /// Returns whether readable HTML projection encountered CSS whose native rendering may differ.
-    ///
-    /// This diagnostic only lowers fidelity admission; it does not establish resource or font safety.
     #[must_use]
     pub const fn fallback_css_residual(&self) -> bool {
         self.fallback_css_residual
@@ -342,31 +304,26 @@ impl ResvgCompatibleSvg {
         self.prepared_math_evidence_valid
     }
 
-    /// Projects the sealed artifact to SVG text and discards its export resources and proofs.
     #[must_use]
     pub fn into_string(self) -> String {
         self.svg
     }
 
-    /// Returns the reference-expansion preflight retained at terminal finalization.
     #[must_use]
     pub const fn reference_plan(&self) -> &SvgReferencePlan {
         self.finalization_report.reference_plan()
     }
 
-    /// Returns the terminal same-document and inline-resource inventory.
     #[must_use]
     pub const fn resource_closure(&self) -> &SvgResourceClosure {
         self.finalization_report.resource_closure()
     }
 
-    /// Returns the exact font catalog authorized by the render session.
     #[must_use]
     pub const fn font_catalog(&self) -> &crate::diagram_theme::FontCatalog {
         &self.font_catalog
     }
 
-    /// Returns the host-authorized source priority retained for native font resolution.
     #[must_use]
     pub const fn font_source_policy(&self) -> &crate::diagram_theme::FontSourcePolicy {
         &self.font_source_policy
@@ -491,22 +448,16 @@ impl Default for SvgPipeline {
 }
 
 impl SvgPipeline {
-    /// Default browser-facing SVG; preserves Mermaid labels and styles without text overlays.
     #[must_use]
     pub fn parity() -> Self {
         Self::from_preset(SvgPipelinePreset::Parity)
     }
 
-    /// Advanced text overlay for consumers that ignore HTML labels.
-    ///
-    /// Browsers may show duplicate text. Prefer [`Self::parity`] for browser previews or
-    /// [`Self::resvg_safe`] for resvg/usvg compatibility. See [`SvgPipelinePreset::Readable`].
     #[must_use]
     pub fn readable() -> Self {
         Self::from_preset(SvgPipelinePreset::Readable)
     }
 
-    /// Converts HTML labels and applies terminal resvg compatibility cleanup and validation.
     #[must_use]
     pub fn resvg_safe() -> Self {
         Self::from_preset(SvgPipelinePreset::ResvgSafe)
@@ -523,12 +474,6 @@ impl SvgPipeline {
         }
     }
 
-    /// Returns whether the configured draft pipeline has no untrusted transformation that could
-    /// rewrite typed root or family output after the renderer emitted it.
-    ///
-    /// The terminal preset itself is renderer-owned and does not invalidate root evidence. A
-    /// custom postprocessor is conservatively treated as a mutation boundary until it provides a
-    /// dedicated preservation contract.
     #[must_use]
     pub(crate) fn preserves_typed_theme_evidence(
         &self,
@@ -540,7 +485,6 @@ impl SvgPipeline {
             .any(|entry| entry.applies_to(family))
     }
 
-    /// Returns whether the pipeline can preserve renderer-owned prepared-math occurrences.
     #[must_use]
     pub(crate) fn preserves_prepared_math_evidence(
         &self,
@@ -551,8 +495,6 @@ impl SvgPipeline {
             .all(|entry| !entry.applies_to(family) || entry.preserves_prepared_math)
     }
 
-    /// Returns whether this pipeline needs renderer-owned prepared-math evidence in order to
-    /// project internal browser markers before its opaque publication passes run.
     #[must_use]
     pub(crate) fn requires_prepared_math_projection(&self) -> bool {
         self.inline_contract.is_some()
@@ -563,7 +505,6 @@ impl SvgPipeline {
         self.preset
     }
 
-    /// Keeps every configured draft transformation while replacing the terminal output contract.
     #[must_use]
     pub fn with_preset(mut self, preset: SvgPipelinePreset) -> Self {
         self.preset = preset;
@@ -581,11 +522,6 @@ impl SvgPipeline {
         self
     }
 
-    /// Adds Merman's static-inline publication contract to this pipeline.
-    ///
-    /// Admission runs before any lossy compatibility transform. Final validation runs after all
-    /// configured transforms and XML 1.0 character cleanup, while the renderer-owned session is
-    /// still available for cancellation and cumulative resource accounting.
     #[doc(hidden)]
     #[must_use]
     pub fn with_static_inline_contract(mut self, id_prefix: impl Into<String>) -> Self {
@@ -596,15 +532,6 @@ impl SvgPipeline {
         self.with_rebased_ids(id_prefix)
     }
 
-    /// Adds Merman's browser-inline publication contract without converting HTML labels.
-    ///
-    /// Resource and selector-scope checks run before any configured transformation and again
-    /// after terminal processing. Safe XHTML labels and browser CSS remain available; select a
-    /// compatible preset separately when the consumer also needs a text-only SVG. Custom CSS
-    /// animation names remain document-global, matching Mermaid.
-    ///
-    /// As with the static-inline contract, the host must not introduce a `<base>` URL that changes
-    /// the resolution of same-document fragment references.
     #[doc(hidden)]
     #[must_use]
     pub fn with_browser_inline_contract(mut self, id_prefix: impl Into<String>) -> Self {
@@ -612,10 +539,6 @@ impl SvgPipeline {
         self.with_rebased_ids(id_prefix)
     }
 
-    /// Isolates SVG IDs and their references without imposing an embedding safety contract.
-    ///
-    /// Renderer-certified Mindmap output first drops the redundant background-shape ID retained
-    /// by raw Mermaid parity. Other duplicate IDs remain errors.
     #[doc(hidden)]
     #[must_use]
     pub fn with_rebased_ids(mut self, id_prefix: impl Into<String>) -> Self {
@@ -648,9 +571,6 @@ impl SvgPipeline {
             .push(SvgPostprocessorEntry::untrusted(Arc::new(postprocessor)));
     }
 
-    /// Registers a renderer-owned pass whose implementation is proven not to alter prepared-math
-    /// occurrence markers or native projection bytes. This is intentionally crate-private: opaque
-    /// host postprocessors remain fail-closed through the public registration methods above.
     pub(crate) fn push_postprocessor_preserving_prepared_math<P>(&mut self, postprocessor: P)
     where
         P: SvgPostprocessor + 'static,
@@ -662,7 +582,6 @@ impl SvgPipeline {
         });
     }
 
-    /// The renderer owns this scope; public host passes cannot opt out of evidence invalidation.
     pub(crate) fn push_family_postprocessor_preserving_prepared_math<P>(
         &mut self,
         family: crate::DiagramFamilyId,
@@ -677,7 +596,6 @@ impl SvgPipeline {
         });
     }
 
-    /// Whether the pipeline injects host CSS after text layout has completed.
     #[must_use]
     pub fn has_scoped_css(&self) -> bool {
         self.postprocessors.iter().any(|entry| {
@@ -709,14 +627,16 @@ impl SvgPipeline {
         metadata: &SvgPostprocessMetadata,
         session: &RenderSession,
     ) -> Result<Cow<'a, str>> {
-        Ok(self
+        let run = self
             .run(
                 svg,
                 metadata,
                 session,
                 None,
                 PipelineTerminalValidation::Immediate,
-            )?
+            )?;
+
+        Ok(run
             .svg)
     }
 
@@ -808,19 +728,22 @@ impl SvgPipeline {
             execution.preflight_svg_byte_count(current.len())?;
 
             if changed {
-                structure = final_validation::validate_well_formed_svg_with_execution(
+                let validate_well_formed_svg_with_execution = final_validation::validate_well_formed_svg_with_execution(
                     current.as_ref(),
                     execution,
                 )?;
+                structure = validate_well_formed_svg_with_execution;
             }
         }
 
         if self.inline_contract == Some(InlineContract::Static) {
-            current = step_animation::project_static(current, execution)?;
+            let project_static = step_animation::project_static(current, execution)?;
+            current = project_static;
         }
 
         if self.isolate_ids {
-            current = embedding::normalize_renderer_ids(current, metadata, execution)?;
+            let normalize_renderer_ids = embedding::normalize_renderer_ids(current, metadata, execution)?;
+            current = normalize_renderer_ids;
         }
 
         if self.inline_contract.is_some() {
@@ -866,14 +789,16 @@ impl SvgPipeline {
         if opaque_output
             && (self.preset != SvgPipelinePreset::Parity || self.inline_contract.is_some())
         {
+            let strip_forbidden_xml_1_0_chars_cow_with_checkpoints = crate::xml::strip_forbidden_xml_1_0_chars_cow_with_checkpoints(current, || {
+                execution.checkpoint()
+            })?;
             current =
-                crate::xml::strip_forbidden_xml_1_0_chars_cow_with_checkpoints(current, || {
-                    execution.checkpoint()
-                })?;
-            structure = final_validation::validate_well_formed_svg_with_execution(
+                strip_forbidden_xml_1_0_chars_cow_with_checkpoints;
+            let validate_well_formed_svg_with_execution = final_validation::validate_well_formed_svg_with_execution(
                 current.as_ref(),
                 execution,
             )?;
+            structure = validate_well_formed_svg_with_execution;
         }
 
         execution.checkpoint()?;
@@ -907,10 +832,11 @@ impl SvgPipeline {
         {
             match prepared_math_evidence.filter(|evidence| !evidence.is_empty()) {
                 Some(evidence) => {
-                    PreparedMathTerminalReceipt::from_terminal_svg(finalized_2.as_ref(), evidence)
+                    let map_err = PreparedMathTerminalReceipt::from_terminal_svg(finalized_2.as_ref(), evidence)
                         .map_err(|message| {
                             Error::svg_postprocess("prepared-math-terminal-receipt", message)
-                        })?
+                        })?;
+                    map_err
                         .ok_or_else(|| {
                             Error::svg_postprocess(
                                 "prepared-math-terminal-receipt",
@@ -921,11 +847,13 @@ impl SvgPipeline {
                 ::core::option::Option::None => {},
             }
 
+            let validate_resvg_compatible_svg_with_execution = final_validation::validate_resvg_compatible_svg_with_execution(
+                finalized_2.as_ref(),
+                execution,
+            )?;
+
             Some(
-                final_validation::validate_resvg_compatible_svg_with_execution(
-                    finalized_2.as_ref(),
-                    execution,
-                )?,
+                validate_resvg_compatible_svg_with_execution,
             )
         } else {
             if self.preset != SvgPipelinePreset::ResvgSafe && self.inline_contract.is_none() {
@@ -952,7 +880,9 @@ impl SvgPipeline {
     }
 
     pub fn process_to_string(&self, svg: &str, session: &RenderSession) -> Result<String> {
-        Ok(self.process(svg, session)?.into_owned())
+        let process = self.process(svg, session)?;
+
+        Ok(process.into_owned())
     }
 
     pub fn process_owned_to_string(&self, svg: String, session: &RenderSession) -> Result<String> {
@@ -967,8 +897,10 @@ impl SvgPipeline {
         metadata: &SvgPostprocessMetadata,
         session: &RenderSession,
     ) -> Result<String> {
-        Ok(self
-            .process_with_metadata(svg, metadata, session)?
+        let process_with_metadata = self
+            .process_with_metadata(svg, metadata, session)?;
+
+        Ok(process_with_metadata
             .into_owned())
     }
 
@@ -978,8 +910,10 @@ impl SvgPipeline {
         metadata: &SvgPostprocessMetadata,
         session: &RenderSession,
     ) -> Result<String> {
-        Ok(self
-            .process_cow_with_metadata(Cow::Owned(svg), metadata, session)?
+        let process_cow_with_metadata = self
+            .process_cow_with_metadata(Cow::Owned(svg), metadata, session)?;
+
+        Ok(process_cow_with_metadata
             .into_owned())
     }
 
@@ -999,14 +933,16 @@ impl SvgPipeline {
             return Ok(svg);
         }
 
-        Ok(self
+        let run = self
             .run(
                 Cow::Owned(svg),
                 metadata,
                 session,
                 prepared_math_evidence,
                 PipelineTerminalValidation::Immediate,
-            )?
+            )?;
+
+        Ok(run
             .svg
             .into_owned())
     }
@@ -1109,7 +1045,6 @@ impl SvgPipeline {
     }
 }
 
-/// Finalizes arbitrary SVG for resvg/raster consumption without a family capability.
 pub fn finalize_resvg_svg(svg: &str, session: &RenderSession) -> Result<ResvgCompatibleSvg> {
     SvgPipeline::resvg_safe().process_resvg_compatible(svg, session)
 }

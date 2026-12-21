@@ -1,3 +1,12 @@
+use crate::explicit_answers::{
+  Alternatives, BreakSafety, ConcatSafety, Flag, GlyphInterval, GlyphSource, GraphemesClass,
+  LowerBound, Membership, MonotoneClass, Overlap, PatternMatch, Requirements, TatweelSafety,
+  UpperBound,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use super::hb_mask_t;
 use super::unicode::CharExt;
 use crate::U32Set;
@@ -11,274 +20,248 @@ use crate::{
   BufferClusterLevel, BufferFlags, Direction, Language, Script, SerializeFlags, script,
 };
 use alloc::{string::String, vec::Vec};
+use console_core_font_reading::types::{F2Dot14, GlyphId, GlyphId16};
 use core::cmp::min;
 use core::convert::TryFrom;
 use core::fmt;
-use console_core_font_reading::types::{F2Dot14, GlyphId, GlyphId16};
 
-const CONTEXT_LENGTH: usize = 5;
-
-/// Holds the positions of the glyph in both horizontal and vertical directions.
-///
-/// All positions are relative to the current point.
+#[doc = " Holds the positions of the glyph in both horizontal and vertical directions."]
+#[doc = ""]
+#[doc = " All positions are relative to the current point."]
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GlyphPosition {
-  /// How much the line advances after drawing this glyph when setting text in
-  /// horizontal direction.
+  #[doc = " How much the line advances after drawing this glyph when setting text in"]
+  #[doc = " horizontal direction."]
   pub x_advance: i32,
-  /// How much the line advances after drawing this glyph when setting text in
-  /// vertical direction.
+  #[doc = " How much the line advances after drawing this glyph when setting text in"]
+  #[doc = " vertical direction."]
   pub y_advance: i32,
-  /// How much the glyph moves on the X-axis before drawing it, this should
-  /// not affect how much the line advances.
+  #[doc = " How much the glyph moves on the X-axis before drawing it, this should"]
+  #[doc = " not affect how much the line advances."]
   pub x_offset: i32,
-  /// How much the glyph moves on the Y-axis before drawing it, this should
-  /// not affect how much the line advances.
+  #[doc = " How much the glyph moves on the Y-axis before drawing it, this should"]
+  #[doc = " not affect how much the line advances."]
   pub y_offset: i32,
   pub(crate) var: u32,
 }
 
 impl GlyphPosition {
   #[inline]
-  pub(crate) fn attach_chain(&self) -> i16 {
+  #[must_use]
+  pub(crate) fn attach_chain(&self) -> core::result::Result<i16, Never> {
     let v: &[i16; 2] = bytemuck::cast_ref(&self.var);
-    v[0]
+
+    Ok(match v {
+      &[_explicit_element, ..] => _explicit_element,
+    })
   }
 
   #[inline]
-  pub(crate) fn set_attach_chain(&mut self, n: i16) {
+  pub(crate) fn set_attach_chain(&mut self, n: i16) -> core::result::Result<(), Never> {
     let v: &mut [i16; 2] = bytemuck::cast_mut(&mut self.var);
-    v[0] = n;
+    *{
+      let [_explicit_part, ..] = &mut *v;
+      _explicit_part
+    } = n;
+
+    Ok(())
   }
 
   #[inline]
-  pub(crate) fn attach_type(&self) -> u8 {
+  #[must_use]
+  pub(crate) fn attach_type(&self) -> core::result::Result<u8, Never> {
     let v: &[u8; 4] = bytemuck::cast_ref(&self.var);
-    v[2]
+
+    Ok(match v {
+      &[_, _, _explicit_element, ..] => _explicit_element,
+    })
   }
 
   #[inline]
-  pub(crate) fn set_attach_type(&mut self, n: u8) {
+  pub(crate) fn set_attach_type(&mut self, n: u8) -> core::result::Result<(), Never> {
     let v: &mut [u8; 4] = bytemuck::cast_mut(&mut self.var);
-    v[2] = n;
+    *{
+      let [_, _, _explicit_part, ..] = &mut *v;
+      _explicit_part
+    } = n;
+
+    Ok(())
   }
 }
 
-/// A glyph info.
-///
-/// Structure that holds information about the glyphs and their relation to
-/// input text.
-///
-/// HarfBuzz calls this `hb_glyph_info_t`. See the [documentation](https://harfbuzz.github.io/harfbuzz-hb-buffer.html#hb-glyph-info-t)
-/// and [source](https://github.com/harfbuzz/harfbuzz/blob/368598b5bd9c37a15cb0fd5438b8e617e254609b/src/hb-buffer.h#L62).
+#[doc = " A glyph info."]
+#[doc = ""]
+#[doc = " Structure that holds information about the glyphs and their relation to"]
+#[doc = " input text."]
+#[doc = ""]
+#[doc = " HarfBuzz calls this `hb_glyph_info_t`. See the [documentation](https://harfbuzz.github.io/harfbuzz-hb-buffer.html#hb-glyph-info-t)"]
+#[doc = " and [source](https://github.com/harfbuzz/harfbuzz/blob/368598b5bd9c37a15cb0fd5438b8e617e254609b/src/hb-buffer.h#L62)."]
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GlyphInfo {
-  /// A selected glyph.
-  ///
-  /// Guarantee to be <= `u16::MAX`.
+  #[doc = " A selected glyph."]
+  #[doc = ""]
+  #[doc = " Guarantee to be <= `u16::MAX`."]
   pub glyph_id: u32,
   pub(crate) mask: hb_mask_t,
-  /// An index to the start of the grapheme cluster in the original string.
-  ///
-  /// [Read more on clusters](https://harfbuzz.github.io/clusters.html).
+  #[doc = " An index to the start of the grapheme cluster in the original string."]
+  #[doc = ""]
+  #[doc = " [Read more on clusters](https://harfbuzz.github.io/clusters.html)."]
   pub cluster: u32,
-  pub(crate) vars: [u32; 2],
+  pub(crate) layout: LayoutSlots,
+  pub(crate) unicode_props: u16,
+  pub(crate) shaper_category: u8,
+  pub(crate) shaper_auxiliary: u8,
 }
 
-#[allow(dead_code)]
-pub(crate) struct buffer_var_shape {
-  pub(crate) width: u8,
-  pub(crate) var_index: u8,
-  pub(crate) index: u8,
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LayoutSlots {
+  pub(crate) glyph_props: u16,
+  pub(crate) lig_props: u8,
+  pub(crate) syllable: u8,
 }
 
-impl buffer_var_shape {
-  #[inline]
-  pub fn start(&self) -> u8 {
-    (self.var_index - 1) * 4 + self.index * self.width
-  }
+pub(crate) struct GlyphStorage(pub(crate) u8);
 
-  #[inline]
-  pub fn count(&self) -> u8 {
-    self.width
-  }
-
-  #[inline]
-  pub fn bits(&self) -> u8 {
-    let start = self.start();
-    let end = start + self.count();
-    debug_assert!(end <= 8);
-    ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u8>(((1u16 << end) - (1u16 << start)));
-      migrated_value
-    })
-  }
-}
-
-macro_rules! declare_buffer_var {
-  ($ty:ty, $var_index:expr, $index:expr, $var_name:ident, $getter:ident, $setter:ident) => {
-    #[allow(dead_code)]
-    pub(crate) const $var_name: buffer_var_shape = buffer_var_shape {
-      width: core::mem::size_of::<$ty>() as u8,
-      var_index: $var_index,
-      index: $index,
-    };
-
-    #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn $getter(&self) -> $ty {
-      const LEN: usize = core::mem::size_of::<u32>() / core::mem::size_of::<$ty>();
-      let v: &[$ty; LEN] = bytemuck::cast_ref(&self.vars[$var_index - 1usize]);
-      v[$index]
-    }
-
-    #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn $setter(&mut self, value: $ty) {
-      const LEN: usize = core::mem::size_of::<u32>() / core::mem::size_of::<$ty>();
-      let v: &mut [$ty; LEN] = bytemuck::cast_mut(&mut self.vars[$var_index - 1usize]);
-      v[$index] = value;
-    }
-  };
-}
-
-macro_rules! declare_buffer_var_alias {
-  ($alias_var:ident, $ty:ty, $var_name:ident, $getter:ident, $setter:ident) => {
-    #[allow(dead_code)]
-    pub(crate) const $var_name: buffer_var_shape = GlyphInfo::$alias_var;
-
-    #[inline]
-    pub(crate) fn $getter(&self) -> $ty {
-      const { assert!(GlyphInfo::$alias_var.width == core::mem::size_of::<$ty>() as u8) };
-      const LEN: usize = core::mem::size_of::<u32>() / core::mem::size_of::<$ty>();
-      let v: &[$ty; LEN] =
-        bytemuck::cast_ref(&self.vars[GlyphInfo::$alias_var.var_index as usize - 1usize]);
-      v[GlyphInfo::$alias_var.index as usize]
-    }
-
-    #[inline]
-    pub(crate) fn $setter(&mut self, value: $ty) {
-      const { assert!(GlyphInfo::$alias_var.width == core::mem::size_of::<$ty>() as u8) };
-      const LEN: usize = core::mem::size_of::<u32>() / core::mem::size_of::<$ty>();
-      let v: &mut [$ty; LEN] =
-        bytemuck::cast_mut(&mut self.vars[GlyphInfo::$alias_var.var_index as usize - 1usize]);
-      v[GlyphInfo::$alias_var.index as usize] = value;
-    }
-  };
-}
-
-/// Flags that describe the properties of a glyph.
+#[doc = " Flags that describe the properties of a glyph."]
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
 pub struct GlyphFlags(pub(crate) u32);
 
 impl GlyphFlags {
-  /// Indicates that if input text is broken at the beginning of the cluster this glyph
-  /// is part of, then both sides need to be re-shaped, as the result might be different.
-  ///
-  /// On the flip side, it means that when this flag is not present,
-  /// then it's safe to break the glyph-run at the beginning of this cluster,
-  /// and the two sides represent the exact same result one would get if breaking input text
-  /// at the beginning of this cluster and shaping the two sides separately.
-  /// This can be used to optimize paragraph layout, by avoiding re-shaping of each line
-  /// after line-breaking, or limiting the reshaping to a small piece around
-  /// the breaking point only.
+  #[doc = " Indicates that if input text is broken at the beginning of the cluster this glyph"]
+  #[doc = " is part of, then both sides need to be re-shaped, as the result might be different."]
+  #[doc = ""]
+  #[doc = " On the flip side, it means that when this flag is not present,"]
+  #[doc = " then it's safe to break the glyph-run at the beginning of this cluster,"]
+  #[doc = " and the two sides represent the exact same result one would get if breaking input text"]
+  #[doc = " at the beginning of this cluster and shaping the two sides separately."]
+  #[doc = " This can be used to optimize paragraph layout, by avoiding re-shaping of each line"]
+  #[doc = " after line-breaking, or limiting the reshaping to a small piece around"]
+  #[doc = " the breaking point only."]
   pub const UNSAFE_TO_BREAK: Self = Self(0x0000_0001);
 
-  /// Indicates that if input text is changed on one side of the beginning of the cluster
-  /// this glyph is part of, then the shaping results for the other side might change.
-  /// Note that the absence of this flag will NOT by itself mean that it IS safe to concat
-  /// text. Only two pieces of text both of which clear of this flag can be concatenated
-  /// safely.
-  ///
-  /// This can be used to optimize paragraph layout, by avoiding re-shaping of each line after
-  /// line-breaking, by limiting the reshaping to a small piece around the breaking position
-  /// only, even if the breaking position carries the unsafe-to-break flag or when hyphenation
-  /// or other text transformation happens at line-break position, in the following way:
-  /// 1. Iterate back from the line-break position until the first cluster start position
-  ///    that is NOT unsafe-to-concat.
-  /// 2. Shape the segment from there till the end of line.
-  /// 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its
-  ///    start-of-text position; if it is, just splice it into place and the line is shaped;
-  ///    If not, move on to a position further back that is clear of unsafe-to-concat and retry
-  ///    from there, and repeat.
-  ///
-  /// At the start of next line a similar algorithm can be implemented. That is:
-  /// 1. Iterate forward from the line-break position until the first cluster start position that is
-  ///    NOT unsafe-to-concat.
-  /// 2. Shape the segment from beginning of the line to that position.
-  /// 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its end-of-text
-  ///    position; if it is, just splice it into place and the beginning is shaped; If not, move on to a
-  ///    position further forward that is clear of unsafe-to-concat and retry up to there, and repeat. A
-  ///    slight complication will arise in the implementation of the algorithm above, because while our
-  ///    buffer API has a way to return flags for position corresponding to start-of-text, there is currently
-  ///    no position corresponding to end-of-text. This limitation can be alleviated by shaping more text
-  ///    than needed and looking for unsafe-to-concat flag within text clusters. The unsafe-to-break flag will
-  ///    always imply this flag. To use this flag, you must enable the buffer flag [`BufferFlags::PRODUCE_UNSAFE_TO_CONCAT`]
-  ///    during shaping, otherwise the buffer flag will not be reliably produced.
+  #[doc = " Indicates that if input text is changed on one side of the beginning of the cluster"]
+  #[doc = " this glyph is part of, then the shaping results for the other side might change."]
+  #[doc = " Note that the absence of this flag will NOT by itself mean that it IS safe to concat"]
+  #[doc = " text. Only two pieces of text both of which clear of this flag can be concatenated"]
+  #[doc = " safely."]
+  #[doc = ""]
+  #[doc = " This can be used to optimize paragraph layout, by avoiding re-shaping of each line after"]
+  #[doc = " line-breaking, by limiting the reshaping to a small piece around the breaking position"]
+  #[doc = " only, even if the breaking position carries the unsafe-to-break flag or when hyphenation"]
+  #[doc = " or other text transformation happens at line-break position, in the following way:"]
+  #[doc = " 1. Iterate back from the line-break position until the first cluster start position"]
+  #[doc = "    that is NOT unsafe-to-concat."]
+  #[doc = " 2. Shape the segment from there till the end of line."]
+  #[doc = " 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its"]
+  #[doc = "    start-of-text position; if it is, just splice it into place and the line is shaped;"]
+  #[doc = "    If not, move on to a position further back that is clear of unsafe-to-concat and retry"]
+  #[doc = "    from there, and repeat."]
+  #[doc = ""]
+  #[doc = " At the start of next line a similar algorithm can be implemented. That is:"]
+  #[doc = " 1. Iterate forward from the line-break position until the first cluster start position that is"]
+  #[doc = "    NOT unsafe-to-concat."]
+  #[doc = " 2. Shape the segment from beginning of the line to that position."]
+  #[doc = " 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its end-of-text"]
+  #[doc = "    position; if it is, just splice it into place and the beginning is shaped; If not, move on to a"]
+  #[doc = "    position further forward that is clear of unsafe-to-concat and retry up to there, and repeat. A"]
+  #[doc = "    slight complication will arise in the implementation of the algorithm above, because while our"]
+  #[doc = "    buffer API has a way to return flags for position corresponding to start-of-text, there is currently"]
+  #[doc = "    no position corresponding to end-of-text. This limitation can be alleviated by shaping more text"]
+  #[doc = "    than needed and looking for unsafe-to-concat flag within text clusters. The unsafe-to-break flag will"]
+  #[doc = "    always imply this flag. To use this flag, you must enable the buffer flag [`BufferFlags::PRODUCE_UNSAFE_TO_CONCAT`]"]
+  #[doc = "    during shaping, otherwise the buffer flag will not be reliably produced."]
   pub const UNSAFE_TO_CONCAT: Self = Self(0x0000_0002);
 
-  /// In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is
-  /// safe to insert a U+0640 TATWEEL character before this cluster for elongation. This flag does not
-  /// determine the script-specific elongation places, but only when it is safe to do the elongation
-  /// without interrupting text shaping.
+  #[doc = " In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is"]
+  #[doc = " safe to insert a U+0640 TATWEEL character before this cluster for elongation. This flag does not"]
+  #[doc = " determine the script-specific elongation places, but only when it is safe to do the elongation"]
+  #[doc = " without interrupting text shaping."]
   pub const SAFE_TO_INSERT_TATWEEL: Self = Self(0x0000_0004);
 
-  /// All the currently defined flags.
+  #[doc = " All the currently defined flags."]
   pub const ALL: Self = Self(Self::DEFINED_BITS);
 
   pub(crate) const DEFINED_BITS: u32 = 0x0000_0007;
 
-  /// Creates a `GlyphFlags` from the given bits, ignoring any bits that are not defined.
-  pub const fn from_bits_truncate(bits: u32) -> Self {
-    Self(bits & Self::DEFINED_BITS)
+  #[doc = " Creates a `GlyphFlags` from the given bits, ignoring any bits that are not defined."]
+  #[must_use]
+  pub const fn from_bits_truncate(bits: u32) -> core::result::Result<Self, Never> {
+    Ok(Self(bits & Self::DEFINED_BITS))
   }
 
-  /// Returns the underlying flag bits.
+  #[doc = " Returns the underlying flag bits."]
   #[inline(always)]
-  pub const fn to_bits(self) -> u32 {
-    self.0
+  #[must_use]
+  pub const fn to_bits(self) -> core::result::Result<u32, Never> {
+    Ok(self.0)
   }
 
-  /// Indicates that if input text is broken at the beginning of the cluster this glyph
-  /// is part of, then both sides need to be re-shaped, as the result might be different.
-  ///
-  /// See [Self::UNSAFE_TO_BREAK] for more details.
+  #[doc = " Indicates that if input text is broken at the beginning of the cluster this glyph"]
+  #[doc = " is part of, then both sides need to be re-shaped, as the result might be different."]
+  #[doc = ""]
+  #[doc = " See [Self::UNSAFE_TO_BREAK] for more details."]
   #[inline(always)]
-  pub const fn is_unsafe_to_break(self) -> bool {
-    self.intersects(Self::UNSAFE_TO_BREAK)
+  #[must_use]
+  pub const fn is_unsafe_to_break(self) -> core::result::Result<BreakSafety, Never> {
+    let Ok(intersects) = self.intersects(Self::UNSAFE_TO_BREAK);
+
+    Ok(match intersects {
+      Overlap::Overlapping => BreakSafety::Unsafe,
+      Overlap::Disjoint => BreakSafety::Safe,
+    })
   }
 
-  /// Indicates that if input text is changed on one side of the beginning of the cluster
-  /// this glyph is part of, then the shaping results for the other side might change.
-  ///
-  /// See [Self::UNSAFE_TO_CONCAT] for more details.
+  #[doc = " Indicates that if input text is changed on one side of the beginning of the cluster"]
+  #[doc = " this glyph is part of, then the shaping results for the other side might change."]
+  #[doc = ""]
+  #[doc = " See [Self::UNSAFE_TO_CONCAT] for more details."]
   #[inline(always)]
-  pub const fn is_unsafe_to_concat(self) -> bool {
-    self.intersects(Self::UNSAFE_TO_CONCAT)
+  #[must_use]
+  pub const fn is_unsafe_to_concat(self) -> core::result::Result<ConcatSafety, Never> {
+    let Ok(intersects) = self.intersects(Self::UNSAFE_TO_CONCAT);
+
+    Ok(match intersects {
+      Overlap::Overlapping => ConcatSafety::Unsafe,
+      Overlap::Disjoint => ConcatSafety::Safe,
+    })
   }
 
-  /// In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is
-  /// safe to insert a U+0640 TATWEEL character before this cluster for elongation.
-  ///
-  /// See [Self::SAFE_TO_INSERT_TATWEEL] for more details.
+  #[doc = " In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is"]
+  #[doc = " safe to insert a U+0640 TATWEEL character before this cluster for elongation."]
+  #[doc = ""]
+  #[doc = " See [Self::SAFE_TO_INSERT_TATWEEL] for more details."]
   #[inline(always)]
-  pub const fn is_safe_to_insert_tatweel(self) -> bool {
-    self.intersects(Self::SAFE_TO_INSERT_TATWEEL)
+  #[must_use]
+  pub const fn is_safe_to_insert_tatweel(self) -> core::result::Result<TatweelSafety, Never> {
+    let Ok(intersects) = self.intersects(Self::SAFE_TO_INSERT_TATWEEL);
+
+    Ok(match intersects {
+      Overlap::Overlapping => TatweelSafety::Safe,
+      Overlap::Disjoint => TatweelSafety::Unsafe,
+    })
   }
 
-  /// Returns `true` if all of the flags in `other` are contained within `self`.
+  #[doc = " Returns `true` if all of the flags in `other` are contained within `self`."]
   #[inline(always)]
-  pub const fn contains(self, other: Self) -> bool {
-    (self.0 & other.0) == other.0
+  #[must_use]
+  pub const fn contains(self, other: Self) -> core::result::Result<Membership, Never> {
+    Ok(match other.0 & !self.0 {
+      0 => Membership::Included,
+      _ => Membership::Excluded,
+    })
   }
 
-  /// Returns `true` if any of the flags in `other` are contained within `self`.
+  #[doc = " Returns `true` if any of the flags in `other` are contained within `self`."]
   #[inline(always)]
-  pub const fn intersects(self, other: Self) -> bool {
-    (self.0 & other.0) != 0
+  #[must_use]
+  pub const fn intersects(self, other: Self) -> core::result::Result<Overlap, Never> {
+    Ok(match self.0 & other.0 {
+      0 => Overlap::Disjoint,
+      _ => Overlap::Overlapping,
+    })
   }
 }
 
@@ -324,148 +307,180 @@ impl core::ops::Not for GlyphFlags {
 }
 
 impl GlyphInfo {
-  /// Returns the flags for this glyph.
+  #[doc = " Returns the flags for this glyph."]
   #[inline(always)]
-  pub const fn flags(&self) -> GlyphFlags {
-    GlyphFlags(self.mask)
+  #[must_use]
+  pub const fn flags(&self) -> core::result::Result<GlyphFlags, Never> {
+    Ok(GlyphFlags(self.mask))
   }
 
-  /// Indicates that if input text is broken at the beginning of the cluster this glyph
-  /// is part of, then both sides need to be re-shaped, as the result might be different.
-  ///
-  /// On the flip side, it means that when this flag is not present,
-  /// then it's safe to break the glyph-run at the beginning of this cluster,
-  /// and the two sides represent the exact same result one would get if breaking input text
-  /// at the beginning of this cluster and shaping the two sides separately.
-  /// This can be used to optimize paragraph layout, by avoiding re-shaping of each line
-  /// after line-breaking, or limiting the reshaping to a small piece around
-  /// the breaking point only.
+  #[doc = " Indicates that if input text is broken at the beginning of the cluster this glyph"]
+  #[doc = " is part of, then both sides need to be re-shaped, as the result might be different."]
+  #[doc = ""]
+  #[doc = " On the flip side, it means that when this flag is not present,"]
+  #[doc = " then it's safe to break the glyph-run at the beginning of this cluster,"]
+  #[doc = " and the two sides represent the exact same result one would get if breaking input text"]
+  #[doc = " at the beginning of this cluster and shaping the two sides separately."]
+  #[doc = " This can be used to optimize paragraph layout, by avoiding re-shaping of each line"]
+  #[doc = " after line-breaking, or limiting the reshaping to a small piece around"]
+  #[doc = " the breaking point only."]
   #[inline(always)]
-  pub fn unsafe_to_break(&self) -> bool {
-    self.flags().is_unsafe_to_break()
-  }
-
-  /// Indicates that if input text is changed on one side of the beginning of the cluster
-  /// this glyph is part of, then the shaping results for the other side might change.
-  /// Note that the absence of this flag will NOT by itself mean that it IS safe to concat
-  /// text. Only two pieces of text both of which clear of this flag can be concatenated
-  /// safely.
-  ///
-  /// This can be used to optimize paragraph layout, by avoiding re-shaping of each line after
-  /// line-breaking, by limiting the reshaping to a small piece around the breaking position
-  /// only, even if the breaking position carries the unsafe-to-break flag or when hyphenation
-  /// or other text transformation happens at line-break position, in the following way:
-  /// 1. Iterate back from the line-break position until the first cluster start position
-  ///    that is NOT unsafe-to-concat.
-  /// 2. Shape the segment from there till the end of line.
-  /// 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its
-  ///    start-of-text position; if it is, just splice it into place and the line is shaped;
-  ///    If not, move on to a position further back that is clear of unsafe-to-concat and retry
-  ///    from there, and repeat.
-  ///
-  /// At the start of next line a similar algorithm can be implemented. That is:
-  /// 1. Iterate forward from the line-break position until the first cluster start position that is
-  ///    NOT unsafe-to-concat.
-  /// 2. Shape the segment from beginning of the line to that position.
-  /// 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its end-of-text
-  ///    position; if it is, just splice it into place and the beginning is shaped; If not, move on to a
-  ///    position further forward that is clear of unsafe-to-concat and retry up to there, and repeat. A
-  ///    slight complication will arise in the implementation of the algorithm above, because while our
-  ///    buffer API has a way to return flags for position corresponding to start-of-text, there is currently
-  ///    no position corresponding to end-of-text. This limitation can be alleviated by shaping more text
-  ///    than needed and looking for unsafe-to-concat flag within text clusters. The unsafe-to-break flag will
-  ///    always imply this flag. To use this flag, you must enable the buffer flag [`BufferFlags::PRODUCE_UNSAFE_TO_CONCAT`]
-  ///    during shaping, otherwise the buffer flag will not be reliably produced.
-  #[inline(always)]
-  pub fn unsafe_to_concat(&self) -> bool {
-    self.flags().is_unsafe_to_concat()
-  }
-
-  /// In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is
-  /// safe to insert a U+0640 TATWEEL character before this cluster for elongation. This flag does not
-  /// determine the script-specific elongation places, but only when it is safe to do the elongation
-  /// without interrupting text shaping.
-  #[inline(always)]
-  pub fn safe_to_insert_tatweel(&self) -> bool {
-    self.flags().is_safe_to_insert_tatweel()
-  }
-
-  pub(crate) fn as_codepoint(&self) -> Codepoint {
-    self.glyph_id
-  }
-
-  #[inline]
-  pub(crate) fn as_glyph(&self) -> GlyphId {
-    ({
-      let Ok(value) = GlyphId::new(self.glyph_id);
-      value
+  #[must_use]
+  pub fn unsafe_to_break(&self) -> core::result::Result<BreakSafety, Never> {
+    let Ok(is_unsafe_to_break) = ({
+      let Ok(explicit_value) = self.flags();
+      explicit_value
     })
+    .is_unsafe_to_break();
+
+    Ok(BreakSafety::from(matches!(
+      is_unsafe_to_break,
+      BreakSafety::Unsafe
+    )))
+  }
+
+  #[doc = " Indicates that if input text is changed on one side of the beginning of the cluster"]
+  #[doc = " this glyph is part of, then the shaping results for the other side might change."]
+  #[doc = " Note that the absence of this flag will NOT by itself mean that it IS safe to concat"]
+  #[doc = " text. Only two pieces of text both of which clear of this flag can be concatenated"]
+  #[doc = " safely."]
+  #[doc = ""]
+  #[doc = " This can be used to optimize paragraph layout, by avoiding re-shaping of each line after"]
+  #[doc = " line-breaking, by limiting the reshaping to a small piece around the breaking position"]
+  #[doc = " only, even if the breaking position carries the unsafe-to-break flag or when hyphenation"]
+  #[doc = " or other text transformation happens at line-break position, in the following way:"]
+  #[doc = " 1. Iterate back from the line-break position until the first cluster start position"]
+  #[doc = "    that is NOT unsafe-to-concat."]
+  #[doc = " 2. Shape the segment from there till the end of line."]
+  #[doc = " 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its"]
+  #[doc = "    start-of-text position; if it is, just splice it into place and the line is shaped;"]
+  #[doc = "    If not, move on to a position further back that is clear of unsafe-to-concat and retry"]
+  #[doc = "    from there, and repeat."]
+  #[doc = ""]
+  #[doc = " At the start of next line a similar algorithm can be implemented. That is:"]
+  #[doc = " 1. Iterate forward from the line-break position until the first cluster start position that is"]
+  #[doc = "    NOT unsafe-to-concat."]
+  #[doc = " 2. Shape the segment from beginning of the line to that position."]
+  #[doc = " 3. Check whether the resulting glyph-run also is clear of the unsafe-to-concat at its end-of-text"]
+  #[doc = "    position; if it is, just splice it into place and the beginning is shaped; If not, move on to a"]
+  #[doc = "    position further forward that is clear of unsafe-to-concat and retry up to there, and repeat. A"]
+  #[doc = "    slight complication will arise in the implementation of the algorithm above, because while our"]
+  #[doc = "    buffer API has a way to return flags for position corresponding to start-of-text, there is currently"]
+  #[doc = "    no position corresponding to end-of-text. This limitation can be alleviated by shaping more text"]
+  #[doc = "    than needed and looking for unsafe-to-concat flag within text clusters. The unsafe-to-break flag will"]
+  #[doc = "    always imply this flag. To use this flag, you must enable the buffer flag [`BufferFlags::PRODUCE_UNSAFE_TO_CONCAT`]"]
+  #[doc = "    during shaping, otherwise the buffer flag will not be reliably produced."]
+  #[inline(always)]
+  #[must_use]
+  pub fn unsafe_to_concat(&self) -> core::result::Result<ConcatSafety, Never> {
+    let Ok(is_unsafe_to_concat) = ({
+      let Ok(explicit_value) = self.flags();
+      explicit_value
+    })
+    .is_unsafe_to_concat();
+
+    Ok(ConcatSafety::from(matches!(
+      is_unsafe_to_concat,
+      ConcatSafety::Unsafe
+    )))
+  }
+
+  #[doc = " In scripts that use elongation (Arabic, Mongolian, Syriac, etc.), this flag signifies that it is"]
+  #[doc = " safe to insert a U+0640 TATWEEL character before this cluster for elongation. This flag does not"]
+  #[doc = " determine the script-specific elongation places, but only when it is safe to do the elongation"]
+  #[doc = " without interrupting text shaping."]
+  #[inline(always)]
+  #[must_use]
+  pub fn safe_to_insert_tatweel(&self) -> core::result::Result<TatweelSafety, Never> {
+    let Ok(is_safe_to_insert_tatweel) = ({
+      let Ok(explicit_value) = self.flags();
+      explicit_value
+    })
+    .is_safe_to_insert_tatweel();
+
+    Ok(TatweelSafety::from(matches!(
+      is_safe_to_insert_tatweel,
+      TatweelSafety::Safe
+    )))
+  }
+
+  #[must_use]
+  pub(crate) fn as_codepoint(&self) -> core::result::Result<Codepoint, Never> {
+    Ok(self.glyph_id)
   }
 
   #[inline]
-  pub(crate) fn as_gid16(&self) -> Option<GlyphId16> {
-    let gid: u16 = self.glyph_id.try_into().ok()?;
-    Some(gid.into())
+  #[must_use]
+  pub(crate) fn as_glyph(&self) -> core::result::Result<GlyphId, Never> {
+    let Ok(value) = GlyphId::new(self.glyph_id);
+
+    Ok(value)
   }
 
-  pub(crate) fn init_unicode_props(&mut self, scratch_flags: &mut hb_buffer_scratch_flags_t) {
-    let u = self.as_codepoint();
+  #[inline]
+  #[must_use]
+  pub(crate) fn as_gid16(&self) -> core::result::Result<Option<GlyphId16>, Never> {
+    let gid: u16 = match match self.glyph_id.try_into() {
+      ::core::result::Result::Ok(value_) => Some(value_),
+      ::core::result::Result::Err(_outside_integer_range) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+
+    Ok(Some(
+      <::console_core_font_reading::types::GlyphId16 as ::core::convert::From<u16>>::from(gid),
+    ))
+  }
+
+  pub(crate) fn init_unicode_props(
+    &mut self,
+    scratch_flags: &mut hb_buffer_scratch_flags_t,
+  ) -> core::result::Result<(), Never> {
+    let Ok(u) = self.as_codepoint();
     let gc = u.general_category();
-    let mut props = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gc.0);
-      migrated_value
-    });
+    let Ok(mut props) = console_core_number_conversion::wrapped::<_, u16>(gc.0);
 
-    match u >= 0x80 {
-      true => {
-        match u.is_default_ignorable() {
-          true => {
-            props |= UnicodeProps::IGNORABLE.bits();
-            *scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES;
-
-            match u {
-              0x200C => props |= UnicodeProps::CF_ZWNJ.bits(),
-              0x200D => props |= UnicodeProps::CF_ZWJ.bits(),
-
-              0x180B..=0x180D | 0x180F => props |= UnicodeProps::HIDDEN.bits(),
-
-              0xE0020..=0xE007F => props |= UnicodeProps::HIDDEN.bits(),
-
-              0x034F => {
-                props |= UnicodeProps::HIDDEN.bits();
-                *scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_CGJ;
-              }
-
-              _ => {}
-            }
+    match crate::explicit_answers::Minimum::from(u >= 0x80) {
+      crate::explicit_answers::Minimum::Reached => {
+        match Flag::from(
+          u.is_default_ignorable() == crate::explicit_answers::DefaultHandling::Ignorable,
+        ) {
+          Flag::Set => {
+            let Ok(bits) = ignorable_properties(u, scratch_flags);
+            props |= bits;
           }
-          false => {}
+          Flag::Clear => {}
         }
 
-        match gc.is_mark() {
-          true => {
+        let Ok(is_mark) = gc.is_mark();
+
+        match is_mark {
+          crate::explicit_answers::MarkClass::Mark => {
             *scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS;
             props |= UnicodeProps::CONTINUATION.bits();
-            props |= ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u16>(u.modified_combining_class());
-              migrated_value
-            }) << 8;
+            let Ok(modified_combining_class_u16) =
+              console_core_number_conversion::wrapped::<_, u16>(u.modified_combining_class());
+            props |= u16::wrapping_shl(modified_combining_class_u16, 8_u32);
           }
-          false => {}
+          crate::explicit_answers::MarkClass::Other => {}
         }
       }
-      false => {}
+      crate::explicit_answers::Minimum::NotReached => {}
     }
 
-    self.set_unicode_props(props);
+    self.unicode_props = props;
+
+    Ok(())
   }
 
   #[inline]
-  pub(crate) fn unhide(&mut self) {
-    let mut n = self.unicode_props();
+  pub(crate) fn unhide(&mut self) -> core::result::Result<(), Never> {
+    let mut n = self.unicode_props;
     n &= !UnicodeProps::HIDDEN.bits();
-    self.set_unicode_props(n);
+    self.unicode_props = n;
+
+    Ok(())
   }
 }
 
@@ -478,17 +493,35 @@ pub const HB_BUFFER_CLUSTER_LEVEL_DEFAULT: u32 = HB_BUFFER_CLUSTER_LEVEL_MONOTON
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
+#[doc = "Whether shaping can continue with this buffer."]
 pub enum BufferState {
+  #[doc = "The buffer can accept more shaping operations."]
   Ready,
+  #[doc = "Shaping stopped before completing the buffer."]
   Failed(BufferLimit),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
+#[doc = "The condition that stopped shaping."]
 pub enum BufferLimit {
+  #[doc = "The buffer reached its maximum length."]
   Length,
+  #[doc = "The shaping operation budget ran out."]
   Operations,
+  #[doc = "The lookup nesting depth reached its limit."]
   LookupNesting,
+  #[doc = "A shaping operation addressed a glyph outside the active buffer."]
+  GlyphIndex,
+  #[doc = "No shaping plan matches the font, script and direction of this buffer."]
+  InvalidPlan,
+  #[doc = "The shaping stage used glyph storage reserved for a different stage."]
+  StorageConflict,
+}
+
+enum ContextSide {
+  Before,
+  After,
 }
 
 pub(crate) enum VariableAllocation {
@@ -499,6 +532,9 @@ pub(crate) enum VariableAllocation {
 impl fmt::Display for BufferLimit {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     formatter.write_str(match self {
+      Self::StorageConflict => "glyph storage is unavailable for this shaping stage",
+      Self::InvalidPlan => "the font or buffer is incompatible with the shaping plan",
+      Self::GlyphIndex => "a glyph index fell outside the shaping buffer",
       Self::Length => "the shaping buffer length limit was exceeded",
       Self::Operations => "the shaping operation limit was exceeded",
       Self::LookupNesting => "the shaping lookup nesting limit was exceeded",
@@ -507,6 +543,34 @@ impl fmt::Display for BufferLimit {
 }
 
 impl core::error::Error for BufferLimit {}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BufferStorage {
+  Input,
+  InPlaceOutput,
+  SeparateOutput,
+  Positions,
+}
+
+pub(crate) trait GlyphSlice<T> {
+  fn glyph_record(&self, position: impl TryInto<u64>) -> Result<&T, BufferLimit>;
+
+  fn glyph_record_mut(&mut self, position: impl TryInto<u64>) -> Result<&mut T, BufferLimit>;
+}
+
+impl<T> GlyphSlice<T> for [T] {
+  fn glyph_record(&self, position: impl TryInto<u64>) -> Result<&T, BufferLimit> {
+    self
+      .font_record(position)
+      .map_err(|_bounds| BufferLimit::GlyphIndex)
+  }
+
+  fn glyph_record_mut(&mut self, position: impl TryInto<u64>) -> Result<&mut T, BufferLimit> {
+    self
+      .font_record_mut(position)
+      .map_err(|_bounds| BufferLimit::GlyphIndex)
+  }
+}
 
 pub struct hb_buffer_t {
   pub flags: BufferFlags,
@@ -519,21 +583,17 @@ pub struct hb_buffer_t {
   pub language: Option<Language>,
 
   state: BufferState,
-  /// Whether we have an output buffer going on.
-  pub(crate) have_output: bool,
-  pub have_separate_output: bool,
-  /// Whether we have positions
-  pub have_positions: bool,
+  pub(crate) storage: BufferStorage,
 
-  pub idx: usize,
-  pub len: usize,
-  pub out_len: usize,
+  pub idx: u64,
+  pub len: u64,
+  pub out_len: u64,
 
   pub info: Vec<GlyphInfo>,
   pub pos: Vec<GlyphPosition>,
 
-  pub context: [[Codepoint; CONTEXT_LENGTH]; 2],
-  pub context_len: [usize; 2],
+  pub context: [[Codepoint; 5]; 2],
+  pub context_len: [u64; 2],
 
   pub(crate) digest: hb_set_digest_t,
   pub(crate) glyph_set: U32Set,
@@ -541,37 +601,41 @@ pub struct hb_buffer_t {
   pub allocated_var_bits: u8,
   pub serial: u8,
   pub scratch_flags: hb_buffer_scratch_flags_t,
-  /// Maximum allowed len.
-  pub max_len: usize,
-  /// Maximum allowed operations.
+  #[doc = " Maximum allowed len."]
+  pub max_len: u64,
+  #[doc = " Maximum allowed operations."]
   pub max_ops: i32,
 }
 
 impl hb_buffer_t {
-  pub const MAX_LEN_FACTOR: usize = 256;
-  pub const MAX_LEN_MIN: usize = 65536;
+  pub const MAX_LEN_FACTOR: u64 = 256;
+  pub const MAX_LEN_MIN: u64 = 65536;
 
-  pub const MAX_LEN_DEFAULT: usize = 0x3FFF_FFFF;
+  pub const MAX_LEN_DEFAULT: u64 = 0x3FFF_FFFF;
 
   pub const MAX_OPS_FACTOR: i32 = 4096;
   pub const MAX_OPS_MIN: i32 = 65536;
 
   pub const MAX_OPS_DEFAULT: i32 = 0x1FFF_FFFF;
 
-  pub(crate) fn state(&self) -> BufferState {
-    self.state
+  #[must_use]
+  pub(crate) fn state(&self) -> core::result::Result<BufferState, Never> {
+    Ok(self.state)
   }
 
-  pub(crate) fn record_limit(&mut self, limit: BufferLimit) {
+  pub(crate) fn record_limit(&mut self, limit: BufferLimit) -> core::result::Result<(), Never> {
     match self.state {
       BufferState::Ready => self.state = BufferState::Failed(limit),
       BufferState::Failed(_) => {}
-    }
+    };
+
+    Ok(())
   }
 
-  /// Creates a new `Buffer`.
-  pub fn new() -> Self {
-    hb_buffer_t {
+  #[doc = " Creates a new `Buffer`."]
+  #[must_use]
+  pub fn new() -> core::result::Result<Self, Never> {
+    Ok(hb_buffer_t {
       flags: BufferFlags::empty(),
       cluster_level: HB_BUFFER_CLUSTER_LEVEL_DEFAULT,
       invisible: None,
@@ -583,149 +647,195 @@ impl hb_buffer_t {
       script: None,
       language: None,
       state: BufferState::Ready,
-      have_output: false,
-      have_positions: false,
+      storage: BufferStorage::Input,
       idx: 0,
       len: 0,
       out_len: 0,
       info: Vec::new(),
       pos: Vec::new(),
-      have_separate_output: false,
       allocated_var_bits: 0,
       serial: 0,
       context: Default::default(),
       context_len: [0, 0],
-      digest: hb_set_digest_t::new(),
+      digest: ({
+        let Ok(explicit_value) = hb_set_digest_t::new();
+        explicit_value
+      }),
       glyph_set: U32Set::default(),
-    }
+    })
   }
 
   #[inline]
-  pub fn allocate_var(&mut self, shape: buffer_var_shape) {
-    let bits = shape.bits();
-    debug_assert_eq!(
-      self.allocated_var_bits & bits,
-      0,
-      "Variable already allocated"
-    );
-    self.allocated_var_bits |= bits;
-  }
-
-  #[inline]
-  pub fn try_allocate_var(&mut self, shape: buffer_var_shape) -> VariableAllocation {
-    let bits = shape.bits();
-    match self.allocated_var_bits & bits != 0 {
-      true => {
-        return VariableAllocation::Occupied;
+  pub fn allocate_var(
+    &mut self,
+    GlyphStorage(bits): GlyphStorage,
+  ) -> core::result::Result<(), Never> {
+    match Equality::from(self.allocated_var_bits & bits == 0) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return self.record_limit(BufferLimit::StorageConflict);
       }
-      false => {}
     }
+
     self.allocated_var_bits |= bits;
-    VariableAllocation::Allocated
+
+    Ok(())
   }
 
   #[inline]
-  pub fn deallocate_var(&mut self, shape: buffer_var_shape) {
-    let bits = shape.bits();
-    debug_assert_eq!(
-      self.allocated_var_bits & bits,
-      bits,
-      "Deallocating unallocated var"
-    );
+  pub fn try_allocate_var(
+    &mut self,
+    GlyphStorage(bits): GlyphStorage,
+  ) -> core::result::Result<VariableAllocation, Never> {
+    match Equality::from(self.allocated_var_bits & bits == 0) {
+      Equality::Unequal => {
+        return Ok(VariableAllocation::Occupied);
+      }
+      Equality::Equal => {}
+    }
+
+    self.allocated_var_bits |= bits;
+
+    Ok(VariableAllocation::Allocated)
+  }
+
+  #[inline]
+  pub fn deallocate_var(
+    &mut self,
+    GlyphStorage(bits): GlyphStorage,
+  ) -> core::result::Result<(), Never> {
+    match Equality::from(self.allocated_var_bits & bits == bits) {
+      Equality::Equal => {}
+      Equality::Unequal => {
+        return self.record_limit(BufferLimit::StorageConflict);
+      }
+    }
+
     self.allocated_var_bits &= !bits;
+
+    Ok(())
   }
 
   #[inline]
-  pub fn assert_var(&self, shape: buffer_var_shape) {
-    let bits = shape.bits();
-    debug_assert_eq!(
-      self.allocated_var_bits & bits,
-      bits,
-      "Variable not allocated"
-    );
-  }
-
-  #[inline]
-  pub fn info_slice_mut(&mut self) -> &mut [GlyphInfo] {
-    &mut self.info[..self.len]
-  }
-
-  #[inline]
-  pub fn out_info(&self) -> &[GlyphInfo] {
-    match self.have_separate_output {
-      true => bytemuck::cast_slice(self.pos.as_slice()),
-      false => &self.info,
+  pub fn assert_var(
+    &mut self,
+    GlyphStorage(bits): GlyphStorage,
+  ) -> core::result::Result<(), Never> {
+    match Equality::from(self.allocated_var_bits & bits == bits) {
+      Equality::Equal => Ok(()),
+      Equality::Unequal => self.record_limit(BufferLimit::StorageConflict),
     }
   }
 
   #[inline]
-  pub fn out_info_mut(&mut self) -> &mut [GlyphInfo] {
-    match self.have_separate_output {
-      true => bytemuck::cast_slice_mut(self.pos.as_mut_slice()),
-      false => &mut self.info,
+  pub fn info_slice_mut(&mut self) -> Result<&mut [GlyphInfo], BufferLimit> {
+    let Ok(range) = console_core_number_conversion::indices_to(..self.len);
+    self.info.get_mut(range).ok_or(BufferLimit::GlyphIndex)
+  }
+
+  #[inline]
+  #[must_use]
+  pub fn out_info(&self) -> core::result::Result<&[GlyphInfo], Never> {
+    Ok(
+      match Flag::from(matches!(self.storage, BufferStorage::SeparateOutput)) {
+        Flag::Set => bytemuck::cast_slice(self.pos.as_slice()),
+        Flag::Clear => &self.info,
+      },
+    )
+  }
+
+  #[inline]
+  pub fn out_info_mut(&mut self) -> core::result::Result<&mut [GlyphInfo], Never> {
+    Ok(
+      match Flag::from(matches!(self.storage, BufferStorage::SeparateOutput)) {
+        Flag::Set => bytemuck::cast_slice_mut(self.pos.as_mut_slice()),
+        Flag::Clear => &mut self.info,
+      },
+    )
+  }
+
+  #[inline]
+  fn set_out_info(&mut self, i: u64, info: GlyphInfo) -> core::result::Result<(), Never> {
+    let Ok(output) = self.out_info_mut();
+
+    match output.font_record_mut(i) {
+      Ok(slot) => *slot = info,
+      Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
     }
+
+    Ok(())
   }
 
   #[inline]
-  fn set_out_info(&mut self, i: usize, info: GlyphInfo) {
-    self.out_info_mut()[i] = info;
+  pub fn cur(&self, i: u64) -> Result<&GlyphInfo, BufferLimit> {
+    let Ok(index) = console_core_number_conversion::index(self.idx.saturating_add(i));
+    self.info.get(index).ok_or(BufferLimit::GlyphIndex)
   }
 
   #[inline]
-  pub fn cur(&self, i: usize) -> &GlyphInfo {
-    &self.info[self.idx + i]
+  pub fn cur_mut(&mut self, i: u64) -> Result<&mut GlyphInfo, BufferLimit> {
+    let Ok(index) = console_core_number_conversion::index(self.idx.saturating_add(i));
+    self.info.get_mut(index).ok_or(BufferLimit::GlyphIndex)
   }
 
   #[inline]
-  pub fn cur_mut(&mut self, i: usize) -> &mut GlyphInfo {
-    let idx = self.idx + i;
-    &mut self.info[idx]
+  pub fn cur_pos_mut(&mut self) -> Result<&mut GlyphPosition, BufferLimit> {
+    let Ok(index) = console_core_number_conversion::index(self.idx);
+    self.pos.get_mut(index).ok_or(BufferLimit::GlyphIndex)
   }
 
   #[inline]
-  pub fn cur_pos_mut(&mut self) -> &mut GlyphPosition {
-    let i = self.idx;
-    &mut self.pos[i]
+  pub fn prev(&self) -> Result<&GlyphInfo, BufferLimit> {
+    let Ok(range) = console_core_number_conversion::indices_to(..self.out_len);
+    let Ok(output) = self.out_info();
+    output
+      .get(range)
+      .and_then(|glyphs| glyphs.last())
+      .ok_or(BufferLimit::GlyphIndex)
   }
 
   #[inline]
-  pub fn prev(&self) -> &GlyphInfo {
-    let idx = self.out_len.saturating_sub(1);
-    &self.out_info()[idx]
+  pub fn prev_mut(&mut self) -> Result<&mut GlyphInfo, BufferLimit> {
+    let Ok(range) = console_core_number_conversion::indices_to(..self.out_len);
+    let Ok(output) = self.out_info_mut();
+    output
+      .get_mut(range)
+      .and_then(|glyphs| glyphs.last_mut())
+      .ok_or(BufferLimit::GlyphIndex)
   }
 
-  #[inline]
-  pub fn prev_mut(&mut self) -> &mut GlyphInfo {
-    let idx = self.out_len.saturating_sub(1);
-    &mut self.out_info_mut()[idx]
+  pub fn update_digest(&mut self) -> core::result::Result<(), Never> {
+    self.digest = {
+      let Ok(explicit_value) = hb_set_digest_t::new();
+      explicit_value
+    };
+    let Ok(()) = self.digest.add_array(self.info.iter().map(|i| i.glyph_id));
+
+    Ok(())
   }
 
-  pub fn update_digest(&mut self) {
-    self.digest = hb_set_digest_t::new();
-    self.digest.add_array(self.info.iter().map(|i| i.glyph_id));
-  }
-  pub fn update_glyph_set(&mut self) {
-    self.glyph_set.clear();
-    self
+  pub fn update_glyph_set(&mut self) -> core::result::Result<(), Never> {
+    let ::core::result::Result::Ok(()) = self.glyph_set.clear();
+    let ::core::result::Result::Ok(()) = self
       .glyph_set
       .extend_unsorted(self.info.iter().map(|i| i.glyph_id));
+
+    Ok(())
   }
 
-  fn clear(&mut self) {
+  fn clear(&mut self) -> core::result::Result<(), Never> {
     self.direction = Direction::Invalid;
     self.script = None;
     self.language = None;
 
     self.state = BufferState::Ready;
-    self.have_output = false;
-    self.have_positions = false;
+    self.storage = BufferStorage::Input;
 
     self.idx = 0;
     self.info.clear();
     self.pos.clear();
     self.len = 0;
     self.out_len = 0;
-    self.have_separate_output = false;
 
     self.context = Default::default();
     self.context_len = [0, 0];
@@ -734,152 +844,223 @@ impl hb_buffer_t {
     self.scratch_flags = HB_BUFFER_SCRATCH_FLAG_DEFAULT;
     self.cluster_level = HB_BUFFER_CLUSTER_LEVEL_DEFAULT;
     self.not_found_variation_selector = None;
+
+    Ok(())
   }
 
   #[inline]
-  pub fn backtrack_len(&self) -> usize {
-    match self.have_output {
-      true => self.out_len,
-      false => self.idx,
-    }
+  #[must_use]
+  pub fn backtrack_len(&self) -> core::result::Result<u64, Never> {
+    Ok(
+      match Flag::from(matches!(
+        self.storage,
+        BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+      )) {
+        Flag::Set => self.out_len,
+        Flag::Clear => self.idx,
+      },
+    )
   }
 
   #[inline]
-  pub fn lookahead_len(&self) -> usize {
-    self.len - self.idx
+  #[must_use]
+  pub fn lookahead_len(&self) -> core::result::Result<u64, Never> {
+    Ok(self.len.wrapping_sub(self.idx))
   }
 
   #[inline]
-  fn next_serial(&mut self) -> u8 {
+  fn next_serial(&mut self) -> core::result::Result<u8, Never> {
     self.serial = self.serial.wrapping_add(1);
 
-    match self.serial == 0 {
-      true => {
-        self.serial += 1;
+    match self.serial {
+      0 => {
+        self.serial = u8::wrapping_add(self.serial, 1);
       }
-      false => {}
+      _ => {}
     }
 
-    self.serial
+    Ok(self.serial)
   }
 
-  fn add(&mut self, codepoint: u32, cluster: u32) {
-    match self.ensure(self.len + 1) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  fn add(
+    &mut self,
+    crate::arguments::ClusterInput { codepoint, cluster }: crate::arguments::ClusterInput,
+  ) -> core::result::Result<(), Never> {
+    match self.ensure(self.len.wrapping_add(1)) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
-    self.info[self.len] = GlyphInfo {
+
+    *match self.info.font_record_mut(self.len) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    } = GlyphInfo {
       glyph_id: codepoint,
       cluster,
       ..GlyphInfo::default()
     };
-    self.len += 1;
+    self.len = self.len.wrapping_add(1);
+
+    Ok(())
   }
 
   #[inline]
-  pub fn reverse(&mut self) {
-    match self.is_empty() {
-      true => {
-        return;
-      }
-      false => {}
+  pub fn reverse(&mut self) -> core::result::Result<(), Never> {
+    let Ok(is_empty) = self.is_empty();
+
+    match is_empty {
+      crate::explicit_answers::Emptiness::Empty => return Ok(()),
+      crate::explicit_answers::Emptiness::NonEmpty => {}
     }
 
-    self.reverse_range(0, self.len);
+    let Ok(()) = self.reverse_range(0..self.len);
+
+    Ok(())
   }
 
-  pub fn reverse_range(&mut self, start: usize, end: usize) {
-    match end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
+  pub fn reverse_range(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match LowerBound::from(end.wrapping_sub(start) < 2) {
+      LowerBound::Below => return Ok(()),
+      LowerBound::NotBelow => {}
     }
 
-    self.info[start..end].reverse();
-    match self.have_positions {
-      true => {
-        self.pos[start..end].reverse();
+    let Ok(indices) = console_core_number_conversion::indices(start..end);
+    (*match self.info.get_mut(indices) {
+      Some(element) => element,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    })
+    .reverse();
+
+    match Flag::from(matches!(self.storage, BufferStorage::Positions)) {
+      Flag::Set => {
+        (*match self.pos.get_mut({
+          let Ok(range) = console_core_number_conversion::indices(start..end);
+          range
+        }) {
+          Some(element) => element,
+          None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        })
+        .reverse();
       }
-      false => {}
+      Flag::Clear => {}
     }
+
+    Ok(())
   }
 
-  pub fn reverse_groups<F>(&mut self, group: F, merge_clusters: bool)
+  pub fn reverse_groups<F>(
+    &mut self,
+    group: F,
+    cluster_merge: crate::explicit_answers::ClusterMerge,
+  ) -> core::result::Result<(), Never>
   where
     F: Fn(&GlyphInfo, &GlyphInfo) -> bool,
   {
-    match self.is_empty() {
-      true => {
-        return;
-      }
-      false => {}
+    let merge_clusters = matches!(cluster_merge, crate::explicit_answers::ClusterMerge::Merge);
+
+    let Ok(is_empty) = self.is_empty();
+
+    match is_empty {
+      crate::explicit_answers::Emptiness::Empty => return Ok(()),
+      crate::explicit_answers::Emptiness::NonEmpty => {}
     }
 
     let mut start = 0;
     let mut i = 1;
 
-    while i < self.len {
-      match !group(&self.info[i - 1], &self.info[i]) {
-        true => {
-          match merge_clusters {
-            true => {
-              self.merge_clusters(start, i);
+    let i_steps = i..self.len;
+
+    for _i_step in i_steps {
+      match PatternMatch::from(group(
+        match self.info.font_record(u64::wrapping_sub(i, 1)) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        },
+        match self.info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        },
+      )) {
+        PatternMatch::Mismatched => {
+          match Flag::from(merge_clusters) {
+            Flag::Set => {
+              let Ok(()) = self.merge_clusters(start..i);
             }
-            false => {}
+            Flag::Clear => {}
           }
 
-          self.reverse_range(start, i);
+          let Ok(()) = self.reverse_range(start..i);
           start = i;
         }
-        false => {}
+        PatternMatch::Matched => {}
       }
 
-      i += 1;
+      i = u64::wrapping_add(i, 1);
     }
 
-    match merge_clusters {
-      true => {
-        self.merge_clusters(start, i);
+    match Flag::from(merge_clusters) {
+      Flag::Set => {
+        let Ok(()) = self.merge_clusters(start..i);
       }
-      false => {}
+      Flag::Clear => {}
     }
 
-    self.reverse_range(start, i);
+    let Ok(()) = self.reverse_range(start..i);
 
-    self.reverse();
+    let Ok(()) = self.reverse();
+
+    Ok(())
   }
 
-  pub fn group_end<F>(&self, mut start: usize, group: F) -> usize
-  where
-    F: Fn(&GlyphInfo, &GlyphInfo) -> bool,
-  {
-    start += 1;
+  #[must_use]
+  pub fn take_grapheme(&self, cursor: &mut u64) -> Result<Option<core::ops::Range<u64>>, Never> {
+    let start = *cursor;
+    let Ok(range) = console_core_number_conversion::indices(start..self.len);
+    let remaining = match self.info.get(range) {
+      Some([_, rest @ ..]) => rest,
+      Some([]) | None => return Ok(None),
+    };
 
-    while start < self.len && group(&self.info[start - 1], &self.info[start]) {
-      start += 1;
+    let mut end = start.saturating_add(1);
+
+    for next in remaining {
+      match next.is_continuation() {
+        Ok(crate::explicit_answers::ContinuationClass::Continuation) => {
+          end = end.saturating_add(1)
+        }
+        Ok(crate::explicit_answers::ContinuationClass::Other) => break,
+      }
     }
 
-    start
+    *cursor = end;
+    Ok(Some(start..end))
   }
 
   #[inline]
-  fn reset_clusters(&mut self) {
+  fn reset_clusters(&mut self) -> core::result::Result<(), Never> {
     for (i, info) in self.info.iter_mut().enumerate() {
-      info.cluster = ({
+      info.cluster = {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
         migrated_value
-      });
+      };
     }
+
+    Ok(())
   }
 
-  pub fn guess_segment_properties(&mut self) {
-    match self.script.is_none() {
-      true => {
+  pub fn guess_segment_properties(&mut self) -> core::result::Result<(), Never> {
+    match crate::explicit_answers::Presence::from(self.script.is_some()) {
+      crate::explicit_answers::Presence::Absent => {
         for info in &self.info {
-          match info.as_codepoint().script() {
+          match ({
+            let Ok(explicit_value) = info.as_codepoint();
+            explicit_value
+          })
+          .script()
+          {
             script::COMMON | script::INHERITED | script::UNKNOWN => {}
             s => {
               self.script = Some(s);
@@ -888,741 +1069,1223 @@ impl hb_buffer_t {
           }
         }
       }
-      false => {}
+      crate::explicit_answers::Presence::Present => {}
     }
 
-    match self.direction == Direction::Invalid {
-      true => {
+    match Equality::from(self.direction == Direction::Invalid) {
+      Equality::Equal => {
         match self.script {
           Some(script) => {
-            self.direction = Direction::from_script(script).unwrap_or_default();
+            self.direction = match Direction::from_script(script) {
+              Ok(Some(found_value)) => found_value,
+              Ok(None) => Default::default(),
+            };
           }
           None => {}
         }
 
-        match self.direction == Direction::Invalid {
-          true => {
+        match Equality::from(self.direction == Direction::Invalid) {
+          Equality::Equal => {
             self.direction = Direction::LeftToRight;
           }
-          false => {}
+          Equality::Unequal => {}
         }
       }
-      false => {}
+      Equality::Unequal => {}
     }
+
+    Ok(())
   }
 
-  pub fn sync(&mut self) {
-    debug_assert!(self.have_output);
-    debug_assert!(self.idx <= self.len);
+  pub fn sync(&mut self) -> core::result::Result<(), Never> {
+    match Requirements::from(matches!(
+      self.storage,
+      BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+    )) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        return self.record_limit(BufferLimit::StorageConflict);
+      }
+    }
+
+    match Requirements::from(self.idx <= self.len) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        return self.record_limit(BufferLimit::GlyphIndex);
+      }
+    }
 
     match self.state {
       BufferState::Failed(_) => {
-        self.have_output = false;
+        self.storage = BufferStorage::Input;
         self.out_len = 0;
         self.idx = 0;
-        return;
+        return Ok(());
       }
       BufferState::Ready => {}
     }
 
-    self.next_glyphs(self.len - self.idx);
+    let Ok(()) = self.next_glyphs(self.len.wrapping_sub(self.idx));
 
-    match self.have_separate_output {
-      true => {
+    match Flag::from(matches!(self.storage, BufferStorage::SeparateOutput)) {
+      Flag::Set => {
         let info: Vec<GlyphPosition> = bytemuck::cast_vec(core::mem::take(&mut self.info));
         let pos: Vec<GlyphInfo> = bytemuck::cast_vec(core::mem::take(&mut self.pos));
         self.pos = info;
         self.info = pos;
-        self.have_separate_output = false;
       }
-      false => {}
+      Flag::Clear => {}
     }
 
     self.len = self.out_len;
 
-    self.have_output = false;
+    self.storage = BufferStorage::Input;
     self.out_len = 0;
     self.idx = 0;
+
+    Ok(())
   }
 
-  pub fn clear_output(&mut self) {
-    self.have_output = true;
-    self.have_positions = false;
+  pub fn clear_output(&mut self) -> core::result::Result<(), Never> {
+    self.storage = BufferStorage::InPlaceOutput;
 
     self.idx = 0;
     self.out_len = 0;
-    self.have_separate_output = false;
+
+    Ok(())
   }
 
-  pub fn clear_positions(&mut self) {
-    self.have_output = false;
-    self.have_positions = true;
+  pub fn clear_positions(&mut self) -> core::result::Result<(), Never> {
+    self.storage = BufferStorage::Positions;
 
     self.out_len = 0;
-    self.have_separate_output = false;
 
     for pos in &mut self.pos {
       *pos = GlyphPosition::default();
     }
+
+    Ok(())
   }
 
-  pub fn replace_glyphs(&mut self, num_in: usize, num_out: usize, glyph_data: &[u32]) {
-    match self.make_room_for(num_in, num_out) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  pub fn replace_glyphs(
+    &mut self,
+    crate::arguments::GlyphCounts { num_in, num_out }: crate::arguments::GlyphCounts,
+    glyph_data: &[u32],
+  ) -> core::result::Result<(), Never> {
+    match self.make_room_for(crate::arguments::GlyphCounts { num_in, num_out }) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
 
-    debug_assert!(self.idx + num_in <= self.len);
-
-    self.merge_clusters(self.idx, self.idx + num_in);
-
-    let orig_info = self.info[self.idx];
-    for i in 0..num_out {
-      let ii = self.out_len + i;
-      self.set_out_info(ii, orig_info);
-      self.out_info_mut()[ii].glyph_id = glyph_data[i];
+    match Requirements::from(num_in <= self.len.saturating_sub(self.idx)) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        return self.record_limit(BufferLimit::GlyphIndex);
+      }
     }
 
-    self.idx += num_in;
-    self.out_len += num_out;
+    let Ok(()) = self.merge_clusters(self.idx..self.idx.wrapping_add(num_in));
+
+    let orig_info = *match self.info.font_record(self.idx) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+
+    let Ok(indices_to) = console_core_number_conversion::indices_to(..num_out);
+    let replacement = match glyph_data.get(indices_to) {
+      Some(glyphs) => glyphs,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+
+    for (offset, &glyph_id) in replacement.iter().enumerate() {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(offset);
+      let Ok(()) = self.set_out_info(
+        self.out_len.wrapping_add(fixed_index),
+        GlyphInfo {
+          glyph_id,
+          ..orig_info
+        },
+      );
+    }
+
+    self.idx = self.idx.wrapping_add(num_in);
+    self.out_len = self.out_len.wrapping_add(num_out);
+
+    Ok(())
   }
 
-  pub fn replace_glyph(&mut self, glyph_index: u32) {
-    match self.have_separate_output || self.out_len != self.idx {
-      true => {
-        match self.make_room_for(1, 1) {
-          Err(_limit_recorded_in_buffer) => {
-            return;
-          }
+  pub fn replace_glyph(&mut self, glyph_index: u32) -> core::result::Result<(), Never> {
+    match Alternatives::from(
+      matches!(self.storage, BufferStorage::SeparateOutput) || self.out_len != self.idx,
+    ) {
+      Alternatives::Any => {
+        match self.make_room_for(crate::arguments::GlyphCounts {
+          num_in: 1,
+          num_out: 1,
+        }) {
+          Err(_limit_recorded_in_buffer) => return Ok(()),
           Ok(()) => {}
         }
 
-        self.set_out_info(self.out_len, self.info[self.idx]);
+        let Ok(()) = self.set_out_info(
+          self.out_len,
+          *match self.info.font_record(self.idx) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          },
+        );
       }
-      false => {}
+      Alternatives::None => {}
     }
 
     let out_len = self.out_len;
-    self.out_info_mut()[out_len].glyph_id = glyph_index;
+    let Ok(position) = console_core_number_conversion::index(out_len);
+    let Ok(output) = self.out_info_mut();
 
-    self.idx += 1;
-    self.out_len += 1;
+    match output.get_mut(position) {
+      Some(glyph) => glyph.glyph_id = glyph_index,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    }
+
+    self.idx = self.idx.wrapping_add(1);
+    self.out_len = self.out_len.wrapping_add(1);
+
+    Ok(())
   }
 
-  pub fn output_glyph(&mut self, glyph_index: u32) {
-    match self.make_room_for(0, 1) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  pub fn output_glyph(&mut self, glyph_index: u32) -> core::result::Result<(), Never> {
+    match self.make_room_for(crate::arguments::GlyphCounts {
+      num_in: 0,
+      num_out: 1,
+    }) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
 
-    match self.idx == self.len && self.out_len == 0 {
-      true => {
-        return;
-      }
-      false => {}
+    match Requirements::from(self.idx == self.len && self.out_len == 0) {
+      Requirements::Met => return Ok(()),
+      Requirements::Unmet => {}
     }
 
     let out_len = self.out_len;
-    match self.idx < self.len {
-      true => {
-        self.set_out_info(out_len, self.info[self.idx]);
+
+    match LowerBound::from(self.idx < self.len) {
+      LowerBound::Below => {
+        let Ok(()) = self.set_out_info(
+          out_len,
+          *match self.info.font_record(self.idx) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          },
+        );
       }
-      false => {
-        let info = self.out_info()[out_len - 1];
-        self.set_out_info(out_len, info);
+      LowerBound::NotBelow => {
+        let info = *match ({
+          let Ok(explicit_value) = self.out_info();
+          explicit_value
+        })
+        .get({
+          let Ok(position) = console_core_number_conversion::index(out_len.wrapping_sub(1));
+          position
+        }) {
+          Some(item) => item,
+          None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        };
+        let Ok(()) = self.set_out_info(out_len, info);
       }
     }
 
-    self.out_info_mut()[out_len].glyph_id = glyph_index;
+    let Ok(position) = console_core_number_conversion::index(out_len);
+    let Ok(output) = self.out_info_mut();
 
-    self.out_len += 1;
+    match output.get_mut(position) {
+      Some(glyph) => glyph.glyph_id = glyph_index,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    }
+
+    self.out_len = self.out_len.wrapping_add(1);
+
+    Ok(())
   }
 
-  pub fn output_info(&mut self, glyph_info: GlyphInfo) {
-    match self.make_room_for(0, 1) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  pub fn output_info(&mut self, glyph_info: GlyphInfo) -> core::result::Result<(), Never> {
+    match self.make_room_for(crate::arguments::GlyphCounts {
+      num_in: 0,
+      num_out: 1,
+    }) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
 
-    self.set_out_info(self.out_len, glyph_info);
-    self.out_len += 1;
+    let Ok(()) = self.set_out_info(self.out_len, glyph_info);
+    self.out_len = self.out_len.wrapping_add(1);
+
+    Ok(())
   }
 
-  /// Copies glyph at idx to output but doesn't advance idx.
-  pub fn copy_glyph(&mut self) {
-    match self.make_room_for(0, 1) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  #[doc = " Copies glyph at idx to output but doesn't advance idx."]
+  pub fn copy_glyph(&mut self) -> core::result::Result<(), Never> {
+    match self.make_room_for(crate::arguments::GlyphCounts {
+      num_in: 0,
+      num_out: 1,
+    }) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
 
-    self.set_out_info(self.out_len, self.info[self.idx]);
-    self.out_len += 1;
+    let Ok(()) = self.set_out_info(
+      self.out_len,
+      *match self.info.font_record(self.idx) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+      },
+    );
+    self.out_len = self.out_len.wrapping_add(1);
+
+    Ok(())
   }
 
-  /// Copies glyph at idx to output and advance idx.
-  ///
-  /// If there's no output, just advance idx.
+  #[doc = " Copies glyph at idx to output and advance idx."]
+  #[doc = ""]
+  #[doc = " If there's no output, just advance idx."]
   #[inline(always)]
-  pub fn next_glyph(&mut self) {
-    match self.have_output {
-      true => {
-        match self.have_separate_output || self.out_len != self.idx {
-          true => {
-            match self.ensure(self.out_len + 1) {
-              Err(_limit_recorded_in_buffer) => {
-                return;
-              }
-              Ok(()) => {}
-            }
+  pub fn next_glyph(&mut self) -> core::result::Result<(), Never> {
+    self.next_glyphs(1)
+  }
 
-            let i = self.out_len;
-            self.out_info_mut()[i] = self.info[self.idx];
-          }
-          false => {}
+  #[inline]
+  pub fn next_glyphs(&mut self, n: u64) -> core::result::Result<(), Never> {
+    match self.storage {
+      BufferStorage::Input | BufferStorage::Positions => {}
+      BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput => {
+        let copy =
+          matches!(self.storage, BufferStorage::SeparateOutput) || self.out_len != self.idx;
+
+        match Flag::from(copy) {
+          Flag::Set => match self.copy_next_glyphs(n) {
+            Ok(()) => {}
+            Err(limit) => return self.record_limit(limit),
+          },
+          Flag::Clear => {}
         }
 
-        self.out_len += 1;
+        self.out_len = self.out_len.wrapping_add(n);
       }
-      false => {}
     }
 
-    self.idx += 1;
+    self.idx = self.idx.wrapping_add(n);
+
+    Ok(())
   }
 
-  /// Copies n glyphs at idx to output and advance idx.
-  ///
-  /// If there's no output, just advance idx.
-  pub fn next_glyphs(&mut self, n: usize) {
-    match self.have_output {
-      true => {
-        match self.have_separate_output || self.out_len != self.idx {
-          true => {
-            match self.ensure(self.out_len + n) {
-              Err(_limit_recorded_in_buffer) => {
-                return;
-              }
-              Ok(()) => {}
-            }
+  fn copy_next_glyphs(&mut self, n: u64) -> Result<(), BufferLimit> {
+    self.ensure(self.out_len.wrapping_add(n))?;
 
-            for i in 0..n {
-              self.set_out_info(self.out_len + i, self.info[self.idx + i]);
-            }
-          }
-          false => {}
-        }
-
-        self.out_len += n;
-      }
-      false => {}
+    for i in 0..n {
+      let glyph = self.cur(i)?;
+      let Ok(()) = self.set_out_info(self.out_len.wrapping_add(i), *glyph);
     }
 
-    self.idx += n;
+    Ok(())
   }
 
-  /// Advance idx without copying to output.
-  pub fn skip_glyph(&mut self) {
-    self.idx += 1;
+  #[doc = " Advance idx without copying to output."]
+  pub fn skip_glyph(&mut self) -> core::result::Result<(), Never> {
+    self.idx = self.idx.wrapping_add(1);
+
+    Ok(())
   }
 
-  pub fn reset_masks(&mut self, mask: hb_mask_t) {
-    for info in &mut self.info[..self.len] {
+  pub fn reset_masks(&mut self, mask: hb_mask_t) -> core::result::Result<(), Never> {
+    for info in match self.info.get_mut({
+      let Ok(range) = console_core_number_conversion::indices_to(..self.len);
+      range
+    }) {
+      Some(element) => element,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    } {
       info.mask = mask;
     }
+
+    Ok(())
   }
 
   pub fn set_masks(
     &mut self,
-    mut value: hb_mask_t,
-    mask: hb_mask_t,
-    cluster_start: u32,
-    cluster_end: u32,
-  ) {
-    match mask == 0 {
-      true => {
-        return;
-      }
-      false => {}
+    crate::arguments::MaskUpdate { mut value, mask }: crate::arguments::MaskUpdate,
+    core::ops::Range {
+      start: cluster_start,
+      end: cluster_end,
+    }: core::ops::Range<u32>,
+  ) -> core::result::Result<(), Never> {
+    match Equality::from(mask == 0) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
     }
 
     let not_mask = !mask;
     value &= mask;
 
-    self.max_ops -= ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(self.len);
-      migrated_value
-    });
-    match self.max_ops < 0 {
-      true => {
-        self.record_limit(BufferLimit::Operations);
+    {
+      let Ok(amount) = console_core_number_conversion::wrapped::<_, i32>(self.len);
+      self.max_ops = i32::wrapping_sub(self.max_ops, amount);
+    };
+
+    match LowerBound::from(self.max_ops < 0) {
+      LowerBound::Below => {
+        let Ok(()) = self.record_limit(BufferLimit::Operations);
       }
-      false => {}
+      LowerBound::NotBelow => {}
     }
 
-    match cluster_start == 0 && cluster_end == u32::MAX {
-      true => {
-        for info in &mut self.info[..self.len] {
+    match Requirements::from(
+      cluster_start == 0 && cluster_end == crate::hb::common::HB_FEATURE_GLOBAL_END,
+    ) {
+      Requirements::Met => {
+        for info in match self.info.get_mut({
+          let Ok(range) = console_core_number_conversion::indices_to(..self.len);
+          range
+        }) {
+          Some(element) => element,
+          None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        } {
           info.mask = (info.mask & not_mask) | value;
         }
 
-        return;
+        return Ok(());
       }
-      false => {}
+      Requirements::Unmet => {}
     }
 
-    for info in &mut self.info[..self.len] {
-      match cluster_start <= info.cluster && info.cluster < cluster_end {
-        true => {
+    for info in match self.info.get_mut({
+      let Ok(range) = console_core_number_conversion::indices_to(..self.len);
+      range
+    }) {
+      Some(element) => element,
+      None => return self.record_limit(crate::BufferLimit::GlyphIndex),
+    } {
+      match Requirements::from(cluster_start <= info.cluster && info.cluster < cluster_end) {
+        Requirements::Met => {
           info.mask = (info.mask & not_mask) | value;
         }
-        false => {}
+        Requirements::Unmet => {}
       }
     }
+
+    Ok(())
   }
 
   #[inline(always)]
-  pub fn merge_clusters(&mut self, start: usize, end: usize) {
-    match end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
+  pub fn merge_clusters(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match LowerBound::from(end.wrapping_sub(start) < 2) {
+      LowerBound::Below => return Ok(()),
+      LowerBound::NotBelow => {}
     }
 
-    match !BufferClusterLevel::new(self.cluster_level).is_monotone() {
-      true => {
-        self.unsafe_to_break(Some(start), Some(end));
-        return;
+    let Ok(is_monotone) = ({
+      let Ok(explicit_value) = BufferClusterLevel::new(self.cluster_level);
+      explicit_value
+    })
+    .is_monotone();
+
+    match is_monotone {
+      MonotoneClass::Other => {
+        let Ok(()) = self.unsafe_to_break(Some(start), Some(end));
+        return Ok(());
       }
-      false => {}
+      MonotoneClass::Monotone => {}
     }
 
-    self.merge_clusters_impl(start, end);
+    let Ok(()) = self.merge_clusters_impl(start..end);
+
+    Ok(())
   }
 
-  fn merge_clusters_impl(&mut self, mut start: usize, mut end: usize) {
-    self.max_ops -= ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>((end - start));
-      migrated_value
-    });
-    match self.max_ops < 0 {
-      true => {
-        self.record_limit(BufferLimit::Operations);
+  fn merge_clusters_impl(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match self.merge_clusters_impl_checked(core::ops::Range { start, end }) {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn merge_clusters_impl_checked(
+    &mut self,
+    core::ops::Range { mut start, mut end }: core::ops::Range<u64>,
+  ) -> Result<(), crate::BufferLimit> {
+    let Ok(amount) = console_core_number_conversion::wrapped::<_, i32>(end.wrapping_sub(start));
+    self.max_ops = i32::wrapping_sub(self.max_ops, amount);
+
+    match LowerBound::from(self.max_ops < 0) {
+      LowerBound::Below => {
+        let Ok(()) = self.record_limit(BufferLimit::Operations);
       }
-      false => {}
+      LowerBound::NotBelow => {}
     }
 
-    let cluster = self.info[start..end]
+    let Ok(indices) = console_core_number_conversion::indices(start..end);
+    let glyphs = self
+      .info
+      .get(indices)
+      .ok_or(crate::BufferLimit::GlyphIndex)?;
+    let cluster = glyphs
       .iter()
       .map(|info| info.cluster)
       .min()
-      .unwrap();
+      .ok_or(BufferLimit::GlyphIndex)?;
 
-    match cluster != self.info[end - 1].cluster {
-      true => {
-        while end < self.len && self.info[end - 1].cluster == self.info[end].cluster {
-          end += 1;
-        }
-      }
-      false => {}
-    }
+    let glyph = self.info.glyph_record(end.wrapping_sub(1))?;
 
-    match cluster != self.info[start].cluster {
-      true => {
-        while self.idx < start && self.info[start - 1].cluster == self.info[start].cluster {
-          start -= 1;
-        }
-      }
-      false => {}
-    }
+    match Equality::from(cluster == glyph.cluster) {
+      Equality::Unequal => {
+        let end_steps = end..self.len;
 
-    match self.idx == start && self.info[start].cluster != cluster {
-      true => {
-        let mut i = self.out_len;
-        while i != 0 && self.out_info()[i - 1].cluster == self.info[start].cluster {
-          Self::set_cluster(&mut self.out_info_mut()[i - 1], cluster, 0);
-          i -= 1;
-        }
-      }
-      false => {}
-    }
+        for _end_step in end_steps {
+          let glyph_2 = self.info.glyph_record(end.wrapping_sub(1))?;
+          let adjacent = self.info.glyph_record(end)?;
 
-    for info in &mut self.info[start..end] {
-      Self::set_cluster(info, cluster, 0);
-    }
-  }
-
-  pub fn merge_grapheme_clusters(&mut self, start: usize, end: usize) {
-    match end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    match !BufferClusterLevel::new(self.cluster_level).is_graphemes() {
-      true => {
-        self.unsafe_to_break(Some(start), Some(end));
-        return;
-      }
-      false => {}
-    }
-
-    self.merge_clusters_impl(start, end);
-  }
-
-  pub fn merge_out_clusters(&mut self, start: usize, end: usize) {
-    match end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    match !BufferClusterLevel::new(self.cluster_level).is_monotone() {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    self.merge_out_clusters_impl(start, end);
-  }
-
-  pub fn merge_out_grapheme_clusters(&mut self, start: usize, end: usize) {
-    match end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    match !BufferClusterLevel::new(self.cluster_level).is_graphemes() {
-      true => {
-        return;
-      }
-      false => {}
-    }
-
-    self.merge_out_clusters_impl(start, end);
-  }
-
-  fn merge_out_clusters_impl(&mut self, mut start: usize, mut end: usize) {
-    self.max_ops -= ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>((end - start));
-      migrated_value
-    });
-    match self.max_ops < 0 {
-      true => {
-        self.record_limit(BufferLimit::Operations);
-      }
-      false => {}
-    }
-
-    let cluster = self.out_info()[start..end]
-      .iter()
-      .map(|info| info.cluster)
-      .min()
-      .unwrap();
-
-    while start != 0 && self.out_info()[start - 1].cluster == self.out_info()[start].cluster {
-      start -= 1;
-    }
-
-    while end < self.out_len && self.out_info()[end - 1].cluster == self.out_info()[end].cluster {
-      end += 1;
-    }
-
-    match end == self.out_len {
-      true => {
-        let mut i = self.idx;
-        while i < self.len && self.info[i].cluster == self.out_info()[end - 1].cluster {
-          Self::set_cluster(&mut self.info[i], cluster, 0);
-          i += 1;
-        }
-      }
-      false => {}
-    }
-
-    for info in &mut self.out_info_mut()[start..end] {
-      Self::set_cluster(info, cluster, 0);
-    }
-  }
-
-  /// Merge clusters for deleting current glyph, and skip it.
-  pub fn delete_glyph(&mut self) {
-    let cluster = self.info[self.idx].cluster;
-
-    match (self.idx + 1 < self.len && cluster == self.info[self.idx + 1].cluster)
-      || (self.out_len != 0 && cluster == self.out_info()[self.out_len - 1].cluster)
-    {
-      true => {
-        self.skip_glyph();
-        return;
-      }
-      false => {}
-    }
-
-    match self.out_len != 0 {
-      true => {
-        match cluster < self.out_info()[self.out_len - 1].cluster {
-          true => {
-            let mask = self.info[self.idx].mask;
-            let old_cluster = self.out_info()[self.out_len - 1].cluster;
-
-            let mut i = self.out_len;
-            while i != 0 && self.out_info()[i - 1].cluster == old_cluster {
-              Self::set_cluster(&mut self.out_info_mut()[i - 1], cluster, mask);
-              i -= 1;
-            }
+          match Requirements::from(glyph_2.cluster == adjacent.cluster) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
           }
-          false => {}
+
+          end = end.wrapping_add(1);
         }
-
-        self.skip_glyph();
-        return;
       }
-      false => {}
+      Equality::Equal => {}
     }
 
-    match self.idx + 1 < self.len {
-      true => {
-        self.merge_clusters(self.idx, self.idx + 2);
+    let glyph_start = self.info.glyph_record(start)?;
+
+    match Equality::from(cluster == glyph_start.cluster) {
+      Equality::Unequal => {
+        let idx_steps = self.idx..start;
+
+        for _idx_step in idx_steps {
+          let glyph_3 = self.info.glyph_record(start.wrapping_sub(1))?;
+          let adjacent_2 = self.info.glyph_record(start)?;
+
+          match Requirements::from(glyph_3.cluster == adjacent_2.cluster) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
+          }
+
+          start = start.wrapping_sub(1);
+        }
       }
-      false => {}
+      Equality::Equal => {}
     }
 
-    self.skip_glyph();
+    match Requirements::from(
+      self.idx == start
+        && ({
+          let adjacent_3 = self.info.glyph_record(start)?;
+          adjacent_3
+        })
+        .cluster
+          != cluster,
+    ) {
+      Requirements::Met => {
+        let mut i = self.out_len;
+
+        let i_steps = 0..i;
+
+        for _i_step in i_steps {
+          let Ok(out_info_2) = self.out_info();
+
+          let glyph_4 = out_info_2
+            .get({
+              let Ok(position) = console_core_number_conversion::index(i.wrapping_sub(1));
+              position
+            })
+            .ok_or(crate::BufferLimit::GlyphIndex)?;
+          let adjacent_4 = self.info.glyph_record(start)?;
+
+          match Requirements::from(glyph_4.cluster == adjacent_4.cluster) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
+          }
+
+          let target = ({
+            let Ok(explicit_value) = self.out_info_mut();
+            explicit_value
+          })
+          .get_mut({
+            let Ok(position) = console_core_number_conversion::index(i.wrapping_sub(1));
+            position
+          })
+          .ok_or(crate::BufferLimit::GlyphIndex)?;
+          let Ok(()) =
+            Self::set_cluster(target, crate::arguments::ClusterFlags { cluster, mask: 0 });
+          i = i.wrapping_sub(1);
+        }
+      }
+      Requirements::Unmet => {}
+    }
+
+    let glyphs_2 = self
+      .info
+      .get_mut({
+        let Ok(range) = console_core_number_conversion::indices(start..end);
+        range
+      })
+      .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+    for info in glyphs_2 {
+      let Ok(()) = Self::set_cluster(info, crate::arguments::ClusterFlags { cluster, mask: 0 });
+    }
+
+    Ok(())
   }
 
-  pub fn delete_glyphs_inplace(&mut self, filter: impl Fn(&GlyphInfo) -> bool) {
+  pub fn merge_grapheme_clusters(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match LowerBound::from(end.wrapping_sub(start) < 2) {
+      LowerBound::Below => return Ok(()),
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(is_graphemes) = ({
+      let Ok(explicit_value) = BufferClusterLevel::new(self.cluster_level);
+      explicit_value
+    })
+    .is_graphemes();
+
+    match is_graphemes {
+      GraphemesClass::Other => {
+        let Ok(()) = self.unsafe_to_break(Some(start), Some(end));
+        return Ok(());
+      }
+      GraphemesClass::Graphemes => {}
+    }
+
+    let Ok(()) = self.merge_clusters_impl(start..end);
+
+    Ok(())
+  }
+
+  pub fn merge_out_clusters(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match LowerBound::from(end.wrapping_sub(start) < 2) {
+      LowerBound::Below => return Ok(()),
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(is_monotone) = ({
+      let Ok(explicit_value) = BufferClusterLevel::new(self.cluster_level);
+      explicit_value
+    })
+    .is_monotone();
+
+    match is_monotone {
+      MonotoneClass::Other => return Ok(()),
+      MonotoneClass::Monotone => {}
+    }
+
+    let Ok(()) = self.merge_out_clusters_impl(start..end);
+
+    Ok(())
+  }
+
+  pub fn merge_out_grapheme_clusters(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match LowerBound::from(end.wrapping_sub(start) < 2) {
+      LowerBound::Below => return Ok(()),
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(is_graphemes) = ({
+      let Ok(explicit_value) = BufferClusterLevel::new(self.cluster_level);
+      explicit_value
+    })
+    .is_graphemes();
+
+    match is_graphemes {
+      GraphemesClass::Other => return Ok(()),
+      GraphemesClass::Graphemes => {}
+    }
+
+    let Ok(()) = self.merge_out_clusters_impl(start..end);
+
+    Ok(())
+  }
+
+  fn merge_out_clusters_impl(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+  ) -> core::result::Result<(), Never> {
+    match self.merge_out_clusters_impl_checked(core::ops::Range { start, end }) {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn merge_out_clusters_impl_checked(
+    &mut self,
+    core::ops::Range { mut start, mut end }: core::ops::Range<u64>,
+  ) -> Result<(), crate::BufferLimit> {
+    let Ok(amount) = console_core_number_conversion::wrapped::<_, i32>(end.wrapping_sub(start));
+    self.max_ops = i32::wrapping_sub(self.max_ops, amount);
+
+    match LowerBound::from(self.max_ops < 0) {
+      LowerBound::Below => {
+        let Ok(()) = self.record_limit(BufferLimit::Operations);
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(out_info_2) = self.out_info();
+    let Ok(end_range) = console_core_number_conversion::indices(start..end);
+    let glyphs = out_info_2
+      .get(end_range)
+      .ok_or(crate::BufferLimit::GlyphIndex)?;
+    let cluster = glyphs
+      .iter()
+      .map(|info| info.cluster)
+      .min()
+      .ok_or(BufferLimit::GlyphIndex)?;
+
+    let start_steps = 0..start;
+
+    for _start_step in start_steps {
+      let Ok(output) = self.out_info();
+      let left = output.glyph_record(start.wrapping_sub(1))?;
+      let right = output.glyph_record(start)?;
+
+      match Requirements::from(left.cluster == right.cluster) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
+      }
+
+      start = start.wrapping_sub(1);
+    }
+
+    let end_steps = end..self.out_len;
+
+    for _end_step in end_steps {
+      let Ok(output) = self.out_info();
+      let left = output.glyph_record(end.wrapping_sub(1))?;
+      let right = output.glyph_record(end)?;
+
+      match Requirements::from(left.cluster == right.cluster) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
+      }
+
+      end = end.wrapping_add(1);
+    }
+
+    match Equality::from(end == self.out_len) {
+      Equality::Equal => {
+        let mut i = self.idx;
+
+        let i_steps = i..self.len;
+
+        for _i_step in i_steps {
+          let glyph_i = self.info.glyph_record(i)?;
+          let adjacent_7 = ({
+            let Ok(explicit_value) = self.out_info();
+            explicit_value
+          })
+          .get({
+            let Ok(position) = console_core_number_conversion::index(end.wrapping_sub(1));
+            position
+          })
+          .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+          match Requirements::from(glyph_i.cluster == adjacent_7.cluster) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
+          }
+
+          let target_2 = self.info.glyph_record_mut(i)?;
+          let Ok(()) = Self::set_cluster(
+            target_2,
+            crate::arguments::ClusterFlags { cluster, mask: 0 },
+          );
+          i = i.wrapping_add(1);
+        }
+      }
+      Equality::Unequal => {}
+    }
+
+    let Ok(out_info_mut_2) = self.out_info_mut();
+    let Ok(end_range_2) = console_core_number_conversion::indices(start..end);
+
+    let glyphs_2 = out_info_mut_2
+      .get_mut(end_range_2)
+      .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+    for info in glyphs_2 {
+      let Ok(()) = Self::set_cluster(info, crate::arguments::ClusterFlags { cluster, mask: 0 });
+    }
+
+    Ok(())
+  }
+
+  #[doc = " Merge clusters for deleting current glyph, and skip it."]
+  pub fn delete_glyph(&mut self) -> core::result::Result<(), Never> {
+    match self.delete_glyph_checked() {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn delete_glyph_checked(&mut self) -> Result<(), crate::BufferLimit> {
+    let glyph_2 = self.info.glyph_record(self.idx)?;
+    let cluster = glyph_2.cluster;
+
+    match Alternatives::from(
+      (self.idx.wrapping_add(1) < self.len
+        && cluster
+          == ({
+            let adjacent_8 = self.info.glyph_record(self.idx.wrapping_add(1))?;
+            adjacent_8
+          })
+          .cluster)
+        || (self.out_len != 0
+          && cluster
+            == ({
+              let adjacent_9 = ({
+                let Ok(explicit_value) = self.out_info();
+                explicit_value
+              })
+              .get({
+                let Ok(position) =
+                  console_core_number_conversion::index(self.out_len.wrapping_sub(1));
+                position
+              })
+              .ok_or(crate::BufferLimit::GlyphIndex)?;
+              adjacent_9
+            })
+            .cluster),
+    ) {
+      Alternatives::Any => {
+        let Ok(()) = self.skip_glyph();
+        return Ok(());
+      }
+      Alternatives::None => {}
+    }
+
+    match self.out_len {
+      0 => {}
+      _ => {
+        let current = self.info.glyph_record(self.idx)?;
+        let mask = current.mask;
+        let end = self.out_len;
+        let Ok(out) = self.out_info_mut();
+        Self::merge_preceding(out, end, crate::arguments::ClusterFlags { cluster, mask })?;
+        let Ok(()) = self.skip_glyph();
+        return Ok(());
+      }
+    }
+
+    match LowerBound::from(self.idx.wrapping_add(1) < self.len) {
+      LowerBound::Below => {
+        let Ok(()) = self.merge_clusters(self.idx..self.idx.wrapping_add(2));
+      }
+      LowerBound::NotBelow => {}
+    }
+
+    let Ok(()) = self.skip_glyph();
+
+    Ok(())
+  }
+
+  pub fn delete_glyphs_inplace(
+    &mut self,
+    filter: impl Fn(&GlyphInfo) -> bool,
+  ) -> core::result::Result<(), Never> {
+    match self.delete_glyphs_inplace_checked(filter) {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn delete_glyphs_inplace_checked(
+    &mut self,
+    filter: impl Fn(&GlyphInfo) -> bool,
+  ) -> Result<(), crate::BufferLimit> {
     let mut j = 0;
 
     for i in 0..self.len {
-      match filter(&self.info[i]) {
-        true => {
-          let cluster = self.info[i].cluster;
-          match i + 1 < self.len && cluster == self.info[i + 1].cluster {
-            true => {
-              continue;
-            }
-            false => {}
+      let glyph_i = self.info.glyph_record(i)?;
+
+      match PatternMatch::from(filter(glyph_i)) {
+        PatternMatch::Matched => {
+          let glyph_i_2 = self.info.glyph_record(i)?;
+          let cluster = glyph_i_2.cluster;
+
+          match Requirements::from(
+            i.wrapping_add(1) < self.len
+              && cluster
+                == ({
+                  let adjacent_10 = self.info.glyph_record(i.wrapping_add(1))?;
+                  adjacent_10
+                })
+                .cluster,
+          ) {
+            Requirements::Met => continue,
+            Requirements::Unmet => {}
           }
 
-          match j != 0 {
-            true => {
-              match cluster < self.info[j - 1].cluster {
-                true => {
-                  let mask = self.info[i].mask;
-                  let old_cluster = self.info[j - 1].cluster;
-
-                  let mut k = j;
-                  while k > 0 && self.info[k - 1].cluster == old_cluster {
-                    Self::set_cluster(&mut self.info[k - 1], cluster, mask);
-                    k -= 1;
-                  }
-                }
-                false => {}
-              }
+          match j {
+            0 => {}
+            _ => {
+              let current = self.info.glyph_record(i)?;
+              let mask = current.mask;
+              Self::merge_preceding(
+                &mut self.info,
+                j,
+                crate::arguments::ClusterFlags { cluster, mask },
+              )?;
               continue;
             }
-            false => {}
           }
 
-          match i + 1 < self.len {
-            true => {
-              self.merge_clusters(i, i + 2);
+          match LowerBound::from(i.wrapping_add(1) < self.len) {
+            LowerBound::Below => {
+              let Ok(()) = self.merge_clusters(i..i.wrapping_add(2));
             }
-            false => {}
+            LowerBound::NotBelow => {}
           }
 
           continue;
         }
-        false => {}
+        PatternMatch::Mismatched => {}
       }
 
-      match j != i {
-        true => {
-          self.info[j] = self.info[i];
-          self.pos[j] = self.pos[i];
+      match Equality::from(j == i) {
+        Equality::Unequal => {
+          let glyph_j_source = self.info.glyph_record(i)?;
+          let copied_glyph_j_source = *glyph_j_source;
+          let glyph_j = self.info.glyph_record_mut(j)?;
+          *glyph_j = copied_glyph_j_source;
+          let glyph_j_2_source = self.pos.glyph_record(i)?;
+          let copied_glyph_j_2_source = *glyph_j_2_source;
+          let glyph_j_2 = self.pos.glyph_record_mut(j)?;
+          *glyph_j_2 = copied_glyph_j_2_source;
         }
-        false => {}
+        Equality::Equal => {}
       }
 
-      j += 1;
+      j = u64::wrapping_add(j, 1);
     }
 
     self.len = j;
+
+    Ok(())
   }
 
-  pub fn unsafe_to_break(&mut self, start: Option<usize>, end: Option<usize>) {
-    self.set_glyph_flags(
+  pub fn unsafe_to_break(
+    &mut self,
+    start: Option<u64>,
+    end: Option<u64>,
+  ) -> core::result::Result<(), Never> {
+    let Ok(()) = self.set_glyph_flags(
       GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT,
       start,
       end,
       Some(true),
       None,
     );
+
+    Ok(())
   }
 
-  pub fn safe_to_insert_tatweel(&mut self, start: Option<usize>, end: Option<usize>) {
-    match !self
-      .flags
-      .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL)
-    {
-      true => {
-        self.unsafe_to_break(start, end);
-        return;
+  pub fn safe_to_insert_tatweel(
+    &mut self,
+    start: Option<u64>,
+    end: Option<u64>,
+  ) -> core::result::Result<(), Never> {
+    match Membership::from(
+      self
+        .flags
+        .contains(BufferFlags::PRODUCE_SAFE_TO_INSERT_TATWEEL),
+    ) {
+      Membership::Excluded => {
+        let Ok(()) = self.unsafe_to_break(start, end);
+        return Ok(());
       }
-      false => {}
+      Membership::Included => {}
     }
 
-    self.set_glyph_flags(
+    let Ok(()) = self.set_glyph_flags(
       GlyphFlags::SAFE_TO_INSERT_TATWEEL,
       start,
       end,
       Some(true),
       None,
     );
+
+    Ok(())
   }
 
   fn _set_glyph_flags_impl(
     &mut self,
     mask: hb_mask_t,
-    start: usize,
-    end: usize,
-    interior: bool,
-    from_out_buffer: bool,
-  ) {
-    match !from_out_buffer || !self.have_output {
-      true => match !interior {
-        true => {
-          for info in &mut self.info[start..end] {
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+    glyph_interval: GlyphInterval,
+    glyph_source: GlyphSource,
+  ) -> core::result::Result<(), Never> {
+    match self.set_glyph_flags_impl_checked(
+      mask,
+      core::ops::Range { start, end },
+      glyph_interval,
+      glyph_source,
+    ) {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn set_glyph_flags_impl_checked(
+    &mut self,
+    mask: hb_mask_t,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+    glyph_interval: GlyphInterval,
+    glyph_source: GlyphSource,
+  ) -> Result<(), crate::BufferLimit> {
+    let from_out_buffer = matches!(glyph_source, GlyphSource::Output);
+
+    let interior = matches!(glyph_interval, GlyphInterval::Interior);
+
+    match Alternatives::from(
+      !from_out_buffer
+        || !matches!(
+          self.storage,
+          BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+        ),
+    ) {
+      Alternatives::Any => match Flag::from(interior) {
+        Flag::Clear => {
+          let Ok(indices) = console_core_number_conversion::indices(start..end);
+
+          let glyphs = self
+            .info
+            .get_mut(indices)
+            .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+          for info in glyphs {
             info.mask |= mask;
           }
         }
-        false => {
-          let cluster = self._infos_find_min_cluster(&self.info, start, end, None);
-          self._infos_set_glyph_flags(false, start, end, cluster, mask);
+        Flag::Set => {
+          let Ok(cluster) = self._infos_find_min_cluster(&self.info, start..end, None);
+          let Ok(()) = self._infos_set_glyph_flags(
+            GlyphSource::Input,
+            start..end,
+            crate::arguments::ClusterFlags { cluster, mask },
+          );
         }
       },
-      false => {
-        debug_assert!(start <= self.out_len);
-        debug_assert!(self.idx <= end);
+      Alternatives::None => {
+        match Requirements::from(start <= self.out_len) {
+          Requirements::Met => {}
+          Requirements::Unmet => {
+            return Err(BufferLimit::GlyphIndex);
+          }
+        }
 
-        match !interior {
-          true => {
+        match Requirements::from(self.idx <= end) {
+          Requirements::Met => {}
+          Requirements::Unmet => {
+            return Err(BufferLimit::GlyphIndex);
+          }
+        }
+
+        match Flag::from(interior) {
+          Flag::Clear => {
             let range_end = self.out_len;
-            for info in &mut self.out_info_mut()[start..range_end] {
+
+            let Ok(out_info_mut_2) = self.out_info_mut();
+            let Ok(range_end_range) = console_core_number_conversion::indices(start..range_end);
+
+            let glyphs_2 = out_info_mut_2
+              .get_mut(range_end_range)
+              .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+            for info in glyphs_2 {
               info.mask |= mask;
             }
 
-            for info in &mut self.info[self.idx..end] {
+            let Ok(end_range) = console_core_number_conversion::indices(self.idx..end);
+
+            let glyphs_3 = self
+              .info
+              .get_mut(end_range)
+              .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+            for info in glyphs_3 {
               info.mask |= mask;
             }
           }
-          false => {
-            let mut cluster = self._infos_find_min_cluster(&self.info, self.idx, end, None);
-            cluster =
-              self._infos_find_min_cluster(self.out_info(), start, self.out_len, Some(cluster));
+          Flag::Set => {
+            let Ok(mut cluster) = self._infos_find_min_cluster(&self.info, self.idx..end, None);
+            cluster = {
+              let Ok(out_info_2) = self.out_info();
+              let Ok(explicit_value) =
+                self._infos_find_min_cluster(out_info_2, start..self.out_len, Some(cluster));
+              explicit_value
+            };
 
             let out_len = self.out_len;
-            self._infos_set_glyph_flags(true, start, out_len, cluster, mask);
-            self._infos_set_glyph_flags(false, self.idx, end, cluster, mask);
+            let Ok(()) = self._infos_set_glyph_flags(
+              GlyphSource::Output,
+              start..out_len,
+              crate::arguments::ClusterFlags { cluster, mask },
+            );
+            let Ok(()) = self._infos_set_glyph_flags(
+              GlyphSource::Input,
+              self.idx..end,
+              crate::arguments::ClusterFlags { cluster, mask },
+            );
           }
         }
       }
-    }
+    };
+
+    Ok(())
   }
 
-  /// Adds glyph flags in mask to infos with clusters between start and end.
-  /// The start index will be from out-buffer if from_out_buffer is true.
-  /// If interior is true, then the cluster having the minimum value is skipped. */
+  #[doc = " Adds glyph flags in mask to infos with clusters between start and end."]
+  #[doc = " The start index will be from out-buffer if from_out_buffer is true."]
+  #[doc = " If interior is true, then the cluster having the minimum value is skipped. */"]
   fn set_glyph_flags(
     &mut self,
     flags: GlyphFlags,
-    start: Option<usize>,
-    end: Option<usize>,
+    start: Option<u64>,
+    end: Option<u64>,
     interior: Option<bool>,
     from_out_buffer: Option<bool>,
-  ) {
-    if let (Some(start), Some(end)) = (start, end) {
-      match end.wrapping_sub(start) > 255 {
-        true => {
-          return;
-        }
-        false => {}
-      }
+  ) -> core::result::Result<(), Never> {
+    match (start, end) {
+      (Some(start_2), Some(end_2)) => match UpperBound::from(end_2.wrapping_sub(start_2) > 255) {
+        UpperBound::Above => return Ok(()),
+        UpperBound::NotAbove => {}
+      },
+      (None, _) | (_, None) => {}
     }
 
-    let start = start.unwrap_or(0);
-    let end = min(end.unwrap_or(self.len), self.len);
-    let interior = interior.unwrap_or(false);
-    let from_out_buffer = from_out_buffer.unwrap_or(false);
+    let start_3 = match start {
+      Some(option_value) => option_value,
+      None => 0,
+    };
+    let end_3 = min(
+      match end {
+        Some(found_value) => found_value,
+        None => self.len,
+      },
+      self.len,
+    );
+    let interior_2 = match interior {
+      Some(option_value) => option_value,
+      None => false,
+    };
+    let from_out_buffer_2 = match from_out_buffer {
+      Some(option_value) => option_value,
+      None => false,
+    };
 
-    match interior && !from_out_buffer && end - start < 2 {
-      true => {
-        return;
-      }
-      false => {}
+    match Requirements::from(
+      interior_2 && !from_out_buffer_2 && u64::wrapping_sub(end_3, start_3) < 2,
+    ) {
+      Requirements::Met => return Ok(()),
+      Requirements::Unmet => {}
     }
 
-    self._set_glyph_flags_impl(flags.0, start, end, interior, from_out_buffer);
+    let Ok(()) = self._set_glyph_flags_impl(
+      flags.0,
+      start_3..end_3,
+      GlyphInterval::from(interior_2),
+      GlyphSource::from(from_out_buffer_2),
+    );
+
+    Ok(())
   }
 
-  pub fn unsafe_to_concat(&mut self, start: Option<usize>, end: Option<usize>) {
-    match !self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
-      true => {
-        return;
-      }
-      false => {}
+  pub fn unsafe_to_concat(
+    &mut self,
+    start: Option<u64>,
+    end: Option<u64>,
+  ) -> core::result::Result<(), Never> {
+    match Membership::from(self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)) {
+      Membership::Excluded => return Ok(()),
+      Membership::Included => {}
     }
 
-    self.set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, Some(false), None);
+    let Ok(()) =
+      self.set_glyph_flags(GlyphFlags::UNSAFE_TO_CONCAT, start, end, Some(false), None);
+
+    Ok(())
   }
 
-  pub fn unsafe_to_break_from_outbuffer(&mut self, start: Option<usize>, end: Option<usize>) {
-    self.set_glyph_flags(
+  pub fn unsafe_to_break_from_outbuffer(
+    &mut self,
+    start: Option<u64>,
+    end: Option<u64>,
+  ) -> core::result::Result<(), Never> {
+    let Ok(()) = self.set_glyph_flags(
       GlyphFlags::UNSAFE_TO_BREAK | GlyphFlags::UNSAFE_TO_CONCAT,
       start,
       end,
       Some(true),
       Some(true),
     );
+
+    Ok(())
   }
 
-  pub fn unsafe_to_concat_from_outbuffer(&mut self, start: Option<usize>, end: Option<usize>) {
-    match !self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT) {
-      true => {
-        return;
-      }
-      false => {}
+  pub fn unsafe_to_concat_from_outbuffer(
+    &mut self,
+    start: Option<u64>,
+    end: Option<u64>,
+  ) -> core::result::Result<(), Never> {
+    match Membership::from(self.flags.contains(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT)) {
+      Membership::Excluded => return Ok(()),
+      Membership::Included => {}
     }
 
-    self.set_glyph_flags(
+    let Ok(()) = self.set_glyph_flags(
       GlyphFlags::UNSAFE_TO_CONCAT,
       start,
       end,
       Some(false),
       Some(true),
     );
+
+    Ok(())
   }
 
-  pub fn move_to(&mut self, i: usize) -> Result<(), BufferLimit> {
-    match !self.have_output {
-      true => {
-        debug_assert!(i <= self.len);
+  pub fn move_to(&mut self, i: u64) -> Result<(), BufferLimit> {
+    match Flag::from(matches!(
+      self.storage,
+      BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+    )) {
+      Flag::Clear => {
+        match Requirements::from(i <= self.len) {
+          Requirements::Met => {}
+          Requirements::Unmet => {
+            let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
+            return Err(BufferLimit::GlyphIndex);
+          }
+        }
+
         self.idx = i;
         return Ok(());
       }
-      false => {}
+      Flag::Set => {}
     }
 
     match self.state {
@@ -1630,169 +2293,332 @@ impl hb_buffer_t {
       BufferState::Ready => {}
     }
 
-    debug_assert!(i <= self.out_len + (self.len - self.idx));
+    match Requirements::from(
+      i <= self
+        .out_len
+        .saturating_add(self.len.saturating_sub(self.idx)),
+    ) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
+        return Err(BufferLimit::GlyphIndex);
+      }
+    }
 
-    match self.out_len < i {
-      true => {
-        let count = i - self.out_len;
-        self.make_room_for(count, count)?;
+    match LowerBound::from(self.out_len < i) {
+      LowerBound::Below => {
+        let count = i.wrapping_sub(self.out_len);
+        self.make_room_for(crate::arguments::GlyphCounts {
+          num_in: count,
+          num_out: count,
+        })?;
 
         for j in 0..count {
-          self.set_out_info(self.out_len + j, self.info[self.idx + j]);
+          let Ok(()) = self.set_out_info(
+            self.out_len.wrapping_add(j),
+            *match self.info.font_record(self.idx.wrapping_add(j)) {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+            },
+          );
         }
 
-        self.idx += count;
-        self.out_len += count;
+        self.idx = self.idx.wrapping_add(count);
+        self.out_len = self.out_len.wrapping_add(count);
       }
-      false => match self.out_len > i {
-        true => {
-          let count = self.out_len - i;
+      LowerBound::NotBelow => {
+        match UpperBound::from(self.out_len > i) {
+          UpperBound::NotAbove => return Ok(()),
+          UpperBound::Above => {}
+        }
 
-          match self.idx < count {
-            true => self.shift_forward(count - self.idx)?,
-            false => {}
-          }
+        let count = self.out_len.wrapping_sub(i);
 
-          debug_assert!(self.idx >= count);
+        match LowerBound::from(self.idx < count) {
+          LowerBound::Below => self.shift_forward(count.wrapping_sub(self.idx))?,
+          LowerBound::NotBelow => {}
+        }
 
-          self.idx -= count;
-          self.out_len -= count;
-
-          for j in 0..count {
-            self.info[self.idx + j] = self.out_info()[self.out_len + j];
+        match Requirements::from(self.idx >= count) {
+          Requirements::Met => {}
+          Requirements::Unmet => {
+            let Ok(()) = self.record_limit(BufferLimit::GlyphIndex);
+            return Err(BufferLimit::GlyphIndex);
           }
         }
-        false => {}
-      },
+
+        self.idx = self.idx.wrapping_sub(count);
+        self.out_len = self.out_len.wrapping_sub(count);
+
+        for j in 0..count {
+          *match self.info.font_record_mut(self.idx.wrapping_add(j)) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+          } = *match ({
+            let Ok(explicit_value) = self.out_info();
+            explicit_value
+          })
+          .get({
+            let Ok(position) =
+              console_core_number_conversion::index(self.out_len.wrapping_add(j));
+            position
+          }) {
+            Some(element) => element,
+            None => return Err(BufferLimit::GlyphIndex),
+          };
+        }
+      }
     }
 
     Ok(())
   }
 
-  #[must_use]
   #[inline(always)]
-  pub fn ensure(&mut self, size: usize) -> Result<(), BufferLimit> {
-    match size <= self.info.len() {
-      true => Ok(()),
-      false => self.enlarge(size),
+  pub fn ensure(&mut self, size: u64) -> Result<(), BufferLimit> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(self.info.len());
+
+    match crate::explicit_answers::Maximum::from(size <= fixed_index) {
+      crate::explicit_answers::Maximum::Within => Ok(()),
+      crate::explicit_answers::Maximum::Outside => self.enlarge(size),
     }
   }
 
-  #[must_use]
-  fn enlarge(&mut self, size: usize) -> Result<(), BufferLimit> {
-    match size > self.max_len {
-      true => {
-        self.record_limit(BufferLimit::Length);
+  fn enlarge(&mut self, size: u64) -> Result<(), BufferLimit> {
+    match UpperBound::from(size > self.max_len.min(Self::MAX_LEN_DEFAULT)) {
+      UpperBound::Above => {
+        let Ok(()) = self.record_limit(BufferLimit::Length);
         return Err(BufferLimit::Length);
       }
-      false => {}
+      UpperBound::NotAbove => {}
     }
 
-    self.info.resize(size, GlyphInfo::default());
-    self.pos.resize(size, GlyphPosition::default());
+    let Ok(length) = console_core_number_conversion::index(size);
+    let Ok(in_use) = console_core_number_conversion::fixed_index(self.info.len());
+    let Ok(additional) = console_core_number_conversion::index(size.saturating_sub(in_use));
+
+    match self.info.try_reserve(additional.min(0x3FFF_FFFF)) {
+      Ok(()) => {}
+      Err(_insufficient_memory) => {
+        let Ok(()) = self.record_limit(BufferLimit::Length);
+        return Err(BufferLimit::Length);
+      }
+    }
+
+    let Ok(positions) = console_core_number_conversion::fixed_index(self.pos.len());
+    let Ok(extra) = console_core_number_conversion::index(size.saturating_sub(positions));
+
+    match self.pos.try_reserve(extra.min(0x3FFF_FFFF)) {
+      Ok(()) => {}
+      Err(_insufficient_memory) => {
+        let Ok(()) = self.record_limit(BufferLimit::Length);
+        return Err(BufferLimit::Length);
+      }
+    }
+
+    self
+      .info
+      .resize(length.min(0x3FFF_FFFF), GlyphInfo::default());
+    self
+      .pos
+      .resize(length.min(0x3FFF_FFFF), GlyphPosition::default());
     Ok(())
   }
 
-  #[must_use]
-  fn make_room_for(&mut self, num_in: usize, num_out: usize) -> Result<(), BufferLimit> {
-    self.ensure(self.out_len + num_out)?;
+  fn make_room_for(
+    &mut self,
+    crate::arguments::GlyphCounts { num_in, num_out }: crate::arguments::GlyphCounts,
+  ) -> Result<(), BufferLimit> {
+    self.ensure(self.out_len.wrapping_add(num_out))?;
 
-    match !self.have_separate_output && self.out_len + num_out > self.idx + num_in {
-      true => {
-        debug_assert!(self.have_output);
+    match Requirements::from(
+      !matches!(self.storage, BufferStorage::SeparateOutput)
+        && self.out_len.wrapping_add(num_out) > self.idx.wrapping_add(num_in),
+    ) {
+      Requirements::Met => {
+        match Requirements::from(matches!(
+          self.storage,
+          BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+        )) {
+          Requirements::Met => {}
+          Requirements::Unmet => {
+            let Ok(()) = self.record_limit(BufferLimit::StorageConflict);
+            return Err(BufferLimit::StorageConflict);
+          }
+        }
 
-        self.have_separate_output = true;
+        self.storage = BufferStorage::SeparateOutput;
+
         for i in 0..self.out_len {
-          self.set_out_info(i, self.info[i]);
+          let Ok(()) = self.set_out_info(
+            i,
+            *match self.info.font_record(i) {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+            },
+          );
         }
       }
-      false => {}
+      Requirements::Unmet => {}
     }
 
     Ok(())
   }
 
-  fn shift_forward(&mut self, count: usize) -> Result<(), BufferLimit> {
-    debug_assert!(self.have_output);
-    self.ensure(self.len + count)?;
+  fn shift_forward(&mut self, count: u64) -> Result<(), BufferLimit> {
+    match Requirements::from(matches!(
+      self.storage,
+      BufferStorage::InPlaceOutput | BufferStorage::SeparateOutput
+    )) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        let Ok(()) = self.record_limit(BufferLimit::StorageConflict);
+        return Err(BufferLimit::StorageConflict);
+      }
+    }
 
-    self.max_ops -= ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, i32>((self.len - self.idx));
-      migrated_value
-    });
-    match self.max_ops < 0 {
-      true => {
-        self.record_limit(BufferLimit::Operations);
+    self.ensure(self.len.wrapping_add(count))?;
+
+    {
+      let Ok(amount) =
+        console_core_number_conversion::wrapped::<_, i32>(self.len.wrapping_sub(self.idx));
+      self.max_ops = i32::wrapping_sub(self.max_ops, amount);
+    };
+
+    match LowerBound::from(self.max_ops < 0) {
+      LowerBound::Below => {
+        let Ok(()) = self.record_limit(BufferLimit::Operations);
         return Err(BufferLimit::Operations);
       }
-      false => {}
+      LowerBound::NotBelow => {}
     }
 
-    for i in (0..(self.len - self.idx)).rev() {
-      self.info[self.idx + count + i] = self.info[self.idx + i];
+    for i in (0..self.len.wrapping_sub(self.idx)).rev() {
+      *match self
+        .info
+        .font_record_mut(self.idx.wrapping_add(count).wrapping_add(i))
+      {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+      } = *match self.info.font_record(self.idx.wrapping_add(i)) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Err(BufferLimit::GlyphIndex),
+      };
     }
 
-    match self.idx + count > self.len {
-      true => {
-        for info in &mut self.info[self.len..self.idx + count] {
+    match UpperBound::from(self.idx.wrapping_add(count) > self.len) {
+      UpperBound::Above => {
+        for info in match self.info.get_mut({
+          let Ok(range) =
+            console_core_number_conversion::indices(self.len..self.idx.wrapping_add(count));
+          range
+        }) {
+          Some(element) => element,
+          None => return Err(BufferLimit::GlyphIndex),
+        } {
           *info = GlyphInfo::default();
         }
       }
-      false => {}
+      UpperBound::NotAbove => {}
     }
 
-    self.len += count;
-    self.idx += count;
+    self.len = self.len.wrapping_add(count);
+    self.idx = self.idx.wrapping_add(count);
 
     Ok(())
   }
 
-  fn clear_context(&mut self, side: usize) {
-    self.context_len[side] = 0;
-  }
-
-  pub fn sort(&mut self, start: usize, end: usize, cmp: impl Fn(&GlyphInfo, &GlyphInfo) -> bool) {
-    debug_assert!(!self.have_positions);
-
-    for i in start + 1..end {
-      let mut j = i;
-      while j > start && cmp(&self.info[j - 1], &self.info[i]) {
-        j -= 1;
-      }
-
-      match i == j {
-        true => {
-          continue;
-        }
-        false => {}
-      }
-
-      self.merge_clusters(j, i + 1);
-
-      {
-        let t = self.info[i];
-        for idx in (0..i - j).rev() {
-          self.info[idx + j + 1] = self.info[idx + j];
-        }
-
-        self.info[j] = t;
+  pub fn sort(
+    &mut self,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+    cmp: impl Fn(&GlyphInfo, &GlyphInfo) -> bool,
+  ) -> core::result::Result<(), Never> {
+    match Requirements::from(!matches!(self.storage, BufferStorage::Positions)) {
+      Requirements::Met => {}
+      Requirements::Unmet => {
+        return self.record_limit(BufferLimit::StorageConflict);
       }
     }
+
+    for i in start.wrapping_add(1)..end {
+      let mut j = i;
+
+      let j_steps = start..j;
+
+      'over__j_step_2: for _j_step in j_steps {
+        match Requirements::from(cmp(
+          match self.info.font_record(j.wrapping_sub(1)) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          },
+          match self.info.font_record(i) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          },
+        )) {
+          Requirements::Met => {}
+          Requirements::Unmet => break 'over__j_step_2,
+        }
+
+        j = j.wrapping_sub(1);
+      }
+
+      match Equality::from(i == j) {
+        Equality::Equal => continue,
+        Equality::Unequal => {}
+      }
+
+      let Ok(()) = self.merge_clusters(j..i.wrapping_add(1));
+
+      {
+        let t = *match self.info.font_record(i) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        };
+
+        for idx in (0..i.wrapping_sub(j)).rev() {
+          *match self.info.font_record_mut(
+            (::core::num::Wrapping(idx) + ::core::num::Wrapping(j))
+              .0
+              .wrapping_add(1),
+          ) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          } = *match self
+            .info
+            .font_record((::core::num::Wrapping(idx) + ::core::num::Wrapping(j)).0)
+          {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+          };
+        }
+
+        *match self.info.font_record_mut(j) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+        } = t;
+      }
+    }
+
+    Ok(())
   }
 
-  pub fn set_cluster(info: &mut GlyphInfo, cluster: u32, mask: hb_mask_t) {
-    match info.cluster != cluster {
-      true => {
+  pub fn set_cluster(
+    info: &mut GlyphInfo,
+    crate::arguments::ClusterFlags { cluster, mask }: crate::arguments::ClusterFlags,
+  ) -> core::result::Result<(), Never> {
+    match Equality::from(info.cluster == cluster) {
+      Equality::Unequal => {
         info.mask = (info.mask & !GlyphFlags::DEFINED_BITS) | (mask & GlyphFlags::DEFINED_BITS);
       }
-      false => {}
+      Equality::Equal => {}
     }
 
     info.cluster = cluster;
+
+    Ok(())
   }
 
-  pub(crate) fn enter(&mut self) {
+  pub(crate) fn enter(&mut self) -> core::result::Result<(), Never> {
     self.serial = 0;
     self.scratch_flags = HB_BUFFER_SCRATCH_FLAG_DEFAULT;
 
@@ -1803,291 +2629,345 @@ impl hb_buffer_t {
       None => {}
     }
 
-    match i32::try_from(self.len) {
-      Ok(len) => match len.checked_mul(hb_buffer_t::MAX_OPS_FACTOR) {
-        Some(ops) => {
-          self.max_ops = ops.max(hb_buffer_t::MAX_OPS_MIN);
-        }
-        None => {}
-      },
-      Err(_) => {}
-    }
+    self.max_ops = match i32::try_from(self.len) {
+      Ok(len) => len
+        .checked_mul(hb_buffer_t::MAX_OPS_FACTOR)
+        .map_or(hb_buffer_t::MAX_OPS_DEFAULT, |ops| {
+          ops.max(hb_buffer_t::MAX_OPS_MIN)
+        }),
+      Err(_out_of_range) => hb_buffer_t::MAX_OPS_DEFAULT,
+    };
+
+    Ok(())
   }
 
-  pub(crate) fn leave(&mut self) {
+  pub(crate) fn leave(&mut self) -> core::result::Result<(), Never> {
     self.max_len = hb_buffer_t::MAX_LEN_DEFAULT;
     self.max_ops = hb_buffer_t::MAX_OPS_DEFAULT;
     self.serial = 0;
+
+    Ok(())
   }
 
+  #[must_use]
   fn _infos_find_min_cluster(
     &self,
     info: &[GlyphInfo],
-    start: usize,
-    end: usize,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
     cluster: Option<u32>,
-  ) -> u32 {
-    let mut cluster = cluster.unwrap_or(u32::MAX);
+  ) -> core::result::Result<u32, Never> {
+    let limit = match cluster {
+      Some(existing) => existing,
+      None => u32::MAX,
+    };
+    let Ok(range) = console_core_number_conversion::indices(start..end);
+    let slice = match info.get(range) {
+      Some(items) => items,
+      None => return Ok(limit),
+    };
 
-    match start == end {
-      true => {
-        return cluster;
-      }
-      false => {}
+    match self.cluster_level {
+      HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS => Ok(
+        slice
+          .iter()
+          .fold(limit, |lowest, glyph| lowest.min(glyph.cluster)),
+      ),
+      _ => match slice {
+        [] => Ok(limit),
+        [only] => Ok(limit.min(only.cluster)),
+        [first, .., last] => Ok(limit.min(first.cluster).min(last.cluster)),
+      },
     }
-
-    match self.cluster_level == HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS {
-      true => {
-        for glyph_info in &info[start..end] {
-          cluster = min(cluster, glyph_info.cluster);
-        }
-      }
-      false => {}
-    }
-
-    cluster.min(info[start].cluster.min(info[end - 1].cluster))
   }
 
   #[inline(always)]
   fn _infos_set_glyph_flags(
     &mut self,
-    out_info: bool,
-    start: usize,
-    end: usize,
-    cluster: u32,
-    mask: hb_mask_t,
-  ) {
-    match start == end {
-      true => {
-        return;
-      }
-      false => {}
+    glyph_source: GlyphSource,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+    crate::arguments::ClusterFlags { cluster, mask }: crate::arguments::ClusterFlags,
+  ) -> core::result::Result<(), Never> {
+    match self.infos_set_glyph_flags_checked(
+      glyph_source,
+      core::ops::Range { start, end },
+      crate::arguments::ClusterFlags { cluster, mask },
+    ) {
+      Ok(()) => Ok(()),
+      Err(limit) => self.record_limit(limit),
+    }
+  }
+
+  fn infos_set_glyph_flags_checked(
+    &mut self,
+    glyph_source: GlyphSource,
+    core::ops::Range { start, end }: core::ops::Range<u64>,
+    crate::arguments::ClusterFlags { cluster, mask }: crate::arguments::ClusterFlags,
+  ) -> Result<(), crate::BufferLimit> {
+    let out_info = matches!(glyph_source, GlyphSource::Output);
+
+    match ::core::cmp::Ord::cmp(
+      &::core::convert::identity(start),
+      &::core::convert::identity(end),
+    ) {
+      ::core::cmp::Ordering::Equal => return Ok(()),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
 
     let cluster_level = self.cluster_level;
 
-    let infos = match out_info {
-      true => self.out_info_mut(),
-      false => self.info.as_mut_slice(),
+    let infos = match Flag::from(out_info) {
+      Flag::Set => {
+        let Ok(explicit_value) = self.out_info_mut();
+        explicit_value
+      }
+      Flag::Clear => self.info.as_mut_slice(),
     };
 
-    let cluster_first = infos[start].cluster;
-    let cluster_last = infos[end - 1].cluster;
+    let glyph_start = infos.glyph_record(start)?;
+    let cluster_first = glyph_start.cluster;
+    let glyph_2 = infos.glyph_record(end.wrapping_sub(1))?;
+    let cluster_last = glyph_2.cluster;
 
-    match cluster_level == HB_BUFFER_CLUSTER_LEVEL_CHARACTERS
-      || (cluster != cluster_first && cluster != cluster_last)
-    {
-      true => {
-        for info in &mut infos[start..end] {
-          match info.cluster != cluster {
-            true => {
+    match Alternatives::from(
+      cluster_level == HB_BUFFER_CLUSTER_LEVEL_CHARACTERS
+        || (cluster != cluster_first && cluster != cluster_last),
+    ) {
+      Alternatives::Any => {
+        let Ok(indices) = console_core_number_conversion::indices(start..end);
+
+        let glyphs = infos
+          .get_mut(indices)
+          .ok_or(crate::BufferLimit::GlyphIndex)?;
+
+        for info in glyphs {
+          match Equality::from(info.cluster == cluster) {
+            Equality::Unequal => {
               info.mask |= mask;
             }
-            false => {}
+            Equality::Equal => {}
           }
         }
 
-        return;
+        return Ok(());
       }
-      false => {}
+      Alternatives::None => {}
     }
 
-    match cluster == cluster_first {
-      true => {
+    match Equality::from(cluster == cluster_first) {
+      Equality::Equal => {
         let mut i = end;
-        while start < i && infos[i - 1].cluster != cluster_first {
-          match cluster != infos[i - 1].cluster {
-            true => {
-              infos[i - 1].mask |= mask;
-            }
-            false => {}
+
+        let start_steps = start..i;
+
+        for _start_step in start_steps {
+          let glyph_3 = infos.glyph_record(i.wrapping_sub(1))?;
+
+          match Requirements::from(glyph_3.cluster != cluster_first) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
           }
 
-          i -= 1;
+          let glyph_4 = infos.glyph_record(i.wrapping_sub(1))?;
+
+          match Equality::from(cluster == glyph_4.cluster) {
+            Equality::Unequal => {
+              let glyph_5 = infos.glyph_record_mut(i.wrapping_sub(1))?;
+              glyph_5.mask |= mask;
+            }
+            Equality::Equal => {}
+          }
+
+          i = i.wrapping_sub(1);
         }
       }
-      false => {
+      Equality::Unequal => {
         let mut i = start;
-        while i < end && infos[i].cluster != cluster_last {
-          match cluster != infos[i].cluster {
-            true => {
-              infos[i].mask |= mask;
-            }
-            false => {}
+
+        let i_steps = i..end;
+
+        for _i_step in i_steps {
+          let glyph_i = infos.glyph_record(i)?;
+
+          match Requirements::from(glyph_i.cluster != cluster_last) {
+            Requirements::Met => {}
+            Requirements::Unmet => break,
           }
 
-          i += 1;
+          let glyph_i_2 = infos.glyph_record(i)?;
+
+          match Equality::from(cluster == glyph_i_2.cluster) {
+            Equality::Unequal => {
+              let glyph_i_3 = infos.glyph_record_mut(i)?;
+              glyph_i_3.mask |= mask;
+            }
+            Equality::Equal => {}
+          }
+
+          i = i.wrapping_add(1);
         }
       }
     }
+
+    Ok(())
   }
 
-  /// Checks that buffer contains no elements.
-  pub fn is_empty(&self) -> bool {
-    self.len == 0
+  #[doc = " Checks that buffer contains no elements."]
+  #[must_use]
+  pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
+    Ok(crate::explicit_answers::Emptiness::from(self.len == 0))
   }
 
-  fn push_str(&mut self, text: &str) {
-    match self.ensure(self.len + text.chars().count()) {
-      Err(_limit_recorded_in_buffer) => {
-        return;
-      }
+  fn push_str(&mut self, text: &str) -> core::result::Result<(), Never> {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(text.chars().count());
+
+    match self.ensure(self.len.wrapping_add(fixed_index)) {
+      Err(_limit_recorded_in_buffer) => return Ok(()),
       Ok(()) => {}
     }
 
     for (i, c) in text.char_indices() {
-      self.info[self.len] = GlyphInfo {
-        glyph_id: c as u32,
+      *match self.info.font_record_mut(self.len) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return self.record_limit(crate::BufferLimit::GlyphIndex),
+      } = GlyphInfo {
+        glyph_id: <u32 as ::core::convert::From<char>>::from(c),
         cluster: ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(i);
           migrated_value
         }),
         ..GlyphInfo::default()
       };
-      self.len += 1;
+      self.len = self.len.wrapping_add(1);
     }
+
+    Ok(())
   }
 
-  fn set_pre_context(&mut self, text: &str) {
-    self.clear_context(0);
-    for (i, c) in text.chars().rev().enumerate().take(CONTEXT_LENGTH) {
-      self.context[0][i] = c as Codepoint;
-      self.context_len[0] += 1;
+  fn set_context(
+    &mut self,
+    side: ContextSide,
+    codepoints: impl Iterator<Item = Codepoint>,
+  ) -> Result<(), Never> {
+    let [before, after] = &mut self.context;
+    let [before_len, after_len] = &mut self.context_len;
+    let (slots, length) = match side {
+      ContextSide::Before => (before, before_len),
+      ContextSide::After => (after, after_len),
+    };
+    *length = 0;
+
+    for (slot, codepoint) in slots.iter_mut().zip(codepoints) {
+      *slot = codepoint;
+      *length = length.saturating_add(1);
     }
+
+    Ok(())
   }
 
-  fn set_pre_context_codepoints(&mut self, codepoints: &[u32]) {
-    self.clear_context(0);
-    for (i, &c) in codepoints.iter().take(CONTEXT_LENGTH).enumerate() {
-      self.context[0][i] = c;
-      self.context_len[0] += 1;
-    }
+  fn set_pre_context(&mut self, text: &str) -> Result<(), Never> {
+    self.set_context(ContextSide::Before, text.chars().rev().map(Codepoint::from))
   }
 
-  fn set_post_context(&mut self, text: &str) {
-    self.clear_context(1);
-    for (i, c) in text.chars().enumerate().take(CONTEXT_LENGTH) {
-      self.context[1][i] = c as Codepoint;
-      self.context_len[1] += 1;
-    }
+  fn set_pre_context_codepoints(&mut self, codepoints: &[u32]) -> Result<(), Never> {
+    self.set_context(ContextSide::Before, codepoints.iter().copied())
   }
 
-  fn set_post_context_codepoints(&mut self, codepoints: &[u32]) {
-    self.clear_context(1);
-    for (i, &c) in codepoints.iter().take(CONTEXT_LENGTH).enumerate() {
-      self.context[1][i] = c;
-      self.context_len[1] += 1;
-    }
+  fn set_post_context(&mut self, text: &str) -> Result<(), Never> {
+    self.set_context(ContextSide::After, text.chars().map(Codepoint::from))
   }
 
-  pub fn next_syllable(&self, mut start: usize) -> usize {
-    match start >= self.len {
-      true => {
-        return start;
-      }
-      false => {}
-    }
+  fn set_post_context_codepoints(&mut self, codepoints: &[u32]) -> Result<(), Never> {
+    self.set_context(ContextSide::After, codepoints.iter().copied())
+  }
 
-    let syllable = self.info[start].syllable();
-    start += 1;
-    while start < self.len && syllable == self.info[start].syllable() {
-      start += 1;
-    }
+  #[must_use]
+  pub fn take_syllable(&self, cursor: &mut u64) -> Result<Option<core::ops::Range<u64>>, Never> {
+    let start = *cursor;
+    let Ok(range) = console_core_number_conversion::indices(start..self.len);
+    let (syllable, rest) = match self.info.get(range) {
+      Some([first, rest @ ..]) => (first.layout.syllable, rest),
+      Some([]) | None => return Ok(None),
+    };
+    let Ok(additional) = console_core_number_conversion::fixed_index(
+      rest
+        .iter()
+        .take_while(|glyph| glyph.layout.syllable == syllable)
+        .count(),
+    );
 
-    start
+    *cursor = start.saturating_add(1).saturating_add(additional);
+    Ok(Some(start..*cursor))
   }
 
   #[inline]
-  pub fn allocate_lig_id(&mut self) -> u8 {
-    let mut lig_id = self.next_serial() & 0x07;
-
-    match lig_id == 0 {
-      true => {
-        lig_id = self.allocate_lig_id();
+  pub fn allocate_lig_id(&mut self) -> core::result::Result<u8, Never> {
+    let Ok(serial) = self.next_serial();
+    Ok(match serial & 7 {
+      0 => {
+        let Ok(next) = self.next_serial();
+        next & 7
       }
-      false => {}
-    }
-
-    lig_id
+      id => id,
+    })
   }
 }
 
-pub(crate) fn _cluster_group_func(a: &GlyphInfo, b: &GlyphInfo) -> bool {
-  a.cluster == b.cluster
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "bitflags generates the flag accessors and fixes their return types"
+  )
+)]
+mod unicode_props {
+  bitflags::bitflags! {
+      #[derive(Default, Debug, Clone, Copy)]
+      pub struct UnicodeProps: u16 {
+          const GENERAL_CATEGORY  = 0x001F;
+          const IGNORABLE         = 0x0020;
+
+          const HIDDEN            = 0x0040;
+          const CONTINUATION      = 0x0080;
+
+
+          const CF_ZWJ            = 0x0100;
+          const CF_ZWNJ           = 0x0200;
+          const CF_VS             = 0x0400;
+          const CF_AAT_DELETED    = 0x0800;
+      }
+  }
 }
 
-macro_rules! foreach_cluster {
-    ($buffer:expr, $start:ident, $end:ident, $($body:tt)*) => {
-        foreach_group!($buffer, $start, $end, $crate::hb::buffer::_cluster_group_func, $($body)*)
-    };
+pub use unicode_props::UnicodeProps;
+
+#[cfg_attr(
+  dylint_lib = "explicit002_infallible_result",
+  expect(
+    explicit002_infallible_result,
+    reason = "bitflags generates the flag accessors and fixes their return types"
+  )
+)]
+mod glyph_props_flags {
+  bitflags::bitflags! {
+      #[derive(Default, Debug, Clone, Copy)]
+      pub struct GlyphPropsFlags: u16 {
+
+          const BASE_GLYPH    = 0x02;
+          const LIGATURE      = 0x04;
+          const MARK          = 0x08;
+          const CLASS_MASK    = Self::BASE_GLYPH.bits() | Self::LIGATURE.bits() | Self::MARK.bits();
+
+
+          const SUBSTITUTED   = 0x10;
+          const LIGATED       = 0x20;
+          const MULTIPLIED    = 0x40;
+
+          const PRESERVE      = Self::SUBSTITUTED.bits() | Self::LIGATED.bits() | Self::MULTIPLIED.bits();
+      }
+  }
 }
 
-macro_rules! foreach_group {
-    ($buffer:expr, $start:ident, $end:ident, $group_func:expr, $($body:tt)*) => {{
-        let count = $buffer.len;
-        let mut $start = 0;
-        let mut $end = if count > 0 { $buffer.group_end(0, $group_func) } else { 0 };
-
-        while $start < count {
-            $($body)*;
-            $start = $end;
-            $end = $buffer.group_end($start, $group_func);
-        }
-    }};
-}
-
-macro_rules! foreach_syllable {
-    ($buffer:expr, $start:ident, $end:ident, $($body:tt)*) => {{
-        let mut $start = 0;
-        let mut $end = $buffer.next_syllable(0);
-        while $start < $buffer.len {
-            $($body)*;
-            $start = $end;
-            $end = $buffer.next_syllable($start);
-        }
-    }};
-}
-
-macro_rules! foreach_grapheme {
-    ($buffer:expr, $start:ident, $end:ident, $($body:tt)*) => {
-        foreach_group!($buffer, $start, $end, $crate::hb::ot_layout::_hb_grapheme_group_func, $($body)*)
-    };
-}
-
-bitflags::bitflags! {
-    #[derive(Default, Debug, Clone, Copy)]
-    pub struct UnicodeProps: u16 {
-        const GENERAL_CATEGORY  = 0x001F;
-        const IGNORABLE         = 0x0020;
-
-        const HIDDEN            = 0x0040;
-        const CONTINUATION      = 0x0080;
-
-
-        const CF_ZWJ            = 0x0100;
-        const CF_ZWNJ           = 0x0200;
-        const CF_VS             = 0x0400;
-        const CF_AAT_DELETED    = 0x0800;
-    }
-}
-
-bitflags::bitflags! {
-    #[derive(Default, Debug, Clone, Copy)]
-    pub struct GlyphPropsFlags: u16 {
-
-        const BASE_GLYPH    = 0x02;
-        const LIGATURE      = 0x04;
-        const MARK          = 0x08;
-        const CLASS_MASK    = Self::BASE_GLYPH.bits() | Self::LIGATURE.bits() | Self::MARK.bits();
-
-
-        const SUBSTITUTED   = 0x10;
-        const LIGATED       = 0x20;
-        const MULTIPLIED    = 0x40;
-
-        const PRESERVE      = Self::SUBSTITUTED.bits() | Self::LIGATED.bits() | Self::MULTIPLIED.bits();
-    }
-}
+pub use glyph_props_flags::GlyphPropsFlags;
 
 pub type hb_buffer_scratch_flags_t = u32;
 pub const HB_BUFFER_SCRATCH_FLAG_DEFAULT: u32 = 0x0000_0000;
@@ -2102,186 +2982,273 @@ pub const HB_BUFFER_SCRATCH_FLAG_HAS_CONTINUATIONS: u32 = 0x0000_0080;
 
 pub const HB_BUFFER_SCRATCH_FLAG_SHAPER0: u32 = 0x0100_0000;
 
-/// A buffer that contains an input string ready for shaping.
+#[doc = " A buffer that contains an input string ready for shaping."]
 pub struct UnicodeBuffer(pub(crate) hb_buffer_t);
 
 impl UnicodeBuffer {
-  /// Create a new `UnicodeBuffer`.
+  #[doc = " Create a new `UnicodeBuffer`."]
   #[inline]
-  pub fn new() -> UnicodeBuffer {
-    UnicodeBuffer(hb_buffer_t::new())
+  #[must_use]
+  pub fn new() -> core::result::Result<UnicodeBuffer, Never> {
+    Ok(UnicodeBuffer({
+      let Ok(explicit_value) = hb_buffer_t::new();
+      explicit_value
+    }))
   }
 
-  /// Reports the first limit reached since this buffer was cleared.
-  pub fn state(&self) -> Result<BufferState, console_core_never::Never> {
-    Ok(self.0.state())
+  #[doc = " Reports the first limit reached since this buffer was cleared."]
+  pub fn state(&self) -> Result<BufferState, Never> {
+    let Ok(explicit_value) = self.0.state();
+
+    Ok(explicit_value)
   }
 
-  /// Returns the length of the data of the buffer.
-  ///
-  /// This corresponds to the number of unicode codepoints contained in the
-  /// buffer.
+  #[doc = " Returns the length of the data of the buffer."]
+  #[doc = ""]
+  #[doc = " This corresponds to the number of unicode codepoints contained in the"]
+  #[doc = " buffer."]
   #[inline]
-  pub fn len(&self) -> usize {
-    self.0.len
+  #[must_use]
+  #[expect(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the named Emptiness outcome"
+  )]
+  pub fn len(
+    &self,
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    Never,
+  > {
+    console_core_number_conversion::index(self.0.len)
   }
 
-  /// Ensures that the buffer can hold at least `size` codepoints.
-  pub fn reserve(&mut self, size: usize) -> Result<(), BufferLimit> {
-    self.0.ensure(size)
+  #[doc = " Ensures that the buffer can hold at least `size` codepoints."]
+  pub fn reserve(
+    &mut self,
+    size: ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> Result<(), BufferLimit> {
+    let Ok(count) = console_core_number_conversion::fixed_index(size);
+    self.0.ensure(count)
   }
 
-  /// Returns `true` if the buffer contains no elements.
+  #[doc = " Returns `true` if the buffer contains no elements."]
   #[inline]
-  pub fn is_empty(&self) -> bool {
-    self.0.is_empty()
+  #[must_use]
+  pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
+    let Ok(is_empty) = self.0.is_empty();
+
+    Ok(crate::explicit_answers::Emptiness::from(matches!(
+      is_empty,
+      crate::explicit_answers::Emptiness::Empty
+    )))
   }
 
-  /// Pushes a string to a buffer.
+  #[doc = " Pushes a string to a buffer."]
   #[inline]
-  pub fn push_str(&mut self, str: &str) {
-    self.0.push_str(str);
-  }
+  pub fn push_str(&mut self, str: &str) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.push_str(str);
 
-  /// Sets the pre-context for this buffer.
-  #[inline]
-  pub fn set_pre_context(&mut self, str: &str) {
-    self.0.set_pre_context(str);
-  }
-
-  /// Sets the pre-context for this buffer from codepoints.
-  ///
-  /// The input is expected to be the Unicode codepoints in reverse order.
-  /// This matches HarfBuzz's internal storage of pre-context, and serves
-  /// as a low-overhead method to pass pre-context from HarfBuzz-HarfRust.
-  #[inline]
-  pub fn set_pre_context_codepoints(&mut self, codepoints: &[u32]) {
-    self.0.set_pre_context_codepoints(codepoints);
-  }
-
-  /// Sets the post-context for this buffer.
-  #[inline]
-  pub fn set_post_context(&mut self, str: &str) {
-    self.0.set_post_context(str);
-  }
-
-  /// Sets the post-context for this buffer from codepoints.
-  #[inline]
-  pub fn set_post_context_codepoints(&mut self, codepoints: &[u32]) {
-    self.0.set_post_context_codepoints(codepoints);
-  }
-
-  /// Appends glyph infos to a buffer.
-  #[inline]
-  pub fn push_glyph_infos(&mut self, infos: &[GlyphInfo]) -> Result<(), BufferLimit> {
-    let len = infos.len();
-    self.0.ensure(self.0.len + len)?;
-
-    self.0.info[self.0.len..self.0.len + len].copy_from_slice(infos);
-    self.0.len += len;
     Ok(())
   }
 
-  /// Appends a character to a buffer with the given cluster value.
+  #[doc = " Sets the pre-context for this buffer."]
   #[inline]
-  pub fn add(&mut self, codepoint: char, cluster: u32) {
-    self.0.add(codepoint as u32, cluster);
-    self.0.context_len[1] = 0;
+  pub fn set_pre_context(&mut self, str: &str) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.set_pre_context(str);
+
+    Ok(())
   }
 
-  /// Set the text direction of the `Buffer`'s contents.
+  #[doc = " Sets the pre-context for this buffer from codepoints."]
+  #[doc = ""]
+  #[doc = " The input is expected to be the Unicode codepoints in reverse order."]
+  #[doc = " This matches HarfBuzz's internal storage of pre-context, and serves"]
+  #[doc = " as a low-overhead method to pass pre-context from HarfBuzz-HarfRust."]
   #[inline]
-  pub fn set_direction(&mut self, direction: Direction) {
+  pub fn set_pre_context_codepoints(
+    &mut self,
+    codepoints: &[u32],
+  ) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.set_pre_context_codepoints(codepoints);
+
+    Ok(())
+  }
+
+  #[doc = " Sets the post-context for this buffer."]
+  #[inline]
+  pub fn set_post_context(&mut self, str: &str) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.set_post_context(str);
+
+    Ok(())
+  }
+
+  #[doc = " Sets the post-context for this buffer from codepoints."]
+  #[inline]
+  pub fn set_post_context_codepoints(
+    &mut self,
+    codepoints: &[u32],
+  ) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.set_post_context_codepoints(codepoints);
+
+    Ok(())
+  }
+
+  #[doc = " Appends glyph infos to a buffer."]
+  #[inline]
+  pub fn push_glyph_infos(&mut self, infos: &[GlyphInfo]) -> Result<(), BufferLimit> {
+    let Ok(len) = console_core_number_conversion::fixed_index(infos.len());
+    let end = self.0.len.checked_add(len).ok_or(BufferLimit::Length)?;
+    self.0.ensure(end)?;
+    let Ok(range) = console_core_number_conversion::indices(self.0.len..end);
+    let slots = self.0.info.get_mut(range).ok_or(BufferLimit::GlyphIndex)?;
+
+    for (slot, &info) in slots.iter_mut().zip(infos) {
+      *slot = info;
+    }
+
+    self.0.len = end;
+    Ok(())
+  }
+
+  #[doc = " Appends a character to a buffer with the given cluster value."]
+  #[inline]
+  pub fn add(&mut self, codepoint: char, cluster: u32) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.add(crate::arguments::ClusterInput {
+      codepoint: <u32 as ::core::convert::From<char>>::from(codepoint),
+      cluster,
+    });
+    *{
+      let [_, _explicit_part, ..] = &mut self.0.context_len;
+      _explicit_part
+    } = 0;
+
+    Ok(())
+  }
+
+  #[doc = " Set the text direction of the `Buffer`'s contents."]
+  #[inline]
+  pub fn set_direction(&mut self, direction: Direction) -> core::result::Result<(), Never> {
     self.0.direction = direction;
+
+    Ok(())
   }
 
-  /// Returns the `Buffer`'s text direction.
+  #[doc = " Returns the `Buffer`'s text direction."]
   #[inline]
-  pub fn direction(&self) -> Direction {
-    self.0.direction
+  #[must_use]
+  pub fn direction(&self) -> core::result::Result<Direction, Never> {
+    Ok(self.0.direction)
   }
 
-  /// Set the script from an ISO15924 tag.
+  #[doc = " Set the script from an ISO15924 tag."]
   #[inline]
-  pub fn set_script(&mut self, script: Script) {
+  pub fn set_script(&mut self, script: Script) -> core::result::Result<(), Never> {
     self.0.script = Some(script);
+
+    Ok(())
   }
 
-  /// Get the ISO15924 script tag.
-  pub fn script(&self) -> Script {
-    self.0.script.unwrap_or(script::UNKNOWN)
+  #[doc = " Get the ISO15924 script tag."]
+  #[must_use]
+  pub fn script(&self) -> core::result::Result<Script, Never> {
+    Ok(match self.0.script {
+      Some(option_value) => option_value,
+      None => script::UNKNOWN,
+    })
   }
 
-  /// Set the buffer language.
+  #[doc = " Set the buffer language."]
   #[inline]
-  pub fn set_language(&mut self, lang: Language) {
+  pub fn set_language(&mut self, lang: Language) -> core::result::Result<(), Never> {
     self.0.language = Some(lang);
+
+    Ok(())
   }
 
-  /// Set the glyph value to replace not-found variation-selector characters with.
+  #[doc = " Set the glyph value to replace not-found variation-selector characters with."]
   #[inline]
-  pub fn set_not_found_variation_selector_glyph(&mut self, glyph: u32) {
+  pub fn set_not_found_variation_selector_glyph(
+    &mut self,
+    glyph: u32,
+  ) -> core::result::Result<(), Never> {
     self.0.not_found_variation_selector = Some(glyph);
+
+    Ok(())
   }
 
-  /// Get the buffer language.
+  #[doc = " Get the buffer language."]
   #[inline]
-  pub fn language(&self) -> Option<Language> {
-    self.0.language.clone()
+  #[must_use]
+  pub fn language(&self) -> core::result::Result<Option<Language>, Never> {
+    Ok(self.0.language.clone())
   }
 
-  /// Guess the segment properties (direction, language, script) for the
-  /// current buffer.
+  #[doc = " Guess the segment properties (direction, language, script) for the"]
+  #[doc = " current buffer."]
   #[inline]
-  pub fn guess_segment_properties(&mut self) {
-    self.0.guess_segment_properties();
+  pub fn guess_segment_properties(&mut self) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.guess_segment_properties();
+
+    Ok(())
   }
 
-  /// Set the flags for this buffer.
+  #[doc = " Set the flags for this buffer."]
   #[inline]
-  pub fn set_flags(&mut self, flags: BufferFlags) {
+  pub fn set_flags(&mut self, flags: BufferFlags) -> core::result::Result<(), Never> {
     self.0.flags = flags;
+
+    Ok(())
   }
 
-  /// Get the flags for this buffer.
+  #[doc = " Get the flags for this buffer."]
   #[inline]
-  pub fn flags(&self) -> BufferFlags {
-    self.0.flags
+  #[must_use]
+  pub fn flags(&self) -> core::result::Result<BufferFlags, Never> {
+    Ok(self.0.flags)
   }
 
-  /// Set the cluster level of the buffer.
+  #[doc = " Set the cluster level of the buffer."]
   #[inline]
-  pub fn set_cluster_level(&mut self, cluster_level: BufferClusterLevel) {
+  pub fn set_cluster_level(
+    &mut self,
+    cluster_level: BufferClusterLevel,
+  ) -> core::result::Result<(), Never> {
     self.0.cluster_level = match cluster_level {
       BufferClusterLevel::MonotoneGraphemes => HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES,
       BufferClusterLevel::MonotoneCharacters => HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS,
       BufferClusterLevel::Characters => HB_BUFFER_CLUSTER_LEVEL_CHARACTERS,
       BufferClusterLevel::Graphemes => HB_BUFFER_CLUSTER_LEVEL_GRAPHEMES,
-    }
+    };
+    Ok(())
   }
 
-  /// Retrieve the cluster level of the buffer.
+  #[doc = " Retrieve the cluster level of the buffer."]
   #[inline]
-  pub fn cluster_level(&self) -> BufferClusterLevel {
-    match self.0.cluster_level {
+  #[must_use]
+  pub fn cluster_level(&self) -> core::result::Result<BufferClusterLevel, Never> {
+    Ok(match self.0.cluster_level {
       HB_BUFFER_CLUSTER_LEVEL_MONOTONE_GRAPHEMES => BufferClusterLevel::MonotoneGraphemes,
       HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS => BufferClusterLevel::MonotoneCharacters,
       HB_BUFFER_CLUSTER_LEVEL_CHARACTERS => BufferClusterLevel::Characters,
       HB_BUFFER_CLUSTER_LEVEL_GRAPHEMES => BufferClusterLevel::Graphemes,
       _ => BufferClusterLevel::MonotoneGraphemes,
-    }
+    })
   }
 
-  /// Resets clusters.
+  #[doc = " Resets clusters."]
   #[inline]
-  pub fn reset_clusters(&mut self) {
-    self.0.reset_clusters();
+  pub fn reset_clusters(&mut self) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.reset_clusters();
+
+    Ok(())
   }
 
-  /// Clear the contents of the buffer.
+  #[doc = " Clear the contents of the buffer."]
   #[inline]
-  pub fn clear(&mut self) {
-    self.0.clear();
+  pub fn clear(&mut self) -> core::result::Result<(), Never> {
+    let Ok(()) = self.0.clear();
+
+    Ok(())
   }
 }
 
@@ -2289,68 +3256,139 @@ impl core::fmt::Debug for UnicodeBuffer {
   fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     fmt
       .debug_struct("UnicodeBuffer")
-      .field("direction", &self.direction())
-      .field("language", &self.language())
-      .field("script", &self.script())
-      .field("cluster_level", &self.cluster_level())
+      .field(
+        "direction",
+        &({
+          let Ok(explicit_value) = self.direction();
+          explicit_value
+        }),
+      )
+      .field(
+        "language",
+        &({
+          let Ok(explicit_value) = self.language();
+          explicit_value
+        }),
+      )
+      .field(
+        "script",
+        &({
+          let Ok(explicit_value) = self.script();
+          explicit_value
+        }),
+      )
+      .field(
+        "cluster_level",
+        &({
+          let Ok(explicit_value) = self.cluster_level();
+          explicit_value
+        }),
+      )
       .finish()
   }
 }
 
 impl Default for UnicodeBuffer {
   fn default() -> UnicodeBuffer {
-    UnicodeBuffer::new()
+    let Ok(explicit_value) = UnicodeBuffer::new();
+    explicit_value
   }
 }
 
-/// A buffer that contains the results of the shaping process.
+#[doc = " A buffer that contains the results of the shaping process."]
 pub struct GlyphBuffer(pub(crate) hb_buffer_t);
 
 impl GlyphBuffer {
-  /// Reports whether a shaping limit was reached while producing these glyphs.
-  pub fn state(&self) -> Result<BufferState, console_core_never::Never> {
-    Ok(self.0.state())
+  pub(crate) fn failed(input: UnicodeBuffer, reason: BufferLimit) -> Result<Self, Never> {
+    let mut buffer = input.0;
+    let Ok(()) = buffer.record_limit(reason);
+    buffer.len = 0;
+    Ok(Self(buffer))
   }
 
-  /// Returns the length of the data of the buffer.
-  ///
-  /// When called before shaping this is the number of unicode codepoints
-  /// contained in the buffer. When called after shaping it returns the number
-  /// of glyphs stored.
+  #[doc = " Reports whether a shaping limit was reached while producing these glyphs."]
+  pub fn state(&self) -> Result<BufferState, Never> {
+    let Ok(explicit_value) = self.0.state();
+
+    Ok(explicit_value)
+  }
+
+  #[doc = " Returns the length of the data of the buffer."]
+  #[doc = ""]
+  #[doc = " When called before shaping this is the number of unicode codepoints"]
+  #[doc = " contained in the buffer. When called after shaping it returns the number"]
+  #[doc = " of glyphs stored."]
   #[inline]
-  pub fn len(&self) -> usize {
-    self.0.len
+  #[must_use]
+  #[expect(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the named Emptiness outcome"
+  )]
+  pub fn len(
+    &self,
+  ) -> core::result::Result<
+    ::console_core_application_programming_interface_compatibility::NativeSize,
+    Never,
+  > {
+    console_core_number_conversion::index(self.0.len)
   }
 
-  /// Returns `true` if the buffer contains no elements.
+  #[doc = " Returns `true` if the buffer contains no elements."]
   #[inline]
-  pub fn is_empty(&self) -> bool {
-    self.0.is_empty()
+  #[must_use]
+  pub fn is_empty(&self) -> core::result::Result<crate::explicit_answers::Emptiness, Never> {
+    let Ok(is_empty) = self.0.is_empty();
+
+    Ok(crate::explicit_answers::Emptiness::from(matches!(
+      is_empty,
+      crate::explicit_answers::Emptiness::Empty
+    )))
   }
 
-  /// Get the glyph infos.
+  fn glyph_slice<'a, T>(&self, entries: &'a [T]) -> Result<&'a [T], Never> {
+    let Ok(range) = console_core_number_conversion::indices_to(..self.0.len);
+
+    Ok(match entries.get(range) {
+      Some(glyphs) => glyphs,
+      None => &[],
+    })
+  }
+
+  #[doc = " Get the glyph infos."]
   #[inline]
-  pub fn glyph_infos(&self) -> &[GlyphInfo] {
-    &self.0.info[0..self.0.len]
+  #[must_use]
+  pub fn glyph_infos(&self) -> core::result::Result<&[GlyphInfo], Never> {
+    self.glyph_slice(&self.0.info)
   }
 
-  /// Get the glyph positions.
+  #[doc = " Get the glyph positions."]
   #[inline]
-  pub fn glyph_positions(&self) -> &[GlyphPosition] {
-    &self.0.pos[0..self.0.len]
+  #[must_use]
+  pub fn glyph_positions(&self) -> core::result::Result<&[GlyphPosition], Never> {
+    self.glyph_slice(&self.0.pos)
   }
 
-  /// Clears the content of the glyph buffer and returns an empty
-  /// `UnicodeBuffer` reusing the existing allocation.
+  #[doc = " Clears the content of the glyph buffer and returns an empty"]
+  #[doc = " `UnicodeBuffer` reusing the existing allocation."]
   #[inline]
-  pub fn clear(mut self) -> UnicodeBuffer {
-    self.0.clear();
-    UnicodeBuffer(self.0)
+  #[must_use]
+  pub fn clear(mut self) -> core::result::Result<UnicodeBuffer, Never> {
+    let Ok(()) = self.0.clear();
+
+    Ok(UnicodeBuffer(self.0))
   }
 
-  /// Converts the glyph buffer content into a string.
-  pub fn serialize(&self, font: &impl SerializerFont, flags: SerializeFlags) -> String {
-    self.serialize_impl(font, flags).unwrap_or_default()
+  #[doc = " Converts the glyph buffer content into a string."]
+  #[must_use]
+  pub fn serialize(
+    &self,
+    font: &impl SerializerFont,
+    flags: SerializeFlags,
+  ) -> core::result::Result<String, Never> {
+    Ok(match self.serialize_impl(font, flags) {
+      Ok(value) => value,
+      Err(_formatting_failure) => Default::default(),
+    })
   }
 
   pub(crate) fn serialize_impl(
@@ -2362,108 +3400,126 @@ impl GlyphBuffer {
 
     let mut s = String::with_capacity(64);
 
-    let info = self.glyph_infos();
-    let pos = self.glyph_positions();
+    let Ok(info) = self.glyph_infos();
+    let Ok(pos) = self.glyph_positions();
     let mut x = 0;
     let mut y = 0;
     let names = font.glyph_names();
-    let glyph_metrics = match flags.contains(SerializeFlags::GLYPH_EXTENTS) {
-      true => Some(font.glyph_metrics()),
-      false => None,
+    let glyph_metrics = match Membership::from(flags.contains(SerializeFlags::GLYPH_EXTENTS)) {
+      Membership::Included => Some(font.glyph_metrics()),
+      Membership::Excluded => None,
     };
-    for (info, pos) in info.iter().zip(pos) {
-      s.push(match s.is_empty() {
-        true => '[',
-        false => '|',
-      });
 
-      match !flags.contains(SerializeFlags::NO_GLYPH_NAMES) {
-        true => {
-          match names.get({
-            let Ok(value) = info.as_glyph().to_u32();
-            value
-          }) {
-            Some(name) => s.push_str(name),
-            None => write!(&mut s, "gid{}", info.glyph_id)?,
-          }
-        }
-        false => {
-          write!(&mut s, "{}", info.glyph_id)?;
-        }
-      }
-
-      match !flags.contains(SerializeFlags::NO_CLUSTERS) {
-        true => {
-          write!(&mut s, "={}", info.cluster)?;
-        }
-        false => {}
-      }
-
-      match !flags.contains(SerializeFlags::NO_POSITIONS) {
-        true => {
-          match x + pos.x_offset != 0 || y + pos.y_offset != 0 {
-            true => {
-              write!(&mut s, "@{},{}", x + pos.x_offset, y + pos.y_offset)?;
-            }
-            false => {}
-          }
-
-          match !flags.contains(SerializeFlags::NO_ADVANCES) {
-            true => {
-              write!(&mut s, "+{}", pos.x_advance)?;
-              match pos.y_advance != 0 {
-                true => {
-                  write!(&mut s, ",{}", pos.y_advance)?;
-                }
-                false => {}
-              }
-            }
-            false => {}
-          }
-        }
-        false => {}
-      }
-
-      match flags.contains(SerializeFlags::GLYPH_FLAGS) {
-        true => match info.mask & GlyphFlags::DEFINED_BITS != 0 {
-          true => {
-            write!(&mut s, "#{:X}", info.mask & GlyphFlags::DEFINED_BITS)?;
-          }
-          false => {}
+    for (info_2, pos_2) in info.iter().zip(pos) {
+      s.push(
+        match crate::explicit_answers::Emptiness::from(s.is_empty()) {
+          crate::explicit_answers::Emptiness::Empty => '[',
+          crate::explicit_answers::Emptiness::NonEmpty => '|',
         },
-        false => {}
+      );
+
+      match Membership::from(flags.contains(SerializeFlags::NO_GLYPH_NAMES)) {
+        Membership::Excluded => {
+          let Ok(explicit_value) = names.get({
+            let Ok(info_2_as_glyph) = info_2.as_glyph();
+            let Ok(value) = info_2_as_glyph.to_u32();
+            value
+          });
+
+          match explicit_value {
+            Some(name) => s.push_str(name),
+            None => write!(&mut s, "gid{}", info_2.glyph_id)?,
+          }
+        }
+        Membership::Included => {
+          write!(&mut s, "{}", info_2.glyph_id)?;
+        }
       }
 
-      match flags.contains(SerializeFlags::GLYPH_EXTENTS) {
-        true => {
-          let extents = glyph_metrics
-            .as_ref()
-            .unwrap()
-            .extents(info.as_glyph(), font.coords())
-            .unwrap_or_default();
+      match Membership::from(flags.contains(SerializeFlags::NO_CLUSTERS)) {
+        Membership::Excluded => {
+          write!(&mut s, "={}", info_2.cluster)?;
+        }
+        Membership::Included => {}
+      }
+
+      match Membership::from(flags.contains(SerializeFlags::NO_POSITIONS)) {
+        Membership::Excluded => {
+          match Alternatives::from(
+            i32::wrapping_add(x, pos_2.x_offset) != 0
+              || i32::wrapping_add(y, pos_2.y_offset) != 0,
+          ) {
+            Alternatives::Any => {
+              write!(
+                &mut s,
+                "@{},{}",
+                i32::wrapping_add(x, pos_2.x_offset),
+                i32::wrapping_add(y, pos_2.y_offset)
+              )?;
+            }
+            Alternatives::None => {}
+          }
+
+          match Membership::from(flags.contains(SerializeFlags::NO_ADVANCES)) {
+            Membership::Excluded => {
+              write_advances(&mut s, pos_2)?;
+            }
+            Membership::Included => {}
+          }
+        }
+        Membership::Included => {}
+      }
+
+      match Membership::from(flags.contains(SerializeFlags::GLYPH_FLAGS)) {
+        Membership::Included => {
+          match Equality::from(info_2.mask & GlyphFlags::DEFINED_BITS == 0) {
+            Equality::Unequal => {
+              write!(&mut s, "#{:X}", info_2.mask & GlyphFlags::DEFINED_BITS)?;
+            }
+            Equality::Equal => {}
+          }
+        }
+        Membership::Excluded => {}
+      }
+
+      match Membership::from(flags.contains(SerializeFlags::GLYPH_EXTENTS)) {
+        Membership::Included => {
+          let extents = {
+            let match_value = {
+              let checked_value = glyph_metrics.as_ref().ok_or(core::fmt::Error)?;
+              let Ok(info_2_as_glyph_2) = info_2.as_glyph();
+              let Ok(explicit_value) = checked_value.extents(info_2_as_glyph_2, font.coords());
+              explicit_value
+            };
+
+            match match_value {
+              Some(found_value) => found_value,
+              None => Default::default(),
+            }
+          };
           write!(
             &mut s,
             "<{},{},{},{}>",
             extents.x_bearing, extents.y_bearing, extents.width, extents.height
           )?;
         }
-        false => {}
+        Membership::Excluded => {}
       }
 
-      match flags.contains(SerializeFlags::NO_ADVANCES) {
-        true => {
-          x += pos.x_advance;
-          y += pos.y_advance;
+      match Membership::from(flags.contains(SerializeFlags::NO_ADVANCES)) {
+        Membership::Included => {
+          x = i32::wrapping_add(x, pos_2.x_advance);
+          y = i32::wrapping_add(y, pos_2.y_advance);
         }
-        false => {}
+        Membership::Excluded => {}
       }
     }
 
-    match !s.is_empty() {
-      true => {
+    match crate::explicit_answers::Emptiness::from(s.is_empty()) {
+      crate::explicit_answers::Emptiness::NonEmpty => {
         s.push(']');
       }
-      false => {}
+      crate::explicit_answers::Emptiness::Empty => {}
     }
 
     Ok(s)
@@ -2472,21 +3528,26 @@ impl GlyphBuffer {
 
 pub trait SerializerFont {
   fn coords(&self) -> &[F2Dot14];
+
   fn glyph_names(&self) -> GlyphNames<'_>;
+
   fn glyph_metrics(&self) -> GlyphMetrics<'_>;
 }
 
 impl SerializerFont for crate::Shaper<'_> {
   fn coords(&self) -> &[F2Dot14] {
-    self.coords()
+    let Ok(explicit_value) = self.coords();
+    explicit_value
   }
 
   fn glyph_names(&self) -> GlyphNames<'_> {
-    crate::Shaper::glyph_names(self)
+    let Ok(explicit_value) = crate::Shaper::glyph_names(self);
+    explicit_value
   }
 
   fn glyph_metrics(&self) -> GlyphMetrics<'_> {
-    crate::Shaper::glyph_metrics(self)
+    let Ok(explicit_value) = crate::Shaper::glyph_metrics(self);
+    explicit_value
   }
 }
 
@@ -2496,18 +3557,23 @@ impl SerializerFont for crate::font::FontInstance {
   }
 
   fn glyph_names(&self) -> GlyphNames<'_> {
-    GlyphNames::from_tables(&self.tables())
+    let Ok(explicit_value) = GlyphNames::from_tables(&self.tables());
+    explicit_value
   }
 
   fn glyph_metrics(&self) -> GlyphMetrics<'_> {
-    let table_ranges = TableRanges::from_tables(&self.tables());
+    let Ok(table_ranges) = TableRanges::from_tables(&self.tables());
     let metrics = BasicFontMetrics {
       num_glyphs: table_ranges.num_glyphs,
       units_per_em: table_ranges.units_per_em,
       ascent: table_ranges.ascent,
       descent: table_ranges.descent,
     };
-    GlyphMetrics::from_tables(&self.tables(), &metrics)
+
+    {
+      let Ok(explicit_value) = GlyphMetrics::from_tables(&self.tables(), &metrics);
+      explicit_value
+    }
   }
 }
 
@@ -2515,10 +3581,114 @@ impl core::fmt::Debug for GlyphBuffer {
   fn fmt(&self, fmt: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
     fmt
       .debug_struct("GlyphBuffer")
-      .field("glyph_positions", &self.glyph_positions())
-      .field("glyph_infos", &self.glyph_infos())
+      .field(
+        "glyph_positions",
+        &({
+          let Ok(explicit_value) = self.glyph_positions();
+          explicit_value
+        }),
+      )
+      .field(
+        "glyph_infos",
+        &({
+          let Ok(explicit_value) = self.glyph_infos();
+          explicit_value
+        }),
+      )
       .finish()
   }
+}
+
+fn ignorable_properties(
+  u: u32,
+  scratch_flags: &mut u32,
+) -> Result<u16, console_core_never::Never> {
+  let mut props = 0;
+
+  props |= UnicodeProps::IGNORABLE.bits();
+  *scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_DEFAULT_IGNORABLES;
+
+  match u {
+    0x200C => props |= UnicodeProps::CF_ZWNJ.bits(),
+    0x200D => props |= UnicodeProps::CF_ZWJ.bits(),
+
+    0x180B..=0x180D | 0x180F => props |= UnicodeProps::HIDDEN.bits(),
+
+    0xE0020..=0xE007F => props |= UnicodeProps::HIDDEN.bits(),
+
+    0x034F => {
+      props |= UnicodeProps::HIDDEN.bits();
+      *scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_CGJ;
+    }
+
+    _ => {}
+  }
+
+  Ok(props)
+}
+
+pub(crate) fn move_last_to_front(
+  info: &mut [GlyphInfo],
+  span: core::ops::Range<u64>,
+) -> Result<(), BufferLimit> {
+  let Ok(indices) = console_core_number_conversion::indices(span);
+  let glyphs = info.get_mut(indices).ok_or(BufferLimit::GlyphIndex)?;
+  let (last, preceding) = glyphs.split_last_mut().ok_or(BufferLimit::GlyphIndex)?;
+
+  for item in preceding.iter_mut() {
+    core::mem::swap(last, item);
+  }
+
+  Ok(())
+}
+
+impl hb_buffer_t {
+  fn merge_preceding(
+    glyphs: &mut [GlyphInfo],
+    end: u64,
+    flags: crate::arguments::ClusterFlags,
+  ) -> Result<(), crate::BufferLimit> {
+    let prev = glyphs.glyph_record(end.wrapping_sub(1))?;
+    let old = prev.cluster;
+
+    match LowerBound::from(flags.cluster < old) {
+      LowerBound::NotBelow => return Ok(()),
+      LowerBound::Below => {}
+    }
+
+    for k in (0..end).rev() {
+      let info = glyphs.glyph_record_mut(k)?;
+
+      match Requirements::from(info.cluster == old) {
+        Requirements::Met => {}
+        Requirements::Unmet => break,
+      }
+
+      let Ok(()) = Self::set_cluster(
+        info,
+        crate::arguments::ClusterFlags {
+          cluster: flags.cluster,
+          mask: flags.mask,
+        },
+      );
+    }
+
+    Ok(())
+  }
+}
+
+fn write_advances(s: &mut String, pos_2: &GlyphPosition) -> Result<(), core::fmt::Error> {
+  use core::fmt::Write;
+  write!(s, "+{}", pos_2.x_advance)?;
+
+  match pos_2.y_advance {
+    0 => {}
+    _ => {
+      write!(s, ",{}", pos_2.y_advance)?;
+    }
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -2526,16 +3696,73 @@ mod tests {
   use super::*;
 
   #[test]
-  fn buffer_limit_is_retained_until_clear() {
-    let mut buffer = UnicodeBuffer::new();
+  fn an_unusable_plan_cannot_expose_unicode_as_shaped_glyphs() {
+    let Ok(mut input) = UnicodeBuffer::new();
+    let Ok(()) = input.add('a', 0);
+    let Ok(output) = GlyphBuffer::failed(input, BufferLimit::InvalidPlan);
     assert_eq!(
-      buffer.reserve(hb_buffer_t::MAX_LEN_DEFAULT.saturating_add(1)),
+      output.state(),
+      Ok(BufferState::Failed(BufferLimit::InvalidPlan))
+    );
+    let Ok(glyphs) = output.glyph_infos();
+    assert!(glyphs.is_empty());
+  }
+
+  #[test]
+  fn constrained_vowels_get_one_dotted_circle_before_the_last_scalar() {
+    use crate::hb::ot_shaper_vowel_constraints::preprocess_text_vowel_constraints;
+    use crate::script;
+
+    for (script, input, expected) in [
+      (script::DEVANAGARI, "र्\u{907}", "र्◌\u{907}"),
+      (script::DEVANAGARI, "र्", "र्"),
+      (script::TAMIL, "\u{b85}\u{bc2}", "\u{b85}◌\u{bc2}"),
+    ] {
+      for flags in [
+        BufferFlags::empty(),
+        BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE,
+      ] {
+        let Ok(mut buffer) = UnicodeBuffer::new();
+        let Ok(()) = buffer.set_flags(flags);
+        let Ok(()) = buffer.set_script(script);
+
+        for ch in input.chars() {
+          let Ok(()) = buffer.add(ch, 0);
+        }
+
+        let Ok(()) = preprocess_text_vowel_constraints(&mut buffer.0);
+        let output = GlyphBuffer(buffer.0);
+        let Ok(glyphs) = output.glyph_infos();
+        let want =
+          match Membership::from(flags.contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)) {
+            Membership::Included => input,
+            Membership::Excluded => expected,
+          };
+        assert!(
+          glyphs
+            .iter()
+            .map(|glyph| glyph.glyph_id)
+            .eq(want.chars().map(u32::from))
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn buffer_limit_is_retained_until_clear() {
+    let Ok(mut buffer) = UnicodeBuffer::new();
+    assert_eq!(
+      buffer.reserve({
+        let Ok(size) =
+          console_core_number_conversion::index(hb_buffer_t::MAX_LEN_DEFAULT.saturating_add(1));
+        size
+      }),
       Err(BufferLimit::Length)
     );
-    buffer.0.record_limit(BufferLimit::Operations);
+    let Ok(()) = buffer.0.record_limit(BufferLimit::Operations);
     assert_eq!(buffer.state(), Ok(BufferState::Failed(BufferLimit::Length)));
 
-    buffer.clear();
+    let Ok(()) = buffer.clear();
     assert_eq!(buffer.state(), Ok(BufferState::Ready));
   }
 }

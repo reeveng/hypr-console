@@ -134,19 +134,21 @@ impl Feedbacks {
     outputs: &Announcements,
     waiting: impl Iterator<Item = OutputId>,
   ) -> Result<(), Never> {
-    let deferred: std::collections::HashSet<_> = waiting.flat_map(|output| {
-      let Ok(shown) = outputs.visible_surfaces(output);
-      shown
-    }).collect();
-    self.0.retain(|surface, state| {
-      match Presence::from(deferred.contains(surface)) {
+    let deferred: std::collections::HashSet<_> = waiting
+      .flat_map(|output| {
+        let Ok(shown) = outputs.visible_surfaces(output);
+        shown
+      })
+      .collect();
+    self.0.retain(
+      |surface, state| match Presence::from(deferred.contains(surface)) {
         Presence::Present => true,
         Presence::Absent => {
           let Ok(()) = discard(state.applied.drain(..));
           !state.requested.is_empty() || state.cached.is_some()
         }
-      }
-    });
+      },
+    );
     Ok(())
   }
 

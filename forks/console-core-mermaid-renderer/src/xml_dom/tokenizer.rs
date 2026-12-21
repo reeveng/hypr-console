@@ -1,5 +1,5 @@
-// Modified for Merman: renderer-private module paths and fixed std + positions.
-// See the xml_dom module for the upstream revision.
+
+
 
 use core::ops::Range;
 use core::str;
@@ -11,18 +11,11 @@ use super::{Error, TextPos};
 
 type Result<T> = core::result::Result<T, Error>;
 
-/// Extension methods for XML-subset only operations.
 trait XmlCharExt {
-    /// Checks if the value is within the
-    /// [NameStartChar](https://www.w3.org/TR/xml/#NT-NameStartChar) range.
     fn is_xml_name_start(&self) -> bool;
 
-    /// Checks if the value is within the
-    /// [NameChar](https://www.w3.org/TR/xml/#NT-NameChar) range.
     fn is_xml_name(&self) -> bool;
 
-    /// Checks if the value is within the
-    /// [Char](https://www.w3.org/TR/xml/#NT-Char) range.
     fn is_xml_char(&self) -> bool;
 }
 
@@ -95,21 +88,12 @@ impl XmlCharExt for char {
 }
 
 trait XmlByteExt {
-    /// Checks if byte is a space.
-    ///
-    /// `[ \r\n\t]`
     fn is_xml_space(&self) -> bool;
 
-    /// Checks if the value is within the
-    /// [NameStartChar](https://www.w3.org/TR/xml/#NT-NameStartChar) range.
     fn is_xml_name_start(&self) -> bool;
 
-    /// Checks if byte is within the ASCII
-    /// [Char](https://www.w3.org/TR/xml/#NT-Char) range.
     fn is_xml_name(&self) -> bool;
 
-    /// Checks if the value is within the
-    /// [Char](https://www.w3.org/TR/xml/#NT-Char) range.
     fn is_xml_char(&self) -> bool;
 }
 
@@ -140,7 +124,7 @@ fn is_xml_str(s: &str, value_start: usize, stream: &mut Stream<'_>) -> Result<()
     if s.as_bytes().is_ascii() {
         for (i, b) in s.as_bytes().iter().enumerate() {
             if !b.is_xml_char() {
-                return Err(Error::NonXmlChar(<char as ::core::convert::From<::core::primitive::u8>>::from(*b), stream.gen_text_pos_from(value_start + i)));
+                return Err(Error::NonXmlChar(<char as ::core::convert::From<::core::primitive::u8>>::from(*b), stream.gen_text_pos_from((::core::num::Wrapping(value_start) + ::core::num::Wrapping(i)).0)));
             }
         }
 
@@ -156,17 +140,13 @@ fn is_xml_str(s: &str, value_start: usize, stream: &mut Stream<'_>) -> Result<()
 fn is_xml_str_unicode(s: &str, value_start: usize, stream: &mut Stream<'_>) -> Result<()> {
     for (i, ch) in s.char_indices() {
         if !ch.is_xml_char() {
-            return Err(Error::NonXmlChar(ch, stream.gen_text_pos_from(value_start + i)));
+            return Err(Error::NonXmlChar(ch, stream.gen_text_pos_from((::core::num::Wrapping(value_start) + ::core::num::Wrapping(i)).0)));
         }
     }
 
     Ok(())
 }
 
-/// A string slice.
-///
-/// Like `&str`, but also contains the position in the input XML
-/// from which it was parsed.
 #[must_use]
 #[derive(Clone, Copy)]
 pub struct StrSpan<'input> {
@@ -194,7 +174,7 @@ impl<'input> StrSpan<'input> {
     #[inline]
     #[must_use]
     pub fn range(&self) -> Range<usize> {
-        self.start..(self.start + self.text.len())
+        self.start..self.start.wrapping_add(self.text.len())
     }
 
     #[inline]
@@ -237,14 +217,10 @@ pub enum Token<'input> {
     Cdata(&'input str, Range<usize>),
 }
 
-/// `ElementEnd` token.
 #[derive(Clone, Copy)]
 pub enum ElementEnd<'input> {
-    /// Indicates `>`
     Open,
-    /// Indicates `</ns:name>`
     Close(&'input str, &'input str),
-    /// Indicates `/>`
     Empty,
 }
 
@@ -532,7 +508,9 @@ fn parse_entity_decl<'input>(
     let name = s.consume_name()?;
     s.consume_spaces()?;
 
-    match parse_entity_def(s, events, is_ge)? {
+    let entity_def = parse_entity_def(s, events, is_ge)?;
+
+    match entity_def {
         Some(definition) => {
             events.token(Token::EntityDeclaration(name, definition))?;
         },
@@ -568,32 +546,37 @@ fn parse_entity_def<'input>(
             Ok(Some(value))
         }
         b'S' | b'P' => {
-            if let Some((pub_id, uri)) = parse_external_id(s)? {
-                if is_ge {
-                    s.skip_spaces();
+            let external_id = parse_external_id(s)?;
 
-                    if s.starts_with(b"NDATA") {
-                        s.advance(5);
-                        s.consume_spaces()?;
-                        s.skip_name()?;
+            match external_id {
+                Some((pub_id, uri)) => {
+                    if is_ge {
+                        s.skip_spaces();
 
+                        if s.starts_with(b"NDATA") {
+                            s.advance(5);
+                            s.consume_spaces()?;
+                            s.skip_name()?;
+
+                        }
                     }
-                }
 
-                let value = events.resolve_entity(pub_id, uri).map_err(|msg| Error::EntityResolver(s.gen_text_pos(), msg))?;
+                    let value = events.resolve_entity(pub_id, uri).map_err(|msg| Error::EntityResolver(s.gen_text_pos(), msg))?;
 
-                match value {
-                    Some(value_2) => {
-                        let mut stream = Stream::new(value_2);
-                        parse_declaration(&mut stream)?;
-                        let value_3 = StrSpan::from(&value_2[stream.pos..]);
+                    match value {
+                        Some(value_2) => {
+                            let mut stream = Stream::new(value_2);
+                            parse_declaration(&mut stream)?;
+                            let value_3 = StrSpan::from(&value_2[stream.pos..]);
 
-                        Ok(Some(value_3))
+                            Ok(Some(value_3))
+                        }
+                        None => Ok(None),
                     }
-                    None => Ok(None),
-                }
-            } else {
-                Err(Error::InvalidExternalID(s.gen_text_pos()))
+                },
+                ::core::option::Option::None => {
+                    Err(Error::InvalidExternalID(s.gen_text_pos()))
+                },
             }
         }
         _ => {
@@ -655,9 +638,9 @@ fn parse_start_tag<'input>(s: &mut Stream<'input>, events: &mut impl XmlEvents<'
 
                 let (prefix_2, local_2) = s.consume_qname()?;
                 let qname_end = s.pos();
-                let qname_len = u16::try_from(qname_end - start_2).unwrap_or(u16::MAX);
+                let qname_len = u16::try_from(qname_end.wrapping_sub(start_2)).unwrap_or(u16::MAX);
                 s.consume_eq()?;
-                let eq_len = u8::try_from(s.pos() - qname_end).unwrap_or(u8::MAX);
+                let eq_len = u8::try_from(s.pos().wrapping_sub(qname_end)).unwrap_or(u8::MAX);
                 let quote = s.consume_quote()?;
 
                 let value_start = s.pos();
@@ -726,7 +709,7 @@ pub fn parse_content<'input>(
                         _ => {},
                     }
 
-                    depth -= 1;
+                    depth = ::core::primitive::u32::wrapping_sub(depth, 1);
                 }
                 Ok(_) => {
                     let checked_value = parse_start_tag(s, events)?;
@@ -796,17 +779,10 @@ fn parse_text<'input>(s: &mut Stream<'input>, events: &mut impl XmlEvents<'input
     Ok(())
 }
 
-/// Representation of the [Reference](https://www.w3.org/TR/xml/#NT-Reference) value.
 #[derive(Clone, Copy)]
 pub enum Reference<'input> {
-    /// An entity reference.
-    ///
-    /// <https://www.w3.org/TR/xml/#NT-EntityRef>
     Entity(&'input str),
 
-    /// A character reference.
-    ///
-    /// <https://www.w3.org/TR/xml/#NT-CharRef>
     Char(char),
 }
 
@@ -867,11 +843,11 @@ impl<'input> Stream<'input> {
 
     #[inline]
     fn next_byte(&self) -> Result<u8> {
-        if self.pos + 1 >= self.end {
+        if self.pos.wrapping_add(1) >= self.end {
             return Err(Error::UnexpectedEndOfStream);
         }
 
-        Ok(self.span.as_str().as_bytes()[self.pos + 1])
+        Ok(self.span.as_str().as_bytes()[self.pos.wrapping_add(1)])
     }
 
     #[inline]
@@ -882,8 +858,9 @@ impl<'input> Stream<'input> {
 
     #[inline]
     pub fn advance(&mut self, n: usize) {
-        debug_assert!(self.pos + n <= self.end);
-        self.pos += n;
+        debug_assert!((::core::num::Wrapping(self.pos) + ::core::num::Wrapping(n)).0 <= self.end);
+
+        match (n, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[inline]
@@ -1033,7 +1010,6 @@ impl<'input> Stream<'input> {
         Ok(())
     }
 
-    /// Consumes according to: <https://www.w3.org/TR/xml/#NT-Reference>
     #[inline(never)]
     pub fn consume_reference(&mut self) -> Option<Reference<'input>> {
         if !self.try_consume_byte(b'&') {
@@ -1080,7 +1056,6 @@ impl<'input> Stream<'input> {
         Some(reference)
     }
 
-    /// Consumes according to: <https://www.w3.org/TR/xml/#NT-Name>
     fn consume_name(&mut self) -> Result<&'input str> {
         let start = self.pos();
         self.skip_name()?;
@@ -1094,7 +1069,6 @@ impl<'input> Stream<'input> {
         Ok(name)
     }
 
-    /// The same as `consume_name()`, but does not return a consumed name.
     fn skip_name(&mut self) -> Result<()> {
         let start = self.pos();
         let mut iter = self.chars();
@@ -1121,9 +1095,6 @@ impl<'input> Stream<'input> {
         Ok(())
     }
 
-    /// Consumes a qualified XML name and returns it.
-    ///
-    /// Consumes according to: <https://www.w3.org/TR/xml-names/#ns-qualnames>
     #[inline(never)]
     fn consume_qname(&mut self) -> Result<(&'input str, &'input str)> {
         let start = self.pos();
@@ -1168,7 +1139,7 @@ impl<'input> Stream<'input> {
         let (prefix, local) = match splitter {
             Some(splitter_2) => {
                 let prefix = self.span.slice_region(start, splitter_2);
-                let local = self.slice_back(splitter_2 + 1);
+                let local = self.slice_back(::core::primitive::usize::wrapping_add(splitter_2, 1));
                 (prefix, local)
             },
             ::core::option::Option::None => {
@@ -1226,9 +1197,6 @@ impl<'input> Stream<'input> {
         }
     }
 
-    /// Calculates a current absolute position.
-    ///
-    /// This operation is very expensive. Use only for errors.
     #[inline(never)]
     #[must_use]
     pub fn gen_text_pos(&self) -> TextPos {
@@ -1240,9 +1208,6 @@ impl<'input> Stream<'input> {
         TextPos::new(row, col)
     }
 
-    /// Calculates an absolute position at `pos`.
-    ///
-    /// This operation is very expensive. Use only for errors.
     #[inline(never)]
     #[must_use]
     pub fn gen_text_pos_from(&self, pos: usize) -> TextPos {
@@ -1257,7 +1222,7 @@ impl<'input> Stream<'input> {
 
         for c in &text.as_bytes()[..end] {
             if *c == b'\n' {
-                row += 1;
+                row = ::core::primitive::u32::wrapping_add(row, 1);
             }
         }
 
@@ -1274,7 +1239,7 @@ impl<'input> Stream<'input> {
                     break;
                 },
                 _ => {
-                    col += 1;
+                    col = ::core::primitive::u32::wrapping_add(col, 1);
                 },
             }
         }

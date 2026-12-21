@@ -8,59 +8,40 @@ use std::fmt;
 use std::io::Write;
 use std::ops::Deref;
 
-/// JSON with iterative ownership and export, independent of a wire format.
-///
-/// Ordinary clone, equality, debug formatting, and disposal do not recurse through containers.
-/// Generic serde serialization supports at most 128 nested JSON containers; use
-/// [`Self::write_json`] for deeper output. Borrowed raw values and explicitly extracted unmanaged
-/// values retain serde_json's own lifecycle and serialization behavior.
 #[derive(Default)]
 pub struct ManagedJson {
     value: Value,
 }
 
 impl ManagedJson {
-    /// Takes ownership of an existing JSON value without changing its shape or object order.
     #[must_use]
     pub fn from_value(value: Value) -> Self {
         Self { value }
     }
 
-    /// Borrows the raw payload. Cloning or serializing this borrow bypasses managed guarantees.
     #[must_use]
     pub fn as_value(&self) -> &Value {
         &self.value
     }
 
-    /// Mutates the unmanaged payload; callers retain responsibility for value admission.
     pub fn as_value_mut(&mut self) -> &mut Value {
         &mut self.value
     }
 
-    /// Transfers the payload into an unmanaged value.
-    ///
-    /// The caller assumes responsibility for deep clone, serialization, and disposal afterward.
     #[must_use]
     pub fn into_unmanaged_value(mut self) -> Value {
         std::mem::take(&mut self.value)
     }
 
-    /// Clones while observing the operation control and safely disposing of partial clones.
     pub fn clone_controlled(&self, control: &OperationControl) -> OperationControlResult<Self> {
         clone_value_nonrecursive_with_control(&self.value, control).map(Self::from_value)
     }
 
-    /// Writes compact JSON without a container-depth limit.
     pub fn write_json(&self, writer: impl Write) -> serde_json::Result<()> {
         self.write_json_controlled(writer, &OperationControl::new())
             .expect("a private operation control cannot be cancelled")
     }
 
-    /// Writes compact JSON while observing cancellation between traversal steps.
-    ///
-    /// An already observed cancellation retains its phase and precedes a later writer error.
-    /// Otherwise, writer errors remain distinct from cancellation requests. The caller owns any
-    /// partial output.
     pub fn write_json_controlled(
         &self,
         writer: impl Write,
@@ -69,13 +50,11 @@ impl ManagedJson {
         self.write_with_formatter(writer, control, serde_json::ser::CompactFormatter)
     }
 
-    /// Writes indented JSON with serde_json's standard whitespace and no container-depth limit.
     pub fn write_json_pretty(&self, writer: impl Write) -> serde_json::Result<()> {
         self.write_json_pretty_controlled(writer, &OperationControl::new())
             .expect("a private operation control cannot be cancelled")
     }
 
-    /// Writes indented JSON while observing the original operation control.
     pub fn write_json_pretty_controlled(
         &self,
         writer: impl Write,
@@ -248,24 +227,29 @@ impl Drop for ManagedJson {
 fn equal_values(left: &Value, right: &Value) -> bool {
     let mut stack = vec![(left, right)];
 
-    while let Some((left, right)) = stack.pop() {
-        match (left, right) {
-            (Value::Array(left), Value::Array(right)) if left.len() == right.len() => {
-                stack.extend(left.iter().zip(right));
+    while let Some((left_2, right_2)) = stack.pop() {
+        match (left_2, right_2) {
+            (Value::Array(left_3), Value::Array(right_3)) if left_3.len() == right_3.len() => {
+                stack.extend(left_3.iter().zip(right_3));
             }
-            (Value::Object(left), Value::Object(right)) if left.len() == right.len() => {
-                for (key, value) in left {
-                    let Some(other) = right.get(key) else {
-                        return false;
+            (Value::Object(left_4), Value::Object(right_4)) if left_4.len() == right_4.len() => {
+                for (key, value) in left_4 {
+                    let other = {
+                        let optional_other = right_4.get(key);
+
+                        match optional_other {
+                            Some(matched_other) => matched_other,
+                            ::core::option::Option::None => return false,
+                        }
                     };
 
                     stack.push((value, other));
                 }
             }
             (Value::Null, Value::Null) => {}
-            (Value::Bool(left), Value::Bool(right)) if left == right => {}
-            (Value::Number(left), Value::Number(right)) if left == right => {}
-            (Value::String(left), Value::String(right)) if left == right => {}
+            (Value::Bool(left_5), Value::Bool(right_5)) if left_5 == right_5 => {}
+            (Value::Number(left_6), Value::Number(right_6)) if left_6 == right_6 => {}
+            (Value::String(left_7), Value::String(right_7)) if left_7 == right_7 => {}
             _ => return false,
         }
     }
@@ -297,7 +281,9 @@ impl fmt::Debug for ManagedJson {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut bytes = Vec::new();
         self.write_json(&mut bytes).map_err(|_| fmt::Error)?;
-        formatter.write_str(std::str::from_utf8(&bytes).map_err(|_| fmt::Error)?)
+        let map_err = std::str::from_utf8(&bytes).map_err(|_| fmt::Error)?;
+
+        formatter.write_str(map_err)
     }
 }
 

@@ -77,8 +77,8 @@ fn parse_key_colon_value_spanned<'a>(
     let after_key_start = key.len();
     let after_key = &trimmed[after_key_start..];
     let after_key_ws = leading_whitespace_len(after_key);
-    let colon_start = after_key_start + after_key_ws;
-    let rest_start = colon_start + ':'.len_utf8();
+    let colon_start = after_key_start.wrapping_add(after_key_ws);
+    let rest_start = colon_start.wrapping_add(':'.len_utf8());
 
     if !trimmed[colon_start..].starts_with(':') {
         return None;
@@ -86,11 +86,11 @@ fn parse_key_colon_value_spanned<'a>(
 
     let rest = &trimmed[rest_start..];
     let rest_ws = leading_whitespace_len(rest);
-    let value_start = rest_start + rest_ws;
+    let value_start = rest_start.wrapping_add(rest_ws);
     Some(SpannedText {
         text: &trimmed[value_start..],
-        start: line_start + leading + value_start,
-        end: line_start + leading + trimmed.len(),
+        start: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(value_start)).0,
+        end: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(trimmed.len())).0,
     })
 }
 
@@ -107,7 +107,7 @@ fn parse_click_statement(
     let leading = line.len().saturating_sub(trimmed.len());
     let after_click = &trimmed["click".len()..];
     let rest_leading = leading_whitespace_len(after_click);
-    let rest_start = "click".len() + rest_leading;
+    let rest_start = "click".len().wrapping_add(rest_leading);
     let rest = &trimmed[rest_start..];
     let ids_len = rest
         .char_indices()
@@ -115,8 +115,8 @@ fn parse_click_statement(
         .unwrap_or(rest.len());
     let ids = SpannedText {
         text: &rest[..ids_len],
-        start: line_start + leading + rest_start,
-        end: line_start + leading + rest_start + ids_len,
+        start: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(rest_start)).0,
+        end: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(rest_start)).0.wrapping_add(ids_len),
     };
 
     if ids.text.is_empty() {
@@ -125,10 +125,12 @@ fn parse_click_statement(
         ));
     }
 
-    let mut tail_offset = rest_start + ids_len;
+    let mut tail_offset = rest_start.wrapping_add(ids_len);
     #[cfg(feature = "editor-facts")]
     let action_separator_present = tail_offset < trimmed.len();
-    tail_offset += leading_whitespace_len(&trimmed[tail_offset..]);
+
+    match (leading_whitespace_len(&trimmed[tail_offset..]), &mut tail_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let mut href = None;
     #[cfg(feature = "editor-facts")]
     let mut href_keyword = None;
@@ -146,7 +148,7 @@ fn parse_click_statement(
                 ));
             }
 
-            let href_keyword_end = tail_offset + "href".len();
+            let href_keyword_end = tail_offset.wrapping_add("href".len());
             #[cfg(feature = "editor-facts")]
             {
                 href_keyword = Some(SourceSpan::new(
@@ -156,8 +158,8 @@ fn parse_click_statement(
             }
             let after_href = &trimmed[href_keyword_end..];
             let href_ws = leading_whitespace_len(after_href);
-            let quote_start = href_keyword_end + href_ws;
-            let value_start = quote_start + '"'.len_utf8();
+            let quote_start = href_keyword_end.wrapping_add(href_ws);
+            let value_start = quote_start.wrapping_add('"'.len_utf8());
 
             if !trimmed[quote_start..].starts_with('"') {
                 return Err(ClickStatementError::new(
@@ -173,14 +175,16 @@ fn parse_click_statement(
                 ));
             };
 
-            let value_end = value_start + end;
+            let value_end = value_start.wrapping_add(end);
             href = Some(SpannedText {
                 text: &trimmed[value_start..value_end],
-                start: line_start + leading + value_start,
-                end: line_start + leading + value_end,
+                start: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(value_start)).0,
+                end: (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(value_end)).0,
             });
-            tail_offset = value_end + '"'.len_utf8();
-            tail_offset += leading_whitespace_len(&trimmed[tail_offset..]);
+            tail_offset = value_end.wrapping_add('"'.len_utf8());
+
+            match (leading_whitespace_len(&trimmed[tail_offset..]), &mut tail_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -191,7 +195,7 @@ fn parse_click_statement(
                 ));
             }
 
-            let call_keyword_end = tail_offset + "call".len();
+            let call_keyword_end = tail_offset.wrapping_add("call".len());
             #[cfg(feature = "editor-facts")]
             {
                 call_keyword = Some(SourceSpan::new(
@@ -201,20 +205,25 @@ fn parse_click_statement(
             }
             let after_call = &trimmed[call_keyword_end..];
             let call_ws = leading_whitespace_len(after_call);
-            let name_start = call_keyword_end + call_ws;
+            let name_start = call_keyword_end.wrapping_add(call_ws);
             let (parsed_call, next_offset) =
-                parse_callback_tail(trimmed, name_start, line_start + leading)
+                parse_callback_tail(trimmed, name_start, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0)
                     .map_err(ClickStatementError::new)?;
             call = Some(parsed_call);
             tail_offset = next_offset;
-            tail_offset += leading_whitespace_len(&trimmed[tail_offset..]);
+
+            match (leading_whitespace_len(&trimmed[tail_offset..]), &mut tail_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
         if tail.starts_with('"') {
+            let map_err = skip_quoted_click_tail(trimmed, tail_offset).map_err(ClickStatementError::new)?;
             tail_offset =
-                skip_quoted_click_tail(trimmed, tail_offset).map_err(ClickStatementError::new)?;
-            tail_offset += leading_whitespace_len(&trimmed[tail_offset..]);
+                map_err;
+
+            match (leading_whitespace_len(&trimmed[tail_offset..]), &mut tail_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -234,11 +243,13 @@ fn parse_click_statement(
 
         if call.is_none() {
             let (parsed_call, next_offset) =
-                parse_callback_tail(trimmed, tail_offset, line_start + leading)
+                parse_callback_tail(trimmed, tail_offset, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0)
                     .map_err(ClickStatementError::new)?;
             call = Some(parsed_call);
             tail_offset = next_offset;
-            tail_offset += leading_whitespace_len(&trimmed[tail_offset..]);
+
+            match (leading_whitespace_len(&trimmed[tail_offset..]), &mut tail_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -302,7 +313,7 @@ impl ClickStatementError {
 }
 
 fn skip_quoted_click_tail(trimmed: &str, quote_start: usize) -> std::result::Result<usize, String> {
-    let value_start = quote_start + '"'.len_utf8();
+    let value_start = (::core::num::Wrapping(quote_start) + ::core::num::Wrapping('"'.len_utf8())).0;
 
     let end = {
         let optional_end = trimmed[value_start..].find('"');
@@ -313,7 +324,7 @@ fn skip_quoted_click_tail(trimmed: &str, quote_start: usize) -> std::result::Res
         }
     };
 
-    Ok(value_start + end + '"'.len_utf8())
+    Ok(::core::primitive::usize::wrapping_add(value_start, end).wrapping_add('"'.len_utf8()))
 }
 
 #[must_use]
@@ -344,10 +355,10 @@ fn parse_callback_tail<'a>(
         }
     };
 
-    let name_end = name_start + name_len;
+    let name_end = (::core::num::Wrapping(name_start) + ::core::num::Wrapping(name_len)).0;
     let mut next_offset = name_end;
     let args = if trimmed[next_offset..].starts_with('(') {
-        let args_start = next_offset + '('.len_utf8();
+        let args_start = (::core::num::Wrapping(next_offset) + ::core::num::Wrapping('('.len_utf8())).0;
         let args_tail = &trimmed[args_start..];
 
         let end_rel = {
@@ -359,8 +370,8 @@ fn parse_callback_tail<'a>(
             }
         };
 
-        let args_end = args_start + end_rel;
-        next_offset = args_end + ')'.len_utf8();
+        let args_end = args_start.wrapping_add(end_rel);
+        next_offset = args_end.wrapping_add(')'.len_utf8());
         let args_text = &trimmed[args_start..args_end];
 
         if args_text.trim().is_empty() {
@@ -368,8 +379,8 @@ fn parse_callback_tail<'a>(
         } else {
             Some(SpannedText {
                 text: args_text,
-                start: absolute_offset + args_start,
-                end: absolute_offset + args_end,
+                start: (::core::num::Wrapping(absolute_offset) + ::core::num::Wrapping(args_start)).0,
+                end: (::core::num::Wrapping(absolute_offset) + ::core::num::Wrapping(args_end)).0,
             })
         }
     } else {
@@ -379,8 +390,8 @@ fn parse_callback_tail<'a>(
         ClickCallParts {
             name: SpannedText {
                 text: &trimmed[name_start..name_end],
-                start: absolute_offset + name_start,
-                end: absolute_offset + name_end,
+                start: (::core::num::Wrapping(absolute_offset) + ::core::num::Wrapping(name_start)).0,
+                end: (::core::num::Wrapping(absolute_offset) + ::core::num::Wrapping(name_end)).0,
             },
             args,
         },
@@ -456,7 +467,7 @@ fn parse_gantt_keyword_arg_spanned<'a>(
 
 
     let ws_len = ws.len_utf8();
-    let rest_start = keyword.len() + ws_len;
+    let rest_start = keyword.len().wrapping_add(ws_len);
     let rest = &after[ws_len..];
     let text = if terminates_at_statement_suffix {
         split_statement_suffix(rest)
@@ -469,11 +480,11 @@ fn parse_gantt_keyword_arg_spanned<'a>(
     }
 
     let leading = line.len().saturating_sub(trimmed.len());
-    let start = line_start + leading + rest_start;
+    let start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(rest_start)).0;
     Some(SpannedText {
         text,
         start,
-        end: start + text.len(),
+        end: start.wrapping_add(text.len()),
     })
 }
 
@@ -501,16 +512,16 @@ impl GanttAccDescrBlock {
         let leading = line.len().saturating_sub(trimmed.len());
         let after_key = &trimmed["accDescr".len()..];
         let after_key_ws = leading_whitespace_len(after_key);
-        let open_offset = leading + "accDescr".len() + after_key_ws;
+        let open_offset = leading.wrapping_add("accDescr".len()).wrapping_add(after_key_ws);
 
         if !line[open_offset..].starts_with('{') {
             return None;
         }
 
-        let body_start = open_offset + '{'.len_utf8();
+        let body_start = open_offset.wrapping_add('{'.len_utf8());
         let mut block = Self {
-            statement_start: line_start + leading,
-            statement_end: line_start + line.len(),
+            statement_start: (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0,
+            statement_end: (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0,
             body: String::new(),
             #[cfg(feature = "editor-facts")]
             first_content_start: None,
@@ -518,7 +529,7 @@ impl GanttAccDescrBlock {
             last_content_end: None,
             complete: false,
         };
-        block.accept_body_slice(&line[body_start..], line_start + body_start);
+        block.accept_body_slice(&line[body_start..], (::core::num::Wrapping(line_start) + ::core::num::Wrapping(body_start)).0);
         Some(block)
     }
 
@@ -540,7 +551,7 @@ impl GanttAccDescrBlock {
                 start,
             );
             self.body.push('\n');
-            self.statement_end = start + text.len();
+            self.statement_end = (::core::num::Wrapping(start) + ::core::num::Wrapping(text.len())).0;
             return;
         };
 
@@ -549,7 +560,7 @@ impl GanttAccDescrBlock {
             #[cfg(feature = "editor-facts")]
             start,
         );
-        self.statement_end = start + close_offset + '}'.len_utf8();
+        self.statement_end = (::core::num::Wrapping((::core::num::Wrapping(start) + ::core::num::Wrapping(close_offset)).0) + ::core::num::Wrapping('}'.len_utf8())).0;
         self.complete = true;
     }
 
@@ -755,8 +766,8 @@ fn gantt_statement_span(line: &str, line_start: usize) -> SourceSpan {
     let trimmed_line = line.trim_start();
     let leading = line.len().saturating_sub(trimmed_line.len());
     SourceSpan::new(
-        line_start + leading,
-        line_start + leading + trimmed_line.len(),
+        (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0,
+        (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(trimmed_line.len())).0,
     )
 }
 
@@ -943,10 +954,10 @@ fn split_gantt_fields(text: &str, text_start: usize) -> Vec<SpannedText<'_>> {
             ',' => {
                 out.push(SpannedText {
                     text: &text[field_start..idx],
-                    start: text_start + field_start,
-                    end: text_start + idx,
+                    start: (::core::num::Wrapping(text_start) + ::core::num::Wrapping(field_start)).0,
+                    end: (::core::num::Wrapping(text_start) + ::core::num::Wrapping(idx)).0,
                 });
-                field_start = idx + ch.len_utf8();
+                field_start = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
             },
             _ => {},
         }
@@ -954,8 +965,8 @@ fn split_gantt_fields(text: &str, text_start: usize) -> Vec<SpannedText<'_>> {
 
     out.push(SpannedText {
         text: &text[field_start..],
-        start: text_start + field_start,
-        end: text_start + text.len(),
+        start: (::core::num::Wrapping(text_start) + ::core::num::Wrapping(field_start)).0,
+        end: (::core::num::Wrapping(text_start) + ::core::num::Wrapping(text.len())).0,
     });
     out
 }
@@ -983,8 +994,8 @@ impl<'a> SpannedText<'a> {
 
         Some(Self {
             text: &text[..trimmed_len],
-            start: self.start + leading,
-            end: self.start + leading + trimmed_len,
+            start: self.start.wrapping_add(leading),
+            end: self.start.wrapping_add(leading).wrapping_add(trimmed_len),
         })
     }
 
@@ -1246,20 +1257,21 @@ fn parse_gantt_semantic_source_once(
                 let rest = trimmed["gantt".len()..].trim_start();
 
                 if !rest.is_empty() {
-                    let rest_offset = trimmed["gantt".len()..].len() - rest.len();
+                    let rest_offset = trimmed["gantt".len()..].len().wrapping_sub(rest.len());
                     let trimmed_start = match stripped.find(trimmed) {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => 0,
                     };
-                    parse_gantt_statement(
+                    let gantt_statement = parse_gantt_statement(
                         rest,
-                        line_start + trimmed_start + "gantt".len() + rest_offset,
+                        ::core::primitive::usize::wrapping_add(line_start, trimmed_start).wrapping_add("gantt".len()).wrapping_add(rest_offset),
                         &mut db,
                         &mut cursor,
                         #[cfg(feature = "editor-facts")]
                         &mut editor_facts,
                         control,
-                    )?
+                    )?;
+                    gantt_statement
                     .unwrap_or_else(|error| {
                         first_error.get_or_insert(error);
                     });
@@ -1273,7 +1285,7 @@ fn parse_gantt_semantic_source_once(
                 "expected gantt header".to_string(),
                 gantt_statement_span(stripped, line_start),
             ));
-            parse_gantt_statement(
+            let gantt_statement = parse_gantt_statement(
                 stripped,
                 line_start,
                 &mut db,
@@ -1281,14 +1293,15 @@ fn parse_gantt_semantic_source_once(
                 #[cfg(feature = "editor-facts")]
                 &mut editor_facts,
                 control,
-            )?
+            )?;
+            gantt_statement
             .unwrap_or_else(|error| {
                 first_error.get_or_insert(error);
             });
             continue;
         }
 
-        parse_gantt_statement(
+        let gantt_statement = parse_gantt_statement(
             stripped,
             line_start,
             &mut db,
@@ -1296,7 +1309,8 @@ fn parse_gantt_semantic_source_once(
             #[cfg(feature = "editor-facts")]
             &mut editor_facts,
             control,
-        )?
+        )?;
+        gantt_statement
         .unwrap_or_else(|error| {
             first_error.get_or_insert(error);
         });
@@ -1930,7 +1944,7 @@ fn parse_gantt_statement(
 
 
     let task_txt = &task_stmt[..colon];
-    let task_data = split_statement_suffix(&task_stmt[colon + 1..]);
+    let task_data = split_statement_suffix(&task_stmt[colon.wrapping_add(1)..]);
 
     if task_txt.is_empty() || task_data.trim().is_empty() {
         return Ok(Ok(()));
@@ -1940,7 +1954,7 @@ fn parse_gantt_statement(
     #[cfg(feature = "editor-facts")]
     let statement_span =
         SourceSpan::new(line_start + leading, line_start + leading + task_stmt.len());
-    let fields = split_gantt_fields(task_data, line_start + leading + colon + 1);
+    let fields = split_gantt_fields(task_data, (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0) + ::core::num::Wrapping(colon)).0.wrapping_add(1));
     #[cfg(feature = "editor-facts")]
     if let Some(facts) = facts.as_mut() {
         let editor_fields = fields

@@ -370,6 +370,15 @@ fn notice_lines(notices: &[Vec<String>]) -> Vec<String> {
     lines
 }
 
+fn withdraw_missing_docs(text: &str) -> Option<String> {
+    let (lo, hi, said) = without_missing_docs(text)?;
+    let mut output = String::with_capacity(text.len() - (hi - lo) + said.len());
+    output.push_str(&text[..lo]);
+    output.push_str(&said);
+    output.push_str(&text[hi..]);
+    Some(output)
+}
+
 fn without_missing_docs(text: &str) -> Option<(usize, usize, String)> {
     for (index, line) in text.lines().enumerate() {
         let trimmed = line.trim();
@@ -512,13 +521,23 @@ fn run() -> Outcome<()> {
     let mut paths = BTreeSet::new();
     let mut roots = BTreeMap::new();
     for package in &packages {
-        let directory = root.join("crates").join(package);
+        let under_crates = root.join("crates").join(package);
+        let directory = if under_crates.is_dir() {
+            under_crates
+        } else {
+            let under_forks = root.join("forks").join(package);
+            if !under_forks.is_dir() {
+                return Err(format!("no package directory for {package}").into());
+            }
+            under_forks
+        };
         files(&directory, &mut paths)?;
         roots.insert(package.clone(), directory.join("src/lib.rs"));
     }
     let mut plan = Plan::new(&root, &paths)?;
     let mut report = BTreeMap::<String, u64>::new();
     let mut outer = BTreeSet::new();
+    let mut withdrawn = BTreeSet::new();
     for file in plan.sources.keys().cloned().collect::<Vec<_>>() {
         let text = plan.sources[&file].text.clone();
         let prepared = prepare(&text);
@@ -526,7 +545,9 @@ fn run() -> Outcome<()> {
         *report.entry("notices_moved_to_head".into()).or_default() += prepared.notices as u64;
         if prepared.outer {
             for (package, lib) in &roots {
-                if file.starts_with(root.join("crates").join(package)) {
+                if file.starts_with(root.join("crates").join(package))
+                    || file.starts_with(root.join("forks").join(package))
+                {
                     outer.insert(lib.clone());
                 }
             }
@@ -535,7 +556,14 @@ fn run() -> Outcome<()> {
             continue;
         }
         *report.entry("ranges_deleted".into()).or_default() += prepared.ranges.len() as u64;
-        let output = render(&text, &prepared);
+        let mut output = render(&text, &prepared);
+        if prepared.outer
+            && let Some(rewritten) = withdraw_missing_docs(&output)
+        {
+            *report.entry("missing_docs_withdrawn".into()).or_default() += 1;
+            withdrawn.insert(file.clone());
+            output = rewritten;
+        }
         syn::parse_file(&output).map_err(|error| format!("{}: comment removal broke the syntax: {error}", file.display()))?;
         plan.add(
             Span { file: file.clone(), lo: 0, hi: text.len() },
@@ -545,11 +573,15 @@ fn run() -> Outcome<()> {
     }
     for lib in outer {
         let Ok(lib) = lib.canonicalize() else { continue };
+        if withdrawn.contains(&lib) {
+            continue;
+        }
         let Some(source) = plan.sources.get(&lib) else { continue };
         let text = source.text.clone();
-        if let Some((lo, hi, said)) = without_missing_docs(&text) {
+        if let Some(output) = withdraw_missing_docs(&text) {
             *report.entry("missing_docs_withdrawn".into()).or_default() += 1;
-            plan.add(Span { file: lib.clone(), lo, hi }, "missing_docs", move |_, _| Ok(said.clone()))?;
+            let end = text.len();
+            plan.add(Span { file: lib.clone(), lo: 0, hi: end }, "missing_docs", move |_, _| Ok(output.clone()))?;
         }
     }
     let outputs = plan.outputs()?;

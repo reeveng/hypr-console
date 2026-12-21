@@ -7,7 +7,7 @@ use core::ptr;
 
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_kernel_paravirtual_devices::block::split_queue::{
+use console_kernel::paravirtual_devices::block::split_queue::{
   DMA_BYTES, Descriptor, ReadHeader, SectorData,
 };
 

@@ -40,15 +40,15 @@ enum Phase {
   #[default]
   Offline,
   Opening,
-  Listening,
+  Waiting,
   Fetching {
     ticket: Ticket,
-    changed: Changed,
+    changed: Modification,
   },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Changed {
+enum Modification {
   Yes,
   No,
 }
@@ -64,7 +64,7 @@ struct State {
 enum Request {
   Retry,
   Subscribed,
-  Changed,
+  Modified,
   Captured(Ticket, Snapshot),
   CaptureFailed(Ticket),
   Lost,
@@ -98,7 +98,7 @@ impl State {
     };
     self.phase = Phase::Fetching {
       ticket,
-      changed: Changed::No,
+      changed: Modification::No,
     };
 
     effects.offer(Effect::Capture(ticket))
@@ -132,10 +132,10 @@ impl State {
         self.revision = 0;
         let Ok(()) = self.fetch(effects);
       }
-      (Phase::Listening, Request::Changed) => {
+      (Phase::Waiting, Request::Modified) => {
         let Ok(()) = self.fetch(effects);
       }
-      (Phase::Fetching { changed, .. }, Request::Changed) => *changed = Changed::Yes,
+      (Phase::Fetching { changed, .. }, Request::Modified) => *changed = Modification::Yes,
       (Phase::Fetching { ticket, changed }, Request::Captured(receipt, snapshot)) => {
         let current = (*ticket == receipt).then_some(*changed);
 
@@ -155,7 +155,7 @@ impl State {
           Ordering::Less | Ordering::Greater => {}
         }
       }
-      (Phase::Opening | Phase::Listening | Phase::Fetching { .. }, Request::Lost) => {
+      (Phase::Opening | Phase::Waiting | Phase::Fetching { .. }, Request::Lost) => {
         let Ok(()) = self.lost(effects);
       }
       (_, _) => {}
@@ -167,10 +167,10 @@ impl State {
   fn captured(
     &mut self,
     snapshot: Snapshot,
-    changed: Changed,
+    changed: Modification,
     effects: &mut Queue<Effect>,
   ) -> Result<(), Never> {
-    self.phase = Phase::Listening;
+    self.phase = Phase::Waiting;
     self.revision = self.revision.saturating_add(1);
     let Ok(()) = effects.offer(Effect::Publish(Workspace::Fresh {
       generation: self.generation,
@@ -179,8 +179,8 @@ impl State {
     }));
 
     match changed {
-      Changed::Yes => self.fetch(effects),
-      Changed::No => Ok(()),
+      Modification::Yes => self.fetch(effects),
+      Modification::No => Ok(()),
     }
   }
 
@@ -416,9 +416,8 @@ impl Driver {
         })
       },
     );
-    let round = listened.map_err(|Endless| Failure::from(Endless))?;
 
-    round
+    listened.map_err(|Endless| Failure::from(Endless))?
   }
 
   fn turn(
@@ -500,15 +499,15 @@ impl Driver {
       }
     };
     let update = match at.extension().and_then(std::ffi::OsStr::to_str) {
-      Some("control") => Changed::Yes,
+      Some("control") => Modification::Yes,
       Some(_) | None => changed(frame, observed)?,
     };
 
     match update {
-      Changed::Yes => {
-        let _no_new_connection = self.run_effects(Request::Changed, Some(at))?;
+      Modification::Yes => {
+        let _no_new_connection = self.run_effects(Request::Modified, Some(at))?;
       }
-      Changed::No => {}
+      Modification::No => {}
     }
 
     Ok(Turn::Continue)
@@ -599,8 +598,8 @@ fn publish(
   }
 }
 
-fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Changed> {
-  let mut update = Changed::No;
+fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Modification> {
+  let mut update = Modification::No;
 
   for part in bytes.split_inclusive(|byte| *byte == b'\n') {
     let Ok(total) = fixed_index(frame.len().saturating_add(part.len()));
@@ -619,8 +618,8 @@ fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Changed> {
       Some(b'\n') => {
         let Ok(observed) = event_changed(frame);
         update = match (update, observed) {
-          (Changed::Yes, _) | (_, Changed::Yes) => Changed::Yes,
-          (Changed::No, Changed::No) => Changed::No,
+          (Modification::Yes, _) | (_, Modification::Yes) => Modification::Yes,
+          (Modification::No, Modification::No) => Modification::No,
         };
         frame.clear();
       }
@@ -631,7 +630,7 @@ fn changed(frame: &mut Vec<u8>, bytes: &[u8]) -> io::Result<Changed> {
   Ok(update)
 }
 
-fn event_changed(frame: &[u8]) -> Result<Changed, Never> {
+fn event_changed(frame: &[u8]) -> Result<Modification, Never> {
   let word = frame.split(|byte| *byte == b'>').next();
 
   Ok(match word {
@@ -653,8 +652,8 @@ fn event_changed(frame: &[u8]) -> Result<Changed, Never> {
       | b"monitoraddedv2"
       | b"monitorremovedv2"
       | b"configreloaded",
-    ) => Changed::Yes,
-    Some(_) | None => Changed::No,
+    ) => Modification::Yes,
+    Some(_) | None => Modification::No,
   })
 }
 
@@ -720,8 +719,8 @@ mod tests {
     let Ok(initial) = Source::initial_transition(&(), None);
     let Ok(opening) = Source::transition(initial.state, Request::Retry);
     let Ok(first) = Source::transition(opening.state, Request::Subscribed);
-    let Ok(changed) = Source::transition(first.state, Request::Changed);
-    let Ok(changed_again) = Source::transition(changed.state, Request::Changed);
+    let Ok(changed) = Source::transition(first.state, Request::Modified);
+    let Ok(changed_again) = Source::transition(changed.state, Request::Modified);
     assert!(changed.effects.is_empty() && changed_again.effects.is_empty());
     let first_id = Ticket {
       generation: 1,
@@ -751,9 +750,9 @@ mod tests {
   fn a_split_compositor_event_is_consumed_once() -> io::Result<()> {
     let mut partial = Vec::new();
     let first = changed(&mut partial, b"work")?;
-    assert_eq!(first, Changed::No);
+    assert_eq!(first, Modification::No);
     let second = changed(&mut partial, b"spacev2>>2,terminal\nopenlayer>>bar\n")?;
-    assert_eq!(second, Changed::Yes);
+    assert_eq!(second, Modification::Yes);
     assert!(partial.is_empty());
 
     Ok(())

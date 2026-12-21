@@ -3,7 +3,6 @@ use quick_xml::name::{NamespaceResolver, ResolveResult};
 
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
-/// An asset-free SVG is font-independent only when it contains no rendered text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SvgFontSeal {
     text_element_count: usize,
@@ -26,8 +25,6 @@ impl SvgFontSeal {
     }
 }
 
-/// Counts SVG text elements with character content, including preserved whitespace.
-/// Empty Mermaid parity text and tspan nodes do not select or paint a font face.
 #[derive(Debug, Default)]
 pub(super) struct SvgTextContentTracker {
     element_stack: Vec<bool>,

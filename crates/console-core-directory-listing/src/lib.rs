@@ -92,7 +92,7 @@ impl Directories for LocalDirectories {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn recursive<'directories, 'root, DirectoryService, DescentRule>(
   root: &'root Path,
   descend: DescentRule,
@@ -181,7 +181,7 @@ where
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn files<'directories, DirectoryService: Directories + ?Sized + 'directories>(
   root: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, &'directories DirectoryService> {

@@ -125,7 +125,6 @@ impl GitGraphRoleFontWeight {
     }
 }
 
-/// Final GitGraph typography shared by preparation, layout, stylesheet emission, and text probes.
 #[derive(Debug)]
 pub(crate) struct GitGraphTypographyThemePlan {
     css_binding: crate::gitgraph::GitGraphCssBinding,
@@ -428,7 +427,6 @@ fn parse_nonnegative_css_unit(raw: &str, unit: &str) -> Option<f64> {
     (value.is_finite() && value >= 0.0).then_some(value)
 }
 
-/// Exact base typography values observed after the GitGraph stylesheet reached the SVG sink.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct GitGraphTypographyCssEmission<'a> {
     pub(crate) base_font_family_css: &'a str,
@@ -445,7 +443,6 @@ enum ExpectedTextEvent {
     Complete,
 }
 
-/// Writer-owned proof that the exact stylesheet and ordered visible text passes were emitted.
 #[derive(Debug)]
 pub(crate) struct GitGraphTypographyThemeReceipt<'a> {
     expected_font_family_css: &'a str,
@@ -617,9 +614,9 @@ impl<'a> GitGraphTypographyThemeReceipt<'a> {
     fn advance_event(&mut self) {
         self.next_event = match self.next_event {
             ExpectedTextEvent::Branch { index }
-                if self.layout.show_branches && index + 1 < self.layout.branches.len() =>
+                if self.layout.show_branches && ::core::primitive::usize::wrapping_add(index, 1) < self.layout.branches.len() =>
             {
-                ExpectedTextEvent::Branch { index: index + 1 }
+                ExpectedTextEvent::Branch { index: ::core::primitive::usize::wrapping_add(index, 1) }
             }
             ExpectedTextEvent::Branch { .. } | ExpectedTextEvent::Label(_) => self
                 .labels

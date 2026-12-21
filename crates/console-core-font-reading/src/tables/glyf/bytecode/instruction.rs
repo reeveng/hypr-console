@@ -36,6 +36,10 @@ impl<'a> InlineOperands<'a> {
       reason = "the published `InlineOperands::len` method returns `u64` directly in the existing parser interface"
     )
   )]
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> u64 {
     match self.encoding {
       OperandEncoding::WordArray => {
@@ -68,7 +72,7 @@ impl<'a> InlineOperands<'a> {
   }
 
   #[inline]
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(

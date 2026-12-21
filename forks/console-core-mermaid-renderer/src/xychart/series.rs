@@ -108,7 +108,6 @@ mod tests {
     }
 }
 
-/// Resolves geometry paint without allowing mark alpha or fill rules to recolor point labels.
 #[derive(Debug)]
 pub(crate) struct XyChartSeriesPaintPlan {
     css: super::css_binding::XyChartCssBinding,
@@ -265,7 +264,7 @@ impl XyChartSeriesPaintPlan {
             let mut style = theme_2.style_with_work_meter(
                 ThemeTarget::ChartSeries,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -275,12 +274,13 @@ impl XyChartSeriesPaintPlan {
                     XyChartPlotType::Line => ThemeVariant::Line,
                 };
 
-                style.merge_from(&theme_2.style_with_work_meter(
+                let style_with_work_meter = theme_2.style_with_work_meter(
                     ThemeTarget::ChartSeries,
                     variant,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work_meter,
-                )?);
+                )?;
+                style.merge_from(&style_with_work_meter);
             }
 
             let mut consumed = BTreeMap::new();
@@ -323,7 +323,7 @@ impl XyChartSeriesPaintPlan {
 
                 if plan.palette == Some(FamilyThemeDisposition::TypedAdapter) {
                     let color = theme_2
-                        .series_color(ThemeTarget::ChartSeries, index + 1)
+                        .series_color(ThemeTarget::ChartSeries, index.wrapping_add(1))
                         .expect("compiled palette is non-empty");
                     let css_3 = color.as_css();
                     let capability = if color.is_transparent() {
@@ -511,7 +511,6 @@ impl XyChartSeriesPaintPlan {
         self.paints.get(index).map(|paint| paint.stroke_width)
     }
 
-    /// Layout knows which titled series actually fit; the writer cannot authorize missing markers.
     #[must_use]
     pub(crate) fn record_legend_layout(&self, plots: impl IntoIterator<Item = usize>) -> bool {
         if self.rules.is_empty() && self.palette.is_none() && self.effect_binding.is_none() {
@@ -529,7 +528,9 @@ impl XyChartSeriesPaintPlan {
 
     #[must_use]
     pub(crate) fn legend_plot(&self, plot_type: XyChartPlotType, marker: usize) -> Option<usize> {
-        self.legend_plots.get()?[plot_kind(plot_type)]
+        let legend_plot = self.legend_plots.get()?;
+
+        legend_plot[plot_kind(plot_type)]
             .get(marker)
             .copied()
     }
@@ -701,7 +702,6 @@ struct PlotReceipt {
     legend: bool,
 }
 
-/// Checks emitted mark and visible legend attributes after the writer output checkpoint.
 #[derive(Debug)]
 pub(crate) struct XyChartSeriesPaintReceipt {
     plots: Vec<PlotReceipt>,
@@ -742,8 +742,8 @@ impl XyChartSeriesPaintReceipt {
             receipt.marks = receipt.marks.saturating_add(1);
         }
 
-        self.attributes_match &= attribute("fill") == Some(css[0].as_str())
-            && attribute("stroke") == Some(css[1].as_str())
+        self.attributes_match &= attribute("fill") == Some((*match &*css { [element, ..] => element }).as_str())
+            && attribute("stroke") == Some((*match &*css { [_, element, ..] => element }).as_str())
             && attribute("stroke-width") == Some(number(paint.stroke_width).as_str());
 
         for (name, expected) in [
@@ -776,7 +776,7 @@ impl XyChartSeriesPaintReceipt {
         self.attributes_match &= paint.plot_type == XyChartPlotType::Line
             && receipt.labels == label
             && label < paint.expected_labels
-            && fill == Some(css[2].as_str());
+            && fill == Some((*match &*css { [_, _, element, ..] => element }).as_str());
         receipt.labels = receipt.labels.saturating_add(1);
     }
 

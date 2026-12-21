@@ -42,14 +42,14 @@ impl From<bool> for ProfileLocation {
 
 #[derive(Clone, Copy)]
 pub enum CapabilitiesReport {
-  Answered,
+  Response,
   Unavailable,
 }
 
 impl From<bool> for CapabilitiesReport {
   fn from(answered: bool) -> Self {
     match answered {
-      true => Self::Answered,
+      true => Self::Response,
       false => Self::Unavailable,
     }
   }
@@ -58,7 +58,7 @@ impl From<bool> for CapabilitiesReport {
 #[derive(Clone, Copy)]
 pub enum RouterFile {
   Present,
-  Missing,
+  Absent,
 }
 
 pub struct Standing {
@@ -115,7 +115,7 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
     console_core_atomic_writes::filesystem::metadata(&at),
   ) {
     Ok(_router_file) => RouterFile::Present,
-    Err(_router_unavailable) => RouterFile::Missing,
+    Err(_router_unavailable) => RouterFile::Absent,
   };
   let Ok(said) = read(home);
   let Ok(table) = Table::of(&said);

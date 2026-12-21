@@ -18,7 +18,7 @@ use super::preparation::{Credentials, LocalCredentials};
 
 pub(super) enum RecoverySocket {
   Inherited,
-  Missing,
+  Absent,
 }
 
 pub(super) trait Services {
@@ -105,7 +105,7 @@ impl Services for LocalHost {
 
     Ok(match inherited {
       Some(_descriptor) => RecoverySocket::Inherited,
-      None => RecoverySocket::Missing,
+      None => RecoverySocket::Absent,
     })
   }
 
@@ -120,13 +120,15 @@ impl Services for LocalHost {
       None => return Ok(None),
     };
 
-    Ok(match native::session_protection(&at) {
-      Ok(protection) => Some(protection),
-      Err(fault) => {
-        console_core_logging::debug!("could not observe existing session protection: {fault}");
-        None
-      }
-    })
+    Ok(
+      match console_compositor::native::LocalDatagrams::run(native::session_protection(&at)) {
+        Ok(protection) => Some(protection),
+        Err(fault) => {
+          console_core_logging::debug!("could not observe existing session protection: {fault}");
+          None
+        }
+      },
+    )
   }
 
   fn bar(&mut self) -> &mut Self::Bar {

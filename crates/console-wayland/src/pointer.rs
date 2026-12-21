@@ -68,7 +68,7 @@ pub struct Pointer {
 }
 
 impl Pointer {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn connect<ConnectionService: crate::Connections>()
   -> impl crate::Effect<Self, Error, ConnectionService> {
     move |wayland: &mut ConnectionService| {

@@ -39,7 +39,8 @@ pub(super) fn source_over_solid_bgra_avx2(
     let dst = unsafe { _mm_loadu_si128(chunk.as_ptr().cast()) };
     let dst16 = _mm256_cvtepu8_epi16(dst);
     let rounded = _mm256_add_epi16(_mm256_mullo_epi16(dst16, uncovered_lanes), src_bias);
-    let out16 = _mm256_srli_epi16::<8>(_mm256_add_epi16(rounded, _mm256_srli_epi16::<8>(rounded)));
+    let out16 =
+      _mm256_srli_epi16::<8>(_mm256_add_epi16(rounded, _mm256_srli_epi16::<8>(rounded)));
     let packed = _mm_packus_epi16(
       _mm256_castsi256_si128(out16),
       _mm256_extracti128_si256::<1>(out16),
@@ -83,7 +84,8 @@ pub(super) fn source_over_solid_bgra_avx512(
     let dst = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
     let dst16 = _mm512_cvtepu8_epi16(dst);
     let rounded = _mm512_add_epi16(_mm512_mullo_epi16(dst16, uncovered_lanes), src_bias);
-    let out16 = _mm512_srli_epi16::<8>(_mm512_add_epi16(rounded, _mm512_srli_epi16::<8>(rounded)));
+    let out16 =
+      _mm512_srli_epi16::<8>(_mm512_add_epi16(rounded, _mm512_srli_epi16::<8>(rounded)));
     let packed = _mm512_cvtusepi16_epi8(out16);
 
     // SAFETY: Eight four-byte pixels cover the entire 32-byte store.
@@ -179,7 +181,9 @@ pub(super) fn source_over_mask_bgra_avx2(
 
   match (
     coverage.get(at..).and_then(<[u8]>::first_chunk::<4>),
-    destination.get_mut(at..).and_then(<[[u8; 4]]>::first_chunk_mut::<4>),
+    destination
+      .get_mut(at..)
+      .and_then(<[[u8; 4]]>::first_chunk_mut::<4>),
   ) {
     (Some(cov_four), Some(target)) => {
       match u32::from_le_bytes(*cov_four) {

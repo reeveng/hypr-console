@@ -85,12 +85,6 @@ struct Builder<'a, S: SanitizeOutputSink> {
     input_bytes: usize,
 }
 
-/// Stops forwarding tokens to the HTML5 tree builder after a sink rejects work.
-///
-/// `TreeSink` cannot return a `Result`, so a failed callback otherwise leaves the
-/// tokenizer running through every remaining token in the chunk. This adapter uses
-/// html5ever's public `TokenSink` boundary. Resource admission observes token kinds
-/// but does not implement HTML parsing, recovery, or scope rules of its own.
 struct StoppingTreeBuilder<'a, S: SanitizeOutputSink> {
     inner: TreeBuilder<Handle, Builder<'a, S>>,
     complete_token: std::cell::Cell<bool>,
@@ -132,17 +126,17 @@ impl<S: SanitizeOutputSink> Tracer for FormattingWork<'_, '_, S> {
                     {
                         Some(attrs.len())
                     }
-                    _ => None,
+                    Kind::Container | Kind::Element { .. } | Kind::Text(_) | Kind::Ignored => None,
                 })
         };
 
         match attrs {
-            Some(attrs) => {
-                // equiv_modulo_attr_order clones and sorts both attribute vectors.
-                // A squared count bounds that comparison work without duplicating its
-                // sorting or the parser's active-formatting state. Live handles can be
-                // traced twice (open elements and formatting list), which is conservative.
-                let existing = attrs.saturating_add(1);
+            Some(attrs_2) => {
+
+
+
+
+                let existing = attrs_2.saturating_add(1);
                 let incoming = self.tag.attrs.len().saturating_add(1);
                 let comparison_bytes = handle
                     .attribute_bytes
@@ -185,8 +179,8 @@ impl<S: SanitizeOutputSink> TokenSink for StoppingTreeBuilder<'_, S> {
 
         if let html5ever::tokenizer::Token::TagToken(tag) = &token
             && tag.kind == html5ever::tokenizer::StartTag
-            // Pinned html5ever rules.rs: these are the only start tags that call
-            // create_formatting_element_for, whose candidate scan has no callbacks.
+
+
             && matches!(tag.name.as_ref(), "a" | "b" | "big" | "code" | "em" | "font"
                 | "i" | "s" | "small" | "strike" | "strong" | "tt" | "u" | "nobr")
         {
@@ -237,10 +231,6 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         }
     }
 
-    /// Charge TreeSink callbacks in bounded batches. html5ever's tree builder
-    /// performs ancestor and active-formatting scans through these callbacks; the
-    /// callbacks are the parser's stable observation point, so this accounting does
-    /// not duplicate any HTML parsing logic here.
     #[must_use]
     fn charge_parse_work(&self, additional: usize) -> bool {
         match {
@@ -338,12 +328,12 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
 
         let mut state = self.state.borrow_mut();
         let retained = state.retained.saturating_add(bytes);
-        // Input admission bounds tokenizer scratch. This additional bound covers implicit
-        // formatting clones and tree bookkeeping before they can amplify retained storage.
-        // The tree builder may synthesize table containers and formatting clones. Each
-        // retained node costs at least one source byte; allow two complete node/attribute
-        // records per input byte plus the document/context/root bookkeeping.
-        let record_bytes = 2 * (std::mem::size_of::<Node>() + std::mem::size_of::<Attribute>());
+
+
+
+
+
+        let record_bytes = std::mem::size_of::<Node>().wrapping_add(std::mem::size_of::<Attribute>()).wrapping_mul(2);
         let ceiling = self
             .input_bytes
             .saturating_add(3)
@@ -415,8 +405,8 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
             ::core::option::Option::None => {},
         }
 
-        let child = match child {
-            NodeOrText::AppendNode(child) => child.index,
+        let child_3 = match child {
+            NodeOrText::AppendNode(child_2) => child_2.index,
             NodeOrText::AppendText(text) => {
                 let previous = {
                     let state = self.state.borrow();
@@ -472,7 +462,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         };
 
         match {
-            ::core::primitive::bool::then_some(child == NONE || self.parse_state() == ParseState::Failed, ())
+            ::core::primitive::bool::then_some(child_3 == NONE || self.parse_state() == ParseState::Failed, ())
         } {
             ::core::option::Option::Some(()) => {
                 return;
@@ -481,7 +471,7 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
         }
 
         let mut state = self.state.borrow_mut();
-        detach(&mut state.nodes, child);
+        detach(&mut state.nodes, child_3);
         let previous = match {
             ::core::primitive::bool::then_some(before == NONE, ())
         } {
@@ -492,18 +482,18 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
                 state.nodes[before].prev
             },
         };
-        state.nodes[child].parent = parent;
-        state.nodes[child].prev = previous;
-        state.nodes[child].next = before;
+        state.nodes[child_3].parent = parent;
+        state.nodes[child_3].prev = previous;
+        state.nodes[child_3].next = before;
 
         match {
             ::core::primitive::bool::then_some(previous == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
-                state.nodes[parent].first = child;
+                state.nodes[parent].first = child_3;
             },
             ::core::option::Option::None => {
-                state.nodes[previous].next = child;
+                state.nodes[previous].next = child_3;
             },
         }
 
@@ -511,10 +501,10 @@ impl<S: SanitizeOutputSink> Builder<'_, S> {
             ::core::primitive::bool::then_some(before == NONE, ())
         } {
             ::core::option::Option::Some(()) => {
-                state.nodes[parent].last = child;
+                state.nodes[parent].last = child_3;
             },
             ::core::option::Option::None => {
-                state.nodes[before].prev = child;
+                state.nodes[before].prev = child_3;
             },
         }
     }
@@ -729,10 +719,7 @@ impl<S: SanitizeOutputSink> TreeSink for Builder<'_, S> {
         let bytes = attrs
             .iter()
             .map(|attr| {
-                std::mem::size_of::<Attribute>()
-                    + std::mem::size_of::<QualName>()
-                    + attr.name.local.len()
-                    + attr.value.len()
+                std::mem::size_of::<Attribute>().wrapping_add(std::mem::size_of::<QualName>()).wrapping_add(attr.name.local.len()).wrapping_add(attr.value.len())
             })
             .sum();
         let count = self.state.borrow().nodes.len();
@@ -849,8 +836,8 @@ pub(super) fn xhtml_from_sanitized_svg_fragment<S: SanitizeOutputSink>(
     text: &str,
     sink: &S,
 ) -> Result<String, SanitizeFailure<S::Error>> {
-    // Architecture assigns already sanitized HTML to an SVG div's innerHTML. The
-    // browser then constructs a foreign-content fragment without sanitizing it again.
+
+
     parse_and_serialize(text, None, sink, Output::Xhtml, ns!(svg))
 }
 
@@ -880,8 +867,8 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
     let mut options = html5ever::ParseOpts::default();
     let tree_builder = match cfg {
         ::core::option::Option::Some(_) => {
-            // DOMPurify's default DOMParser uses an inert HTML document, then sanitizes
-            // and returns its body. Head/template placement is not body-fragment parsing.
+
+
             options.tree_builder.scripting_enabled = false;
             TreeBuilder::new(builder, options.tree_builder)
         },
@@ -915,17 +902,17 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
 
     while cursor < text.len() {
         sink.checkpoint().map_err(SanitizeFailure::Output)?;
-        let mut end = (cursor + CHUNK_BYTES).min(text.len());
+        let mut end = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(CHUNK_BYTES)).0.min(text.len());
 
         while !text.is_char_boundary(end) {
-            end -= 1;
+            end = ::core::primitive::usize::wrapping_sub(end, 1);
         }
 
-        // The tokenizer checks each new attribute against the attributes already
-        // present on its unfinished tag, before it emits any token or TreeSink call.
-        // Prepay a conservative quadratic byte-work envelope for the current token;
-        // completed tokens reset it, so ordinary sequences of short tags stay linear.
-        let next_pending = pending_token_bytes.saturating_add(end - cursor);
+
+
+
+
+        let next_pending = pending_token_bytes.saturating_add(::core::primitive::usize::wrapping_sub(end, cursor));
         let token_work = next_pending
             .saturating_mul(next_pending)
             .div_ceil(WORK_BYTES_PER_UNIT)
@@ -953,8 +940,8 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
             ::core::primitive::bool::then_some(parser.sink.complete_token.get(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // A complete token may be followed by an unfinished tag in this same
-                // chunk. Retaining one entire chunk bounds that unknown trailing prefix.
+
+
                 CHUNK_BYTES
             },
             ::core::option::Option::None => {
@@ -963,10 +950,10 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
         };
         let _chunk_flush_recorded = parser.sink.inner.sink.flush_parse_work();
 
-        // TreeSink cannot return errors. A rejected callback preserves real element
-        // names/identity until the current HTML5 token completes; subsequent tokens
-        // are not forwarded to the tree builder. The tokenizer only drains this
-        // bounded chunk before the parser is discarded without EOF or unwinding.
+
+
+
+
         match parser.sink.inner.sink.state.borrow_mut().error.take() {
             Some(error) => {
                 return Err(error);
@@ -978,25 +965,28 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
     }
 
     parser.end();
-    let builder = parser.sink.inner.sink.finish();
-    let _final_flush_recorded = builder.flush_parse_work();
+    let builder_2 = parser.sink.inner.sink.finish();
+    let _final_flush_recorded = builder_2.flush_parse_work();
     let root = match cfg {
         ::core::option::Option::Some(_) => {
-            builder.state.borrow().nodes.iter().position(|node| {
+            match builder_2.state.borrow().nodes.iter().position(|node| {
                 matches!(&node.kind, Kind::Element { name, .. } if name.ns == ns!(html) && &*name.local == "body")
-            }).unwrap_or(NONE)
+            }) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => NONE,
+            }
         },
         ::core::option::Option::None => {
-            builder.state.borrow().nodes[0].first
+            builder_2.state.borrow().nodes[0].first
         },
     };
 
     match {
-        ::core::primitive::bool::then_some(cfg.is_some() && root != NONE && builder.parse_state() == ParseState::Reading, ())
+        ::core::primitive::bool::then_some(cfg.is_some() && root != NONE && builder_2.parse_state() == ParseState::Reading, ())
     } {
         ::core::option::Option::Some(()) => {
-            // DOMPurify restores precisely this prefix after DOMParser moves leading
-            // whitespace out of the body (pinned _initDocument implementation).
+
+
             let prefix = text
                 .bytes()
                 .take_while(|byte| matches!(byte, b'\r' | b'\n' | b'\t' | b' '))
@@ -1005,8 +995,8 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
             match prefix {
                 0 => {},
                 _ => {
-                    let first = builder.state.borrow().nodes[root].first;
-                    builder.insert(
+                    let first = builder_2.state.borrow().nodes[root].first;
+                    builder_2.insert(
                         root,
                         first,
                         NodeOrText::AppendText(StrTendril::from_slice(&text[..prefix])),
@@ -1017,7 +1007,7 @@ pub(super) fn parse_and_serialize<S: SanitizeOutputSink>(
         ::core::option::Option::None => {},
     }
 
-    let mut state = builder.state.into_inner();
+    let mut state = builder_2.state.into_inner();
 
     match state.error {
         Some(error) => {
@@ -1070,7 +1060,7 @@ fn is_void(name: &QualName) -> bool {
 
 #[must_use]
 fn is_xml_local_name(name: &str) -> bool {
-    // XML 1.0 (Fifth Edition) NameStartChar/NameChar, excluding namespace colons.
+
     #[must_use]
     fn start(ch: char) -> bool {
         matches!(ch, 'A'..='Z' | '_' | 'a'..='z' | '\u{c0}'..='\u{d6}' | '\u{d8}'..='\u{f6}'
@@ -1087,9 +1077,9 @@ fn is_xml_local_name(name: &str) -> bool {
 fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespace) -> bool {
     use crate::generated::dompurify_defaults as defaults;
     let tag = name.local.to_ascii_lowercase();
-    let tag = &*tag;
-    let parent_ns = parent.map_or(context, |parent| &parent.ns);
-    let parent_tag = parent.map_or("template", |parent| &*parent.local);
+    let tag_2 = &*tag;
+    let parent_ns = parent.map_or(context, |parent_2| &parent_2.ns);
+    let parent_tag = parent.map_or("template", |parent_3| &*parent_3.local);
 
     match {
         ::core::primitive::bool::then_some(name.ns == ns!(svg), ())
@@ -1099,7 +1089,7 @@ fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespa
                 ::core::primitive::bool::then_some(*parent_ns == ns!(html), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    return tag == "svg";
+                    return tag_2 == "svg";
                 },
                 ::core::option::Option::None => {},
             }
@@ -1108,14 +1098,14 @@ fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespa
                 ::core::primitive::bool::then_some(*parent_ns == ns!(mathml), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    return tag == "svg"
+                    return tag_2 == "svg"
                         && (parent_tag == "annotation-xml"
                             || defaults::DEFAULT_MATHML_TEXT_INTEGRATION_POINTS.contains(&parent_tag));
                 },
                 ::core::option::Option::None => {},
             }
 
-            return defaults::ALL_SVG_TAGS.contains(&tag);
+            return defaults::ALL_SVG_TAGS.contains(&tag_2);
         },
         ::core::option::Option::None => {},
     }
@@ -1128,7 +1118,7 @@ fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespa
                 ::core::primitive::bool::then_some(*parent_ns == ns!(html), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    return tag == "math";
+                    return tag_2 == "math";
                 },
                 ::core::option::Option::None => {},
             }
@@ -1137,13 +1127,13 @@ fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespa
                 ::core::primitive::bool::then_some(*parent_ns == ns!(svg), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    return tag == "math"
+                    return tag_2 == "math"
                         && defaults::DEFAULT_HTML_INTEGRATION_POINTS.contains(&parent_tag);
                 },
                 ::core::option::Option::None => {},
             }
 
-            return defaults::ALL_MATHML_TAGS.contains(&tag);
+            return defaults::ALL_MATHML_TAGS.contains(&tag_2);
         },
         ::core::option::Option::None => {},
     }
@@ -1172,9 +1162,9 @@ fn valid_namespace(name: &QualName, parent: Option<&QualName>, context: &Namespa
                 ::core::option::Option::None => {},
             }
 
-            return !defaults::ALL_MATHML_TAGS.contains(&tag)
-                && (defaults::COMMON_SVG_AND_HTML_ELEMENTS.contains(&tag)
-                    || !defaults::ALL_SVG_TAGS.contains(&tag));
+            return !defaults::ALL_MATHML_TAGS.contains(&tag_2)
+                && (defaults::COMMON_SVG_AND_HTML_ELEMENTS.contains(&tag_2)
+                    || !defaults::ALL_SVG_TAGS.contains(&tag_2));
         },
         ::core::option::Option::None => {},
     }
@@ -1195,8 +1185,8 @@ fn unsafe_literal_html<S: SanitizeOutputSink>(
     index: usize,
     sink: &S,
 ) -> Result<bool, SanitizeFailure<S::Error>> {
-    // DOMPurify SAFE_FOR_XML rejects element children or markup-like literal text,
-    // including noscript. Match across text nodes without concatenation or recursion.
+
+
     let mut child = nodes[index].first;
     let mut markup_start = false;
 
@@ -1229,7 +1219,7 @@ fn unsafe_literal_html<S: SanitizeOutputSink>(
                     markup_start = byte == b'<';
                 }
             }
-            _ => {}
+            Kind::Container | Kind::Ignored => {}
         }
 
         child = nodes[child].next;
@@ -1273,7 +1263,7 @@ impl<S: SanitizeOutputSink> Writer<'_, S> {
 
         for (i, (offset, ch)) in text.char_indices().enumerate() {
             match {
-                ::core::primitive::bool::then_some(i % 64 == 0, ())
+                ::core::primitive::bool::then_some(i.wrapping_rem(64) == 0, ())
             } {
                 ::core::option::Option::Some(()) => {
                     self.sink.checkpoint().map_err(SanitizeFailure::Output)?;
@@ -1304,10 +1294,10 @@ impl<S: SanitizeOutputSink> Writer<'_, S> {
             };
 
             match replacement {
-                Some(replacement) => {
+                Some(replacement_2) => {
                     self.push(&text[start..offset])?;
-                    self.push(replacement)?;
-                    start = offset + ch.len_utf8();
+                    self.push(replacement_2)?;
+                    start = (::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0;
                 },
                 ::core::option::Option::None => {},
             }
@@ -1325,14 +1315,15 @@ fn serialize<S: SanitizeOutputSink>(
     mode: Output,
 ) -> Result<String, SanitizeFailure<S::Error>> {
     let xhtml = matches!(mode, Output::Xhtml);
-    // All XHTML fragments are embedded beneath an XHTML parent, independently of
-    // the HTML5 parsing context that produced their expanded element names.
+
+
     let context = ns!(html);
+    let map_err = sink.output_buffer(0).map_err(SanitizeFailure::Output)?;
     let mut out = Writer {
-        value: sink.output_buffer(0).map_err(SanitizeFailure::Output)?,
+        value: map_err,
         sink,
     };
-    // The HTML5 fragment builder's synthetic html root is not part of the fragment.
+
     let mut stack = Vec::new();
     let mut child = nodes[root].last;
 
@@ -1345,11 +1336,11 @@ fn serialize<S: SanitizeOutputSink>(
         sink.checkpoint().map_err(SanitizeFailure::Output)?;
 
         if !close
-            && cfg.is_some_and(|cfg| cfg.safe_for_xml)
+            && cfg.is_some_and(|cfg_2| cfg_2.safe_for_xml)
             && let Kind::Element { name, .. } = &nodes[index].kind
             && name.ns == ns!(html)
             && is_literal_html_tag(&name.local)
-            && unsafe_literal_html(nodes, index, sink)?
+            && { let checked_value = unsafe_literal_html(nodes, index, sink)?; checked_value }
         {
             continue;
         }
@@ -1390,16 +1381,16 @@ fn serialize<S: SanitizeOutputSink>(
                     ::core::option::Option::None => {},
                 }
 
-                let allowed = cfg.is_none_or(|cfg| {
-                    cfg.allowed_tags.contains(local.as_str())
-                        && !cfg.forbid_tags.contains(local.as_str())
+                let allowed = cfg.is_none_or(|cfg_3| {
+                    cfg_3.allowed_tags.contains(local.as_str())
+                        && !cfg_3.forbid_tags.contains(local.as_str())
                 });
 
                 match {
-                    ::core::primitive::bool::then_some(cfg.is_some_and(|cfg| {
+                    ::core::primitive::bool::then_some(cfg.is_some_and(|cfg_4| {
                         matches!(local.as_str(), "script" | "iframe" | "style")
                             || (!allowed
-                                && (!cfg.keep_content || cfg.forbid_contents.contains(local.as_str())))
+                                && (!cfg_4.keep_content || cfg_4.forbid_contents.contains(local.as_str())))
                     }), ())
                 } {
                     ::core::option::Option::Some(()) => {
@@ -1438,7 +1429,7 @@ fn serialize<S: SanitizeOutputSink>(
                             }
 
                             match cfg {
-                                Some(cfg) => {
+                                Some(cfg_5) => {
                                     let target = (&*local == "a")
                                         .then(|| {
                                             attrs
@@ -1449,12 +1440,12 @@ fn serialize<S: SanitizeOutputSink>(
                                         .flatten();
 
                                     match target {
-                                        Some(target) => {
+                                        Some(target_2) => {
                                             if let Some(existing) = attrs
                                                 .iter_mut()
                                                 .find(|attr| &*attr.name.local == "data-temp-href-target")
                                             {
-                                                existing.value = target;
+                                                existing.value = target_2;
                                             } else {
                                                 attrs.push(Attribute {
                                                     name: QualName::new(
@@ -1462,7 +1453,7 @@ fn serialize<S: SanitizeOutputSink>(
                                                         ns!(),
                                                         LocalName::from("data-temp-href-target"),
                                                     ),
-                                                    value: target,
+                                                    value: target_2,
                                                 });
                                             }
                                         },
@@ -1471,7 +1462,7 @@ fn serialize<S: SanitizeOutputSink>(
 
                                     attrs.retain_mut(|attr| {
                                         let key = qualified_name(&attr.name);
-                                        let key = match {
+                                        let key_2 = match {
                                             ::core::primitive::bool::then_some(key.bytes().any(|byte| byte.is_ascii_uppercase()), ())
                                         } {
                                             ::core::option::Option::Some(()) => {
@@ -1482,10 +1473,10 @@ fn serialize<S: SanitizeOutputSink>(
                                             },
                                         };
                                         let value =
-                                            super::dompurify_normalize_dom_attribute_value(&key, &attr.value);
+                                            super::dompurify_normalize_dom_attribute_value(&key_2, &attr.value);
 
                                         match {
-                                            ::core::primitive::bool::then_some(!super::dompurify_is_valid_attribute(cfg, &local, &key, value), ())
+                                            ::core::primitive::bool::then_some(!super::dompurify_is_valid_attribute(cfg_5, &local, &key_2, value), ())
                                         } {
                                             ::core::option::Option::Some(()) => {
                                                 return false;
@@ -1554,12 +1545,12 @@ fn serialize<S: SanitizeOutputSink>(
 
                             let mut wrote_xlink = false;
 
-                            for attr in attrs.iter() {
+                            'over_attr_2: for attr in attrs.iter() {
                                 match {
                                     ::core::primitive::bool::then_some(xhtml && (&*attr.name.local == "xmlns" || attr.name.ns == ns!(xmlns)), ())
                                 } {
                                     ::core::option::Option::Some(()) => {
-                                        continue;
+                                        continue 'over_attr_2;
                                     },
                                     ::core::option::Option::None => {},
                                 }
@@ -1609,7 +1600,7 @@ fn serialize<S: SanitizeOutputSink>(
         match ::core::primitive::bool::then_some(descend, ()) {
             ::core::option::Option::Some(()) => {
                 let contents = nodes[index].template;
-                let mut child = match {
+                let mut child_2 = match {
                     ::core::primitive::bool::then_some(contents == NONE, ())
                 } {
                     ::core::option::Option::Some(()) => {
@@ -1620,9 +1611,9 @@ fn serialize<S: SanitizeOutputSink>(
                     },
                 };
 
-                while child != NONE {
-                    stack.push((child, false, child_parent.clone()));
-                    child = nodes[child].prev;
+                while child_2 != NONE {
+                    stack.push((child_2, false, child_parent.clone()));
+                    child_2 = nodes[child_2].prev;
                 }
             },
             ::core::option::Option::None => {},

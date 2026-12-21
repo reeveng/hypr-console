@@ -212,7 +212,7 @@ impl BlockDb {
                 control.checkpoint()?;
             }
 
-            visited_count += 1;
+            visited_count = visited_count.wrapping_add(1);
             let next = stack.last_mut().and_then(|frame| {
                 frame
                     .blocks
@@ -298,7 +298,9 @@ impl BlockDb {
                 }
                 "edge" => {
                     let count = self.edge_count.entry(block.id.clone()).or_default();
-                    *count += 1;
+
+                    match (1, &mut *count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     block.id = format!("{count}-{}", block.id);
                     self.edges.push(block);
                     continue;
@@ -341,7 +343,8 @@ impl BlockDb {
                     #[cfg(feature = "presentation")]
                     if _presentation_requested && block.block_type == "composite" {
                         block.color_index = Some(self.next_color_index);
-                        self.next_color_index += 1;
+
+                        match (1, &mut self.next_color_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     }
 
                     self.insert_block(block.clone())
@@ -807,7 +810,7 @@ fn is_valid_solid_link(rest: &str) -> bool {
         return rest.len() >= 3;
     }
 
-    let (body, tail) = rest.split_at(rest.len() - 1);
+    let (body, tail) = rest.split_at(rest.len().wrapping_sub(1));
     let last = match tail.chars().next() {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => '\0',
@@ -831,7 +834,7 @@ fn is_valid_thick_link(rest: &str) -> bool {
         return rest.len() >= 3;
     }
 
-    let (body, tail) = rest.split_at(rest.len() - 1);
+    let (body, tail) = rest.split_at(rest.len().wrapping_sub(1));
     let last = match tail.chars().next() {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => '\0',
@@ -860,7 +863,7 @@ fn is_valid_dotted_link(rest: &str) -> bool {
     let mut dot_count = 0usize;
 
     while matches!(chars.peek(), Some('.')) {
-        dot_count += 1;
+        dot_count = dot_count.wrapping_add(1);
         chars.next();
     }
 
@@ -1362,7 +1365,9 @@ impl<'input, 'control> Parser<'input, 'control> {
 
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek_char()?;
-        self.pos += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(ch)
     }
 
@@ -1379,20 +1384,20 @@ impl<'input, 'control> Parser<'input, 'control> {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
-        SourceSpan::new(self.pos, self.pos + len)
+        SourceSpan::new(self.pos, self.pos.wrapping_add(len))
     }
 
     #[must_use]
     fn statement_span(&self, start: usize) -> SourceSpan {
         let line_end = self.statement_line_end(start);
         let raw = &self.input[start..line_end];
-        SourceSpan::new(start, start + raw.trim_end().len())
+        SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(raw.trim_end().len())).0)
     }
 
     #[must_use]
     fn statement_line_end(&self, start: usize) -> usize {
         let rest = &self.input[start..];
-        start + rest.find(['\n', '\r']).unwrap_or(rest.len())
+        (::core::num::Wrapping(start) + ::core::num::Wrapping(rest.find(['\n', '\r']).unwrap_or(rest.len()))).0
     }
 
     fn recover_to_next_statement(&mut self, statement_start: usize) {
@@ -1409,7 +1414,8 @@ impl<'input, 'control> Parser<'input, 'control> {
     }
 
     fn generate_id(&mut self) -> String {
-        self.gen_counter += 1;
+        match (1, &mut self.gen_counter) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let rand =
             crate::runtime::generated_id_hex("block.generated-id", ::core::primitive::i64::cast_unsigned(self.gen_counter), 12);
         format!("id-{rand}-{}", self.gen_counter)
@@ -1475,7 +1481,7 @@ impl<'input, 'control> Parser<'input, 'control> {
             return true;
         }
 
-        let after = &self.input[self.pos + kw.len()..];
+        let after = &self.input[self.pos.wrapping_add(kw.len())..];
         after
             .chars()
             .next()
@@ -1487,7 +1493,8 @@ impl<'input, 'control> Parser<'input, 'control> {
             return false;
         }
 
-        self.pos += kw.len();
+        match (kw.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         true
     }
 
@@ -1506,18 +1513,20 @@ impl<'input, 'control> Parser<'input, 'control> {
         }
 
         if kw.ends_with(':') {
-            self.pos += kw.len();
+            match (kw.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return true;
         }
 
-        let after = &self.input[self.pos + kw.len()..];
+        let after = &self.input[self.pos.wrapping_add(kw.len())..];
 
         if after
             .chars()
             .next()
             .is_none_or(|c| c.is_whitespace() || c == ':')
         {
-            self.pos += kw.len();
+            match (kw.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return true;
         }
 
@@ -1531,7 +1540,8 @@ impl<'input, 'control> Parser<'input, 'control> {
             return false;
         }
 
-        self.pos += s.len();
+        match (s.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         true
     }
 
@@ -2058,7 +2068,7 @@ impl<'input, 'control> Parser<'input, 'control> {
         let trailing = raw.trim_end().len();
         BlockSpannedText {
             text: raw[leading.min(trailing)..trailing].to_string(),
-            span: SourceSpan::new(start + leading.min(trailing), start + trailing),
+            span: SourceSpan::new(start.wrapping_add(leading.min(trailing)), start.wrapping_add(trailing)),
         }
     }
 
@@ -2416,7 +2426,9 @@ impl<'input, 'control> Parser<'input, 'control> {
         if self.starts_with("<[") {
             #[cfg(feature = "editor-facts")]
             self.push_block_node_occurrence(&id, detail, kind, BlockNodeOccurrence::Definition);
-            self.pos += 2;
+
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.skip_ws_and_comments();
             let label = self.parse_string_literal()?;
             #[cfg(feature = "editor-facts")]
@@ -2473,7 +2485,9 @@ impl<'input, 'control> Parser<'input, 'control> {
                 #[cfg(feature = "editor-facts")]
                 self.push_block_node_occurrence(&id, detail, kind, BlockNodeOccurrence::Definition);
                 let start_delim = delims.start;
-                self.pos += start_delim.len();
+
+                match (start_delim.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.skip_ws_and_comments();
                 let label = self.parse_string_literal_or_md()?;
                 #[cfg(feature = "editor-facts")]
@@ -2756,7 +2770,8 @@ impl<'input, 'control> Parser<'input, 'control> {
         self.skip_ws_and_comments();
 
         if self.starts_with("\"`") {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let start = self.pos;
 
             while self.pos < self.input.len() && !self.input[self.pos..].starts_with("`\"") {
@@ -2772,7 +2787,9 @@ impl<'input, 'control> Parser<'input, 'control> {
 
             let end = self.pos;
             let inner = self.input[start..end].to_string();
-            self.pos += 2;
+
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Ok(BlockSpannedText {
                 text: inner,
                 span: SourceSpan::new(start, end),

@@ -99,7 +99,6 @@ fn node_height(rendered: &RenderedState, id: &str) -> f64 {
 
 #[test]
 fn state_svg_entities_use_create_text_projection_once() {
-    // Both pinned createText versions (12.2.0 and 12.1.0) decode only amp/lt/gt.
     for (source, visible) in [
         ("A&lt;br&gt;B", "A<br>B"),
         ("A&lt;br/&gt;B", "A<br/>B"),
@@ -200,7 +199,6 @@ fn state_svg_edge_labels_keep_shorthand_entities_literal() {
             .expect("State edge label")
             .height
     };
-    // Shorthand entities survive State's semicolon grammar in transition labels.
     for (source, visible) in [
         ("A#lt;br#gt;B", "A<br>B"),
         ("A#nbsp;B", "A&nbsp;B"),

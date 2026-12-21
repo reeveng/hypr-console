@@ -1,17 +1,11 @@
 #![allow(
-  dead_code,
   non_upper_case_globals,
-  unused_assignments,
-  unused_parens,
-  while_true,
-  clippy::assign_op_pattern,
-  clippy::collapsible_if,
-  clippy::comparison_chain,
-  clippy::double_parens,
-  clippy::unnecessary_cast,
-  clippy::single_match,
-  clippy::never_loop
+  reason = "generated state tables keep their original symbol names and transition structure"
 )]
+use crate::explicit_answers::{Ignorability, Membership};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
 
 use core::cell::Cell;
 
@@ -32,12 +26,12 @@ static _use_syllable_machine_trans_keys: [u8; 256] = [
   39, 6, 39, 6, 39, 5, 42, 1, 8, 1, 34, 3, 8, 7, 8, 1, 42, 8, 28, 8, 28, 1, 4, 8, 41, 8, 37, 8,
   38, 8, 40, 5, 42, 0, 0,
 ];
-static _use_syllable_machine_char_class: [i8; 59] = [
+static _use_syllable_machine_char_class: [u8; 57] = [
   0, 1, 2, 2, 3, 4, 2, 2, 2, 2, 2, 5, 6, 7, 8, 2, 2, 2, 9, 2, 2, 2, 10, 11, 12, 13, 14, 15, 16,
   17, 18, 19, 20, 21, 22, 23, 2, 24, 25, 26, 2, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
-  39, 40, 41, 42, 0, 0,
+  39, 40, 41, 42,
 ];
-static _use_syllable_machine_index_offsets: [i16; 129] = [
+static _use_syllable_machine_index_offsets: [u16; 129] = [
   0, 3, 46, 84, 122, 161, 188, 214, 240, 266, 291, 316, 317, 344, 371, 398, 406, 433, 465, 497,
   529, 561, 595, 627, 661, 695, 729, 767, 775, 809, 830, 851, 889, 928, 955, 981, 1007, 1033,
   1058, 1083, 1084, 1111, 1138, 1165, 1173, 1200, 1232, 1264, 1296, 1328, 1362, 1394, 1428, 1462,
@@ -47,7 +41,7 @@ static _use_syllable_machine_index_offsets: [i16; 129] = [
   2679, 2687, 2714, 2746, 2778, 2810, 2842, 2876, 2908, 2942, 2976, 3010, 3048, 3056, 3090, 3096,
   3098, 3140, 3161, 3182, 3186, 3220, 3250, 3281, 3314, 0, 0,
 ];
-static _use_syllable_machine_indices: [i16; 3354] = [
+static _use_syllable_machine_indices: [u8; 3354] = [
   1, 0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 9, 23, 24, 25,
   26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 33, 1, 6, 37, 6, 38, 6, 6, 39, 41, 42, 40, 43, 40,
   44, 45, 46, 47, 48, 49, 50, 51, 52, 41, 53, 54, 55, 56, 57, 58, 59, 60, 61, 40, 62, 63, 64, 65,
@@ -201,7 +195,7 @@ static _use_syllable_machine_indices: [i16; 3354] = [
   41, 53, 54, 55, 56, 57, 58, 59, 60, 61, 40, 62, 63, 64, 65, 62, 1, 40, 2, 40, 66, 40, 40, 65,
   0, 0,
 ];
-static _use_syllable_machine_index_defaults: [i16; 129] = [
+static _use_syllable_machine_index_defaults: [u8; 129] = [
   0, 6, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40,
   40, 40, 40, 40, 40, 40, 40, 70, 70, 70, 70, 70, 70, 70, 70, 70, 70, 70, 70, 97, 70, 70, 70, 70,
   70, 70, 70, 70, 70, 70, 70, 101, 97, 70, 101, 103, 106, 70, 70, 70, 70, 70, 70, 70, 70, 70, 70,
@@ -209,7 +203,7 @@ static _use_syllable_machine_index_defaults: [i16; 129] = [
   136, 136, 136, 136, 136, 138, 136, 136, 136, 136, 136, 136, 136, 136, 136, 136, 136, 136, 136,
   136, 136, 136, 136, 136, 136, 136, 136, 136, 142, 143, 143, 143, 143, 40, 0, 0,
 ];
-static _use_syllable_machine_cond_targs: [i8; 150] = [
+static _use_syllable_machine_cond_targs: [u8; 150] = [
   1, 122, 0, 1, 2, 31, 1, 59, 61, 90, 91, 116, 1, 118, 104, 92, 93, 94, 95, 108, 110, 111, 112,
   113, 105, 106, 107, 99, 100, 101, 119, 120, 121, 114, 96, 97, 98, 126, 115, 98, 1, 3, 4, 1, 17,
   5, 6, 7, 8, 21, 23, 24, 25, 26, 18, 19, 20, 12, 13, 14, 29, 30, 27, 9, 10, 11, 28, 15, 16, 22,
@@ -218,28 +212,28 @@ static _use_syllable_machine_cond_targs: [i8; 150] = [
   77, 78, 79, 71, 72, 73, 86, 68, 69, 70, 87, 88, 89, 74, 75, 81, 1, 102, 1, 103, 109, 117, 1, 1,
   1, 123, 124, 125, 0, 0,
 ];
-static _use_syllable_machine_cond_actions: [i8; 150] = [
+static _use_syllable_machine_cond_actions: [u8; 150] = [
   1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 6, 7, 0, 8, 9, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 11, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 13, 0, 14, 0, 15, 16, 17, 0, 18, 19, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 21, 0, 22, 0, 0, 0, 23, 24, 25, 0, 0, 0, 0, 0,
 ];
-static _use_syllable_machine_to_state_actions: [i8; 129] = [
+static _use_syllable_machine_to_state_actions: [u8; 129] = [
   0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0,
 ];
-static _use_syllable_machine_from_state_actions: [i8; 129] = [
+static _use_syllable_machine_from_state_actions: [u8; 129] = [
   0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0,
 ];
-static _use_syllable_machine_eof_trans: [i16; 129] = [
+static _use_syllable_machine_eof_trans: [u16; 129] = [
   1, 4, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41, 41,
   41, 41, 41, 41, 41, 41, 41, 71, 71, 71, 71, 71, 71, 71, 71, 71, 71, 71, 71, 98, 71, 71, 71, 71,
   71, 71, 71, 71, 71, 71, 71, 102, 98, 71, 102, 104, 107, 71, 71, 71, 71, 71, 71, 71, 71, 71, 71,
@@ -247,11 +241,13 @@ static _use_syllable_machine_eof_trans: [i16; 129] = [
   137, 137, 137, 137, 137, 139, 137, 137, 137, 137, 137, 137, 137, 137, 137, 137, 137, 137, 137,
   137, 137, 137, 137, 137, 137, 137, 137, 137, 143, 144, 144, 144, 144, 41, 0, 0,
 ];
-static use_syllable_machine_start: i32 = 1;
-static use_syllable_machine_first_final: i32 = 1;
-static use_syllable_machine_error: i32 = -1;
-static use_syllable_machine_en_main: i32 = 1;
+static use_syllable_machine_start: u8 = 1;
+
 #[derive(Clone, Copy)]
+#[expect(
+  clippy::enum_variant_names,
+  reason = "these cluster names match the USE state machine grammar"
+)]
 pub enum SyllableType {
   IndependentCluster,
   ViramaTerminatedCluster,
@@ -265,459 +261,348 @@ pub enum SyllableType {
   NonCluster,
 }
 
-pub fn find_syllables(buffer: &mut hb_buffer_t) {
-  let mut cs = 0;
+impl From<SyllableType> for u8 {
+  fn from(value: SyllableType) -> Self {
+    match value {
+      SyllableType::IndependentCluster => 0,
+      SyllableType::ViramaTerminatedCluster => 1,
+      SyllableType::SakotTerminatedCluster => 2,
+      SyllableType::StandardCluster => 3,
+      SyllableType::NumberJoinerTerminatedCluster => 4,
+      SyllableType::NumeralCluster => 5,
+      SyllableType::SymbolCluster => 6,
+      SyllableType::HieroglyphCluster => 7,
+      SyllableType::BrokenCluster => 8,
+      SyllableType::NonCluster => 9,
+    }
+  }
+}
+
+static TRANSITIONS: super::syllable_machine::Transitions = super::syllable_machine::Transitions {
+  targets: &_use_syllable_machine_cond_targs,
+  actions: &_use_syllable_machine_cond_actions,
+  starts: &_use_syllable_machine_from_state_actions,
+  resets: &_use_syllable_machine_to_state_actions,
+  finish: &_use_syllable_machine_eof_trans,
+};
+
+static CLASSES: super::syllable_machine::CharacterClasses =
+  super::syllable_machine::CharacterClasses {
+    first: 0,
+    classes: &_use_syllable_machine_char_class,
+    keys: &_use_syllable_machine_trans_keys,
+    offsets: &_use_syllable_machine_index_offsets,
+    indices: &_use_syllable_machine_indices,
+    defaults: &_use_syllable_machine_index_defaults,
+  };
+
+pub fn find_syllables(buffer: &mut hb_buffer_t) -> Result<(), Never> {
   let infos = Cell::as_slice_of_cells(Cell::from_mut(&mut buffer.info));
-  let p0 = MachineCursor::new(infos, included);
+  let Ok(p0) = MachineCursor::new(infos, |explicit_argument_0, explicit_argument_1| {
+    matches!(
+      {
+        let Ok(explicit_value) = included(explicit_argument_0, explicit_argument_1);
+        explicit_value
+      },
+      Membership::Included
+    )
+  });
   let mut p = p0;
   let mut ts = p0;
   let mut te = p0;
   let mut act = 0;
-  let pe = p.end();
-  let eof = p.end();
+  let Ok(eof) = p.end();
   let mut syllable_serial = 1u8;
 
+  #[cfg_attr(
+    dylint_lib = "explicit080_macro_budget",
+    expect(
+      explicit080_macro_budget,
+      reason = "The 21 machine actions supply a syllable kind while sharing the index conversion and serial update"
+    )
+  )]
   macro_rules! found_syllable {
     ($kind:expr) => {{
-      found_syllable(ts.index(), te.index(), &mut syllable_serial, $kind, infos);
+      let Ok(start_index) = ts.index();
+      let Ok(end_index) = te.index();
+      let Ok(()) = found_syllable(start_index..end_index, &mut syllable_serial, $kind, infos);
     }};
   }
 
-  {
-    cs = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, i32>((use_syllable_machine_start));
-      migrated_value
-    });
-    ts = p0;
-    te = p0;
-    act = 0;
-  }
+  let mut state = use_syllable_machine_start;
 
-  {
-    let mut _trans = 0;
-    let mut _keys: i32 = 0;
-    let mut _inds: i32 = 0;
-    let mut _ic = 0;
-    '_resume: while (p != pe || p == eof) {
-      '_again: while (true) {
-        match (_use_syllable_machine_from_state_actions[({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-          migrated_value
-        })]) {
-          3 => {
-            ts = p;
-          }
-
-          _ => {}
-        }
-        match (p == eof) {
-          true => match (_use_syllable_machine_eof_trans[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-            migrated_value
-          })]
-            > 0)
-          {
-            true => {
-              _trans = ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                  (_use_syllable_machine_eof_trans)[({
-                    let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-                    migrated_value
-                  })],
-                );
-                migrated_value
-              }) - 1;
-            }
-            false => {}
-          },
-          false => {
-            _keys = ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>((cs << 1));
-              migrated_value
-            });
-            _inds = ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                (_use_syllable_machine_index_offsets[({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-                  migrated_value
-                })]),
-              );
-              migrated_value
-            });
-            match (({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(
-                infos[p.index()].get().use_category(),
-              );
-              migrated_value
-            }) <= 56)
-            {
-              true => {
-                _ic = ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                    (_use_syllable_machine_char_class)[({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(
-                        (({
-                          let Ok(use_category) = console_core_number_conversion::wrapped::<_, u8>(
-                            infos[p.index()].get().use_category(),
-                          );
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped::<_, i32>(use_category);
-                          migrated_value
-                        }) - 0),
-                      );
-                      migrated_value
-                    })],
-                  );
-                  migrated_value
-                });
-                match (_ic
-                  <= ({
-                    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                      (_use_syllable_machine_trans_keys[({
-                        let Ok(migrated_value) =
-                          console_core_number_conversion::wrapped_index((_keys + 1));
-                        migrated_value
-                      })]),
-                    );
-                    migrated_value
-                  })
-                  && _ic
-                    >= ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-                        (_use_syllable_machine_trans_keys[({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped_index((_keys));
-                          migrated_value
-                        })]),
-                      );
-                      migrated_value
-                    })) {
-                  true => {
-                    _trans = ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                        (_use_syllable_machine_indices[({
-                          let Ok(keys) = console_core_number_conversion::wrapped_index((_keys));
-                          let Ok(use_syllable_machine_trans_key) =
-                            console_core_number_conversion::wrapped::<_, i32>(
-                              (_use_syllable_machine_trans_keys[keys]),
-                            );
-                          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(
-                            (_inds
-                              + ({
-                                let Ok(migrated_value) =
-                                  console_core_number_conversion::wrapped::<_, i32>(
-                                    (_ic - use_syllable_machine_trans_key),
-                                  );
-                                migrated_value
-                              })),
-                          );
-                          migrated_value
-                        })]),
-                      );
-                      migrated_value
-                    });
-                  }
-                  false => {
-                    _trans = ({
-                      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                        (_use_syllable_machine_index_defaults)[({
-                          let Ok(migrated_value) =
-                            console_core_number_conversion::wrapped_index((cs));
-                          migrated_value
-                        })],
-                      );
-                      migrated_value
-                    });
-                  }
-                }
-              }
-              false => {
-                _trans = ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                    (_use_syllable_machine_index_defaults)[({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped_index((cs));
-                      migrated_value
-                    })],
-                  );
-                  migrated_value
-                });
-              }
-            }
-          }
-        }
-        cs = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-            (_use_syllable_machine_cond_targs)[({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-              migrated_value
-            })],
-          );
-          migrated_value
-        });
-        match (_use_syllable_machine_cond_actions[({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-          migrated_value
-        })]
-          != 0)
-        {
-          true => match (_use_syllable_machine_cond_actions[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((_trans));
-            migrated_value
-          })]) {
-            7 => {
-              te = p + 1;
-            }
-            16 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::ViramaTerminatedCluster);
-              }
-            }
-            14 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::SakotTerminatedCluster);
-              }
-            }
-            12 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::StandardCluster);
-              }
-            }
-            20 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::NumberJoinerTerminatedCluster);
-              }
-            }
-            18 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::NumeralCluster);
-              }
-            }
-            10 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::SymbolCluster);
-              }
-            }
-            25 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::HieroglyphCluster);
-              }
-            }
-            5 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::BrokenCluster);
-                buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-              }
-            }
-            4 => {
-              te = p + 1;
-              {
-                found_syllable!(SyllableType::NonCluster);
-              }
-            }
-            15 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::ViramaTerminatedCluster);
-              }
-            }
-            13 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::SakotTerminatedCluster);
-              }
-            }
-            11 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::StandardCluster);
-              }
-            }
-            19 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::NumberJoinerTerminatedCluster);
-              }
-            }
-            17 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::NumeralCluster);
-              }
-            }
-            9 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::SymbolCluster);
-              }
-            }
-            24 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::HieroglyphCluster);
-              }
-            }
-            21 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::BrokenCluster);
-                buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-              }
-            }
-            23 => {
-              te = p;
-              p = p - 1;
-              {
-                found_syllable!(SyllableType::NonCluster);
-              }
-            }
-            1 => {
-              p = (te) - 1;
-              {
-                found_syllable!(SyllableType::SymbolCluster);
-              }
-            }
-            22 => match (act) {
-              8 => {
-                p = (te) - 1;
-                {
-                  found_syllable!(SyllableType::NonCluster);
-                }
-              }
-              9 => {
-                p = (te) - 1;
-                {
-                  found_syllable!(SyllableType::BrokenCluster);
-                  buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
-                }
-              }
-
-              _ => {}
-            },
-            6 => {
-              {
-                {
-                  te = p + 1;
-                }
-              }
-              {
-                {
-                  act = 8;
-                }
-              }
-            }
-            8 => {
-              {
-                {
-                  te = p + 1;
-                }
-              }
-              {
-                {
-                  act = 9;
-                }
-              }
-            }
-
-            _ => {}
-          },
-          false => {}
-        }
-        break '_again;
+  for _transition in 0..buffer.max_ops {
+    let category = match Equality::from(p == eof) {
+      Equality::Equal => None,
+      Equality::Unequal => {
+        let Ok(index) = p.index();
+        let glyph = match infos.font_record(index) {
+          Ok(value) => value.get(),
+          Err(_missing) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+        };
+        Some(glyph.shaper_category)
       }
-      match (p == eof) {
-        true => match (cs >= 1) {
-          true => {
-            break '_resume;
-          }
-          false => {}
-        },
-        false => {
-          match (_use_syllable_machine_to_state_actions[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index((cs));
-            migrated_value
-          })]) {
-            2 => {
-              ts = p0;
-            }
+    };
+    let next = CLASSES
+      .transition(state, category)
+      .and_then(|index| TRANSITIONS.step(state, index));
+    let step = match next {
+      Ok(step) => step,
+      Err(_invalid_state) => return buffer.record_limit(crate::BufferLimit::GlyphIndex),
+    };
+    state = step.state;
 
-            _ => {}
-          }
-          p += 1;
-          continue '_resume;
-        }
-      }
-      break '_resume;
+    match step.start {
+      0 => {}
+      _ => ts = p,
     }
+
+    let action = step.action;
+
+    match action {
+      7 => {
+        te = p + 1;
+      }
+      16 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::ViramaTerminatedCluster);
+      }
+      14 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::SakotTerminatedCluster);
+      }
+      12 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::StandardCluster);
+      }
+      20 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::NumberJoinerTerminatedCluster);
+      }
+      18 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::NumeralCluster);
+      }
+      10 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::SymbolCluster);
+      }
+      25 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::HieroglyphCluster);
+      }
+      5 => {
+        te = p + 1;
+
+        {
+          found_syllable!(SyllableType::BrokenCluster);
+          buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+        }
+      }
+      4 => {
+        te = p + 1;
+
+        found_syllable!(SyllableType::NonCluster);
+      }
+      15 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::ViramaTerminatedCluster);
+      }
+      13 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::SakotTerminatedCluster);
+      }
+      11 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::StandardCluster);
+      }
+      19 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::NumberJoinerTerminatedCluster);
+      }
+      17 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::NumeralCluster);
+      }
+      9 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::SymbolCluster);
+      }
+      24 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::HieroglyphCluster);
+      }
+      21 => {
+        te = p;
+        p -= 1;
+
+        {
+          found_syllable!(SyllableType::BrokenCluster);
+          buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+        }
+      }
+      23 => {
+        te = p;
+        p -= 1;
+
+        found_syllable!(SyllableType::NonCluster);
+      }
+      1 => {
+        p = (te) - 1;
+
+        found_syllable!(SyllableType::SymbolCluster);
+      }
+      22 => match act {
+        8 => {
+          p = (te) - 1;
+
+          found_syllable!(SyllableType::NonCluster);
+        }
+        9 => {
+          p = (te) - 1;
+
+          {
+            found_syllable!(SyllableType::BrokenCluster);
+            buffer.scratch_flags |= HB_BUFFER_SCRATCH_FLAG_HAS_BROKEN_SYLLABLE;
+          }
+        }
+
+        _ => {}
+      },
+      6 => {
+        te = p + 1;
+
+        act = 8;
+      }
+      8 => {
+        te = p + 1;
+
+        act = 9;
+      }
+
+      _ => {}
+    }
+
+    match Equality::from(p == eof) {
+      Equality::Equal => return Ok(()),
+      Equality::Unequal => {}
+    }
+
+    match step.reset {
+      0 => {}
+      _ => ts = p0,
+    }
+
+    p += 1;
   }
+
+  buffer.record_limit(crate::BufferLimit::Operations)
 }
 
 #[inline]
 fn found_syllable(
-  start: usize,
-  end: usize,
+  core::ops::Range { start, end }: core::ops::Range<u64>,
   syllable_serial: &mut u8,
   kind: SyllableType,
   buffer: &[Cell<GlyphInfo>],
-) {
-  for i in start..end {
-    let mut glyph = buffer[i].get();
-    glyph.set_syllable((*syllable_serial << 4) | kind as u8);
-    buffer[i].set(glyph);
+) -> Result<(), Never> {
+  for cell in buffer
+    .iter()
+    .take({
+      let Ok(position) = console_core_number_conversion::index(end);
+      position
+    })
+    .skip({
+      let Ok(position) = console_core_number_conversion::index(start);
+      position
+    })
+  {
+    let mut glyph = cell.get();
+    glyph.layout.syllable = u8::wrapping_shl(*syllable_serial, 4_u32) | u8::from(kind);
+    cell.set(glyph);
   }
 
-  *syllable_serial += 1;
+  *syllable_serial = u8::wrapping_add(*syllable_serial, 1);
 
-  match *syllable_serial == 16 {
-    true => {
+  match Equality::from(*syllable_serial == 16) {
+    Equality::Equal => {
       *syllable_serial = 1;
     }
-    false => {}
+    Equality::Unequal => {}
   }
+
+  Ok(())
 }
 
-fn not_ccs_default_ignorable(i: &GlyphInfo) -> bool {
-  i.use_category() != category::CGJ
+#[must_use]
+fn not_ccs_default_ignorable(i: &GlyphInfo) -> Result<Ignorability, Never> {
+  Ok(Ignorability::from(i.shaper_category != category::CGJ))
 }
 
-fn included(infos: &[Cell<GlyphInfo>], i: usize) -> bool {
-  let glyph = infos[i].get();
-  match !not_ccs_default_ignorable(&glyph) {
-    true => {
-      return false;
+#[must_use]
+fn included(infos: &[Cell<GlyphInfo>], i: u64) -> Result<Membership, Never> {
+  let glyph = match infos.font_record(i) {
+    Ok(element) => element,
+    Err(_out_of_bounds) => return Ok(Membership::Excluded),
+  }
+  .get();
+
+  {
+    let Ok(explicit_value) = not_ccs_default_ignorable(&glyph);
+
+    match explicit_value {
+      Ignorability::Ignorable => {
+        return Ok(Membership::from(false));
+      }
+      Ignorability::Retained => {}
     }
-    false => {}
   }
-  match glyph.use_category() == category::ZWNJ {
-    true => {
-      for glyph2 in &infos[i + 1..] {
-        match not_ccs_default_ignorable(&glyph2.get()) {
-          true => {
-            return !glyph2.get().is_unicode_mark();
-          }
-          false => {}
+
+  match Equality::from(glyph.shaper_category == category::ZWNJ) {
+    Equality::Equal => {
+      let Ok(indices_from) = console_core_number_conversion::indices_from(i.wrapping_add(1)..);
+
+      for glyph2 in match infos.get(indices_from) {
+        Some(element) => element,
+        None => return Ok(Membership::Excluded),
+      } {
+        let Ok(explicit_value) = not_ccs_default_ignorable(&glyph2.get());
+
+        match explicit_value {
+          Ignorability::Ignorable => continue,
+          Ignorability::Retained => {}
         }
+
+        let Ok(is_unicode_mark) = glyph2.get().is_unicode_mark();
+        return Ok(Membership::from(!matches!(
+          is_unicode_mark,
+          crate::explicit_answers::MarkClass::Mark
+        )));
       }
     }
-    false => {}
+    Equality::Unequal => {}
   }
-  true
+
+  Ok(Membership::from(true))
 }

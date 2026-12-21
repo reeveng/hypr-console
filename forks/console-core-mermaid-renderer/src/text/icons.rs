@@ -42,7 +42,7 @@ pub fn replace_fontawesome_icons(input: &str) -> String {
             }
         };
 
-        pos += ch.len_utf8();
+        match (ch.len_utf8(), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if !replaced {
@@ -58,13 +58,13 @@ fn fontawesome_icon_at(input: &str, start: usize) -> Option<(&str, &str, usize)>
     let rest = input.get(start..)?;
     let after_fa = rest.strip_prefix("fa")?;
 
-    let mut prefix_end = start + 2;
+    let mut prefix_end = (::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0;
 
     if let Some(ch) = after_fa.chars().next()
         && matches!(ch, 'b' | 'k' | 'l' | 'r' | 's')
         && after_fa[ch.len_utf8()..].starts_with(":fa-")
     {
-        prefix_end += ch.len_utf8();
+        match (ch.len_utf8(), &mut prefix_end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let after_prefix = input.get(prefix_end..)?;
@@ -81,10 +81,10 @@ fn fontawesome_icon_at(input: &str, start: usize) -> Option<(&str, &str, usize)>
         _ => {},
     }
 
-    let icon_start = prefix_end + ":fa-".len();
+    let icon_start = (::core::num::Wrapping(prefix_end) + ::core::num::Wrapping(":fa-".len())).0;
     Some((
         &input[start..prefix_end],
-        &input[icon_start..icon_start + icon_len],
-        icon_start + icon_len,
+        &input[icon_start..icon_start.wrapping_add(icon_len)],
+        icon_start.wrapping_add(icon_len),
     ))
 }

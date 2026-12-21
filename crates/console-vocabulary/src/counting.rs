@@ -96,7 +96,7 @@ const UNDER: char = '_';
 
 const SHORTEST: u32 = 3;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn count<Files: FileSystem, DirectoryService: Directories>(
   root: &Path,
 ) -> impl Effect<Counted, Unread, (Files, DirectoryService)> {
@@ -122,7 +122,19 @@ fn count_sources(
     let Ok(()) = add_words(&mut held, &words, &named);
   }
 
-  let said = read(&readme, files)?;
+  let said = match read(&readme, files) {
+    Ok(text) => text,
+    Err(Unread::Reading(path, fault)) => {
+      match Equality::from(fault.kind() == std::io::ErrorKind::NotFound) {
+        Equality::Equal => read(
+          &root.join("crates/console-manifest-publish/papers/archive-guide.md"),
+          files,
+        )?,
+        Equality::Unequal => return Err(Unread::Reading(path, fault)),
+      }
+    }
+    Err(fault) => return Err(fault),
+  };
   let Ok(words) = words_of_prose(&said);
   let Ok(named) = relative_name(Top(root), &readme);
 
@@ -183,7 +195,7 @@ fn walk_decision(at: &Path) -> Result<Walk, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn under<Files: FileSystem, DirectoryService: Directories>(
   root: &Path,
 ) -> impl Effect<Vec<PathBuf>, Unread, (Files, DirectoryService)> {
@@ -242,7 +254,7 @@ pub fn words_of_code(said: &str) -> Result<Vec<String>, Never> {
         found.extend(words);
       }
 
-      PrefixMatch::Missing => {
+      PrefixMatch::NotFound => {
         for part in line.split(QUOTE).step_by(2) {
           let Ok(words) = identifiers(part);
 
@@ -268,7 +280,7 @@ pub fn words_of_prose(said: &str) -> Result<Vec<String>, Never> {
         };
       }
 
-      PrefixMatch::Missing => match fenced {
+      PrefixMatch::NotFound => match fenced {
         Fenced::No => {
           let Ok(words) = words_of_a_sentence(line);
 
@@ -420,14 +432,14 @@ impl ::core::convert::From<bool> for DirectoryKind {
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

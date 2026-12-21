@@ -164,10 +164,10 @@ fn closed_round_curve_path(points: &[LayoutPoint], tension: f64) -> String {
     let n = points.len();
 
     for i in 0..n {
-        let p0_2 = points[(i + n - 1) % n].clone();
+        let p0_2 = points[i.wrapping_add(n).wrapping_sub(1) % n].clone();
         let p1 = points[i].clone();
-        let p2 = points[(i + 1) % n].clone();
-        let p3 = points[(i + 2) % n].clone();
+        let p2 = points[i.wrapping_add(1) % n].clone();
+        let p3 = points[i.wrapping_add(2) % n].clone();
 
         let [first_x, second_x] = kurbo::bezier::catmull_rom_controls([p0_2.x, p1.x, p2.x, p3.x], tension);
         let [first_y, second_y] = kurbo::bezier::catmull_rom_controls([p0_2.y, p1.y, p2.y, p3.y], tension);
@@ -197,7 +197,6 @@ pub(crate) fn layout_radar_diagram_typed(
     layout_radar_diagram_typed_with_work_meter(model, effective_config, measurer, &work_meter)
 }
 
-/// Lays out a Radar model under the resource policy owned by the render operation.
 #[cfg(test)]
 pub(crate) fn layout_radar_diagram_typed_with_resource_policy(
     model: &RadarDiagramModel,
@@ -209,7 +208,6 @@ pub(crate) fn layout_radar_diagram_typed_with_resource_policy(
     layout_radar_diagram_typed_with_work_meter(model, effective_config, _measurer, &work_meter)
 }
 
-/// Lays out a Radar model under the cumulative work meter owned by the render operation.
 pub(crate) fn layout_radar_diagram_typed_with_work_meter(
     model: &RadarDiagramModel,
     effective_config: &serde_json::Value,

@@ -15,7 +15,7 @@ pub trait MonotonicClock {
   fn now(&self) -> Result<Self::Instant, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn monotonic_time<'dependency, TimeSource: MonotonicClock + ?Sized>()
 -> impl Effect<TimeSource::Instant, Never, &'dependency TimeSource> {
   |clock: &mut &'dependency TimeSource| clock.now()

@@ -1311,6 +1311,20 @@ fn spacing_between(
   ))
 }
 
+enum Whitespace {
+  Whitespace,
+  Other,
+}
+
+impl ::core::convert::From<bool> for Whitespace {
+  fn from(is_whitespace: bool) -> Self {
+    match is_whitespace {
+      true => Self::Whitespace,
+      false => Self::Other,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1634,20 +1648,6 @@ mod tests {
       let Ok(text) = layout(glyphs);
       let Ok(plain) = text.plain_text();
       assert_eq!(plain, expected);
-    }
-  }
-}
-
-enum Whitespace {
-  Whitespace,
-  Other,
-}
-
-impl ::core::convert::From<bool> for Whitespace {
-  fn from(is_whitespace: bool) -> Self {
-    match is_whitespace {
-      true => Self::Whitespace,
-      false => Self::Other,
     }
   }
 }

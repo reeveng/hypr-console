@@ -81,7 +81,7 @@ impl Engine {
 
 pub const UNLESS_TOLD: &str = "duckduckgo";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<SettingsStore: Store>() -> impl Effect<String, Never, SettingsStore> {
   console_defaults::current_value(console_defaults::Choice {
     setting: "search",
@@ -94,7 +94,7 @@ pub fn one(key: &str) -> Result<Option<&'static Engine>, Never> {
   Ok(EVERY.iter().find(|engine| engine.key == key))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<SettingsStore: Store>(key: &str) -> impl Effect<(), Never, SettingsStore> {
   console_defaults::set(console_defaults::Setting {
     key: "search",

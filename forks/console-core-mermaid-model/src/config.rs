@@ -63,10 +63,6 @@ impl MermaidConfig {
         self.value.as_value()
     }
 
-    /// Clones this config without recursion while enforcing a retained-size and nesting budget.
-    ///
-    /// `Ok(None)` means the owned value would exceed either budget. Cancellation remains distinct
-    /// from budget rejection so callers can abandon an enclosing operation immediately.
     pub fn clone_value_bounded_controlled(
         &self,
         max_retained_bytes: usize,
@@ -86,7 +82,6 @@ impl MermaidConfig {
         matches!(self.as_value(), Value::Object(map) if map.is_empty())
     }
 
-    /// Estimates owned JSON allocation weight for retained-evidence budgeting.
     #[must_use]
     pub fn estimated_owned_heap_bytes(&self) -> usize {
         estimated_value_owned_heap_bytes(self.as_value())
@@ -135,16 +130,16 @@ impl MermaidConfig {
             });
 
         match {
-            ::core::primitive::bool::then_some(current.is_some_and(|current| {
+            ::core::primitive::bool::then_some(current.is_some_and(|current_2| {
                 match {
-                    ::core::primitive::bool::then_some(current.is_object() || current.is_array() || value.is_object() || value.is_array(), ())
+                    ::core::primitive::bool::then_some(current_2.is_object() || current_2.is_array() || value.is_object() || value.is_array(), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        values_equal_controlled(current, &value, None)
+                        values_equal_controlled(current_2, &value, None)
                             .expect("comparison without operation control cannot cancel")
                     },
                     ::core::option::Option::None => {
-                        current == &value
+                        current_2 == &value
                     },
                 }
             }), ())
@@ -158,9 +153,9 @@ impl MermaidConfig {
 
         let root_value = self.value_mut();
 
-        // Be defensive: callers can construct `MermaidConfig` from any JSON value via
-        // `from_value`. Mermaid configs are objects; if we see a non-object here, coerce it
-        // to an object so this API never panics on user input.
+
+
+
         match {
             ::core::primitive::bool::then_some(!root_value.is_object(), ())
         } {
@@ -205,8 +200,13 @@ impl MermaidConfig {
                 ::core::option::Option::None => {},
             }
 
-            let Some(next) = slot.as_object_mut() else {
-                return;
+            let next = {
+                let optional_next = slot.as_object_mut();
+
+                match optional_next {
+                    Some(matched_next) => matched_next,
+                    ::core::option::Option::None => return,
+                }
             };
 
             cur = next;
@@ -217,10 +217,6 @@ impl MermaidConfig {
         self.merge_with_mutation_observer(other, &mut |_| {});
     }
 
-    /// Merges Mermaid values while reporting each actual mutation path in encounter order.
-    ///
-    /// The observer receives path segments during this call and cannot retain a borrowed path.
-    /// Source owners use these events without changing the value container's merge semantics.
     pub fn merge_with_mutation_observer<F>(&mut self, other: &Value, record: &mut F)
     where
         F: FnMut(&[&str]),
@@ -256,31 +252,36 @@ pub fn values_equal_controlled(
 ) -> OperationControlResult<bool> {
     let mut pending = vec![(left, right)];
 
-    while let Some((left, right)) = pending.pop() {
+    while let Some((left_2, right_2)) = pending.pop() {
         match control {
-            Some(control) => {
-                control.checkpoint()?;
+            Some(control_2) => {
+                control_2.checkpoint()?;
             },
             ::core::option::Option::None => {},
         }
 
-        match (left, right) {
-            (Value::Object(left), Value::Object(right)) if left.len() == right.len() => {
-                for (key, left) in left {
-                    let Some(right) = right.get(key) else {
-                        return Ok(false);
+        match (left_2, right_2) {
+            (Value::Object(left_3), Value::Object(right_3)) if left_3.len() == right_3.len() => {
+                for (key, left_4) in left_3 {
+                    let right_4 = {
+                        let optional_right_4 = right_3.get(key);
+
+                        match optional_right_4 {
+                            Some(matched_right_4) => matched_right_4,
+                            ::core::option::Option::None => return Ok(false),
+                        }
                     };
 
-                    pending.push((left, right));
+                    pending.push((left_4, right_4));
                 }
             }
-            (Value::Array(left), Value::Array(right)) if left.len() == right.len() => {
-                pending.extend(left.iter().zip(right));
+            (Value::Array(left_5), Value::Array(right_5)) if left_5.len() == right_5.len() => {
+                pending.extend(left_5.iter().zip(right_5));
             }
             (Value::Object(_) | Value::Array(_), _) | (_, Value::Object(_) | Value::Array(_)) => {
                 return Ok(false);
             }
-            _ if left != right => return Ok(false),
+            _ if left_2 != right_2 => return Ok(false),
             _ => {}
         }
     }
@@ -328,9 +329,9 @@ fn assign_with_depth_recording<'a, F>(
         ::core::primitive::bool::then_some(destination.is_null(), ())
     } {
         ::core::option::Option::Some(()) => {
-            // Mermaid 11.16.1 treats a null destination as an absent value and returns the source.
-            // Mutating the slot in place is the JSON equivalent of the caller assigning that return
-            // value back to the parent property.
+
+
+
             record_mutation(path);
             replace_value_nonrecursive(destination, clone_value_nonrecursive(source));
             return;
@@ -342,7 +343,7 @@ fn assign_with_depth_recording<'a, F>(
         ::core::primitive::bool::then_some(source.is_null(), ())
     } {
         ::core::option::Option::Some(()) => {
-            // `assignWithDepth` ignores null-valued object properties when the destination is present.
+
             return;
         },
         ::core::option::Option::None => {},
@@ -371,7 +372,7 @@ fn assign_with_depth_recording<'a, F>(
                         assign_with_depth_recording(
                             destination_child,
                             source_child,
-                            depth - 1,
+                            (::core::num::Wrapping(depth) - ::core::num::Wrapping(1)).0,
                             path,
                             record_mutation,
                         );
@@ -388,7 +389,7 @@ fn assign_with_depth_recording<'a, F>(
                                     assign_with_depth_recording(
                                         destination_child,
                                         source_child,
-                                        depth - 1,
+                                        (::core::num::Wrapping(depth) - ::core::num::Wrapping(1)).0,
                                         path,
                                         record_mutation,
                                     );
@@ -473,13 +474,13 @@ fn object_assign_recording<'a, F>(
                 insert_cloned(destination_map, key, source_child);
             }
         }
-        // JavaScript arrays can own named properties, while JSON arrays cannot represent them.
-        // Numeric config keys are not part of Mermaid's public config shape, so leave this
-        // unrepresentable object-to-array case unchanged.
+
+
+
         (Value::Array(_), Value::Object(_)) => {}
-        (destination, source) => {
+        (destination_2, source_2) => {
             record_mutation(path);
-            replace_value_nonrecursive(destination, clone_value_nonrecursive(source));
+            replace_value_nonrecursive(destination_2, clone_value_nonrecursive(source_2));
         }
     }
 }
@@ -531,9 +532,9 @@ fn is_json_primitive(value: &Value) -> bool {
 fn same_json_primitive(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Null, Value::Null) => true,
-        (Value::Bool(left), Value::Bool(right)) => left == right,
-        (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
-        (Value::String(left), Value::String(right)) => left == right,
+        (Value::Bool(left_2), Value::Bool(right_2)) => left_2 == right_2,
+        (Value::Number(left_3), Value::Number(right_3)) => left_3.as_f64() == right_3.as_f64(),
+        (Value::String(left_4), Value::String(right_4)) => left_4 == right_4,
         _ => false,
     }
 }
@@ -559,7 +560,6 @@ pub mod test_support {
         });
     }
 
-    /// Counts actual copy-on-write clones within a test operation, including nested scopes.
     pub fn measure_cow_copies<T>(operation: impl FnOnce() -> T) -> (T, usize) {
         struct Scope;
         impl Drop for Scope {

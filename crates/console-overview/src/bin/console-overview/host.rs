@@ -1,15 +1,11 @@
 use console_compositor::{LocalCompositor, socket::Connection};
 use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
-use console_core_fonts::TextStyle;
-use console_core_geometry::Size;
-use console_core_never::Never;
 use console_core_places::{LocalPlaces, Locations};
-use console_draw_painting::Run;
 use console_draw_surface::{Connections, LocalWayland};
 use console_events::ipc::{ConnectionService, LocalEvents};
 use console_operating_system_linux::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system_palette::LocalPalette;
-use console_overview::Measure;
+use console_overview::{CachedMetrics, Measure};
 use console_palette::Sources;
 use console_response_times::{LocalTiming, TimingSources, writing::Journal};
 
@@ -52,7 +48,7 @@ pub(super) struct LocalHost {
   compositor: LocalCompositor,
   relay: LocalEvents,
   timing: LocalTiming,
-  text: TextMetrics,
+  text: CachedMetrics,
 }
 
 impl Default for LocalHost {
@@ -66,7 +62,7 @@ impl Default for LocalHost {
       compositor: LocalCompositor::default(),
       relay: LocalEvents::default(),
       timing: LocalTiming,
-      text: TextMetrics,
+      text: CachedMetrics::default(),
     }
   }
 }
@@ -80,7 +76,7 @@ impl Services for LocalHost {
   type Compositor = LocalCompositor;
   type Relay = LocalEvents;
   type Timing = LocalTiming;
-  type Text = TextMetrics;
+  type Text = CachedMetrics;
 
   fn places(&mut self) -> &mut Self::Places {
     &mut self.places
@@ -116,23 +112,5 @@ impl Services for LocalHost {
 
   fn text(&self) -> &Self::Text {
     &self.text
-  }
-}
-
-pub(super) struct TextMetrics;
-
-impl Measure for TextMetrics {
-  fn measure(&self, said: &str, style: TextStyle, width: u32) -> Result<Size<u32>, Never> {
-    let Ok(font) = style.font();
-    let Ok(weight) = style.weight();
-
-    console_draw_painting::measure_text(
-      Run {
-        said,
-        weight,
-        width,
-      },
-      &font,
-    )
   }
 }

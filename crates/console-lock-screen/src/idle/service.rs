@@ -17,40 +17,40 @@ pub enum Work {
 }
 
 pub trait Host {
-  type Fault: fmt::Display;
+  type Error: fmt::Display;
 
-  fn wait(&mut self) -> Result<(), Self::Fault>;
+  fn wait(&mut self) -> Result<(), Self::Error>;
 
-  fn next_login(&mut self) -> Result<Option<Request>, Self::Fault>;
+  fn next_login(&mut self) -> Result<Option<Request>, Self::Error>;
 
-  fn next_screen_saver(&mut self, session: Session) -> Result<Option<Request>, Self::Fault>;
+  fn next_screen_saver(&mut self, session: Session) -> Result<Option<Request>, Self::Error>;
 
-  fn next_power(&mut self) -> Result<Option<Request>, Self::Fault>;
+  fn next_power(&mut self) -> Result<Option<Request>, Self::Error>;
 
   fn seat_requests(&mut self) -> Result<Vec<Request>, Never>;
 
-  fn schedule(&mut self, work: Work) -> Result<(), Self::Fault>;
+  fn schedule(&mut self, work: Work) -> Result<(), Self::Error>;
 
-  fn hold_sleep_delay(&mut self) -> Result<(), Self::Fault>;
+  fn hold_sleep_delay(&mut self) -> Result<(), Self::Error>;
 
   fn release_sleep_delay(&mut self) -> Result<(), Never>;
 
-  fn reset_timers(&mut self) -> Result<(), Self::Fault>;
+  fn reset_timers(&mut self) -> Result<(), Self::Error>;
 
-  fn report_login(&mut self, session: Session) -> Result<(), Self::Fault>;
+  fn report_login(&mut self, session: Session) -> Result<(), Self::Error>;
 
-  fn report_screen_saver(&mut self, session: Session) -> Result<(), Self::Fault>;
+  fn report_screen_saver(&mut self, session: Session) -> Result<(), Self::Error>;
 
-  fn ready(&mut self) -> Result<(), Self::Fault>;
+  fn ready(&mut self) -> Result<(), Self::Error>;
 }
 
 #[derive(Debug)]
-pub enum Fault<HostFault> {
+pub enum ServiceError<HostFault> {
   Host(HostFault),
   Iteration(Endless),
 }
 
-impl<HostFault: fmt::Display> fmt::Display for Fault<HostFault> {
+impl<HostFault: fmt::Display> fmt::Display for ServiceError<HostFault> {
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Self::Host(fault) => write!(formatter, "{fault}"),
@@ -59,12 +59,12 @@ impl<HostFault: fmt::Display> fmt::Display for Fault<HostFault> {
   }
 }
 
-impl<HostFault: fmt::Debug + fmt::Display> std::error::Error for Fault<HostFault> {}
+impl<HostFault: fmt::Debug + fmt::Display> std::error::Error for ServiceError<HostFault> {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn serve<Dependency: Host>(
   input: Input,
-) -> impl portable::Effect<(), Fault<Dependency::Fault>, Dependency> {
+) -> impl portable::Effect<(), ServiceError<Dependency::Error>, Dependency> {
   move |host: &mut Dependency| {
     let Ok(initial) = Idle::initial_transition(&input, None);
 
@@ -75,32 +75,31 @@ pub fn serve<Dependency: Host>(
 fn run<Dependency: Host>(
   initial: Transition<State, Effect>,
   host: &mut Dependency,
-) -> Result<(), Fault<Dependency::Fault>> {
-  let initialized = perform(initial, host).map_err(Fault::Host)?;
-  let state = seat_events(initialized, host).map_err(Fault::Host)?;
+) -> Result<(), ServiceError<Dependency::Error>> {
+  let initialized = perform(initial, host).map_err(ServiceError::Host)?;
+  let state = seat_events(initialized, host).map_err(ServiceError::Host)?;
   let Ok(session) = state.session();
 
   match session {
     Session::Securing | Session::Locked => {}
-    Session::Unlocked => host.report_login(session).map_err(Fault::Host)?,
+    Session::Unlocked => host.report_login(session).map_err(ServiceError::Host)?,
   }
 
-  host.ready().map_err(Fault::Host)?;
-  let finished = iterate((host, state), |(services, current)| {
+  host.ready().map_err(ServiceError::Host)?;
+
+  iterate((host, state), |(services, current)| {
     Ok(match next(current, services) {
       Ok(advanced) => Step::Again((services, advanced)),
-      Err(fault) => Step::Halt(Err(Fault::Host(fault))),
+      Err(fault) => Step::Halt(Err(ServiceError::Host(fault))),
     })
   })
-  .map_err(Fault::Iteration)?;
-
-  finished
+  .map_err(ServiceError::Iteration)?
 }
 
 fn next<Dependency: Host>(
   state: State,
   host: &mut Dependency,
-) -> Result<State, Dependency::Fault> {
+) -> Result<State, Dependency::Error> {
   host.wait()?;
   let login = host.next_login()?;
   let after_login = observed(state, login, host)?;
@@ -116,7 +115,7 @@ fn next<Dependency: Host>(
 fn seat_events<Dependency: Host>(
   mut state: State,
   host: &mut Dependency,
-) -> Result<State, Dependency::Fault> {
+) -> Result<State, Dependency::Error> {
   let Ok(requests) = host.seat_requests();
 
   for request in requests {
@@ -131,7 +130,7 @@ fn observed<Dependency: Host>(
   state: State,
   request: Option<Request>,
   host: &mut Dependency,
-) -> Result<State, Dependency::Fault> {
+) -> Result<State, Dependency::Error> {
   match request {
     Some(event) => {
       let Ok(turn) = Idle::transition(state, event);
@@ -145,7 +144,7 @@ fn observed<Dependency: Host>(
 fn perform<Dependency: Host>(
   turn: Transition<State, Effect>,
   host: &mut Dependency,
-) -> Result<State, Dependency::Fault> {
+) -> Result<State, Dependency::Error> {
   for effect in turn.effects {
     match effect {
       Effect::Display(next) => host.schedule(Work::Display(next))?,
@@ -174,7 +173,7 @@ fn perform<Dependency: Host>(
       Effect::ReportSleep(Sleep::Preparing | Sleep::AwaitingLock) => {
         console_core_logging::info!("System preparing to sleep");
       }
-      Effect::ReportSleep(Sleep::Awake) => {
+      Effect::ReportSleep(Sleep::Active) => {
         console_core_logging::info!("System resumed from sleep");
       }
     }
@@ -212,7 +211,7 @@ mod tests {
   }
 
   impl Host for ScriptedHost {
-    type Fault = io::Error;
+    type Error = io::Error;
 
     fn wait(&mut self) -> io::Result<()> {
       match self.login.front() {
@@ -300,7 +299,9 @@ mod tests {
 
     let done = serve(input).run(&mut host);
 
-    assert!(matches!(done, Err(Fault::Host(fault)) if fault.kind() == io::ErrorKind::BrokenPipe));
+    assert!(
+      matches!(done, Err(ServiceError::Host(fault)) if fault.kind() == io::ErrorKind::BrokenPipe)
+    );
     assert_eq!(
       host.observed,
       [

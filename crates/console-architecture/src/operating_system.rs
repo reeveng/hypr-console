@@ -16,6 +16,7 @@ const SHARED: &[&str] = &[
   "console-kernel",
   "console-kernel-handles",
   "console-kernel-paravirtual-devices",
+  "console-kernel-site-isolation",
   "console-program-contract",
   "console-program-lifetime",
   "console-program-runtime",
@@ -238,7 +239,7 @@ fn slot_name(slot: Slot) -> Result<&'static str, Never> {
     Slot::Free => "Free",
     Slot::Queued(_) => "Queued",
     Slot::Received(_) => "Received",
-    Slot::Settled(_) => "Settled",
+    Slot::Ready(_) => "Settled",
   })
 }
 

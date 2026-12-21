@@ -11,13 +11,11 @@ use std::borrow::Cow;
 #[derive(Debug, thiserror::Error)]
 #[error("No diagram type detected matching given configuration for text: {text}")]
 pub struct DetectTypeError {
-    /// Input after front-matter, directives, and Mermaid comments have been removed.
     pub text: String,
 }
 
 pub(crate) type BuiltinDetectorFn = fn(text: &str) -> bool;
 
-/// Configuration writes made by the pinned built-in detectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DetectorConfigEffect {
     None,
@@ -110,7 +108,8 @@ fn clean_detection_input_controlled<'a>(
 ) -> OperationControlResult<Cow<'a, str>> {
     control.checkpoint()?;
     let text_2 = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let no_frontmatter = crate::preprocess::locate_frontmatter_block_controlled(text_2, control)?
+    let locate_frontmatter_block_controlled = crate::preprocess::locate_frontmatter_block_controlled(text_2, control)?;
+    let no_frontmatter = locate_frontmatter_block_controlled
         .map_or(text_2, |block| block.stripped);
     control.checkpoint()?;
     let no_directives = remove_directives_controlled(no_frontmatter, control)?;

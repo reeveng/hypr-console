@@ -4401,7 +4401,6 @@ pub enum DeltaFormat {
     Local4BitDeltas = 0x0002,
     Local8BitDeltas = 0x0003,
     VariationIndex = 0x8000,
-    #[doc(hidden)]
     Unknown,
 }
 

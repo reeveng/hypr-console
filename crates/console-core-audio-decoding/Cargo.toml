@@ -6,22 +6,47 @@ rust-version.workspace = true
 license.workspace = true
 description = "Every audio format and codec the music player plays, registered in one place."
 
+[features]
+default = ["playback"]
+metadata = ["dep:console-core-audio-decoding-metadata", "console-core-audio-decoding-metadata/file"]
+playback = [
+  "dep:console-core-audio-decoding-metadata",
+  "console-core-audio-decoding-metadata/playback",
+  "dep:console-core-audio-decoding-advanced-audio-coding",
+  "dep:console-core-audio-decoding-apple-lossless",
+  "dep:console-core-audio-decoding-free-lossless-audio-codec",
+  "dep:console-core-audio-decoding-matroska-container",
+  "dep:console-core-audio-decoding-moving-picture-experts-group-audio",
+  "dep:console-core-audio-decoding-base-media-container",
+  "dep:console-core-audio-decoding-ogg-container",
+  "dep:console-core-audio-decoding-uncompressed",
+  "dep:console-core-audio-decoding-vorbis",
+  "dep:console-core-audio-decoding-wave-container",
+  "dep:console-core-audio-decoding-opus",
+  "dep:console-core-never",
+  "dep:console-core-number-conversion",
+]
+
+[[test]]
+name = "the_lists"
+required-features = ["playback"]
+
 [dependencies]
-console-core-audio-decoding-advanced-audio-coding = { path = "../console-core-audio-decoding-advanced-audio-coding" }
-console-core-audio-decoding-apple-lossless = { path = "../console-core-audio-decoding-apple-lossless" }
-console-core-audio-decoding-free-lossless-audio-codec = { path = "../console-core-audio-decoding-free-lossless-audio-codec" }
+console-core-audio-decoding-advanced-audio-coding = { optional = true, path = "../console-core-audio-decoding-advanced-audio-coding" }
+console-core-audio-decoding-apple-lossless = { optional = true, path = "../console-core-audio-decoding-apple-lossless" }
+console-core-audio-decoding-free-lossless-audio-codec = { optional = true, path = "../console-core-audio-decoding-free-lossless-audio-codec" }
 console-core-audio-decoding-interfaces = { path = "../console-core-audio-decoding-interfaces" }
-console-core-audio-decoding-matroska-container = { path = "../console-core-audio-decoding-matroska-container" }
-console-core-audio-decoding-moving-picture-experts-group-audio = { path = "../console-core-audio-decoding-moving-picture-experts-group-audio" }
-console-core-audio-decoding-base-media-container = { path = "../console-core-audio-decoding-base-media-container" }
-console-core-audio-decoding-ogg-container = { path = "../console-core-audio-decoding-ogg-container" }
-console-core-audio-metadata = { workspace = true, features = ["playback"] }
-console-core-audio-decoding-uncompressed = { path = "../console-core-audio-decoding-uncompressed" }
-console-core-audio-decoding-vorbis = { path = "../console-core-audio-decoding-vorbis" }
-console-core-audio-decoding-wave-container = { path = "../console-core-audio-decoding-wave-container" }
-console-core-audio-decoding-opus.workspace = true
-console-core-never.workspace = true
-console-core-number-conversion.workspace = true
+console-core-audio-decoding-matroska-container = { optional = true, path = "../console-core-audio-decoding-matroska-container" }
+console-core-audio-decoding-moving-picture-experts-group-audio = { optional = true, path = "../console-core-audio-decoding-moving-picture-experts-group-audio" }
+console-core-audio-decoding-base-media-container = { optional = true, path = "../console-core-audio-decoding-base-media-container" }
+console-core-audio-decoding-ogg-container = { optional = true, path = "../console-core-audio-decoding-ogg-container" }
+console-core-audio-decoding-metadata = { workspace = true, optional = true }
+console-core-audio-decoding-uncompressed = { optional = true, path = "../console-core-audio-decoding-uncompressed" }
+console-core-audio-decoding-vorbis = { optional = true, path = "../console-core-audio-decoding-vorbis" }
+console-core-audio-decoding-wave-container = { optional = true, path = "../console-core-audio-decoding-wave-container" }
+console-core-audio-decoding-opus = { workspace = true, optional = true }
+console-core-never = { workspace = true, optional = true }
+console-core-number-conversion = { workspace = true, optional = true }
 
 [lints]
 workspace = true

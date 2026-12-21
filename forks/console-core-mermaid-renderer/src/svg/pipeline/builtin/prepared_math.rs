@@ -193,9 +193,10 @@ pub(crate) fn project_prepared_math_with_checkpoints(
 
         let occurrence_id = attribute(occurrence, PREPARED_MATH_OCCURRENCE_ATTRIBUTE)
             .ok_or_else(|| projection_error("prepared-math occurrence identity is missing"))?;
-        let (expected_index, expected) = evidence_5
+        let map_err = evidence_5
             .expectation(occurrence_id)
-            .map_err(projection_error)?
+            .map_err(projection_error)?;
+        let (expected_index, expected) = map_err
             .ok_or_else(|| {
                 projection_error(format!(
                     "prepared-math occurrence `{occurrence_id}` is not renderer-owned"
@@ -224,7 +225,8 @@ pub(crate) fn project_prepared_math_with_checkpoints(
             )));
         }
 
-        let x = match parse_optional_position(foreign_object_2, "x")? {
+        let optional_position = parse_optional_position(foreign_object_2, "x")?;
+        let x = match optional_position {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0.0,
         };
@@ -300,7 +302,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
         output.push_str(&identifier);
         output.push_str(r#""/>"#);
         cursor = replacement.end;
-        projected += 1;
+        projected = projected.wrapping_add(1);
     }
 
     output.push_str(&svg[cursor..]);
@@ -326,7 +328,7 @@ pub(crate) fn project_prepared_math_with_checkpoints(
     }
 
     checkpoint()?;
-    output.insert_str(root_open_end + 1, &format!("<defs>{definitions}</defs>"));
+    output.insert_str(::core::primitive::usize::wrapping_add(root_open_end, 1), &format!("<defs>{definitions}</defs>"));
     checkpoint()?;
     Ok(output)
 }

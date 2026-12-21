@@ -4,9 +4,13 @@
 //! its result back to the owning card, which keeps it here after accepting it.
 
 use console_core_arguments::{Flag, Takes};
-use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::{FileSystem, TemporaryPath};
+use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_places::LocalPlaces;
+use console_core_temporary_directories::{
+  LocalTemporaryDirectories, Unmade, private, private_under,
+};
 use console_core_words::Words;
 use console_repository::RelativePath;
 use std::path::{Path, PathBuf};
@@ -92,40 +96,35 @@ pub fn cache() -> Result<Option<PathBuf>, Never> {
   LocalPlaces::run(console_core_places::Base::Cache.user())
 }
 
-pub struct Scratch(PathBuf);
+pub struct Scratch(TemporaryPath);
 
 impl Scratch {
   pub fn make(label: &str) -> std::io::Result<Self> {
-    console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private(label),
-    )
-    .map(Scratch)
-    .map_err(std::io::Error::other)
+    Self::create(private(label))
   }
 
   pub fn beside(root: &Path, label: &str) -> std::io::Result<Self> {
-    console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private_under(root, label),
-    )
-    .map(Scratch)
-    .map_err(std::io::Error::other)
+    Self::create(private_under(root, label))
+  }
+
+  fn create(
+    directory: impl Effect<PathBuf, Unmade, LocalTemporaryDirectories>,
+  ) -> std::io::Result<Self> {
+    let path = LocalTemporaryDirectories::run(directory).map_err(std::io::Error::other)?;
+    let Ok(owner) = TemporaryPath::directory(path, |at, fault| {
+      console_core_logging::warn!("downloads: clearing {}: {fault}", at.display())
+    });
+
+    Ok(Self(owner))
   }
 
   pub fn path(&self) -> Result<&Path, Never> {
     Ok(&self.0)
   }
-}
 
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &self.0,
-    )) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("downloads: clearing {}: {fault}", self.0.display())
-      }
-    }
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn cleanup<Files: FileSystem>(self) -> impl Effect<(), Never, Files> {
+    self.0.cleanup()
   }
 }
 

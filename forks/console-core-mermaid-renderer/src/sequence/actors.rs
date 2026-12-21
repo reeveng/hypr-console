@@ -121,7 +121,7 @@ pub(super) fn plan_sequence_actors<'a>(
                 actor_text_heights[retained] = actor_text_heights[source_slot];
                 actor_has_prepared_math[retained] = actor_has_prepared_math[source_slot];
                 actor_margins[retained] = actor_margins[source_slot];
-                retained += 1;
+                retained = ::core::primitive::usize::wrapping_add(retained, 1);
             }
         }
 
@@ -368,7 +368,7 @@ fn actor_message_widths(
         }
 
 
-        if placement == Some(1) && to_idx + 1 == ctx.source_actor_order.len() {
+        if placement == Some(1) && ::core::primitive::usize::wrapping_add(to_idx, 1) == ctx.source_actor_order.len() {
             continue;
         }
 
@@ -441,9 +441,9 @@ fn actor_message_widths(
 
         let message_w = (w0 + 2.0 * ctx.wrap_padding).max(0.0);
 
-        let prev_idx = if to_idx > 0 { Some(to_idx - 1) } else { None };
-        let next_idx = if to_idx + 1 < ctx.source_actor_order.len() {
-            Some(to_idx + 1)
+        let prev_idx = if to_idx > 0 { Some(::core::primitive::usize::wrapping_sub(to_idx, 1)) } else { None };
+        let next_idx = if ::core::primitive::usize::wrapping_add(to_idx, 1) < ctx.source_actor_order.len() {
+            Some(::core::primitive::usize::wrapping_add(to_idx, 1))
         } else {
             None
         };
@@ -505,8 +505,8 @@ fn actor_margins(
         }
 
         let w0 = actor_widths[i];
-        let actor_w = if i + 1 < actor_to_message_width.len() {
-            let w1 = actor_widths[i + 1];
+        let actor_w = if i.wrapping_add(1) < actor_to_message_width.len() {
+            let w1 = actor_widths[i.wrapping_add(1)];
             msg_w + ctx.actor_margin - (w0 / 2.0) - (w1 / 2.0)
         } else {
             msg_w + ctx.actor_margin - (w0 / 2.0)

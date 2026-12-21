@@ -83,7 +83,6 @@ pub(super) use swimlane::{render_swimlane_svg_artifact, swimlane_edge_geometry};
 #[cfg(all(test, feature = "layout-elk"))]
 mod browser_measurement_tests;
 
-/// Shared by the title element and its stylesheet; Agentflow owns its title class.
 #[must_use]
 fn title_css_class(diagram_type: &str) -> &'static str {
     if diagram_type == "agentflow" {
@@ -93,7 +92,6 @@ fn title_css_class(diagram_type: &str) -> &'static str {
     }
 }
 
-/// Agentflow projects into the same body, edge, and glyph terminals as Flowchart.
 #[must_use]
 fn supports_neo_effects(ctx: &FlowchartRenderCtx<'_>) -> bool {
     ctx.compatibility.look.is_neo()

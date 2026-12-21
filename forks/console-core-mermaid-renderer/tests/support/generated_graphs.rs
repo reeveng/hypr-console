@@ -31,8 +31,6 @@ impl Lcg {
     }
 }
 
-// This concrete subset deliberately excludes self/ancestor edges and uses only rectangular
-// leaves. The last leaf stays disconnected; nested cases use three nonempty compounds.
 pub fn generate(seed: u64, direction: &str, topology: Topology, swimlane: bool) -> GeneratedGraph {
     let mut rng = Lcg(seed);
     let count = 8 + rng.below(7);
@@ -118,7 +116,6 @@ pub fn generate(seed: u64, direction: &str, topology: Topology, swimlane: bool) 
     let chain = if matches!(topology, Topology::Dag | Topology::ParallelDag) && !swimlane {
         (0..count - 1).map(|index| format!("N{index}")).collect()
     } else if swimlane && !nested && !matches!(topology, Topology::Cycle) {
-        // Same-lane ordering is guaranteed; cross-lane ranking is lane-owned.
         (0..count / 2).map(|index| format!("N{index}")).collect()
     } else {
         Vec::new()

@@ -13,7 +13,7 @@ use console_core_never::Never;
 
 use crate::{entry::DesktopEntry, words};
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn find_desktop_file<Dependency: FileSystem>(
   desktop: &str,
   roots: &[PathBuf],
@@ -55,7 +55,7 @@ impl AsRef<Path> for DesktopFile<'_> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn action<Dependency: FileSystem>(
   at: &Path,
   names: &[&str],
@@ -98,7 +98,7 @@ fn action_record(said: &str, names: &[&str]) -> std::io::Result<Option<Vec<Strin
   Ok(Some(arguments))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn for_file<Dependency: FileSystem>(
   at: &Path,
   path: &str,

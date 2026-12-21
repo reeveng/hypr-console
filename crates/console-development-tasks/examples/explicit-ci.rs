@@ -89,17 +89,8 @@ fn output(command: &mut Command) -> Result<Vec<u8>, Failure> {
   }
 }
 
-fn checked(command: &mut Command) -> Result<(), Failure> {
-  let status =
-    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
-
-  match status.code() {
-    Some(0) => Ok(()),
-    Some(_) | None => Err(Box::new(io::Error::other(format!(
-      "{command:?} exited with {status}"
-    )))),
-  }
-}
+mod support;
+use support::checked;
 
 fn portable(build: &Path) -> Result<(), Failure> {
   let root = workspace()?;
@@ -182,8 +173,8 @@ struct Checkout {
   baseline: PathBuf,
 }
 
-impl Drop for Checkout {
-  fn drop(&mut self) {
+impl Checkout {
+  fn clean(self) -> Result<(), Failure> {
     let Ok(mut detach) = git(&self.root);
     let removed = checked(
       detach
@@ -191,32 +182,24 @@ impl Drop for Checkout {
         .arg(&self.baseline),
     );
 
-    match (
-      removed,
-      console_core_atomic_writes::LocalFiles::run(
+    match removed {
+      Ok(()) => {}
+      Err(fault) => match console_core_atomic_writes::LocalFiles::run(
         console_core_atomic_writes::filesystem::metadata(&self.baseline),
-      ),
-    ) {
-      (Err(fault), Ok(_preserved)) => {
-        eprintln!(
-          "explicit-ci: could not remove {}: {fault}",
-          self.baseline.display()
-        );
-        return;
-      }
-      (Ok(()), _) => {}
-      (Err(_no_checkout), Err(_unavailable)) => {}
+      ) {
+        Err(absent) => match absent.kind().cmp(&io::ErrorKind::NotFound) {
+          std::cmp::Ordering::Equal => {}
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => return Err(fault),
+        },
+        Ok(_) => return Err(fault),
+      },
     }
 
-    match console_core_atomic_writes::LocalFiles::run(
+    console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::remove_folder_tree(&self.scratch),
-    ) {
-      Ok(()) => {}
-      Err(fault) => eprintln!(
-        "explicit-ci: could not remove {}: {fault}",
-        self.scratch.display()
-      ),
-    }
+    )?;
+
+    Ok(())
   }
 }
 
@@ -690,6 +673,31 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
     baseline: scratch.join("base"),
     scratch,
   };
+  let outcome = std::panic::catch_unwind(|| run_checkout(&checkout, revision, paths));
+  let cleanup = checkout.clean();
+
+  let audit = match outcome {
+    Ok(Ok(())) => return cleanup,
+    Ok(Err(fault)) => Ok(fault),
+    Err(payload) => Err(payload),
+  };
+
+  match cleanup {
+    Ok(()) => {}
+    Err(fault) => eprintln!("explicit-ci: checkout cleanup failed: {fault}"),
+  }
+
+  match audit {
+    Ok(fault) => Err(fault),
+    Err(payload) => std::panic::resume_unwind(payload),
+  }
+}
+
+fn run_checkout(
+  checkout: &Checkout,
+  revision: String,
+  paths: Vec<PathBuf>,
+) -> Result<(), Failure> {
   let Ok(mut attach) = git(&checkout.root);
   checked(
     attach
@@ -702,7 +710,7 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
   match Audit::run_effects(
     turn,
     3,
-    &mut (&checkout, paths),
+    &mut (checkout, paths),
     |(held, changes), effect| match effect {
       Effect::Prepare => Reply::Prepared(prepare(held, changes)),
       Effect::Baseline(packages) => Reply::Baseline(baseline(held, &packages)),

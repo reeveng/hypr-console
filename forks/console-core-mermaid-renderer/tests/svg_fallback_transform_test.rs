@@ -43,7 +43,6 @@ fn mapped_through_ancestors(element: roxmltree::Node<'_, '_>, mut point: (f64, f
     }
     for ancestor in element.ancestors().filter(|node| node.is_element()) {
         if let Some(raw) = ancestor.attribute("transform") {
-            // Invalid SVG transform attributes are ignored as a whole.
             if let Ok(transform) = raw.parse::<Transform>() {
                 point = mapped(transform, point.0, point.1);
             }
@@ -194,7 +193,6 @@ fn nested_svg_viewports_preserve_aspect_ratio_and_parent_user_units() {
             .find(|node| node.has_tag_name("text"))
             .unwrap();
         assert_point((coordinate(text, "x"), coordinate(text, "y")), (20.0, 10.0));
-        // Chromium getCTM evidence for this unchanged source viewport.
         let mapping: Transform = match aspect {
             "none" => "matrix(2 0 0 1 20 40)",
             "xMidYMid meet" => "matrix(1 0 0 1 80 40)",

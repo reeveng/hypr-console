@@ -17,41 +17,57 @@ use super::super::{
   style::{ScriptGroup, StyleClass},
   topo::Dimension,
 };
+use crate::explicit_answers::{Alternatives, LowerBound, Membership, Requirements};
 use crate::{FontRef, MetadataProvider, instance::NormalizedCoord, prelude::Size};
+use console_core_computer_concepts::Equality;
 use console_core_font_reading::types::F2Dot14;
+use console_core_never::Never;
 
 impl UnscaledStyleMetrics {
-  /// Creates a set of metrics for the given font, normalized coordinates
-  /// and style class.
-  pub fn new(font: &FontRef, coords: &[NormalizedCoord], style: &StyleClass) -> Self {
-    let shaper_mode = match cfg!(feature = "autohint_shaping") {
-      true => ShaperMode::BestEffort,
-      false => ShaperMode::Nominal,
-    };
-    let shaper = Shaper::new(font, shaper_mode);
+  #[doc = " Creates a set of metrics for the given font, normalized coordinates"]
+  #[doc = " and style class."]
+  #[must_use]
+  pub fn new(
+    font: &FontRef,
+    coords: &[NormalizedCoord],
+    style: &StyleClass,
+  ) -> Result<Self, Never> {
+    let shaper_mode =
+      match crate::explicit_answers::Flag::from(cfg!(feature = "autohint_shaping")) {
+        crate::explicit_answers::Flag::Set => ShaperMode::BestEffort,
+        crate::explicit_answers::Flag::Clear => ShaperMode::Nominal,
+      };
+    let Ok(shaper) = Shaper::new(font, shaper_mode);
+
     compute_unscaled_style_metrics(&shaper, coords, style, QuirksMode::Aot)
   }
 
-  /// Applies the given scale to this set of style metrics.
-  pub fn scale(&self, scale: Scale) -> ScaledStyleMetrics {
-    scale_style_metrics(self, scale, QuirksMode::Aot)
+  #[doc = " Applies the given scale to this set of style metrics."]
+  #[must_use]
+  pub fn scale(&self, scale: Scale) -> Result<ScaledStyleMetrics, Never> {
+    let Ok(explicit_value) = scale_style_metrics(self, scale, QuirksMode::Aot);
+
+    Ok(explicit_value)
   }
 }
 
-/// Computes unscaled metrics for the Latin writing system.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1134>
+#[doc = " Computes unscaled metrics for the Latin writing system."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1134>"]
+#[must_use]
 pub(crate) fn compute_unscaled_style_metrics(
   shaper: &Shaper,
   coords: &[F2Dot14],
   style: &StyleClass,
   quirks: QuirksMode,
-) -> UnscaledStyleMetrics {
-  let charmap = shaper.charmap();
+) -> Result<UnscaledStyleMetrics, Never> {
+  let Ok(charmap) = shaper.charmap();
 
-  match charmap.is_symbol() {
-    true => {
-      return UnscaledStyleMetrics {
+  let Ok(is_symbol) = charmap.is_symbol();
+
+  match is_symbol {
+    crate::explicit_answers::SymbolClass::Symbol => {
+      return Ok(UnscaledStyleMetrics {
         class_ix: ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(style.index);
           migrated_value
@@ -67,34 +83,58 @@ pub(crate) fn compute_unscaled_style_metrics(
           },
         ],
         ..Default::default()
-      };
+      });
     }
-    false => {}
+    crate::explicit_answers::SymbolClass::Other => {}
   }
-  let [hwidths, vwidths] = super::widths::compute_widths(shaper, coords, style, quirks);
-  let [hblues, vblues] = super::blues::compute_unscaled_blues(shaper, coords, style);
-  let glyph_metrics = shaper.font().glyph_metrics(Size::unscaled(), coords);
+
+  let [hwidths, vwidths] = {
+    let Ok(explicit_value) = super::widths::compute_widths(shaper, coords, style, quirks);
+    explicit_value
+  };
+  let [hblues, vblues] = {
+    let Ok(explicit_value) = super::blues::compute_unscaled_blues(shaper, coords, style);
+    explicit_value
+  };
+  let glyph_metrics = ({
+    let Ok(explicit_value) = shaper.font();
+    explicit_value
+  })
+  .glyph_metrics(
+    {
+      let Ok(explicit_value) = Size::unscaled();
+      explicit_value
+    },
+    coords,
+  );
   let mut digit_advance = None;
   let mut digits_have_same_width = true;
+
   for ch in '0'..='9' {
-    match charmap
-      .map(ch)
-      .and_then(|gid| glyph_metrics.advance_width(gid))
-    {
+    match ({
+      let Ok(explicit_value) = charmap.map(ch);
+      explicit_value
+    })
+    .and_then(|gid| {
+      let Ok(explicit_value) = glyph_metrics.advance_width(gid);
+      explicit_value
+    }) {
       Some(advance) => {
-        match digit_advance.is_some() && digit_advance != Some(advance) {
-          true => {
+        match Requirements::from(digit_advance.is_some() && digit_advance != Some(advance)) {
+          Requirements::Met => {
             digits_have_same_width = false;
             break;
           }
-          false => {}
+          Requirements::Unmet => {}
         }
+
         digit_advance = Some(advance);
       }
       None => {}
     }
   }
-  UnscaledStyleMetrics {
+
+  Ok(UnscaledStyleMetrics {
     class_ix: ({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(style.index);
       migrated_value
@@ -114,41 +154,53 @@ pub(crate) fn compute_unscaled_style_metrics(
         widths: vwidths.1,
       },
     ],
-  }
+  })
 }
 
-/// Computes scaled metrics for the Latin writing system.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1491>
+#[doc = " Computes scaled metrics for the Latin writing system."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1491>"]
+#[must_use]
 pub(crate) fn scale_style_metrics(
   unscaled_metrics: &UnscaledStyleMetrics,
   mut scale: Scale,
   quirks: QuirksMode,
-) -> ScaledStyleMetrics {
-  let scale_axis_fn = match unscaled_metrics.style_class().script.group == ScriptGroup::Default {
-    true => scale_default_axis_metrics,
-    false => scale_cjk_axis_metrics,
+) -> Result<ScaledStyleMetrics, Never> {
+  let scale_axis_fn = match Equality::from(
+    ({
+      let Ok(explicit_value) = unscaled_metrics.style_class();
+      explicit_value
+    })
+    .script
+    .group
+      == ScriptGroup::Default,
+  ) {
+    Equality::Equal => scale_default_axis_metrics,
+    Equality::Unequal => scale_cjk_axis_metrics,
   };
-  let mut scale_axis = |axis: &UnscaledAxisMetrics| {
-    scale_axis_fn(
+  let scale_axis = |axis: &UnscaledAxisMetrics, scale_2: &mut Scale| {
+    let Ok(scaled) = scale_axis_fn(
       axis.dim,
       &axis.widths,
       axis.width_metrics,
       &axis.blues,
-      &mut scale,
+      scale_2,
       quirks,
-    )
+    );
+    scaled
   };
+  let [horizontal, vertical] = &unscaled_metrics.axes;
   let axes = [
-    scale_axis(&unscaled_metrics.axes[0]),
-    scale_axis(&unscaled_metrics.axes[1]),
+    scale_axis(horizontal, &mut scale),
+    scale_axis(vertical, &mut scale),
   ];
-  ScaledStyleMetrics { scale, axes }
+
+  Ok(ScaledStyleMetrics { scale, axes })
 }
 
-/// Computes scaled metrics for a single axis.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1168>
+#[doc = " Computes scaled metrics for a single axis."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L1168>"]
 fn scale_default_axis_metrics(
   dim: Dimension,
   widths: &[i32],
@@ -156,66 +208,60 @@ fn scale_default_axis_metrics(
   blues: &[UnscaledBlue],
   scale: &mut Scale,
   quirks: QuirksMode,
-) -> ScaledAxisMetrics {
+) -> Result<ScaledAxisMetrics, Never> {
   let mut axis = ScaledAxisMetrics {
     dim,
     ..Default::default()
   };
-  match dim == Dimension::Horizontal {
-    true => {
+
+  match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
       axis.scale = scale.x_scale;
       axis.delta = scale.x_delta;
     }
-    false => {
+    Equality::Unequal => {
       axis.scale = scale.y_scale;
       axis.delta = scale.y_delta;
     }
   };
 
-  match blues
-    .iter()
-    .position(|blue| blue.zones.contains(BlueZones::ADJUSTMENT))
-  {
-    Some(blue_ix) => {
-      let unscaled_blue = &blues[blue_ix];
-      let scaled = fixed_mul(axis.scale, unscaled_blue.overshoot);
-      let fitted = (scaled + 40) & !63;
-      match scaled != fitted && dim == Dimension::Vertical {
-        true => {
-          let new_scale = fixed_mul_div(axis.scale, fitted, scaled);
+  match blues.iter().find(|blue| {
+    let Ok(contains) = blue.zones.contains(BlueZones::ADJUSTMENT);
 
-          let mut max_height = scale.units_per_em;
-          for blue in blues {
-            max_height = max_height.max(blue.ascender).max(-blue.descender);
-          }
-          let mut dist = fixed_mul(max_height, new_scale - axis.scale).abs();
-          dist &= !127;
-          match dist == 0 {
-            true => {
-              axis.scale = new_scale;
-              scale.y_scale = new_scale;
-            }
-            false => {}
-          }
+    matches!(contains, Membership::Included)
+  }) {
+    Some(unscaled_blue) => {
+      let Ok(scaled) = fixed_mul(axis.scale, unscaled_blue.overshoot);
+      let fitted = i32::wrapping_add(scaled, 40) & !63;
+
+      match Requirements::from(scaled != fitted && dim == Dimension::Vertical) {
+        Requirements::Met => {
+          let adjustment = crate::arguments::FixedScale {
+            value: axis.scale,
+            multiplier: fitted,
+            divisor: scaled,
+          };
+          let Ok(()) = adjust_axis_scale(&mut axis, scale, blues, adjustment);
         }
-        false => {}
+        Requirements::Unmet => {}
       }
     }
     None => {}
   }
 
   axis.width_metrics = width_metrics;
-  match widths.is_empty() && quirks == QuirksMode::Aot {
-    true => {
-      let scaled = fixed_mul(axis.scale, axis.width_metrics.standard_width);
+
+  match Requirements::from(widths.is_empty() && quirks == QuirksMode::Aot) {
+    Requirements::Met => {
+      let Ok(scaled) = fixed_mul(axis.scale, axis.width_metrics.standard_width);
       axis.widths.push(ScaledWidth {
         scaled,
         fitted: scaled,
       });
     }
-    false => {
+    Requirements::Unmet => {
       for unscaled_width in widths {
-        let scaled = fixed_mul(axis.scale, *unscaled_width);
+        let Ok(scaled) = fixed_mul(axis.scale, *unscaled_width);
         axis.widths.push(ScaledWidth {
           scaled,
           fitted: scaled,
@@ -224,93 +270,25 @@ fn scale_default_axis_metrics(
     }
   }
 
-  axis.width_metrics.is_extra_light =
-    fixed_mul(axis.width_metrics.standard_width, axis.scale) < (32 + 8);
-  match dim == Dimension::Vertical {
-    true => {
-      for unscaled_blue in blues {
-        let scaled_position = fixed_mul(axis.scale, unscaled_blue.position) + axis.delta;
-        let scaled_overshoot = fixed_mul(axis.scale, unscaled_blue.overshoot) + axis.delta;
-        let mut blue = ScaledBlue {
-          position: ScaledWidth {
-            scaled: scaled_position,
-            fitted: scaled_position,
-          },
-          overshoot: ScaledWidth {
-            scaled: scaled_overshoot,
-            fitted: scaled_overshoot,
-          },
-          zones: unscaled_blue.zones,
-          is_active: false,
-        };
+  axis.width_metrics.is_extra_light = ({
+    let Ok(explicit_value) = fixed_mul(axis.width_metrics.standard_width, axis.scale);
+    explicit_value
+  }) < i32::wrapping_add(32, 8);
 
-        let dist = fixed_mul(unscaled_blue.position - unscaled_blue.overshoot, axis.scale);
-        match (-48..=48).contains(&dist) {
-          true => {
-            let mut delta = dist.abs();
-            match delta < 32 {
-              true => {
-                delta = 0;
-              }
-              false => match delta < 48 {
-                true => {
-                  delta = 32;
-                }
-                false => {
-                  delta = 64;
-                }
-              },
-            }
-            match dist < 0 {
-              true => {
-                delta = -delta;
-              }
-              false => {}
-            }
-            blue.position.fitted = pix_round(blue.position.scaled);
-            blue.overshoot.fitted = blue.position.fitted - delta;
-            blue.is_active = true;
-          }
-          false => {}
-        }
-        axis.blues.push(blue);
-      }
-
-      for blue_ix in 0..axis.blues.len() {
-        let blue = axis.blues[blue_ix];
-        match !blue.zones.is_sub_top() || !blue.is_active {
-          true => {
-            continue;
-          }
-          false => {}
-        }
-        for blue2 in &axis.blues {
-          match blue2.zones.is_sub_top() || !blue2.is_active {
-            true => {
-              continue;
-            }
-            false => {}
-          }
-          match blue2.position.fitted <= blue.overshoot.fitted
-            && blue2.overshoot.fitted >= blue.position.fitted
-          {
-            true => {
-              axis.blues[blue_ix].is_active = false;
-              break;
-            }
-            false => {}
-          }
-        }
-      }
+  match Equality::from(dim == Dimension::Vertical) {
+    Equality::Equal => {
+      let Ok(()) = scale_vertical_blues(&mut axis, blues);
+      let Ok(()) = deactivate_overlapping_blues(&mut axis);
     }
-    false => {}
+    Equality::Unequal => {}
   }
-  axis
+
+  Ok(axis)
 }
 
-/// Computes scaled metrics for a single axis for the CJK script group.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.c#L661>
+#[doc = " Computes scaled metrics for a single axis for the CJK script group."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.c#L661>"]
 fn scale_cjk_axis_metrics(
   dim: Dimension,
   widths: &[i32],
@@ -318,27 +296,41 @@ fn scale_cjk_axis_metrics(
   blues: &[UnscaledBlue],
   scale: &mut Scale,
   _quirks: QuirksMode,
-) -> ScaledAxisMetrics {
+) -> Result<ScaledAxisMetrics, Never> {
   let mut axis = ScaledAxisMetrics {
     dim,
     ..Default::default()
   };
   axis.dim = dim;
-  match dim == Dimension::Horizontal {
-    true => {
+
+  match Equality::from(dim == Dimension::Horizontal) {
+    Equality::Equal => {
       axis.scale = scale.x_scale;
       axis.delta = scale.x_delta;
     }
-    false => {
+    Equality::Unequal => {
       axis.scale = scale.y_scale;
       axis.delta = scale.y_delta;
     }
   };
-  let scale = axis.scale;
+
+  let scale_2 = axis.scale;
 
   for unscaled_blue in blues {
-    let position = fixed_mul(unscaled_blue.position, scale) + axis.delta;
-    let overshoot = fixed_mul(unscaled_blue.overshoot, scale) + axis.delta;
+    let position = i32::wrapping_add(
+      {
+        let Ok(explicit_value) = fixed_mul(unscaled_blue.position, scale_2);
+        explicit_value
+      },
+      axis.delta,
+    );
+    let overshoot = i32::wrapping_add(
+      {
+        let Ok(explicit_value) = fixed_mul(unscaled_blue.overshoot, scale_2);
+        explicit_value
+      },
+      axis.delta,
+    );
     let mut blue = ScaledBlue {
       position: ScaledWidth {
         scaled: position,
@@ -352,40 +344,202 @@ fn scale_cjk_axis_metrics(
       is_active: false,
     };
 
-    let dist = fixed_mul(unscaled_blue.position - unscaled_blue.overshoot, scale);
-    match (-48..=48).contains(&dist) {
-      true => {
-        blue.position.fitted = pix_round(blue.position.scaled);
+    let Ok(dist) = fixed_mul(
+      i32::wrapping_sub(unscaled_blue.position, unscaled_blue.overshoot),
+      scale_2,
+    );
 
-        let delta1 = fixed_div(blue.position.fitted, scale) - unscaled_blue.overshoot;
-        let mut delta2 = fixed_mul(delta1.abs(), scale);
-        match delta2 < 32 {
-          true => {
+    match Membership::from((-48..=48).contains(&dist)) {
+      Membership::Included => {
+        let Ok(pix_round_2) = pix_round(blue.position.scaled);
+        blue.position.fitted = pix_round_2;
+
+        let delta1 = i32::wrapping_sub(
+          {
+            let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
+              numerator: blue.position.fitted,
+              denominator: scale_2,
+            });
+            explicit_value
+          },
+          unscaled_blue.overshoot,
+        );
+        let Ok(mut delta2) = fixed_mul(delta1.abs(), scale_2);
+
+        match LowerBound::from(delta2 < 32) {
+          LowerBound::Below => {
             delta2 = 0;
           }
-          false => {
-            delta2 = pix_round(delta2);
+          LowerBound::NotBelow => {
+            let Ok(pix_round_3) = pix_round(delta2);
+            delta2 = pix_round_3;
           }
         }
-        match delta1 < 0 {
-          true => {
-            delta2 = -delta2;
+
+        match LowerBound::from(delta1 < 0) {
+          LowerBound::Below => {
+            delta2 = (delta2).wrapping_neg();
           }
-          false => {}
+          LowerBound::NotBelow => {}
         }
-        blue.overshoot.fitted = blue.position.fitted - delta2;
+
+        blue.overshoot.fitted = i32::wrapping_sub(blue.position.fitted, delta2);
         blue.is_active = true;
       }
-      false => {}
+      Membership::Excluded => {}
     }
+
     axis.blues.push(blue);
   }
 
-  for _ in 0..widths.len() {
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(widths.len());
+
+  for _ in 0..fixed_index {
     axis.widths.push(ScaledWidth::default());
   }
+
   axis.width_metrics = width_metrics;
-  axis
+
+  Ok(axis)
+}
+
+fn adjust_axis_scale(
+  axis: &mut ScaledAxisMetrics,
+  scale: &mut Scale,
+  blues: &[UnscaledBlue],
+  adjustment: crate::arguments::FixedScale,
+) -> Result<(), Never> {
+  let Ok(new_scale) = fixed_mul_div(adjustment);
+
+  let mut max_height = scale.units_per_em;
+
+  for blue in blues {
+    max_height = max_height
+      .max(blue.ascender)
+      .max((blue.descender).wrapping_neg());
+  }
+
+  let Ok(fixed_mul_2) = fixed_mul(max_height, i32::wrapping_sub(new_scale, axis.scale));
+  let mut dist = fixed_mul_2.abs();
+  dist &= !127;
+
+  match dist {
+    0 => {
+      axis.scale = new_scale;
+      scale.y_scale = new_scale;
+    }
+    _ => {}
+  }
+
+  Ok(())
+}
+
+fn scale_vertical_blues(
+  axis: &mut ScaledAxisMetrics,
+  blues: &[UnscaledBlue],
+) -> Result<(), Never> {
+  for unscaled_blue in blues {
+    let Ok(fixed_mul_3) = fixed_mul(axis.scale, unscaled_blue.position);
+    let scaled_position = i32::wrapping_add(fixed_mul_3, axis.delta);
+    let Ok(fixed_mul_4) = fixed_mul(axis.scale, unscaled_blue.overshoot);
+    let scaled_overshoot = i32::wrapping_add(fixed_mul_4, axis.delta);
+    let mut blue = ScaledBlue {
+      position: ScaledWidth {
+        scaled: scaled_position,
+        fitted: scaled_position,
+      },
+      overshoot: ScaledWidth {
+        scaled: scaled_overshoot,
+        fitted: scaled_overshoot,
+      },
+      zones: unscaled_blue.zones,
+      is_active: false,
+    };
+
+    let Ok(dist) = fixed_mul(
+      i32::wrapping_sub(unscaled_blue.position, unscaled_blue.overshoot),
+      axis.scale,
+    );
+
+    match Membership::from((-48..=48).contains(&dist)) {
+      Membership::Included => {
+        let mut delta: i32 = match dist.abs() {
+          ..32 => 0,
+          32..48 => 32,
+          _ => 64,
+        };
+
+        match LowerBound::from(dist < 0) {
+          LowerBound::Below => {
+            delta = (delta).wrapping_neg();
+          }
+          LowerBound::NotBelow => {}
+        }
+
+        let Ok(pix_round_2) = pix_round(blue.position.scaled);
+        blue.position.fitted = pix_round_2;
+        blue.overshoot.fitted = i32::wrapping_sub(blue.position.fitted, delta);
+        blue.is_active = true;
+      }
+      Membership::Excluded => {}
+    }
+
+    axis.blues.push(blue);
+  }
+
+  Ok(())
+}
+
+fn deactivate_overlapping_blues(axis: &mut ScaledAxisMetrics) -> Result<(), Never> {
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.blues.len());
+
+  for blue_ix in 0..fixed_index {
+    let Ok(position) = console_core_number_conversion::index(blue_ix);
+    let blue = match axis.blues.get(position) {
+      Some(item) => *item,
+      None => break,
+    };
+
+    let Ok(is_sub_top) = blue.zones.is_sub_top();
+
+    match Alternatives::from(
+      !matches!(is_sub_top, crate::explicit_answers::SubTopClass::SubTop) || !blue.is_active,
+    ) {
+      Alternatives::Any => continue,
+      Alternatives::None => {}
+    }
+
+    'over_blue2_2: for blue2 in &axis.blues {
+      let Ok(blue2_is_sub_top) = blue2.zones.is_sub_top();
+
+      match Alternatives::from(
+        matches!(
+          blue2_is_sub_top,
+          crate::explicit_answers::SubTopClass::SubTop
+        ) || !blue2.is_active,
+      ) {
+        Alternatives::Any => continue 'over_blue2_2,
+        Alternatives::None => {}
+      }
+
+      match Requirements::from(
+        blue2.position.fitted <= blue.overshoot.fitted
+          && blue2.overshoot.fitted >= blue.position.fitted,
+      ) {
+        Requirements::Met => {
+          match axis.blues.get_mut(position) {
+            Some(item) => item.is_active = false,
+            None => break 'over_blue2_2,
+          }
+
+          break 'over_blue2_2;
+        }
+        Requirements::Unmet => {}
+      }
+    }
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -398,25 +552,31 @@ mod tests {
   use console_core_font_reading::{FontRef, TableProvider};
 
   #[test]
-  fn scaled_metrics_default() {
+  fn scaled_metrics_default() -> Result<(), crate::outline::error::DrawError> {
     let scaled_metrics = make_scaled_metrics(
       console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
       StyleClass::HEBR,
-    );
+    )?;
 
     assert_eq!(scaled_metrics.scale.x_scale, 67109);
     assert_eq!(scaled_metrics.scale.y_scale, 67109);
     assert_eq!(scaled_metrics.scale.x_delta, 0);
     assert_eq!(scaled_metrics.scale.y_delta, 0);
 
-    let h_axis = &scaled_metrics.axes[0];
+    let h_axis = {
+      let [_explicit_part, ..] = &scaled_metrics.axes;
+      _explicit_part
+    };
     let expected_h_widths = [55];
 
-    check_axis(h_axis, &expected_h_widths, &[]);
+    let Ok(()) = check_axis(h_axis, &expected_h_widths, &[]);
 
     assert!(!h_axis.width_metrics.is_extra_light);
 
-    let v_axis = &scaled_metrics.axes[1];
+    let v_axis = {
+      let [_, _explicit_part, ..] = &scaled_metrics.axes;
+      _explicit_part
+    };
     let expected_v_widths = [22, 112];
 
     #[rustfmt::skip]
@@ -426,30 +586,37 @@ mod tests {
             ScaledBlue::from(((0, 0), (-9, 0), BlueZones::default(), true)),
             ScaledBlue::from(((-246, -256), (-246, -256), BlueZones::default(), true)),
         ];
-    check_axis(v_axis, &expected_v_widths, &expected_v_blues);
+    let Ok(()) = check_axis(v_axis, &expected_v_widths, &expected_v_blues);
 
     assert!(v_axis.width_metrics.is_extra_light);
+    Ok(())
   }
 
   #[test]
-  fn cjk_scaled_metrics() {
+  fn cjk_scaled_metrics() -> Result<(), crate::outline::error::DrawError> {
     let scaled_metrics = make_scaled_metrics(
       console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
       StyleClass::HANI,
-    );
+    )?;
 
     assert_eq!(scaled_metrics.scale.x_scale, 67109);
     assert_eq!(scaled_metrics.scale.y_scale, 67109);
     assert_eq!(scaled_metrics.scale.x_delta, 0);
     assert_eq!(scaled_metrics.scale.y_delta, 0);
 
-    let h_axis = &scaled_metrics.axes[0];
+    let h_axis = {
+      let [_explicit_part, ..] = &scaled_metrics.axes;
+      _explicit_part
+    };
     let expected_h_widths = [0];
-    check_axis(h_axis, &expected_h_widths, &[]);
+    let Ok(()) = check_axis(h_axis, &expected_h_widths, &[]);
 
     assert!(!h_axis.width_metrics.is_extra_light);
 
-    let v_axis = &scaled_metrics.axes[1];
+    let v_axis = {
+      let [_, _explicit_part, ..] = &scaled_metrics.axes;
+      _explicit_part
+    };
     let expected_v_widths = [0];
 
     #[rustfmt::skip]
@@ -459,40 +626,45 @@ mod tests {
             ScaledBlue::from(((-80, -64), (-68, -64), BlueZones::default(), true)),
         ];
 
-    check_axis(v_axis, &expected_v_widths, &expected_v_blues);
+    let Ok(()) = check_axis(v_axis, &expected_v_widths, &expected_v_blues);
 
     assert!(!v_axis.width_metrics.is_extra_light);
+    Ok(())
   }
 
-  fn make_scaled_metrics(font_data: &[u8], style_class: usize) -> ScaledStyleMetrics {
-    let font = FontRef::new(font_data).unwrap();
-    let class = &style::STYLE_CLASSES[style_class];
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let unscaled_metrics =
+  fn make_scaled_metrics(
+    font_data: &[u8],
+    style_class: &'static style::StyleClass,
+  ) -> Result<ScaledStyleMetrics, crate::outline::error::DrawError> {
+    let font = FontRef::new(font_data)?;
+    let class = style_class;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let Ok(unscaled_metrics) =
       compute_unscaled_style_metrics(&shaper, Default::default(), class, QuirksMode::default());
-    let scale = Scale::new(
-      16.0,
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          ({
-            let Ok(value) = font.head().unwrap().units_per_em();
-            value
-          }),
-        );
+    let Ok(scale) = Scale::new(
+      crate::instance::PixelsPerEm(16.0),
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+          let head = font.head()?;
+          let Ok(value) = head.units_per_em();
+          value
+        });
         migrated_value
-      }),
+      },
       Style::Normal,
       Default::default(),
       class.script.group,
     );
-    scale_style_metrics(&unscaled_metrics, scale, QuirksMode::default())
+
+    let Ok(metrics) = scale_style_metrics(&unscaled_metrics, scale, QuirksMode::default());
+    Ok(metrics)
   }
 
   fn check_axis(
     axis: &ScaledAxisMetrics,
     expected_widths: &[i32],
     expected_blues: &[ScaledBlue],
-  ) {
+  ) -> Result<(), Never> {
     let widths = axis
       .widths
       .iter()
@@ -500,6 +672,8 @@ mod tests {
       .collect::<Vec<_>>();
     assert_eq!(widths, expected_widths);
     assert_eq!(axis.blues.as_slice(), expected_blues);
+
+    Ok(())
   }
 
   impl From<(i32, i32)> for ScaledWidth {
@@ -514,8 +688,14 @@ mod tests {
   impl From<((i32, i32), (i32, i32), BlueZones, bool)> for ScaledBlue {
     fn from(value: ((i32, i32), (i32, i32), BlueZones, bool)) -> Self {
       Self {
-        position: value.0.into(),
-        overshoot: value.1.into(),
+        position: <crate::outline::autohint::metrics::ScaledWidth as ::core::convert::From<(
+          i32,
+          i32,
+        )>>::from(value.0),
+        overshoot: <crate::outline::autohint::metrics::ScaledWidth as ::core::convert::From<(
+          i32,
+          i32,
+        )>>::from(value.1),
         zones: value.2,
         is_active: value.3,
       }

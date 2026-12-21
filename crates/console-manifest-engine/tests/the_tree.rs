@@ -207,7 +207,7 @@ fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
 
         match (path.ends_with("__pycache__"), kind) {
           (false, EntryKind::File) => found.push(path),
-          (true, _) | (false, EntryKind::Directory | EntryKind::Missing) => {}
+          (true, _) | (false, EntryKind::Directory | EntryKind::Absent) => {}
         }
       }
       Err(unlisted) => match unlisted.fault.kind().cmp(&ErrorKind::NotFound) {
@@ -227,7 +227,7 @@ fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
 enum EntryKind {
   File,
   Directory,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for EntryKind {
@@ -245,7 +245,7 @@ fn entry_kind(path: &Path) -> Result<EntryKind, Failure> {
   ) {
     Ok(metadata) => Ok(EntryKind::from(metadata.is_dir())),
     Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-      std::cmp::Ordering::Equal => Ok(EntryKind::Missing),
+      std::cmp::Ordering::Equal => Ok(EntryKind::Absent),
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Failure::from(fault)),
     },
   }
@@ -830,15 +830,9 @@ fn something_answers_when_a_password_is_asked_for() -> Result<(), Failure> {
 fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Failure> {
   const COMM: u32 = 15;
 
-  let Ok(root) = root();
+  let scripts = every(("/usr/local/bin/", ""))?;
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("files/usr/local/bin")),
-  )?;
-
-  for found in entries {
-    let found_2 = found?;
-    let path = found_2.path();
+  for path in scripts {
     let held = match console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(&path),
     ) {

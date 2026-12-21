@@ -17,12 +17,12 @@ where
         assert!(g.has_node(r), "preorder root is not in the graph: {r}");
         let mut stack = vec![r.to_string()];
 
-        while let Some(v) = stack.pop() {
+        'inner_while_2: while let Some(v) = stack.pop() {
             match {
                 ::core::primitive::bool::then_some(!visited.insert(v.clone()), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    continue;
+                    continue 'inner_while_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -53,11 +53,11 @@ where
         assert!(g.has_node(r), "postorder root is not in the graph: {r}");
         let mut stack = vec![(r.to_string(), false)];
 
-        while let Some((v, expanded)) = stack.pop() {
+        'inner_while_2: while let Some((v, expanded)) = stack.pop() {
             match ::core::primitive::bool::then_some(expanded, ()) {
                 ::core::option::Option::Some(()) => {
                     out.push(v);
-                    continue;
+                    continue 'inner_while_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -66,7 +66,7 @@ where
                 ::core::primitive::bool::then_some(!visited.insert(v.clone()), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    continue;
+                    continue 'inner_while_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -147,7 +147,7 @@ where
     E: Default + 'static,
     G: Default,
 {
-    // Strongly connected components (Tarjan). Report SCCs with size > 1, or self-loops.
+
     let node_ids = g.node_ids();
 
     struct TarjanFrame {
@@ -180,7 +180,9 @@ where
         fn push_frame(&mut self, v: String, frames: &mut Vec<TarjanFrame>) {
             self.indices.insert(v.to_string(), self.index);
             self.lowlink.insert(v.to_string(), self.index);
-            self.index += 1;
+
+            match (1, &mut self.index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.stack.push(v.to_string());
             self.on_stack.insert(v.to_string());
             frames.push(TarjanFrame {
@@ -211,7 +213,9 @@ where
                     } {
                         ::core::option::Option::Some(()) => {
                             let w = frame.successors[frame.next_successor].clone();
-                            frame.next_successor += 1;
+
+                            match (1, &mut frame.next_successor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                             Some(w)
                         },
                         ::core::option::Option::None => {
@@ -261,8 +265,13 @@ where
                     ::core::option::Option::None => {},
                 }
 
-                let Some(frame) = frames.pop() else {
-                    break;
+                let frame = {
+                    let optional_frame = frames.pop();
+
+                    match optional_frame {
+                        Some(matched_frame) => matched_frame,
+                        ::core::option::Option::None => break,
+                    }
                 };
 
                 let v = frame.v;
@@ -283,10 +292,10 @@ where
                     ::core::option::Option::Some(()) => {
                         let mut scc: Vec<String> = Vec::new();
 
-                        loop {
+                        'inner_loop_2: loop {
                             let Some(w) = self.stack.pop() else {
                                 debug_assert!(false, "tarjan stack underflow");
-                                break;
+                                break 'inner_loop_2;
                             };
 
                             self.on_stack.remove(&w);
@@ -296,7 +305,7 @@ where
                                 ::core::primitive::bool::then_some(w == v, ())
                             } {
                                 ::core::option::Option::Some(()) => {
-                                    break;
+                                    break 'inner_loop_2;
                                 },
                                 ::core::option::Option::None => {},
                             }
@@ -351,7 +360,7 @@ where
             ::core::primitive::bool::then_some(scc.len() > 1, ())
         } {
             ::core::option::Option::Some(()) => {
-                // Share the original node order across SCCs; singleton components need no index.
+
                 let order = node_order.get_or_insert_with(|| {
                     node_ids
                         .iter()
@@ -359,7 +368,10 @@ where
                         .map(|(i, v)| (v.as_str(), i))
                         .collect()
                 });
-                scc.sort_by_key(|v| order.get(v.as_str()).copied().unwrap_or(usize::MAX));
+                scc.sort_by_key(|v| match order.get(v.as_str()).copied() {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => usize::MAX,
+                });
                 cycles.push(scc);
             },
             ::core::option::Option::None => {

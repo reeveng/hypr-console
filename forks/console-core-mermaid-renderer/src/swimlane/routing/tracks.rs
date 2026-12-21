@@ -143,7 +143,7 @@ impl<'a> TrackAssignment<'a> {
             coord,
             tracks: vec![Track::default()],
         });
-        Ok(self.pipes.len() - 1)
+        Ok(self.pipes.len().wrapping_sub(1))
     }
 
     fn add_edge(&mut self, edge_index: usize, work_budget: &mut LayoutWorkBudget) -> Result<()> {
@@ -154,7 +154,7 @@ impl<'a> TrackAssignment<'a> {
             let (dx, dy, vertical_coord, horizontal_coord, vertical_span, horizontal_span) = {
                 let points = &self.edges[edge_index].points;
                 let start = &points[segment_index];
-                let end = &points[segment_index + 1];
+                let end = &points[segment_index.wrapping_add(1)];
                 (
                     (start.x - end.x).abs(),
                     (start.y - end.y).abs(),
@@ -225,11 +225,11 @@ impl<'a> TrackAssignment<'a> {
         let mut adjacent = Vec::with_capacity(2);
 
         if position > 0 {
-            adjacent.push(indices[position - 1]);
+            adjacent.push(indices[::core::primitive::usize::wrapping_sub(position, 1)]);
         }
 
-        if position + 1 < indices.len() {
-            adjacent.push(indices[position + 1]);
+        if ::core::primitive::usize::wrapping_add(position, 1) < indices.len() {
+            adjacent.push(indices[::core::primitive::usize::wrapping_add(position, 1)]);
         }
 
         Ok(adjacent)
@@ -468,7 +468,7 @@ impl<'a> TrackAssignment<'a> {
         let mut conflicts = 0;
 
         for (left, handles_element) in <[_]>::iter(handles).enumerate() {
-            'over_right_2: for right in left + 1..handles.len() {
+            'over_right_2: for right in left.wrapping_add(1)..handles.len() {
                 let left_index = *handles_element;
                 let right_index = handles[right];
 
@@ -479,7 +479,7 @@ impl<'a> TrackAssignment<'a> {
                 let checked_value = self.segments_conflict(left_index, right_index, work_budget)?;
 
                 if checked_value {
-                    conflicts += 1;
+                    conflicts = ::core::primitive::usize::wrapping_add(conflicts, 1);
                     self.resolve_conflict(left_index, right_index, move_chain, work_budget)?;
                 }
             }
@@ -628,7 +628,10 @@ impl<'a> TrackAssignment<'a> {
                 .into_iter()
                 .filter_map(|edge| self.by_edge[edge].first().copied())
                 .collect();
-            conflicts += self.resolve_handles(&handles, true, work_budget)?;
+
+            let resolve_handles = self.resolve_handles(&handles, true, work_budget)?;
+
+            match (resolve_handles, &mut conflicts) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Ok(conflicts)
@@ -659,7 +662,7 @@ impl<'a> TrackAssignment<'a> {
                     if indices.len() < 2 {
                         0.0
                     } else {
-                        let segment = self.segments[indices[indices.len() - 2]];
+                        let segment = self.segments[indices[indices.len().wrapping_sub(2)]];
                         (segment.to - segment.from).abs()
                     }
                 };
@@ -672,7 +675,10 @@ impl<'a> TrackAssignment<'a> {
                 .into_iter()
                 .filter_map(|edge| self.by_edge[edge].last().copied())
                 .collect();
-            conflicts += self.resolve_handles(&handles, true, work_budget)?;
+
+            let resolve_handles = self.resolve_handles(&handles, true, work_budget)?;
+
+            match (resolve_handles, &mut conflicts) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Ok(conflicts)
@@ -699,14 +705,14 @@ impl<'a> TrackAssignment<'a> {
             work_budget.charge(unordered_pair_count(segments.len()))?;
 
             for left in 0..segments.len() {
-                for right in left + 1..segments.len() {
+                for right in left.wrapping_add(1)..segments.len() {
                     let left_index = segments[left];
                     let right_index = segments[right];
 
                     let checked_value = self.segments_conflict(left_index, right_index, work_budget)?;
 
                     if checked_value {
-                        conflicts += 1;
+                        conflicts = ::core::primitive::usize::wrapping_add(conflicts, 1);
                         self.resolve_conflict(left_index, right_index, false, work_budget)?;
                     }
                 }
@@ -719,9 +725,11 @@ impl<'a> TrackAssignment<'a> {
     fn reduce_conflicts(&mut self, work_budget: &mut LayoutWorkBudget) -> Result<()> {
         for _ in 0..MAX_CONFLICT_REDUCTION_PASSES {
             work_budget.charge(1)?;
-            let changed = self
-                .fix_source_handles(work_budget)?
-                .saturating_add(self.fix_target_handles(work_budget)?)
+            let fix_source_handles = self
+                .fix_source_handles(work_budget)?;
+            let fix_target_handles = self.fix_target_handles(work_budget)?;
+            let changed = fix_source_handles
+                .saturating_add(fix_target_handles)
                 .saturating_add(self.fix_pipe_conflicts(work_budget)?);
 
             match changed {
@@ -892,7 +900,7 @@ impl<'a> TrackAssignment<'a> {
                 };
 
                 for (index, track) in left.iter().enumerate() {
-                    assign(*track, pipe_coord - (index + 1) as f64 * TRACK_SPACING);
+                    assign(*track, pipe_coord - index.wrapping_add(1) as f64 * TRACK_SPACING);
                 }
 
                 for (index, track) in neutral.iter().enumerate() {
@@ -910,7 +918,7 @@ impl<'a> TrackAssignment<'a> {
                 }
 
                 for (index, track) in right.iter().enumerate() {
-                    assign(*track, pipe_coord + (index + 1) as f64 * TRACK_SPACING);
+                    assign(*track, pipe_coord + index.wrapping_add(1) as f64 * TRACK_SPACING);
                 }
             }
         }
@@ -969,7 +977,7 @@ impl<'a> TrackAssignment<'a> {
                     points.push(point_on_line(line, previous_along));
                 }
 
-                let next = lines.get(index + 1).copied();
+                let next = lines.get(index.wrapping_add(1)).copied();
 
                 match next {
                     Some(next_2) if next_2.orientation == line.orientation => {
@@ -981,7 +989,7 @@ impl<'a> TrackAssignment<'a> {
                             };
                             points.push(point_on_line(line, junction));
                             points.push(point_on_line(next_2, junction));
-                        } else if index == 0 || index + 2 == lines.len() {
+                        } else if index == 0 || index.wrapping_add(2) == lines.len() {
                             points
                                 .push(point_on_line(line, shared_line_endpoint_coord(line, next_2)));
                         }

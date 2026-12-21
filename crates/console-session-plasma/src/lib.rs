@@ -5,7 +5,7 @@ use std::io;
 use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
-use console_session::{DESKTOP_ENTRY, LoginBackend};
+use console_session_contract::{DESKTOP_ENTRY, LoginBackend};
 
 const CHOSEN: &str = "/etc/plasmalogin.conf.d/zz-steamos-autologin.conf";
 
@@ -27,7 +27,7 @@ fn parse_session(said: Option<&str>) -> Result<String, Never> {
     Some("") | None => DESKTOP_ENTRY.to_string(),
     Some(named_2) => match SuffixMatch::from(named_2.ends_with(".desktop")) {
       SuffixMatch::Found => named_2.to_string(),
-      SuffixMatch::Missing => format!("{named}.desktop", named = named_2),
+      SuffixMatch::Absent => format!("{named}.desktop", named = named_2),
     },
   })
 }
@@ -51,6 +51,20 @@ impl LoginBackend for PlasmaLogin {
   }
 }
 
+enum SuffixMatch {
+  Found,
+  Absent,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::Absent,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -69,19 +83,5 @@ mod tests {
     let Ok(named) = parse_session(Some("[Autologin]\nSession=gamescope-session-steam\n"));
 
     assert_eq!(named, "gamescope-session-steam.desktop");
-  }
-}
-
-enum SuffixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

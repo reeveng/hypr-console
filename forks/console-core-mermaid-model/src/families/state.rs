@@ -3,7 +3,6 @@
 #[cfg(feature = "compat-json")]
 pub mod compat;
 
-/// Pinned Mermaid class for a transition joining a note.
 pub const CSS_EDGE_NOTE_EDGE: &str = "transition note-edge";
 
 mod ast;
@@ -29,24 +28,16 @@ pub use terminal::{
     StateTerminalEdge, StateTerminalEdges, StateTerminalNode, StateTerminalNodes, StateTerminalView,
 };
 
-/// Index of a document in its owning model's flat State tree.
-///
-/// Identifiers are issued by [`StateDocumentBuilder`], never constructed from raw offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StateDocumentId(usize);
 
 impl StateDocumentId {
-    /// Stable flat-document ordinal used by borrowed serializers.
     #[must_use]
     pub fn index(self) -> usize {
         self.0
     }
 }
 
-/// Completed statements owned once, with validated child references and one root.
-///
-/// The document store is a tree. State records may share references into this tree without
-/// duplicating statements. Cloning and disposal operate on flat storage at arbitrary depth.
 #[derive(Debug, Clone, Default)]
 pub struct StateDocument {
     documents: Vec<Vec<StateStatement>>,
@@ -74,7 +65,6 @@ impl StateDocument {
         self.documents.is_empty()
     }
 
-    /// Visits flat documents in their original allocation order.
     #[must_use]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (StateDocumentId, &[StateStatement])> {
         self.documents
@@ -84,18 +74,12 @@ impl StateDocument {
     }
 }
 
-/// Mutable construction storage, kept separate from a completed [`StateDocument`].
-///
-/// Source builders may append and rewrite whole statement documents (including concurrency
-/// splits) before completion. Only [`Self::build`] or [`Self::build_controlled`] can establish
-/// the final root; both validate every child reference, unique parentage, and reachability.
 #[derive(Debug, Default)]
 pub struct StateDocumentBuilder {
     documents: Vec<Vec<StateStatement>>,
 }
 
 impl StateDocumentBuilder {
-    /// Appends one statement document and returns its model-owned identifier.
     pub fn append(&mut self, statements: Vec<StateStatement>) -> StateDocumentId {
         let id = StateDocumentId(self.documents.len());
         self.documents.push(statements);
@@ -107,7 +91,6 @@ impl StateDocumentBuilder {
         self.documents.get(id.0).map(Vec::as_slice)
     }
 
-    /// Revises a construction document before its tree is validated and completed.
     pub fn edit(&mut self, id: StateDocumentId) -> Option<&mut Vec<StateStatement>> {
         self.documents.get_mut(id.0)
     }
@@ -117,11 +100,6 @@ impl StateDocumentBuilder {
             .expect("a private operation control cannot be cancelled")
     }
 
-    /// Completes the tree with cooperative cancellation checks during validation.
-    ///
-    /// Cancellation is checked before inspecting the root and periodically while visiting
-    /// documents and statements. A structural failure found between checkpoints is returned
-    /// as the inner error; no partially validated document is ever published.
     pub fn build_controlled(
         self,
         root: Option<StateDocumentId>,
@@ -129,7 +107,7 @@ impl StateDocumentBuilder {
     ) -> crate::OperationControlResult<Result<StateDocument, StateDocumentError>> {
         control.checkpoint()?;
 
-        let Some(root) = root else {
+        let Some(root_2) = root else {
             return Ok(match {
                 ::core::primitive::bool::then_some(self.documents.is_empty(), ())
             } {
@@ -143,7 +121,7 @@ impl StateDocumentBuilder {
         };
 
         match {
-            ::core::primitive::bool::then_some(root.0 >= self.documents.len(), ())
+            ::core::primitive::bool::then_some(root_2.0 >= self.documents.len(), ())
         } {
             ::core::option::Option::Some(()) => {
                 return Ok(Err(StateDocumentError::InvalidRoot));
@@ -152,7 +130,7 @@ impl StateDocumentBuilder {
         }
 
         let mut seen = vec![false; self.documents.len()];
-        let mut pending = vec![root];
+        let mut pending = vec![root_2];
         let mut steps = 0usize;
 
         while let Some(id) = pending.pop() {
@@ -167,8 +145,13 @@ impl StateDocumentBuilder {
 
             steps = steps.saturating_add(1);
 
-            let Some(visited) = seen.get_mut(id.0) else {
-                return Ok(Err(StateDocumentError::InvalidChild));
+            let visited = {
+                let optional_visited = seen.get_mut(id.0);
+
+                match optional_visited {
+                    Some(matched_visited) => matched_visited,
+                    ::core::option::Option::None => return Ok(Err(StateDocumentError::InvalidChild)),
+                }
             };
 
             match {
@@ -205,10 +188,10 @@ impl StateDocumentBuilder {
                     StateStatement::Relation(relation)
                         if relation.state1.doc.is_some() || relation.state2.doc.is_some() =>
                     {
-                        // A document has one owning state statement, never a relation endpoint.
+
                         return Ok(Err(StateDocumentError::InvalidTree));
                     }
-                    _ => {}
+                    StateStatement::Noop | StateStatement::Relation(_) | StateStatement::ClassDef { .. } | StateStatement::ApplyClass { .. } | StateStatement::Style { .. } | StateStatement::Direction(_) | StateStatement::AccTitle(_) | StateStatement::AccDescr(_) | StateStatement::Click(_) => {}
                 }
             }
         }
@@ -236,7 +219,7 @@ impl StateDocumentBuilder {
         control.checkpoint()?;
         Ok(Ok(StateDocument {
             documents: self.documents,
-            root: Some(root),
+            root: Some(root_2),
         }))
     }
 }

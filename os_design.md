@@ -376,6 +376,89 @@ root. The I9 fusion model verifies the sender, receiver, channel, and grant
 generation against the capability graph. Its ordinary and fused paths must
 agree on effects and charges through receipt, cancellation, and peer exit.
 
+### Shared state machines
+
+Programs, services and drivers can share a transition rule even when their
+effects run on different hardware. Give each rule one owner, one authoritative
+state and one place to test its failure behaviour. Compose the machines a
+program needs. A calculation that finishes in one step needs no resident loop.
+
+The owner handles one event at a time and returns the next state and ordered
+effects. The driver performs the effects and returns outcomes as events.
+Pass observations such as time and device state in explicitly so the same
+inputs can be replayed without the device. The owner decides what an outcome
+means. The runtime owns execution, wakeups and delivery.
+
+| Responsibility | Shared rule | Decision left to the consumer |
+| --- | --- | --- |
+| Lifecycle | Admit work only in the phases that can finish it. Drain or cancel before release. | Which work must finish on shutdown |
+| Resource ownership | Track acquisition, transfer and release, including partial initialization. | Which capability and cleanup the resource requires |
+| Pending operations | Accept a terminal outcome once for the matching operation. | Whether a newer request replaces, joins or waits for the old one |
+| Observation and caching | Distinguish a missing value from the last successful observation. | When a stale value is safe to show |
+| Invalidation | Coalesce repeated changes during a read into one follow-up when only the latest state matters. | Whether to publish the intermediate sample |
+| Reconciliation | Compare the desired value with a confirmed observation after applying a change. | What counts as agreement |
+| Persistence | Advance the saved position only after the write succeeds. | What to save and which changes justify a write |
+| Recovery | Represent rejection, timeout, cancellation and failure explicitly. | Whether repeating an effect is safe and how much retry budget it gets |
+
+[Worker lifecycle and ownership](crates/console-concurrency/src/host/lifecycle.rs)
+share a boundary. The owner holds the only sender and the handles for every
+worker it started. Closing admission drops the sender before any join. A
+failed pool start takes the same path and joins every acquired worker, even
+if a join fails. A successful picture pool transfers the sender to the
+decoder and detaches the workers. The bounded work queue can drain or
+explicitly discard queued work.
+
+The browser and Files share an
+[observation](crates/console-core-state-machine/src/observation.rs). A
+successful empty list replaces old data. A failed read retains the last
+successful list and records the error. The browser can show the error beside
+old results. Files uses the retained list to avoid reporting a mount change
+when the next read recovers.
+
+The browser can show a completed download scan while it requests
+a newer one. The bar must discard a superseded panel snapshot to avoid lighting
+a button for a panel that has closed. Both use the same
+[refresh machine](crates/console-core-state-machine/src/refresh.rs). Input
+edges and commands that must run individually keep their order.
+
+Books, Notes and the media viewer share a
+[checkpoint machine](crates/console-core-state-machine/src/checkpoint.rs).
+It holds exclusive access through a synchronous write. A failed write leaves
+the last confirmed position intact. The document apps compare exact launch
+arguments. The viewer also considers playback distance, speed and captions.
+An asynchronous writer needs separate state for any outstanding revision.
+
+Clipboard edits and picture decodes use a
+[replaceable operation](crates/console-core-operation-slots/src/lib.rs).
+Only the current generation can complete, once. Cancellation and replacement
+invalidate earlier replies. Exhaustion rejects a new request without reusing
+an identity.
+
+An ordered worker with one outstanding read and a private reply channel can
+identify the reply by that channel. If replies can cross retries or restarts,
+carry the operation identity and generation through the effect and its reply.
+Cancellation withdraws permission to apply a result. It does not by itself
+prove that a device has stopped accessing memory.
+
+Settings and Resume [confirm](crates/console-waiting/src/lib.rs) a display
+change by repeating the observation until it agrees with the target. A
+pending observation can trigger another read. It never submits the change
+again. A disconnected target or changed topology can end verification early.
+The caller owns rollback.
+
+[Scheduled recovery](crates/console-core-schedules/src/lib.rs) moves from an
+attempt to a pause or exhaustion. Only a retryable result enters that
+transition. A cancelled pause cannot start another attempt. Polling caps a
+pause at the deadline for a final probe. Reconnection waits the full interval
+and returns the last failure on exhaustion. Both count waiting against total
+elapsed time and exclude it from the duration of the next attempt.
+
+Before sharing a machine, identify two consumers with the same transitions.
+Write down the state, event, next state and effects for success, failure and
+ignored events. Replay those traces against the shared owner. Test each driver
+at the boundary where work is submitted and replies arrive. A migration is
+complete when the old flags, counters and duplicate transition rules are gone.
+
 ### Storage checks
 
 The storage service checks published version manifests and their references,
@@ -401,7 +484,8 @@ A first test archives a document to two copies, damages one on disk, and runs
 the check. The service must restore the exact version from the good copy and
 verify the replacement. Restart during the check and during repair to exercise
 durable progress and publication. See the [backup checker](forks/rustic-core/UPSTREAM.md)
-and [range verifier](forks/bao-tree/UPSTREAM.md) staged under `forks/`.
+and [range verifier](forks/console-core-range-verification/UPSTREAM.md)
+staged under `forks/`.
 
 ### Cross-device effects
 
@@ -429,6 +513,7 @@ A nearby laptop with a warm build cache may finish sooner than an otherwise
 faster desktop. The requester names the effect. The devices authenticate each
 other and the scheduler resolves where to send it. If no suitable worker is
 available, the effect can stay queued until a handler becomes available.
+See the [peer connection reference](forks/console-core-peer-connections/UPSTREAM.md).
 
 An effect can also change state owned by another device. A handheld can ask a
 worker to build an artifact, then ask the storage service to publish it. The
@@ -736,7 +821,7 @@ and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
   Host tests exercise the model ahead of a native socket backend.
   [Network admission model](crates/console-kernel/src/network_admission.rs)
 - The native networking engine reads and emits Ethernet frames using the
-  smoltcp-derived protocol code in `forks/console-core-networking`. A single
+  smoltcp-derived protocol code in `crates/console-core-networking`. A single
   network service owns its interface and socket buffers. Device and application
   producers latch readiness independently, and the service waits for either
   source or the next protocol deadline. Its host supplies the clock, the
@@ -744,7 +829,7 @@ and connections waiting to be accepted. Its I/O owner halts the VM if it exits.
   connections with both Internet Protocol versions. Native driver and socket
   capability adapters are still needed.
   [Network service](crates/console-network-service/src/lib.rs)
-  [Engine provenance](forks/console-core-networking/UPSTREAM.md)
+  [Engine provenance](crates/console-core-networking/UPSTREAM.md)
 
 ## Existing systems as evidence
 

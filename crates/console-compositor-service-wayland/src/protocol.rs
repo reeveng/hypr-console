@@ -180,21 +180,36 @@ impl Dispatch<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> for De
           }
         }
       }
-      (REQ_DAMAGE_SINCE.., Request::Damage { x, y, width, height }) => state.damage_surface(
+      (
+        REQ_DAMAGE_SINCE..,
+        Request::Damage {
+          x,
+          y,
+          width,
+          height,
+        },
+      ) => state.damage_surface(
         surface,
         Rectangle {
           origin: Point { x, y },
           size: Size { width, height },
         },
       ),
-      (REQ_DAMAGE_BUFFER_SINCE.., Request::DamageBuffer { x, y, width, height }) => state
-        .damage_buffer(
-          surface,
-          Rectangle {
-            origin: Point { x, y },
-            size: Size { width, height },
-          },
-        ),
+      (
+        REQ_DAMAGE_BUFFER_SINCE..,
+        Request::DamageBuffer {
+          x,
+          y,
+          width,
+          height,
+        },
+      ) => state.damage_buffer(
+        surface,
+        Rectangle {
+          origin: Point { x, y },
+          size: Size { width, height },
+        },
+      ),
       (REQ_DESTROY_SINCE.., Request::Destroy)
       | (REQ_SET_OPAQUE_REGION_SINCE.., Request::SetOpaqueRegion { .. }) => Ok(()),
       (_, _) => {
@@ -213,7 +228,12 @@ impl Dispatch<wl_surface::WlSurface, crate::desktop::color::SurfaceColor> for De
     }
   }
 
-  fn destroyed(state: &mut Self, _: ClientId, surface: &wl_surface::WlSurface, _: &crate::desktop::color::SurfaceColor) {
+  fn destroyed(
+    state: &mut Self,
+    _: ClientId,
+    surface: &wl_surface::WlSurface,
+    _: &crate::desktop::color::SurfaceColor,
+  ) {
     let Ok(()) = state.forget_surface(surface.id());
   }
 }

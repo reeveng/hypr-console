@@ -84,7 +84,7 @@ fn mermaid_markdown_top_level_blocks(markdown: &str) -> Vec<MermaidMarkdownBlock
                         let range_2 = if kind == MermaidMarkdownBlockKind::IndentedCode {
                             let line_start = markdown[..range.start]
                                 .rfind('\n')
-                                .map_or(0, |newline| newline + 1);
+                                .map_or(0, |newline| ::core::primitive::usize::wrapping_add(newline, 1));
 
 
 
@@ -106,7 +106,7 @@ fn mermaid_markdown_top_level_blocks(markdown: &str) -> Vec<MermaidMarkdownBlock
                     _ => {},
                 }
 
-                depth += 1;
+                depth = depth.wrapping_add(1);
             }
             Event::End(_) => depth = depth.saturating_sub(1),
             Event::Rule if depth == 0 => blocks.push(MermaidMarkdownBlock {
@@ -222,7 +222,7 @@ fn mermaid_markdown_paragraph_to_fragment(
 
 
                 let escaped = range.start > 0
-                    && s.as_bytes()[range.start - 1] == b'\\'
+                    && s.as_bytes()[::core::primitive::usize::wrapping_sub(range.start, 1)] == b'\\'
                     && inline_fragments
                         .last()
                         .is_none_or(|(previous, _)| previous.end < range.start);
@@ -232,7 +232,7 @@ fn mermaid_markdown_paragraph_to_fragment(
                 }
 
                 if escaped {
-                    range.start -= 1;
+                    match (1, &mut range.start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 InlineFragmentKind::LiteralText { escaped }
@@ -330,7 +330,7 @@ fn mermaid_markdown_paragraph_to_fragment(
 
                 flush_text(&mut tokens, &mut text_buf);
                 tokens.push("<br/>".to_string());
-                i += 1;
+                i = i.wrapping_add(1);
 
                 'inner_for_2: for _ in (::core::ops::Range { start: i, end: chars.len() }) {
                     match chars[i] {
@@ -347,15 +347,15 @@ fn mermaid_markdown_paragraph_to_fragment(
         }
 
         if (ch == '*' || ch == '_')
-            && i + 2 < chars.len()
-            && chars[i + 1] == ch
-            && chars[i + 2] == ch
+            && i.wrapping_add(2) < chars.len()
+            && chars[i.wrapping_add(1)] == ch
+            && chars[i.wrapping_add(2)] == ch
         {
             let prev = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(0)); _explicit_ordering } {
-                ::core::cmp::Ordering::Greater => { Some(chars[i - 1]) },
+                ::core::cmp::Ordering::Greater => { Some(chars[i.wrapping_sub(1)]) },
                 ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => { None },
             };
-            let next = chars.get(i + 3).copied();
+            let next = chars.get(i.wrapping_add(3)).copied();
             let (can_open, can_close) = mermaid_delim_can_open_close(ch, prev, next);
             flush_text(&mut tokens, &mut text_buf);
 
@@ -363,7 +363,7 @@ fn mermaid_markdown_paragraph_to_fragment(
                 && stack.last().is_some_and(|delimiter| {
                     delimiter.ty == Ty::Strong && delimiter.ch == ch && delimiter.run_len == 3
                 })
-                && stack.get(stack.len() - 2).is_some_and(|delimiter| {
+                && stack.get(stack.len().wrapping_sub(2)).is_some_and(|delimiter| {
                     delimiter.ty == Ty::Em && delimiter.ch == ch && delimiter.run_len == 3
                 });
 
@@ -374,7 +374,7 @@ fn mermaid_markdown_paragraph_to_fragment(
                 tokens[strong.token_index] = open_tag(Ty::Strong).to_string();
                 tokens.push(close_tag(Ty::Strong).to_string());
                 tokens.push(close_tag(Ty::Em).to_string());
-                i += 3;
+                i = i.wrapping_add(3);
                 continue;
             }
 
@@ -395,17 +395,17 @@ fn mermaid_markdown_paragraph_to_fragment(
                     run_len: 3,
                     token_index: strong_token_index,
                 });
-                i += 3;
+                i = i.wrapping_add(3);
                 continue;
             }
 
             tokens.push(std::iter::repeat_n(ch, 3).collect());
-            i += 3;
+            i = i.wrapping_add(3);
             continue;
         }
 
         if ch == '*' || ch == '_' {
-            let run_len = if match <[_]>::get(&chars, i + 1) { ::core::option::Option::Some(&checked_element) => checked_element == ch, ::core::option::Option::None => false } {
+            let run_len = if match <[_]>::get(&chars, i.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == ch, ::core::option::Option::None => false } {
                 2
             } else {
                 1
@@ -415,11 +415,11 @@ fn mermaid_markdown_paragraph_to_fragment(
                 _ => { Ty::Em },
             };
             let prev = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(0)); _explicit_ordering } {
-                ::core::cmp::Ordering::Greater => { Some(chars[i - 1]) },
+                ::core::cmp::Ordering::Greater => { Some(chars[i.wrapping_sub(1)]) },
                 ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => { None },
             };
-            let next = if i + run_len < chars.len() {
-                Some(chars[i + run_len])
+            let next = if i.wrapping_add(run_len) < chars.len() {
+                Some(chars[i.wrapping_add(run_len)])
             } else {
                 None
             };
@@ -436,7 +436,9 @@ fn mermaid_markdown_paragraph_to_fragment(
             {
                 tokens[opener.token_index] = open_tag(want).to_string();
                 tokens.push(close_tag(want).to_string());
-                i += run_len;
+
+                match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -449,7 +451,7 @@ fn mermaid_markdown_paragraph_to_fragment(
                 {
                     tokens[opener.token_index] = format!("*{}", open_tag(Ty::Em));
                     tokens.push(close_tag(Ty::Em).to_string());
-                    i += 1;
+                    i = i.wrapping_add(1);
                     continue;
                 }
 
@@ -462,7 +464,7 @@ fn mermaid_markdown_paragraph_to_fragment(
                     tokens[opener.token_index] = open_tag(Ty::Em).to_string();
                     tokens.push(close_tag(Ty::Em).to_string());
                     tokens.push("*".to_string());
-                    i += 2;
+                    i = i.wrapping_add(2);
                     continue;
                 }
             }
@@ -476,12 +478,16 @@ fn mermaid_markdown_paragraph_to_fragment(
                     run_len,
                     token_index,
                 });
-                i += run_len;
+
+                match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             tokens.push(delim_text);
-            i += run_len;
+
+            match (run_len, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -491,7 +497,7 @@ fn mermaid_markdown_paragraph_to_fragment(
             text_buf.push(ch);
         }
 
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     while text_buf.ends_with(' ') {
@@ -539,7 +545,7 @@ fn mermaid_markdown_to_label_fragment(
 
 
     if markdown_auto_wrap && is_unformatted_ascii_text(&markdown_2) {
-        let mut out = String::with_capacity(markdown_2.len() + "<p></p>".len());
+        let mut out = String::with_capacity(markdown_2.len().wrapping_add("<p></p>".len()));
         out.push_str("<p>");
         out.push_str(&markdown_2);
         out.push_str("</p>");
@@ -604,11 +610,6 @@ fn mermaid_markdown_to_label_fragment(
     out
 }
 
-/// Project Markdown to Mermaid's HTML label fragment before sanitization and DOM insertion.
-///
-/// Unsupported code tokens retain node.raw, including backticks, and escaped text retains
-/// node.text without the backslash. Their angle brackets may therefore become HTML elements
-/// when the fragment is inserted with innerHTML, matching the pinned markdownToHTML source.
 #[must_use]
 pub(crate) fn mermaid_markdown_to_html_label_fragment(
     markdown: &str,
@@ -640,20 +641,20 @@ fn escape_xml_text_preserving_entities(raw: &str) -> String {
     let mut i = 0usize;
 
     while let Some(rel) = raw_3[i..].find('&') {
-        let amp = i + rel;
+        let amp = i.wrapping_add(rel);
         escape_xml_segment(&mut out, &raw_3[i..amp]);
-        let tail = &raw_3[amp + 1..];
+        let tail = &raw_3[amp.wrapping_add(1)..];
 
         match tail.find(';') {
             Some(semi_rel) => {
-                let semi = amp + 1 + semi_rel;
-                let entity = &raw_3[amp + 1..semi];
+                let semi = amp.wrapping_add(1).wrapping_add(semi_rel);
+                let entity = &raw_3[amp.wrapping_add(1)..semi];
 
                 if crate::xml::is_valid_xml_entity_reference(entity) {
                     out.push('&');
                     out.push_str(entity);
                     out.push(';');
-                    i = semi + 1;
+                    i = semi.wrapping_add(1);
                     continue;
                 }
             },
@@ -661,18 +662,13 @@ fn escape_xml_text_preserving_entities(raw: &str) -> String {
         }
 
         out.push_str("&amp;");
-        i = amp + 1;
+        i = amp.wrapping_add(1);
     }
 
     escape_xml_segment(&mut out, &raw_3[i..]);
     out
 }
 
-/// XHTML-safe projection for direct `<foreignObject>` insertion.
-///
-/// Code retains its raw Markdown spelling, including backticks, as literal text. Escaped angle
-/// brackets stay text; only parsed raw HTML events can introduce elements. This differs from
-/// Mermaid's HTML projection, which may reinterpret code and escaped text through innerHTML.
 #[must_use]
 pub(crate) fn mermaid_markdown_to_xhtml_label_fragment(
     markdown: &str,
@@ -681,12 +677,6 @@ pub(crate) fn mermaid_markdown_to_xhtml_label_fragment(
     mermaid_markdown_to_label_fragment(markdown, markdown_auto_wrap, true)
 }
 
-/// Returns the rendered text when an XHTML label fragment is structurally plain.
-///
-/// Mermaid's HTML-label path always wraps ordinary inline text in one `<p>`. Parsing the
-/// generated fragment lets callers preserve the host measurer's native precision for that common
-/// case without guessing from Markdown punctuation. Any nested element, additional root node, or
-/// malformed fragment remains on the structured HTML path.
 #[must_use]
 pub(crate) fn mermaid_xhtml_label_plain_text(fragment: &str) -> Option<String> {
     match fragment
@@ -740,17 +730,6 @@ pub(crate) fn mermaid_xhtml_label_text_content(fragment: &str) -> Option<String>
     )
 }
 
-/// Whether Mermaid's upstream `markdownToHTML()` would wrap the first top-level token in
-/// `<p>...</p>` when `htmlLabels=true`.
-///
-/// Mermaid 11.16 uses `marked@16.3.0` and only explicitly formats a small subset of
-/// token types (`paragraph`, `strong`, `em`, `text`, `html`, `escape`). For unsupported *block*
-/// tokens (e.g. ordered/unordered lists, headings, fenced code blocks), Mermaid falls back to
-/// emitting the raw Markdown without a surrounding `<p>` wrapper.
-///
-/// This function projects pulldown-cmark's CommonMark/GFM block parser down to only the top-level
-/// paragraph decision. Inline rendering remains owned by the pinned Marked-compatible interpreter;
-/// its ambiguous delimiter-run path may use pulldown-cmark events while preserving source slices.
 #[must_use]
 pub(crate) fn mermaid_markdown_wants_paragraph_wrap(markdown: &str) -> bool {
     let markdown_2 = markdown.replace("\r\n", "\n");

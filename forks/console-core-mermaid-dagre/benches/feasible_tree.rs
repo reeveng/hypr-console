@@ -45,7 +45,6 @@ impl GraphSpec {
             );
         }
 
-        // Ensure ranks exist to model the typical call path (`util::longest_path` does this).
         for ix in 0..self.node_ids.len() {
             if let Some(lbl) = g.node_label_mut_by_ix(ix) {
                 lbl.rank.get_or_insert(0);

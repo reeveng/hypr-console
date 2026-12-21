@@ -191,7 +191,7 @@ fn children(file: &Path, roots: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
       },
       (None, None) => match PrefixMatch::from(line.trim_start().starts_with("#[")) {
         PrefixMatch::Found => {}
-        PrefixMatch::Missing => elsewhere = None,
+        PrefixMatch::NotFound => elsewhere = None,
       },
     }
   }
@@ -314,7 +314,7 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 enum DirectoryEntry {
@@ -349,7 +349,7 @@ impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

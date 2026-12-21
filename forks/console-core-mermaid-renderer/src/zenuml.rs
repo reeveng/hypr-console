@@ -467,7 +467,7 @@ pub(crate) fn layout_zenuml_diagram_typed(
 
     for (index, participant) in participants.iter_mut().enumerate() {
         if index > 0 {
-            x += internal_widths[index - 1] / 2.0 + internal_widths[index] / 2.0;
+            x += internal_widths[index.wrapping_sub(1)] / 2.0 + internal_widths[index] / 2.0;
         }
 
         participant.x = x;
@@ -518,7 +518,7 @@ pub(crate) fn layout_zenuml_diagram_typed(
         .sort_by(|left, right| left.y.total_cmp(&right.y));
 
     for index in 1..builder.returns.len() {
-        let minimum_y = builder.returns[index - 1].y + MESSAGE_HEIGHT;
+        let minimum_y = builder.returns[index.wrapping_sub(1)].y + MESSAGE_HEIGHT;
 
         if builder.returns[index].y < minimum_y {
             builder.returns[index].y = minimum_y;
@@ -1072,7 +1072,7 @@ fn frame_padding(frame: &FragmentFrame) -> (f64, f64) {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
-        child_depth + 1
+        ::core::primitive::usize::wrapping_add(child_depth, 1)
     }
 
     (
@@ -1281,7 +1281,7 @@ impl VerticalLayoutBuilder<'_> {
         let mut cursor = start_top + STATEMENT_MARGIN;
 
         for (index, statement) in statements.iter().enumerate() {
-            let ordinal = context.index_offset + index + 1;
+            let ordinal = context.index_offset.wrapping_add(index).wrapping_add(1);
             let number = if context.parent_number.is_empty() {
                 ordinal.to_string()
             } else {
@@ -1292,7 +1292,7 @@ impl VerticalLayoutBuilder<'_> {
                 &number,
                 cursor,
                 context.inside_occurrence,
-                index + 1 == statements.len(),
+                index.wrapping_add(1) == statements.len(),
                 context.fragment_depth,
             ) + STATEMENT_MARGIN;
         }
@@ -1327,7 +1327,7 @@ impl VerticalLayoutBuilder<'_> {
                 },
             }
 
-            let ordinal = context.index_offset + index + 1;
+            let ordinal = context.index_offset.wrapping_add(index).wrapping_add(1);
             let number = if context.parent_number.is_empty() {
                 ordinal.to_string()
             } else {
@@ -1338,7 +1338,7 @@ impl VerticalLayoutBuilder<'_> {
                 &number,
                 cursor,
                 context.inside_occurrence,
-                index + 1 == statements.len(),
+                index.wrapping_add(1) == statements.len(),
                 context.fragment_depth,
             ) + STATEMENT_MARGIN;
         }
@@ -1522,7 +1522,7 @@ impl VerticalLayoutBuilder<'_> {
 
                     let block_context = BlockLayoutContext {
                         inside_occurrence,
-                        fragment_depth: fragment_depth + 1,
+                        fragment_depth: (::core::num::Wrapping(fragment_depth) + ::core::num::Wrapping(1)).0,
                         parent_number: number,
                         index_offset: section_offset,
                     };
@@ -1567,7 +1567,7 @@ impl VerticalLayoutBuilder<'_> {
                             .push(self.fragment_section_layout(&visible_label, section_y));
                     }
 
-                    section_offset += section.statements.len();
+                    match (section.statements.len(), &mut section_offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 cursor += FRAGMENT_PADDING_BOTTOM + FRAGMENT_BORDER_WIDTH;
@@ -1599,7 +1599,7 @@ impl VerticalLayoutBuilder<'_> {
 
                 self.fragments.push(ZenumlFragmentLayout {
                     statement_id: statement.id.clone(),
-                    kind: <crate::zenuml::ZenumlLayoutFragmentKind as ::core::convert::From<::merman_model::families::zenuml::ZenumlFragmentKind>>::from((*fragment_kind)),
+                    kind: <crate::zenuml::ZenumlLayoutFragmentKind as ::core::convert::From<::merman_model::families::zenuml::ZenumlFragmentKind>>::from(*fragment_kind),
                     label: match label.clone() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => ::std::string::String::new(),
@@ -1787,7 +1787,7 @@ impl VerticalLayoutBuilder<'_> {
                     .max(cursor - OCCURRENCE_BORDER_BOTTOM + RETURN_BOTTOM_SPACE);
                 self.returns.push(ZenumlReturnLayout {
                     statement_id: format!("{}-assignment-return", statement.id),
-                    number: format!("{number}.{}", body.len() + 1),
+                    number: format!("{number}.{}", body.len().wrapping_add(1)),
                     from: to.to_string(),
                     to: from.to_string(),
                     from_x: return_from_x,
@@ -1881,7 +1881,7 @@ impl VerticalLayoutBuilder<'_> {
                     .max(cursor - OCCURRENCE_BORDER_BOTTOM + RETURN_BOTTOM_SPACE);
                 self.returns.push(ZenumlReturnLayout {
                     statement_id: format!("{}-assignment-return", statement.id),
-                    number: format!("{number}.{}", body.len() + 1),
+                    number: format!("{number}.{}", body.len().wrapping_add(1)),
                     from: to.to_string(),
                     to: from.to_string(),
                     from_x: return_from_x,
@@ -1956,7 +1956,7 @@ impl VerticalLayoutBuilder<'_> {
         participant_names
             .sort_by(|left, right| self.position(left).total_cmp(&self.position(right)));
         let left_name = participant_names[0];
-        let right_name = participant_names[participant_names.len() - 1];
+        let right_name = participant_names[participant_names.len().wrapping_sub(1)];
         let left = self.position(left_name) - self.half_width(left_name);
         let right = self.position(right_name) + self.half_width(right_name);
         (
@@ -2035,10 +2035,10 @@ impl VerticalLayoutBuilder<'_> {
     }
 
     fn enter_occurrence(&mut self, participant: &str) {
-        *self
+        match (1, &mut *self
             .active_occurrences
             .entry(participant.to_string())
-            .or_default() += 1;
+            .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn leave_occurrence(&mut self, participant: &str) {
@@ -2383,11 +2383,11 @@ fn parse_comment_style_prefix(input: &str) -> (Vec<String>, Vec<String>, Vec<Str
     let mut consumed = None;
 
     while cursor < input.len() {
-        cursor += input[cursor..]
+        match (input[cursor..]
             .chars()
             .take_while(|character| character.is_whitespace())
             .map(char::len_utf8)
-            .sum::<usize>();
+            .sum::<usize>(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if cursor >= input.len() {
             break;
@@ -2409,7 +2409,7 @@ fn parse_comment_style_prefix(input: &str) -> (Vec<String>, Vec<String>, Vec<Str
             }
         };
 
-        let Some(relative_end) = input.as_bytes()[cursor + 1..]
+        let Some(relative_end) = input.as_bytes()[::core::primitive::usize::wrapping_add(cursor, 1)..]
             .iter()
             .position(|byte| *byte == closing)
         else {
@@ -2423,15 +2423,15 @@ fn parse_comment_style_prefix(input: &str) -> (Vec<String>, Vec<String>, Vec<Str
             break;
         };
 
-        let end = cursor + 1 + relative_end;
+        let end = ::core::primitive::usize::wrapping_add(cursor, 1).wrapping_add(relative_end);
         destination.extend(
-            input[cursor + 1..end]
+            input[::core::primitive::usize::wrapping_add(cursor, 1)..end]
                 .split(',')
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_string),
         );
-        cursor = end + 1;
+        cursor = end.wrapping_add(1);
         consumed = Some(cursor);
     }
 
@@ -2481,7 +2481,7 @@ fn resolve_bracket_emojis(values: &[String]) -> Vec<(String, &'static str)> {
         .filter_map(|value| {
             let forced = is_colon_emoji(value);
             let name = if forced {
-                &value[1..value.len() - 1]
+                &value[1..value.len().wrapping_sub(1)]
             } else {
                 value.as_str()
             };
@@ -2502,7 +2502,7 @@ pub(crate) fn resolve_zenuml_emojis_in_text(text: &str) -> String {
 
     while let Some(open) = rest.find('[') {
         output.push_str(&rest[..open]);
-        let after_open = &rest[open + 1..];
+        let after_open = &rest[::core::primitive::usize::wrapping_add(open, 1)..];
 
         let Some(close) = after_open.find(']') else {
             output.push_str(&rest[open..]);
@@ -2519,14 +2519,14 @@ pub(crate) fn resolve_zenuml_emojis_in_text(text: &str) -> String {
         let emojis = resolve_bracket_emojis(&values);
 
         if emojis.is_empty() {
-            output.push_str(&rest[open..open + close + 2]);
+            output.push_str(&rest[open..(::core::num::Wrapping(open) + ::core::num::Wrapping(close)).0.wrapping_add(2)]);
         } else {
             for (_, unicode) in emojis {
                 output.push_str(unicode);
             }
         }
 
-        rest = &after_open[close + 1..];
+        rest = &after_open[close.wrapping_add(1)..];
     }
 
     output.push_str(rest);

@@ -64,6 +64,10 @@ extern crate std;
 use console_core_arguments::{Flag, Takes};
 use console_core_never::Never;
 
+pub const SYSTEM_UPGRADE_HELPER: &str = "/usr/local/lib/console-system-upgrade/console-update";
+pub const SYSTEM_UPGRADE_ARGUMENT: &str = "--system-upgrade-with-pattern";
+pub const SYSTEM_UPGRADE_REQUEST: &str = "system-upgrade";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateAuthentication {
   Fingerprint,
@@ -161,6 +165,7 @@ ours! {
     BooksCatalog, "books-catalog";
     Brightness, "console-brightness";
     Browser, "console-browser";
+    BrowserChromium, "console-browser-renderer-chromium";
     BrowserWindow, "console-application-browser";
     Calculator, "console-application-calculator";
     CalendarPanel, "calendar-panel";
@@ -213,6 +218,7 @@ ours! {
     Resume, "console-resume";
     SettingsLoginPattern, "settings-login-pattern";
     SettingsPanel, "settings-panel";
+    SoftwareStore, "console-application-software-store";
     SoundEffect, "console-sound-effect";
     Tap, "console-tap";
     TaskManager, "console-application-task-manager";
@@ -308,14 +314,14 @@ pub const WALLPAPER_DROPPED: Flag = Flag {
 
 #[cfg(feature = "std")]
 impl InternalProgram {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn at<Dependency: InternalPrograms>(self) -> impl Effect<PathBuf, Never, Dependency> {
     let Ok(named) = self.name();
 
     beside_this_program(named)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn command<Dependency: InternalPrograms>(self) -> impl Effect<Command, Never, Dependency> {
     move |programs: &mut Dependency| {
       let Ok(at) = self.at().run(programs);
@@ -353,7 +359,7 @@ impl InternalPrograms for LocalInternalPrograms {
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_command<Dependency: InternalPrograms>()
 -> impl Effect<Command, std::io::Error, Dependency> {
   |programs: &mut Dependency| {
@@ -364,7 +370,7 @@ pub fn current_command<Dependency: InternalPrograms>()
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn beside_this_program<Dependency: InternalPrograms>(
   named: &str,
 ) -> impl Effect<PathBuf, Never, Dependency> {
@@ -427,11 +433,13 @@ impl AsRef<Path> for Sibling<'_> {
   }
 }
 
+#[cfg(feature = "std")]
 enum RegularFile {
   Regular,
   Other,
 }
 
+#[cfg(feature = "std")]
 impl ::core::convert::From<bool> for RegularFile {
   fn from(regular: bool) -> Self {
     match regular {

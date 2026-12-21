@@ -44,7 +44,7 @@ impl HeartbeatService for LocalHeartbeat<'_> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<Dependency: HeartbeatService>(
   input: impl AsFd,
   output: impl AsFd,

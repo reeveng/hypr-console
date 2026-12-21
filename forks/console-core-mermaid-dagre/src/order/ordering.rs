@@ -61,8 +61,8 @@ where
     E: Default + OrderEdgeWeight + 'static,
     G: Default,
 {
-    // The setup plan inspects node slots, rank spans, and leaf status before any of the matching
-    // vectors or sort inputs are materialized. Admit that bounded planning scan first.
+
+
     work_control.charge(checked_mul(g.node_order_slot_count(), 2)?)?;
     let setup_plan = order_setup_plan(g)?;
     work_control.charge(setup_plan.work_units)?;
@@ -71,8 +71,8 @@ where
         ::core::primitive::bool::then_some(setup_plan.prepare_adjacency_cache, ())
     } {
         ::core::option::Option::Some(()) => {
-            // Adjacency queries rebuild through interior mutability. Force that rebuild only after its
-            // complete slot-backed work has been admitted, so later cardinality queries stay O(1).
+
+
             g.prepare_adjacency_cache();
         },
         ::core::option::Option::None => {},
@@ -100,7 +100,7 @@ where
                 ::core::primitive::bool::then_some(nodes_by_rank.len() <= idx, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    nodes_by_rank.resize_with(idx + 1, Vec::new);
+                    nodes_by_rank.resize_with(idx.wrapping_add(1), Vec::new);
                 },
                 ::core::option::Option::None => {},
             }
@@ -171,9 +171,9 @@ where
         .zip(&initial_layering_nodes)
         .all(|(&swept, &layered)| !swept || layered);
 
-    // With at most one node in every rank there is no alternate ordering and therefore no
-    // crossing-minimization decision to make. Preserve the stable initial order and skip the five
-    // sweep/cross-count rounds entirely.
+
+
+
     match {
         ::core::primitive::bool::then_some(opts.disable_optimal_order_heuristic, ())
     } {
@@ -213,7 +213,7 @@ where
     let ranks_down: Vec<i32> = (1..=max_rank).collect();
     let ranks_up: Vec<i32> = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(max_rank), &::core::convert::identity(1)); _explicit_ordering } {
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-            (0..=(max_rank - 1)).rev().collect()
+            (0..=::core::primitive::i32::wrapping_sub(max_rank, 1)).rev().collect()
         },
         ::core::cmp::Ordering::Less => {
             Vec::new()
@@ -229,17 +229,17 @@ where
         let primary_order_changed =
             run_sweep_round(g, &ranks_down, &ranks_up, i, &mut workspace, work_control)?;
 
-        // Mermaid's dagre-d3-es companion replaces the best layering only on a strictly lower
-        // crossing score. Keep running its four non-improving sweeps so the constraint workspace
-        // evolves identically, but avoid rebuilding a matrix that cannot improve the first best:
-        // either the primary order did not change, or the accepted score already proved the global
-        // zero lower bound.
+
+
+
+
+
         match {
             ::core::primitive::bool::then_some(have_scored_layering && (!primary_order_changed || best_is_proven_minimum), ())
         } {
             ::core::option::Option::Some(()) => {
-                i += 1;
-                last_best += 1;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+                last_best = (::core::num::Wrapping(last_best) + ::core::num::Wrapping(1)).0;
                 continue;
             },
             ::core::option::Option::None => {},
@@ -262,16 +262,16 @@ where
             ::core::option::Option::None => {},
         }
 
-        i += 1;
-        last_best += 1;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
+        last_best = (::core::num::Wrapping(last_best) + ::core::num::Wrapping(1)).0;
     }
 
     match best_layering {
         Some(mut best) => {
             assign_order_ix(g, best.layers());
-            // `max_rank` also includes compound range-only participation. Mermaid's
-            // `buildLayerMatrix` ends at the maximum actual node rank, so do not leak trailing empty
-            // sweep layers into positioning.
+
+
+
             best.trim_trailing_empty_layers();
             return Ok(capture_layering.then_some(best));
         },
@@ -301,8 +301,8 @@ where
     E: Default + OrderEdgeWeight + 'static,
     G: Default,
 {
-    let use_down = iteration % 2 == 1;
-    let bias_right = iteration % 4 >= 2;
+    let use_down = iteration.wrapping_rem(2) == 1;
+    let bias_right = iteration.wrapping_rem(4) >= 2;
     let relationship = match ::core::primitive::bool::then_some(use_down, ()) {
         ::core::option::Option::Some(()) => {
             Relationship::InEdges
@@ -311,12 +311,13 @@ where
             Relationship::OutEdges
         },
     };
+    let iteration_work_units = workspace
+        .iteration_work_units(match ::core::primitive::bool::then_some(use_down, ()) {
+            ::core::option::Option::Some(()) => { ranks_down },
+            ::core::option::Option::None => { ranks_up },
+        }, relationship)?;
     work_control.charge(
-        workspace
-            .iteration_work_units(match ::core::primitive::bool::then_some(use_down, ()) {
-                ::core::option::Option::Some(()) => { ranks_down },
-                ::core::option::Option::None => { ranks_up },
-            }, relationship)?,
+        iteration_work_units,
     )?;
 
     match ::core::primitive::bool::then_some(use_down, ()) {
@@ -377,9 +378,9 @@ where
         .ok_or(WorkError::ArithmeticOverflow)?;
     let tombstone_rebuild_work = match ::core::primitive::bool::then_some(prepare_adjacency_cache, ()) {
         ::core::option::Option::Some(()) => {
-            // A stale CSR cache scans every edge slot twice. The existing four live-edge units cover
-            // live adjacency materialization plus the owner-local edge passes; add only the two scans
-            // that are invisible when an edge slot is a tombstone.
+
+
+
             checked_mul(edge_tombstones, 2)?
         },
         ::core::option::Option::None => {
@@ -403,10 +404,10 @@ where
             match ::core::primitive::bool::then_some(contributes_slots, ()) {
                 ::core::option::Option::Some(()) => {
                     let slots =
-                        usize::try_from(i64::from(rank) + 1).map_err(|_| WorkError::ArithmeticOverflow);
+                        usize::try_from(::core::primitive::i64::wrapping_add(i64::from(rank), 1)).map_err(|_| WorkError::ArithmeticOverflow);
 
                     match slots {
-                        Ok(slots) => rank_slots = rank_slots.max(slots),
+                        Ok(slots_2) => rank_slots = rank_slots.max(slots_2),
                         Err(error) => {
                             work = Err(error);
                             return;
@@ -419,15 +420,15 @@ where
 
         let span = match (node.min_rank(), node.max_rank()) {
             (Some(min_rank), Some(max_rank)) if max_rank >= min_rank => {
-                usize::try_from(i64::from(max_rank) - i64::from(min_rank) + 1)
+                usize::try_from(::core::primitive::i64::wrapping_add(::core::primitive::i64::wrapping_sub(i64::from(max_rank), i64::from(min_rank)), 1))
                     .map_err(|_| WorkError::ArithmeticOverflow)
             }
             _ => Ok(0),
         };
-        work = span.and_then(|span| checked_add(current, span));
+        work = span.and_then(|span_2| checked_add(current, span_2));
     });
-    let work = checked_add(work?, checked_mul(rank_slots, 4)?)?;
-    let work_units = checked_add(work, checked_n_log_n(simple_nodes?)?)?;
+    let work_2 = checked_add(work?, checked_mul(rank_slots, 4)?)?;
+    let work_units = checked_add(work_2, checked_n_log_n(simple_nodes?)?)?;
     Ok(OrderSetupPlan {
         work_units,
         node_slots,
@@ -481,12 +482,12 @@ where
             ::core::option::Option::None => {},
         }
 
-        let rank = rank as usize;
-        let sorted = workspace.sort_rank(g, rank, relationship, bias_right, work_control)?;
+        let rank_2 = rank as usize;
+        let sorted = workspace.sort_rank(g, rank_2, relationship, bias_right, work_control)?;
 
         'inner_for_2: for (i, &local_ix) in sorted.vs.iter().enumerate() {
             let original_ix = {
-                let optional_original_ix = workspace.original_ix(rank, local_ix);
+                let optional_original_ix = workspace.original_ix(rank_2, local_ix);
 
                 match optional_original_ix {
                     Some(matched_original_ix) => matched_original_ix,
@@ -513,7 +514,7 @@ where
             }
         }
 
-        workspace.add_constraints(rank, &sorted.vs);
+        workspace.add_constraints(rank_2, &sorted.vs);
     }
 
     Ok(primary_order_changed)
@@ -533,8 +534,8 @@ impl Default for IndexedLayerMatrix {
             layers: Vec::new(),
             slot_count: 0,
             occupied_entries: 0,
-            // An empty matrix has no duplicate or missing occupied order and is therefore
-            // vacuously dense and unique, matching Mermaid's empty `buildLayerMatrix` result.
+
+
             has_unique_rank_orders: true,
         }
     }
@@ -603,8 +604,8 @@ where
     E: Default + 'static,
     G: Default,
 {
-    // Admit the object-key scan before deriving an allocation-sized rank span. Canonical layout
-    // normalizes ranks before ordering, but retain the source behavior of ignoring negative ranks.
+
+
     work_control.charge(g.node_order_slot_count())?;
     let mut max_rank = i32::MIN;
     g.for_each_node(|_id, node| {
@@ -627,7 +628,7 @@ where
     E: Default + 'static,
     G: Default,
 {
-    let rank_slots = usize::try_from((i64::from(max_rank) + 1).max(0))
+    let rank_slots = usize::try_from(::core::primitive::i64::wrapping_add(i64::from(max_rank), 1).max(0))
         .map_err(|_| WorkError::ArithmeticOverflow)?;
     let planning_work = checked_add(
         checked_mul(rank_slots, 2)?,
@@ -666,8 +667,8 @@ where
         }
 
         let Some(order) = node.order() else {
-            // A later sweep may assign this ranked node an order and change which edges
-            // participate in the layer matrix. Do not reuse a proof from an incomplete matrix.
+
+
             has_unique_rank_orders = false;
             return;
         };
@@ -689,8 +690,8 @@ where
     });
 
     match error {
-        Some(error) => {
-            return Err(error);
+        Some(error_2) => {
+            return Err(error_2);
         },
         ::core::option::Option::None => {},
     }
@@ -715,8 +716,8 @@ where
         {
             match layers.get_mut(rank).and_then(|layer| layer.get_mut(order)) {
                 Some(slot) => {
-                    // Dagre assigns `layering[rank][order] = node`, so a later graph node replaces an
-                    // earlier duplicate order instead of introducing a second compacted entry.
+
+
                     match {
                         ::core::primitive::bool::then_some(*slot == EMPTY_LAYER_SLOT, ())
                     } {
@@ -1134,8 +1135,8 @@ mod tests {
                 "a",
                 id,
                 EdgeLabel {
-                    // Explicit zero weights exercise the structural proof's ignored-edge path.
-                    // Equal sweeps must retain the first accepted layering.
+
+
                     weight: 0.0,
                     ..Default::default()
                 },
@@ -1148,8 +1149,8 @@ mod tests {
 
         order_controlled(&mut graph, OrderOptions::default(), &mut work_control).unwrap();
 
-        // Mermaid's dagre-d3-es 7.0.14 updates `best` only for `cc < bestCC`, so later equal
-        // right-biased sweeps do not replace the first left-biased result.
+
+
         assert_eq!(graph.node("b").and_then(|node| node.order), Some(0));
         assert_eq!(graph.node("c").and_then(|node| node.order), Some(1));
     }
@@ -1194,8 +1195,8 @@ mod tests {
             order_with_layering_controlled(&mut graph, OrderOptions::default(), &mut work_control)
                 .unwrap();
 
-        // Mermaid's Dagre companion scores these sweeps 0, 1, 0, 1 and retains the first zero.
-        // Once zero is structurally proved, later matrices and crossing counts cannot improve it.
+
+
         for (id, expected) in [
             ("anchor", 0),
             ("b0", 0),

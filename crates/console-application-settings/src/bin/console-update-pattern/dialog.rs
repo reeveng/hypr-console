@@ -399,15 +399,15 @@ pub(super) fn prompt(
     dialog,
     rendered: Rendered::default(),
   };
-  let answer = iterate(starting_window, |mut window| {
+
+  iterate(starting_window, |mut window| {
     Ok(match window.turn(approval, wearing) {
       Ok(Outcome::AwaitingInput) => Step::Again(window),
       Ok(Outcome::Dismissed) => Step::Halt(Ok(None)),
       Ok(Outcome::Submitted(proof)) => Step::Halt(Ok(Some(proof))),
       Err(fault) => Step::Halt(Err(fault)),
     })
-  })?;
-  answer
+  })?
 }
 
 struct Window<'a> {

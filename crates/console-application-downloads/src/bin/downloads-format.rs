@@ -93,6 +93,32 @@ const COMMAND: console_core_arguments::Command = console_core_arguments::Command
 
 fn main() -> ExitCode {
   let native: Vec<OsString> = std::env::args_os().skip(1).collect();
+  use console_operating_system_linux::program_runtime::background_job::queue::WORKER;
+
+  match (
+    native.first().and_then(|mode| mode.to_str()),
+    native.as_slice(),
+  ) {
+    (Some(WORKER), [_, folder]) => {
+      let path = Path::new(folder);
+
+      match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(path)) {
+        Ok(_) => {}
+        Err(fault) => {
+          console_core_logging::warn!("reading the conversion folder: {fault}");
+          return ExitCode::FAILURE;
+        }
+      }
+
+      let Ok(converted) = format(Some(path));
+      return match converted.left {
+        0 => ExitCode::SUCCESS,
+        1.. => ExitCode::FAILURE,
+      };
+    }
+    _ => {}
+  }
+
   let folder = match native.as_slice() {
     [path] => {
       (path.to_str().is_none() && !path.as_encoded_bytes().starts_with(b"--")).then_some(path)
@@ -103,7 +129,7 @@ fn main() -> ExitCode {
 
   match folder {
     Some(path) => {
-      let Ok(()) = format(Some(Path::new(path)));
+      let Ok(_) = format(Some(Path::new(path)));
 
       return ExitCode::SUCCESS;
     }
@@ -147,14 +173,14 @@ fn main() -> ExitCode {
       return status;
     }
     (Presence::Absent, chosen) => {
-      let Ok(()) = format(chosen.map(Path::new));
+      let Ok(_) = format(chosen.map(Path::new));
     }
   }
 
   ExitCode::SUCCESS
 }
 
-fn format(folder: Option<&Path>) -> Result<(), Never> {
+fn format(folder: Option<&Path>) -> Result<Converted, Never> {
   let where_: Vec<PathBuf> = match folder {
     Some(chosen) => vec![chosen.to_path_buf()],
     None => Kind::BOTH
@@ -186,7 +212,8 @@ fn format(folder: Option<&Path>) -> Result<(), Never> {
     }
   }
 
-  notify(converted, &where_)
+  let Ok(()) = notify(converted, &where_);
+  Ok(converted)
 }
 
 fn refresh_music_catalog() -> Result<(), Never> {
@@ -207,11 +234,8 @@ fn refresh_music_catalog() -> Result<(), Never> {
 
 fn visible_entry(path: &Path) -> Result<Descend, Never> {
   Ok(match path.file_name().map(OsStr::as_encoded_bytes) {
-    Some(name) => match name {
-      [b'.', ..] => Descend::Past,
-      _other => Descend::Into,
-    },
-    None => Descend::Into,
+    Some([b'.', ..]) => Descend::Past,
+    Some(_) | None => Descend::Into,
   })
 }
 
@@ -319,6 +343,19 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
     }
   };
   let Ok(folder) = work.path();
+  let result = made_in(folder, path, &to, conversion, purpose);
+  let Ok(()) = LocalFiles::run(work.cleanup());
+
+  result
+}
+
+fn made_in(
+  folder: &Path,
+  path: &Path,
+  to: &Path,
+  conversion: Kind,
+  purpose: Purpose,
+) -> Result<Made, Never> {
   let part = match conversion {
     Kind::Film => folder.join("converted.mkv"),
     Kind::Sound => folder.join("converted.opus"),
@@ -327,7 +364,7 @@ fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Nev
   let files = Conversion {
     original: path,
     prepared: &part,
-    destination: &to,
+    destination: to,
   };
   let original = match console_core_atomic_writes::LocalFiles::run(
     console_core_atomic_writes::filesystem::link_metadata(path),
@@ -402,14 +439,14 @@ fn convert(files: &Conversion<'_>, kind: Kind, threads: Threads) -> Result<Ran, 
 
 enum SourceRevision {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for SourceRevision {
   fn from(same: bool) -> Self {
     match same {
       true => Self::Unchanged,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }
@@ -439,7 +476,7 @@ fn put_in_place(
 
   match editable {
     SourceRevision::Unchanged => {}
-    SourceRevision::Changed => {
+    SourceRevision::Modified => {
       console_core_logging::warn!("{} changed during conversion", files.original.display());
 
       return Ok(Made::None);

@@ -616,10 +616,8 @@ mod tests {
 
   #[test]
   fn missing_tables_are_missing() -> ::core::result::Result<(), crate::read::ReadError> {
-    let tables = &match FontTables::new(console_core_font_fixtures::AHEM, 0) {
-      ::core::result::Result::Ok(read_value) => read_value,
-      ::core::result::Result::Err(read_error) => return ::core::result::Result::Err(read_error),
-    };
+    let font_tables = FontTables::new(console_core_font_fixtures::AHEM, 0)?;
+    let tables = &font_tables;
     assert!(matches!(tables.cbdt(), Err(ReadError::TableIsMissing(_))));
     assert!(matches!(tables.cff(), Err(ReadError::TableIsMissing(_))));
     assert!(matches!(tables.dsig(), Err(ReadError::TableIsMissing(_))));
@@ -636,8 +634,10 @@ mod tests {
   )]
   fn table_function_matches_font_ref() -> ::core::result::Result<(), crate::test_support::Failure>
   {
-    let font =
-      crate::test_support::fixture_value(FontRef::new(console_core_font_fixtures::AHEM), "fixture value")?;
+    let font = crate::test_support::fixture_value(
+      FontRef::new(console_core_font_fixtures::AHEM),
+      "fixture value",
+    )?;
     let font_copy = font.clone();
     let table_fn = FontTableFunction::new(Arc::new(move |tag| {
       let table = match font_copy.data_for_tag(tag) {
@@ -661,14 +661,13 @@ mod tests {
       (tables.hmtx_data(), b"hmtx"),
     ] {
       let font_ref_data = {
-        let font_ref_table = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           font.data_for_tag({
             let Ok(explicit_value) = Tag::new(tag);
             explicit_value
           }),
           "fixture value",
-        )?;
-        font_ref_table
+        )?
       }
       .map(|d| {
         let Ok(bytes) = d.as_bytes();

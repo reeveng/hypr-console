@@ -16,7 +16,7 @@ use crate::raster::{self, Canvas, ClipBounds, ClipCoverage};
 use crate::{FastPath, Frame};
 
 pub(super) enum PanelPaint {
-  Painted,
+  Rendered,
   Fallback,
 }
 
@@ -224,7 +224,7 @@ pub(super) fn paint(
   fill: Color,
 ) -> Result<PanelPaint, Never> {
   match (panel.size.width, panel.size.height) {
-    (0, _) | (_, 0) => return Ok(PanelPaint::Painted),
+    (0, _) | (_, 0) => return Ok(PanelPaint::Rendered),
     (1.., 1..) => {}
   }
 
@@ -237,7 +237,7 @@ pub(super) fn paint(
 
   let Ok(decision) = decide_clip(canvas, panel);
   let clip = match decision {
-    ClipDecision::Skip => return Ok(PanelPaint::Painted),
+    ClipDecision::Skip => return Ok(PanelPaint::Rendered),
     ClipDecision::Paint(bounds) => bounds,
     ClipDecision::Fallback => return Ok(PanelPaint::Fallback),
   };
@@ -263,7 +263,7 @@ pub(super) fn paint_line(
   ink: Color,
 ) -> Result<PanelPaint, Never> {
   match line.width {
-    0 => return Ok(PanelPaint::Painted),
+    0 => return Ok(PanelPaint::Rendered),
     1.. => {}
   }
 
@@ -296,7 +296,7 @@ pub(super) fn paint_line(
     },
   );
   let clip = match decision {
-    ClipDecision::Skip => return Ok(PanelPaint::Painted),
+    ClipDecision::Skip => return Ok(PanelPaint::Rendered),
     ClipDecision::Paint(bounds) => bounds,
     ClipDecision::Fallback => return Ok(PanelPaint::Fallback),
   };
@@ -320,7 +320,7 @@ pub(super) fn paint_line(
   let Ok(pixel) = opaque_pixel(ink);
   let Ok(()) = fill_rounded(canvas, device_box, clip, pixel, Coverage::Blend);
 
-  Ok(PanelPaint::Painted)
+  Ok(PanelPaint::Rendered)
 }
 
 fn finish_edge(
@@ -329,17 +329,17 @@ fn finish_edge(
   clip: ClipBounds,
 ) -> Result<PanelPaint, Never> {
   match panel.edge {
-    Edge::None => Ok(PanelPaint::Painted),
+    Edge::None => Ok(PanelPaint::Rendered),
     Edge::Of { wide, color } => {
       let Ok(ink) = crate::color(color);
 
       match paint_edge(canvas, panel, wide, clip, ink) {
-        Ok(PanelPaint::Painted) => Ok(PanelPaint::Painted),
+        Ok(PanelPaint::Rendered) => Ok(PanelPaint::Rendered),
         Ok(PanelPaint::Fallback) => {
           let Ok(width) = narrow_f32(f64::from(wide));
           let Ok(()) = crate::panel_path(canvas, panel, ink, Some(width));
 
-          Ok(PanelPaint::Painted)
+          Ok(PanelPaint::Rendered)
         }
       }
     }
@@ -445,7 +445,7 @@ fn paint_edge(
   let Ok(pixel) = opaque_pixel(ink);
   let Ok(()) = stroke_rounded(canvas, BorderBoxes { outer, inner }, clip, pixel);
 
-  Ok(PanelPaint::Painted)
+  Ok(PanelPaint::Rendered)
 }
 
 fn device_panel_box(
@@ -499,7 +499,10 @@ fn clamp_bounds(bounds: Bounds<f64>, limit: Size<u32>) -> Result<ClipBounds, Nev
   })
 }
 
-fn clamped_span_columns(span: HorizontalSpan, clip: ClipBounds) -> Result<[ColumnRange; 2], Never> {
+fn clamped_span_columns(
+  span: HorizontalSpan,
+  clip: ClipBounds,
+) -> Result<[ColumnRange; 2], Never> {
   let [left, right] = span.edges;
   let limit = Size {
     width: clip.right,
@@ -542,11 +545,7 @@ struct VerticalExtents {
   flat: HorizontalSpan,
 }
 
-fn row_bands(
-  extents: VerticalExtents,
-  height: u32,
-  clip: ClipBounds,
-) -> Result<RowBands, Never> {
+fn row_bands(extents: VerticalExtents, height: u32, clip: ClipBounds) -> Result<RowBands, Never> {
   let [top, bottom] = extents.outer.edges;
   let [flat_y0, flat_y1] = extents.flat.edges;
   let limit = Size {
@@ -651,7 +650,13 @@ fn fill_visible_band(
       Some(slice) => slice,
       None => &[],
     };
-    let Ok(visible) = opaque_cover::visible_spans(Span { start: 0, end: width }, blocked);
+    let Ok(visible) = opaque_cover::visible_spans(
+      Span {
+        start: 0,
+        end: width,
+      },
+      blocked,
+    );
     let Ok(spans) = visible.as_slice();
     let Ok(()) = fill_band_spans(pixels, width, sub_band, spans, pixel);
   }
@@ -803,7 +808,8 @@ fn fill_cleared_rows(
 
   match (&spec.full_width, bands.flat_top.cmp(&bands.flat_bottom)) {
     (FastPath::Available, Ordering::Less) => {
-      let Ok(flat_start) = index(u64::from(bands.flat_top).saturating_mul(u64::from(stride.get())));
+      let Ok(flat_start) =
+        index(u64::from(bands.flat_top).saturating_mul(u64::from(stride.get())));
       let Ok(flat_end) =
         index(u64::from(bands.flat_bottom).saturating_mul(u64::from(stride.get())));
 
@@ -1618,7 +1624,9 @@ fn write_pixel(
 
 fn div_255(value: u16) -> Result<u8, Never> {
   let rounded = value.saturating_add(128);
-  let shifted = rounded.saturating_add(rounded.wrapping_shr(8)).wrapping_shr(8);
+  let shifted = rounded
+    .saturating_add(rounded.wrapping_shr(8))
+    .wrapping_shr(8);
 
   fitted::<u16, u8>(shifted)
 }
@@ -1717,11 +1725,15 @@ mod tests {
     Ok(total)
   }
 
-  fn transform_for(frame: Frame, origin: Point<i32>) -> Result<Transform, console_core_never::Never> {
+  fn transform_for(
+    frame: Frame,
+    origin: Point<i32>,
+  ) -> Result<Transform, console_core_never::Never> {
     let Ok(ratio) = crate::ratio(frame);
     let Ok(sx) = console_core_number_conversion::narrow_f32(ratio.width);
     let Ok(sy) = console_core_number_conversion::narrow_f32(ratio.height);
-    let Ok(scale) = Transform::from_scale_factors(console_core_paths::ScaleFactors { x: sx, y: sy });
+    let Ok(scale) =
+      Transform::from_scale_factors(console_core_paths::ScaleFactors { x: sx, y: sy });
     let Ok(left) = console_core_number_conversion::narrow_f32(-f64::from(origin.x));
     let Ok(top) = console_core_number_conversion::narrow_f32(-f64::from(origin.y));
 
@@ -1729,7 +1741,8 @@ mod tests {
   }
 
   fn buffer_of(frame: Frame, ground: [u8; 4]) -> Result<Vec<u8>, console_core_never::Never> {
-    let pixel_count = u64::from(frame.device.width).saturating_mul(u64::from(frame.device.height));
+    let pixel_count =
+      u64::from(frame.device.width).saturating_mul(u64::from(frame.device.height));
     let Ok(count) = console_core_number_conversion::index(pixel_count);
 
     Ok(std::iter::repeat_n(ground, count).flatten().collect())
@@ -1877,7 +1890,10 @@ mod tests {
         let expected = render_reference_panel(frame, origin, &panel, clip, ground)?;
         let actual = render_fast_panel(frame, origin, &panel, clip, ground)?;
         let Ok(far_off) = mismatched_pixels([&actual, &expected], 60);
-        assert_eq!(far_off, 0, "scale {num}/{den} round {round:?} clip {clip:?}");
+        assert_eq!(
+          far_off, 0,
+          "scale {num}/{den} round {round:?} clip {clip:?}"
+        );
       }
     }
 
@@ -1897,7 +1913,8 @@ mod tests {
   }
 
   #[test]
-  fn paint_ground_matches_clear_plus_reference_for_rounded_full_frame() -> Result<(), CheckError> {
+  fn paint_ground_matches_clear_plus_reference_for_rounded_full_frame() -> Result<(), CheckError>
+  {
     let fill = sample_color("1c2230")?;
     let edge_color = sample_color("88aaff")?;
     let points = Size {
@@ -1955,7 +1972,7 @@ mod tests {
       },
     };
     let shapes = [
-      Shape::Panel(bg.clone()),
+      Shape::Panel(bg),
       Shape::Panel(Panel {
         at: Point { x: 16, y: 20 },
         size: Size {
@@ -2018,8 +2035,7 @@ mod tests {
   }
 
   #[test]
-  fn covered_ground_is_bit_exact_with_full_paint_on_poisoned_buffers()
-  -> Result<(), CheckError> {
+  fn covered_ground_is_bit_exact_with_full_paint_on_poisoned_buffers() -> Result<(), CheckError> {
     let c0 = sample_color("1a1d24")?;
     let c1 = sample_color("2a3240")?;
     let c2 = sample_color("3a4a60")?;
@@ -2111,6 +2127,38 @@ mod tests {
     Ok(())
   }
 
+  fn check_glyph_rows(
+    [unclipped, clipped]: [&[u8]; 2],
+    device: Size<u32>,
+    clip_x: u32,
+    bg: Oklch,
+  ) -> Result<(), console_core_never::Never> {
+    let Ok(bg_color) = crate::color(bg);
+    let Ok(bg_u8) = bg_color.to_color_u8();
+    let Ok(bg_pixel) = crate::raster::buffer_pixel(bg_u8);
+    let Ok(stride) = console_core_number_conversion::index(device.width);
+    let Ok(split) = console_core_number_conversion::index(clip_x);
+
+    for (left_row, right_row) in unclipped
+      .as_chunks::<4>()
+      .0
+      .chunks_exact(stride.max(1))
+      .zip(clipped.as_chunks::<4>().0.chunks_exact(stride.max(1)))
+    {
+      match (left_row.get(..split), right_row.get(..split)) {
+        (Some(a), Some(b)) => assert_eq!(a, b),
+        _ => {}
+      }
+
+      match right_row.get(split..) {
+        Some(after) => assert!(after.iter().all(|pixel| *pixel == bg_pixel)),
+        None => {}
+      }
+    }
+
+    Ok(())
+  }
+
   #[test]
   fn device_glyph_blitting_matches_exact_text_clipping() -> Result<(), CheckError> {
     let ink = sample_color("f0f4ff")?;
@@ -2146,7 +2194,12 @@ mod tests {
         ink,
       });
 
-      onto_region(&mut unclipped, frame, &[panel.clone(), words.clone()], origin)?;
+      onto_region(
+        &mut unclipped,
+        frame,
+        &[panel.clone(), words.clone()],
+        origin,
+      )?;
       onto_region(
         &mut clipped,
         frame,
@@ -2165,29 +2218,8 @@ mod tests {
         origin,
       )?;
 
-      let Ok(bg_color) = crate::color(bg);
-      let Ok(bg_u8) = bg_color.to_color_u8();
-      let Ok(bg_pixel) = crate::raster::buffer_pixel(bg_u8);
       let clip_x = 50u32.saturating_mul(num).div_ceil(den);
-      let Ok(stride) = console_core_number_conversion::index(device.width);
-      let Ok(split) = console_core_number_conversion::index(clip_x);
-
-      for (left_row, right_row) in unclipped
-        .as_chunks::<4>()
-        .0
-        .chunks_exact(stride.max(1))
-        .zip(clipped.as_chunks::<4>().0.chunks_exact(stride.max(1)))
-      {
-        match (left_row.get(..split), right_row.get(..split)) {
-          (Some(a), Some(b)) => assert_eq!(a, b),
-          _ => {}
-        }
-
-        match right_row.get(split..) {
-          Some(after) => assert!(after.iter().all(|pixel| *pixel == bg_pixel)),
-          None => {}
-        }
-      }
+      let Ok(()) = check_glyph_rows([&unclipped, &clipped], device, clip_x, bg);
     }
 
     Ok(())

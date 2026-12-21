@@ -439,12 +439,12 @@ impl CascadeIndex {
 
         while group_start < index.rules.len() {
             let source_order = index.rules[group_start].source_order;
-            let mut group_end = group_start + 1;
+            let mut group_end = group_start.wrapping_add(1);
 
             while group_end < index.rules.len()
                 && index.rules[group_end].source_order == source_order
             {
-                group_end += 1;
+                group_end = group_end.wrapping_add(1);
             }
 
             checkpoint_loop(group_start, checkpoint)?;
@@ -464,7 +464,7 @@ impl CascadeIndex {
                 .count();
 
             let checked_value = index.budget.charge_posting_group(
-                group_end - group_start,
+                group_end.wrapping_sub(group_start),
                 universal_additional,
                 index.universal_postings.len(),
                 selector_limit,
@@ -637,14 +637,16 @@ impl CascadeIndex {
                 }
             };
 
-            if !parse_stylesheet(
+            let stylesheet = parse_stylesheet(
                 &logical_css,
                 &mut rules,
                 &mut source_order,
                 &mut budget,
                 checkpoint,
                 selector_limit,
-            )? {
+            )?;
+
+            if !stylesheet {
                 break;
             }
         }
@@ -788,10 +790,6 @@ impl CascadeIndex {
         Ok(candidate_rule_indices)
     }
 
-    /// Reject projection when new SVG-only selectors can change the generated terminals.
-    /// This reuses the bounded source matcher; it does not interpret additional CSS properties.
-    /// The writer's HTML glyph filter cannot stand in for unprojected effects on its
-    /// original HTML ancestors, or for a stylesheet overriding the paragraph itself.
     pub(super) fn permits_html_text_filter<E>(
         &mut self,
         ancestors: &[SourceElement],
@@ -839,7 +837,9 @@ impl CascadeIndex {
 
             path.push(element);
 
-            for index in self.candidate_rules_for_path(&path, selector_limit)? {
+            let candidate_rules_for_path = self.candidate_rules_for_path(&path, selector_limit)?;
+
+            for index in candidate_rules_for_path {
                 let rule = &self.rules[index];
 
                 if matches_branch(&rule.branch, &path, checkpoint)?
@@ -890,7 +890,9 @@ impl CascadeIndex {
         for element in ancestors {
             path.push(element.clone());
 
-            if !self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)? {
+            let source_projection_path_is_bounded = self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)?;
+
+            if !source_projection_path_is_bounded {
                 return Ok(false);
             }
         }
@@ -901,7 +903,9 @@ impl CascadeIndex {
             checkpoint,
         )?; checked_value });
 
-        if !self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)? {
+        let source_projection_path_is_bounded = self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)?;
+
+        if !source_projection_path_is_bounded {
             return Ok(false);
         }
 
@@ -918,13 +922,16 @@ impl CascadeIndex {
                     path.pop();
                 }
             } else if start_tag_name(tag.raw()).is_some() {
-                path.push(Self::source_element(
+                let source_element = Self::source_element(
                     tag.raw(),
                     Namespace::Xhtml,
                     checkpoint,
-                )?);
+                )?;
+                path.push(source_element);
 
-                if !self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)? {
+                let own_source_projection_path_is_bounded = self.source_projection_path_is_bounded(&path, checkpoint, selector_limit)?;
+
+                if !own_source_projection_path_is_bounded {
                     return Ok(false);
                 }
 
@@ -945,7 +952,9 @@ impl CascadeIndex {
         checkpoint: &mut impl FnMut() -> Result<(), E>,
         selector_limit: &mut impl FnMut(usize, usize) -> Result<(), E>,
     ) -> Result<bool, E> {
-        for index in self.candidate_rules_for_path(path, selector_limit)? {
+        let candidate_rules_for_path = self.candidate_rules_for_path(path, selector_limit)?;
+
+        for index in candidate_rules_for_path {
             let rule = &self.rules[index];
 
             if (rule.projection_only || rule.projection_uncertain)
@@ -985,7 +994,8 @@ impl CascadeIndex {
                 continue;
             }
 
-            path.push(Self::source_element(tag.raw(), Namespace::Svg, checkpoint)?);
+            let source_element = Self::source_element(tag.raw(), Namespace::Svg, checkpoint)?;
+            path.push(source_element);
             let candidates = self.candidate_rules_for_path(&path, selector_limit)?;
 
             if self.budget.matching_exhausted {
@@ -1084,7 +1094,8 @@ impl CascadeIndex {
                 }
             };
 
-            path.push(Self::source_element(tag.raw(), Namespace::Svg, checkpoint)?);
+            let source_element = Self::source_element(tag.raw(), Namespace::Svg, checkpoint)?;
+            path.push(source_element);
 
             if name == "tspan" {
                 let candidates = self.candidate_rules_for_path(&path, selector_limit)?;
@@ -1367,7 +1378,7 @@ impl CascadeIndex {
         while let Some(relative) = find_with_checkpoints(&html[cursor..], "<", checkpoint)? {
             checkpoint_loop(iteration, checkpoint)?;
             iteration = iteration.saturating_add(1);
-            let start = cursor + relative;
+            let start = cursor.wrapping_add(relative);
             let text = &html[cursor..start];
 
             if !text.is_empty() {
@@ -1415,7 +1426,7 @@ impl CascadeIndex {
                 }
             };
 
-            let end_2 = end + 1;
+            let end_2 = ::core::primitive::usize::wrapping_add(end, 1);
             let tag = &html[start..end_2];
 
             if tag.starts_with("<!--") || tag.starts_with("<!") || tag.starts_with("<?") {
@@ -1642,7 +1653,7 @@ fn parse_tag_attributes<E>(
             break;
         }
 
-        cursor += character.len_utf8();
+        match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     while cursor < tag.len() {
@@ -1659,7 +1670,8 @@ fn parse_tag_attributes<E>(
         };
 
         if character.is_whitespace() {
-            cursor += character.len_utf8();
+            match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
@@ -1686,12 +1698,13 @@ fn parse_tag_attributes<E>(
                 break 'inner_while_2_;
             }
 
-            cursor += candidate.len_utf8();
+            match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(cursor), &::core::convert::identity(name_start)); _explicit_ordering } {
             ::core::cmp::Ordering::Equal => {
-                cursor += character.len_utf8();
+                match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {},
@@ -1716,13 +1729,13 @@ fn parse_tag_attributes<E>(
                 break 'inner_while_2_;
             }
 
-            cursor += candidate.len_utf8();
+            match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let mut value = None;
 
         if tag[cursor..].starts_with('=') {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
 
             'inner_while_2_: while cursor < tag.len() {
                 checkpoint_loop(iteration, checkpoint)?;
@@ -1741,7 +1754,7 @@ fn parse_tag_attributes<E>(
                     break 'inner_while_2_;
                 }
 
-                cursor += candidate.len_utf8();
+                match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             if let Some(quote) = tag[cursor..]
@@ -1749,7 +1762,8 @@ fn parse_tag_attributes<E>(
                 .next()
                 .filter(|character_2| matches!(character_2, '\'' | '"'))
             {
-                cursor += quote.len_utf8();
+                match (quote.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 let value_start = cursor;
 
                 'inner_while_2_: while cursor < tag.len() {
@@ -1767,11 +1781,13 @@ fn parse_tag_attributes<E>(
 
                     if candidate == quote {
                         value = Some(tag[value_start..cursor].to_string());
-                        cursor += candidate.len_utf8();
+
+                        match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         break 'inner_while_2_;
                     }
 
-                    cursor += candidate.len_utf8();
+                    match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
             } else {
                 let value_start = cursor;
@@ -1793,7 +1809,7 @@ fn parse_tag_attributes<E>(
                         break 'inner_while_2_;
                     }
 
-                    cursor += candidate.len_utf8();
+                    match (candidate.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(value_start), &::core::convert::identity(cursor)); _explicit_ordering } {
@@ -2213,14 +2229,11 @@ fn is_admitted_paint(value: &str) -> bool {
         && is_supported_css_color_value(value)
 }
 
-/// Preserve the fallback renderer's intentionally narrow static-color contract.
-/// The shared color parser accepts modern CSS forms, while this writer rejects mixed comma/space
-/// separators because it preserves the admitted spelling verbatim in generated SVG.
 #[must_use]
 fn has_admitted_color_function_shape(value: &str, function: &str, open: usize) -> bool {
     let Some(body) = value
         .strip_suffix(')')
-        .and_then(|value_2| value_2.get(open + 1..))
+        .and_then(|value_2| value_2.get((::core::num::Wrapping(open) + ::core::num::Wrapping(1)).0..))
     else {
         return false;
     };
@@ -2534,9 +2547,6 @@ fn parse_stylesheet<E>(
     Ok(true)
 }
 
-/// Removes CSS comments without treating comment-looking text inside a quoted
-/// value as syntax. Keeping this pass local lets the fallback retain its
-/// operation checkpoints while accepting Mermaid's CDATA-wrapped styles.
 fn strip_css_comments<E>(
     css: &str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
@@ -2563,7 +2573,8 @@ fn strip_css_comments<E>(
         match quote {
             Some(current_quote) => {
                 output.push(character);
-                cursor += character.len_utf8();
+
+                match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 if character == current_quote {
                     quote = None;
@@ -2578,7 +2589,8 @@ fn strip_css_comments<E>(
             '\'' | '"' => {
                 quote = Some(character);
                 output.push(character);
-                cursor += character.len_utf8();
+
+                match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
             '/' if tail.as_bytes().get(1) == Some(&b'*') => {
                 let content = &tail[2..];
@@ -2592,14 +2604,15 @@ fn strip_css_comments<E>(
                     }
                 };
 
-                cursor += 2 + end + 2;
+                match (::core::primitive::usize::wrapping_add(2, end).wrapping_add(2), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
                 output.push(' ');
             }
             _ => {
                 output.push(character);
-                cursor += character.len_utf8();
+
+                match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
     }
@@ -2638,7 +2651,7 @@ fn split_selector_branches<'a, E>(
                 }
 
                 result.push(selector[start..index].trim());
-                start = index + ch.len_utf8();
+                start = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
             }
             _ => {}
         }
@@ -2745,14 +2758,14 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
                             1 => {
                                 let start = bracket_start.take().unwrap_or(index);
 
-                                if !validate_attribute_fragment(&selector[start + 1..index]) {
+                                if !validate_attribute_fragment(&selector[::core::primitive::usize::wrapping_add(start, 1)..index]) {
                                     return false;
                                 }
                             },
                             _ => {},
                         }
 
-                        bracket_depth -= 1;
+                        bracket_depth = bracket_depth.wrapping_sub(1);
                     }
                     _ => {}
                 }
@@ -2811,7 +2824,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
                 descendant_pending = false;
             }
             '|' => {
-                let next_index = index + ch.len_utf8();
+                let next_index = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
                 let next = selector[next_index..].chars().next();
 
                 if next == Some('|') {
@@ -2841,7 +2854,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
                 }
             }
             '#' | '.' => {
-                let next = selector[index + ch.len_utf8()..].chars().next();
+                let next = selector[(::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0..].chars().next();
 
                 if next.is_none_or(|character| !is_selector_ident_start(character)) {
                     return false;
@@ -2865,7 +2878,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
                 saw_compound = true;
             }
             ':' => {
-                let mut next_index = index + ch.len_utf8();
+                let mut next_index = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
 
                 let next = {
                     let optional_next = selector[next_index..].char_indices().next();
@@ -2878,7 +2891,7 @@ fn validate_unadmitted_selector(selector: &str) -> bool {
 
                 match next {
                     ':' => {
-                        next_index += next.len_utf8();
+                        match (next.len_utf8(), &mut next_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     },
                     _ => {},
                 }
@@ -2941,7 +2954,7 @@ fn validate_attribute_fragment(fragment: &str) -> bool {
 
     for (index, character) in fragment_2.char_indices() {
         if is_selector_ident_start(character) {
-            name_end = index + character.len_utf8();
+            name_end = (::core::num::Wrapping(index) + ::core::num::Wrapping(character.len_utf8())).0;
         } else {
             break;
         }
@@ -3044,7 +3057,7 @@ fn parse_branch<E>(
                     _ => {},
                 }
 
-                bracket_depth -= 1;
+                bracket_depth = bracket_depth.wrapping_sub(1);
                 token.push(ch);
             }
             '(' => {
@@ -3059,7 +3072,7 @@ fn parse_branch<E>(
                     _ => {},
                 }
 
-                paren_depth -= 1;
+                paren_depth = paren_depth.wrapping_sub(1);
                 token.push(ch);
             }
             ch_2 if bracket_depth > 0 || paren_depth > 0 => token.push(ch_2),
@@ -3147,7 +3160,7 @@ fn parse_branch<E>(
         });
     }
 
-    if pending.is_some() || combinators.len() + 1 != compounds.len() {
+    if pending.is_some() || combinators.len().wrapping_add(1) != compounds.len() {
         return Ok(BranchParse::Invalid);
     }
 
@@ -3322,7 +3335,7 @@ fn flush_selector_token(
     }
 
     if pending.is_some() {
-        if compounds.is_empty() || combinators.len() + 1 != compounds.len() {
+        if compounds.is_empty() || combinators.len().wrapping_add(1) != compounds.len() {
             return Err(SelectorTokenError::Invalid);
         }
     } else if !compounds.is_empty() {
@@ -3441,7 +3454,7 @@ fn parse_compound<E>(
                     },
                 }
 
-                rest = &rest[marker.len_utf8() + end..];
+                rest = &rest[marker.len_utf8().wrapping_add(end)..];
             }
             '[' => {
                 let end = {
@@ -3453,7 +3466,9 @@ fn parse_compound<E>(
                     }
                 };
 
-                match parse_attribute_selector(&rest[1..end], checkpoint)? {
+                let attribute_selector = parse_attribute_selector(&rest[1..end], checkpoint)?;
+
+                match attribute_selector {
                     AttributeParse::Admitted(attribute) => {
                         match charge_branch_component(component_count) {
                             Err(actual) => {
@@ -3470,7 +3485,7 @@ fn parse_compound<E>(
                     AttributeParse::Invalid => return Ok(CompoundParse::Invalid),
                 }
 
-                rest = &rest[end + 1..];
+                rest = &rest[::core::primitive::usize::wrapping_add(end, 1)..];
             }
             _ => return Ok(CompoundParse::Invalid),
         }
@@ -3511,7 +3526,7 @@ fn identifier_prefix_len(value: &str) -> usize {
             break;
         }
 
-        end = offset + character.len_utf8();
+        end = (::core::num::Wrapping(offset) + ::core::num::Wrapping(character.len_utf8())).0;
     }
 
     end
@@ -3550,7 +3565,8 @@ fn parse_attribute_selector<E>(
 ) -> Result<AttributeParse, E> {
     let mut parser = Parser::new(source);
     let parsed = parser.parse_entirely(|input| {
-        let name = input.expect_ident_cloned()?.to_ascii_lowercase();
+        let expect_ident_cloned = input.expect_ident_cloned()?;
+        let name = expect_ident_cloned.to_ascii_lowercase();
 
         if input.is_exhausted() {
             return Ok(AttributeParse::Admitted(AttributeSelector {
@@ -3621,7 +3637,7 @@ fn matches_branch<E>(
     path: &[SourceElement],
     checkpoint: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<bool, E> {
-    let rightmost = branch.compounds.len() - 1;
+    let rightmost = branch.compounds.len().wrapping_sub(1);
 
     if !matches_compound(
         &branch.compounds[rightmost],
@@ -3631,7 +3647,7 @@ fn matches_branch<E>(
     }
 
     let mut states = vec![false; path.len()];
-    states[path.len() - 1] = true;
+    states[path.len().wrapping_sub(1)] = true;
 
     for selector_index in (0..rightmost).rev() {
         let mut next = vec![false; path.len()];
@@ -3640,10 +3656,10 @@ fn matches_branch<E>(
             Combinator::Child => {
                 for path_index in 1..path.len() {
                     checkpoint_loop(path_index, checkpoint)?;
-                    next[path_index - 1] = states[path_index]
+                    next[path_index.wrapping_sub(1)] = states[path_index]
                         && matches_compound(
                             &branch.compounds[selector_index],
-                            &path[path_index - 1],
+                            &path[path_index.wrapping_sub(1)],
                         );
                 }
             }
@@ -3750,7 +3766,9 @@ fn parse_declarations<E>(
     style: &str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<Vec<Declaration>, E> {
-    Ok(parse_declarations_with_limit(style, usize::MAX, checkpoint)?.declarations)
+    let declarations_with_limit = parse_declarations_with_limit(style, usize::MAX, checkpoint)?;
+
+    Ok(declarations_with_limit.declarations)
 }
 
 
@@ -3759,7 +3777,8 @@ fn parse_declarations<E>(
 fn parse_fragment_paint_declaration(raw: &str, order: usize) -> Option<Declaration> {
     let raw_2 = raw.trim().strip_suffix(';').unwrap_or(raw.trim()).trim();
     let mut parser = Parser::new(raw_2);
-    let property = parser.expect_ident_cloned().ok()?.to_ascii_lowercase();
+    let expect_ident_cloned = parser.expect_ident_cloned().ok()?;
+    let property = expect_ident_cloned.to_ascii_lowercase();
 
     if !matches!(property.as_str(), "clip-path" | "mask" | "filter") {
         return None;

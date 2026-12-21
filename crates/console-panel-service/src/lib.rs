@@ -1,13 +1,17 @@
 //! The resident host for Console panels.
 //!
-//! A controller press can send the host a request directly. The host holds
+//! The controller and status bar can request a panel directly. The host holds
 //! the picker lease for that opening. Stand-in launchers also use the host
-//! and keep their existing close and completion protocol.
+//! and keep their existing close and completion protocol. The host closes
+//! a resident request socket after handling the toggle so the bar can
+//! check the resulting compositor state.
 //!
 //! Each opening rebuilds its live page and action handlers. The host retains
-//! up to three first-frame buffers. An identical card at the same geometry
+//! up to 48 MiB of first-frame pixels. An identical card at the same geometry
 //! can attach its prepared buffer while the page continues with live inputs.
-//! A closed panel has no surface, active subscriptions, or render loop.
+//! The host prepares one font catalog for the next opening while the
+//! current panel draws. A closed panel has no surface, active subscriptions,
+//! or render loop.
 //!
 //! When switching panels, the incoming panel draws before the outgoing panel
 //! closes. Closing waits for the drawing thread before calling its finalizer.
@@ -31,7 +35,7 @@ use std::time::Instant;
 
 use rustix::event::{PollFd, PollFlags};
 
-use console_concurrency::{Worker, WorkerState, Workers};
+use console_concurrency::{Worker, Workers};
 use console_core_arguments::{Command, Operands};
 use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
@@ -47,10 +51,14 @@ use console_panel_user_interface::left_open::{self, Journal, LeftOpen};
 use console_panel_user_interface::picker::{self, Again, ResidentLease};
 use console_panel_user_interface::surface;
 use console_panel_user_interface::tasks::{self, InProgress};
-use console_waiting::{Outcome, Ready, Schedule, until};
+use console_waiting::Outcome;
 use host::{DrawingLifetime, Host};
 
 mod connection;
+#[doc = "Uses no services."]
+mod opening;
+use console_core_state_machine::SingleEffectMachine;
+use opening::Opening;
 pub mod host;
 pub mod notification_panel;
 mod notification_rows;
@@ -60,11 +68,9 @@ const PENDING_REQUESTS: u64 = 32;
 const REQUEST_TIME: Duration = Duration::from_secs(1);
 const CLOSE_BYTES: u32 = 256;
 
-const PREPARED_PANELS: u32 = 3;
+const PREPARED_BYTES: u64 = 48 * 1024 * 1024;
 
 const CLOSE_PATIENCE: Duration = Duration::from_secs(2);
-
-const CLOSE_CHECK: Duration = Duration::from_millis(1);
 
 pub struct Panel {
   pub who: &'static str,
@@ -187,6 +193,13 @@ enum Owner {
 }
 
 impl Owner {
+  fn kind(&self) -> Result<opening::Owner, Never> {
+    Ok(match self {
+      Owner::Resident { .. } => opening::Owner::Resident,
+      Owner::StandIn { .. } => opening::Owner::StandIn,
+    })
+  }
+
   fn reader(&self) -> Result<Option<&BufReader<UnixStream>>, Never> {
     Ok(match self {
       Self::StandIn { reader, .. } => Some(reader),
@@ -214,7 +227,9 @@ impl Owner {
 
 struct PanelResources<'host, Service> {
   tasks: InProgress,
+  calendar: console_application_calendar::card::Months,
   fonts: surface::FontCatalog,
+  next_fonts: Option<surface::FontCatalog>,
   journal: Option<Journal>,
   prepared: VecDeque<(&'static str, surface::PreparedCard)>,
   connection: Option<connection::Spare>,
@@ -222,6 +237,13 @@ struct PanelResources<'host, Service> {
 }
 
 impl<Service> PanelResources<'_, Service> {
+  fn take_fonts(&mut self) -> Result<surface::FontCatalog, Never> {
+    match self.next_fonts.take() {
+      Some(ready) => Ok(ready),
+      None => self.fonts.for_draw_thread(),
+    }
+  }
+
   fn take_prepared(&mut self, who: &str) -> Result<Option<surface::PreparedCard>, Never> {
     match self.prepared.iter().position(|(known, _)| *known == who) {
       Some(at) => Ok(self.prepared.remove(at).map(|(_, frame)| frame)),
@@ -229,24 +251,28 @@ impl<Service> PanelResources<'_, Service> {
     }
   }
 
+  #[doc = "Keep one frame per panel even when a live opening finishes before startup preparation."]
   fn keep_prepared(
     &mut self,
     who: &'static str,
     frame: surface::PreparedCard,
   ) -> Result<(), Never> {
-    let occupied = match u32::try_from(self.prepared.len()) {
-      Ok(count) => count,
-      Err(_outside_the_cache_limit) => u32::MAX,
-    };
-
-    match ::core::cmp::PartialOrd::partial_cmp(&(occupied), &(PREPARED_PANELS)) {
-      Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-        let _ = self.prepared.pop_front();
-      }
-      Some(::core::cmp::Ordering::Less) | None => {}
-    }
-
+    self.prepared.retain(|(known, _)| *known != who);
     self.prepared.push_back((who, frame));
+    let fitting = self
+      .prepared
+      .iter()
+      .rev()
+      .scan(0_u64, |occupied, (_, cached)| {
+        let Ok(bytes) = cached.pixel_bytes();
+        *occupied = occupied.saturating_add(bytes);
+        (*occupied <= PREPARED_BYTES).then_some(())
+      });
+    drop(
+      self
+        .prepared
+        .drain(..self.prepared.len().saturating_sub(fitting.count())),
+    );
 
     Ok(())
   }
@@ -259,7 +285,7 @@ impl<Service> PanelResources<'_, Service> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn serve<
   Sockets: Connector + Listeners,
   Places: Locations,
@@ -269,6 +295,41 @@ pub fn serve<
   |(sockets, places, files, host): &mut (Sockets, Places, Files, Service)| {
     serve_with(sockets, places, files, host)
   }
+}
+
+fn spare_connection(
+  startup_fonts: surface::FontCatalog,
+  startup_tasks: InProgress,
+  workers: &mut impl Workers<StartError = io::Error>,
+) -> Result<Option<connection::Spare>, Never> {
+  Ok(
+    match connection::Spare::start(
+      || surface::Connected::run(surface::Connected::open()),
+      move |connection| {
+        let Ok(catalog) = startup_fonts.for_draw_thread();
+        connection.prepare_fixed(
+          catalog,
+          startup_tasks.clone(),
+          &[
+            (console_launcher::WHO, console_launcher::card),
+            (
+              console_application_calculator::WHO,
+              console_application_calculator::local::card,
+            ),
+          ],
+        )
+      },
+    )
+    .run(workers)
+    {
+      Ok(spare) => Some(spare),
+      Err(fault) => {
+        console_core_logging::warn!("could not start the spare panel connection: {fault}");
+
+        None
+      }
+    },
+  )
 }
 
 fn serve_with(
@@ -340,25 +401,18 @@ fn serve_with(
       None
     }
   };
+  let Ok(next_fonts) = fonts.for_draw_thread();
+  let Ok(startup_fonts) = fonts.for_draw_thread();
+  let startup_tasks = kept.actor.clone();
+  let Ok(spare) = spare_connection(startup_fonts, startup_tasks, host.workers());
   let mut resources = PanelResources {
     tasks: kept.actor.clone(),
+    calendar: console_application_calendar::card::Months::default(),
     fonts,
+    next_fonts: Some(next_fonts),
     journal: record_worker,
     prepared: VecDeque::new(),
-    connection: match connection::Spare::start(|| {
-      use console_panel_user_interface::surface::Connected;
-
-      Connected::run(Connected::open())
-    })
-    .run(host.workers())
-    {
-      Ok(spare) => Some(spare),
-      Err(fault) => {
-        console_core_logging::warn!("could not start the spare panel connection: {fault}");
-
-        None
-      }
-    },
+    connection: spare,
     host,
   };
   let Ok(resident) = listen_for_resident(sockets, places, files);
@@ -542,7 +596,7 @@ struct Incoming {
   expires: Instant,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn wait_for_request<'wait, Dependency: MonotonicClock<Instant = Instant> + Polling>(
   listeners: (&'wait UnixListener, Option<&'wait UnixListener>),
   stopping: Option<&'wait OwnedFd>,
@@ -700,13 +754,13 @@ impl From<bool> for SocketEntry {
 fn remove_socket(at: &Path, files: &mut impl FileSystem) -> io::Result<()> {
   let about = match filesystem::link_metadata(at).run(files) {
     Ok(about) => about,
-    Err(fault) => return missing_socket_is_gone(fault),
+    Err(fault) => return missing_is_gone(fault),
   };
 
   match SocketEntry::from(about.file_type().is_socket()) {
     SocketEntry::Socket => filesystem::remove_file(at)
       .run(files)
-      .or_else(missing_socket_is_gone),
+      .or_else(missing_is_gone),
     SocketEntry::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
       "expected a panel socket",
@@ -714,12 +768,7 @@ fn remove_socket(at: &Path, files: &mut impl FileSystem) -> io::Result<()> {
   }
 }
 
-fn missing_socket_is_gone(fault: io::Error) -> io::Result<()> {
-  match fault.kind().cmp(&io::ErrorKind::NotFound) {
-    ::core::cmp::Ordering::Equal => Ok(()),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
-  }
-}
+use console_core_atomic_writes::filesystem::missing_is_gone;
 
 fn clean_socket(at: &Path, files: &mut impl FileSystem) -> Result<(), Never> {
   match remove_socket(at, files) {
@@ -817,7 +866,19 @@ fn read_incoming(
 
   match asked {
     Some(HostRequest::StandIn(client)) => stand_in(up, client, request.reader, resources),
-    Some(HostRequest::Resident(sent)) => resident(up, sent, resources),
+    Some(HostRequest::Resident(sent)) => {
+      let Ok(()) = resident(up, sent, resources);
+      drop(request.reader);
+
+      Ok(())
+    }
+    Some(HostRequest::BarReady) => match resources.connection.as_mut() {
+      Some(spare) => {
+        resources.prepared.clear();
+        spare.prepare()
+      }
+      None => Ok(()),
+    },
     Some(HostRequest::Dismiss) => dismiss(up, resources),
     None => {
       console_core_logging::warn!("unrecognized panel request");
@@ -895,13 +956,13 @@ fn stand_in(
 
 enum Admission {
   Accepted,
-  Refused,
+  Denied,
 }
 
 impl From<bool> for Admission {
   fn from(refused: bool) -> Self {
     match refused {
-      true => Self::Refused,
+      true => Self::Denied,
       false => Self::Accepted,
     }
   }
@@ -920,20 +981,35 @@ fn resident(
   let Ok(refused) = refusal(&panel.command, &asked.arguments);
 
   match Admission::from(refused.is_some()) {
-    Admission::Refused => return Ok(()),
+    Admission::Denied => return Ok(()),
     Admission::Accepted => {}
   }
 
   let Ok(door) = (panel.door)(&asked.arguments);
   let current = up.as_ref().map(|opened| &opened.owner);
-  let offered = match current {
-    Some(Owner::Resident { lease, door: open }) => match (open.name == door.name, door.again) {
-      (true, Again::Keeps) => return Ok(()),
-      (true, Again::Closes) => return dismiss(up, resources),
-      (false, _) => lease.duplicate().map(Some),
+  let (visible, again) = match current {
+    Some(Owner::Resident { door: open, .. }) => (
+      Some(opening::Owner::Resident),
+      (open.name == door.name).then_some(door.again),
+    ),
+    Some(Owner::StandIn { .. }) => (Some(opening::Owner::StandIn), None),
+    None => (None, None),
+  };
+  let Ok(turn) = Opening::handle(
+    opening::State::Visible(visible),
+    opening::Request::Toggle(again),
+  );
+  let offered = match turn.effect {
+    Some(opening::Work::Acquire) => ResidentLease::acquire(),
+    Some(opening::Work::Duplicate) => match current {
+      Some(Owner::Resident { lease, .. }) => lease.duplicate().map(Some),
+      None | Some(Owner::StandIn { .. }) => Ok(None),
     },
-    Some(Owner::StandIn { .. }) => Ok(None),
-    None => ResidentLease::acquire(),
+    Some(opening::Work::Dismiss) => return dismiss(up, resources),
+    Some(opening::Work::Launch) => Ok(None),
+    None | Some(opening::Work::Wait(_) | opening::Work::Replace | opening::Work::Reject(..)) => {
+      return Ok(());
+    }
   };
   let lease = match offered {
     Ok(Some(lease)) => lease,
@@ -962,6 +1038,19 @@ fn dismiss(
   }
 }
 
+fn drawing_state(up: Option<&Up>, owner: &Owner) -> Result<opening::State, Never> {
+  let visible = up.map(|prior| {
+    let Ok(kind) = prior.owner.kind();
+    kind
+  });
+  let Ok(incoming) = owner.kind();
+  let Ok(started) = Opening::handle(
+    opening::State::Visible(visible),
+    opening::Request::Started(incoming),
+  );
+  Ok(started.state)
+}
+
 fn put_up(
   up: &mut Option<Up>,
   asked: Request,
@@ -978,14 +1067,6 @@ fn put_up(
     asked.exec,
   );
 
-  let Ok(card) = (known.card)(&asked.arguments);
-  let Card {
-    build,
-    column,
-    start,
-    done,
-  } = card;
-
   let DrawingLifetime {
     monitor,
     drawing: drawing_lifetime,
@@ -998,17 +1079,58 @@ fn put_up(
     }
   };
 
-  let Ok((first_frame, drawn)) = surface::drawing_notifications();
-  let Ok(fonts) = resources.fonts.for_draw_thread();
-  let Ok(previous) = resources.take_prepared(known.who);
   let connected = match resources.connection.as_ref() {
     Some(spare) => {
       let Ok(held) = spare.take();
-      held
+      let Ok(frames) = spare.prepared();
+
+      for (who, frame) in frames {
+        let Ok(()) = resources.keep_prepared(who, frame);
+      }
+
+      held.and_then(|connection| match connection.request(&asked.who) {
+        Ok(started) => Some(started),
+        Err(fault) => {
+          console_core_logging::debug!("starting a prepared panel connection: {fault}");
+          None
+        }
+      })
     }
     None => None,
   };
+
+  let Ok(previous) = resources.take_prepared(known.who);
   let (remember, prepared) = mpsc::sync_channel(1);
+  let preparation = surface::Preparing {
+    previous,
+    remember,
+    connected,
+  };
+  let Ok(number_format) = (known.program == InternalProgram::Calculator)
+    .then(console_application_calculator::local::number_format)
+    .transpose();
+  let fixed = match (known.program, asked.arguments.as_slice(), number_format) {
+    (InternalProgram::Launcher, [], _) => Some(console_launcher::OPENING),
+    (_, _, Some(format)) => {
+      let Ok(identity) = format.name();
+      Some(identity)
+    }
+    _ => None,
+  };
+  let Ok((opening, drawn)) = preparation.opening(fixed);
+  let Ok(card) = match (known.program, number_format) {
+    (InternalProgram::CalendarPanel, _) => resources.calendar.open(),
+    (_, Some(format)) => console_application_calculator::card_with_format(format),
+    _ => (known.card)(&asked.arguments),
+  };
+  let Card {
+    build,
+    column,
+    start,
+    done,
+  } = card;
+
+  let Ok(fonts) = resources.take_fonts();
   let started = surface::run(
     &asked.who,
     (build, resources.tasks.clone()),
@@ -1017,27 +1139,32 @@ fn put_up(
     surface::HostedDrawing {
       fonts,
       while_it_is_up: drawing_lifetime,
-      first_frame,
-      preparation: surface::Preparing {
-        previous,
-        remember,
-        connected,
-      },
+      opening,
     },
     asked.tells,
   )
   .run(resources.host.workers());
+  let Ok(next_fonts) = resources.fonts.for_draw_thread();
+  resources.next_fonts = Some(next_fonts);
   let (shut, drawing) = match started {
     Ok(launched) => launched,
     Err(fault) => {
       console_core_logging::warn!("starting the {} surface: {fault}", asked.who);
       let Ok(()) = done();
 
+      match resources.connection.as_ref() {
+        Some(spare) => {
+          let Ok(()) = spare.replenish();
+        }
+        None => {}
+      }
+
       return owner.report(Progress::Failed);
     }
   };
 
-  let presented = wait_for_drawing(&drawn, picker::COMING).run(resources.host);
+  let Ok(initial) = drawing_state(up.as_ref(), &owner);
+  let presented = wait_for_drawing(&drawn, picker::COMING, initial).run(resources.host);
   let mut incoming = Up {
     who: asked.who.clone(),
     shut,
@@ -1069,15 +1196,16 @@ fn put_up(
 
       Ok(())
     }
-    Err(fault) => {
+    Err((fault, recovery)) => {
       console_core_logging::warn!("{} did not present its first frame: {fault:?}", asked.who);
 
-      let recover = matches!(&incoming.owner, Owner::Resident { .. }).then_some(known.program);
       let Ok(()) = finish(incoming, Finish::Unpresented(fault), resources.host);
 
-      match recover {
-        Some(program) => left_open::run_launch(left_open::started(program, asked.arguments)),
-        None => Ok(()),
+      match recovery {
+        opening::Recovery::Launch => {
+          left_open::run_launch(left_open::started(known.program, asked.arguments))
+        }
+        opening::Recovery::Report => Ok(()),
       }
     }
   };
@@ -1120,34 +1248,52 @@ fn first_drawing(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn wait_for_drawing<Dependency: Host>(
   drawn: &mpsc::Receiver<surface::Drawing>,
   patience: Duration,
-) -> impl Effect<(), DrawingError, Dependency> {
+  initial: opening::State,
+) -> impl Effect<(), (DrawingError, opening::Recovery), Dependency> {
   move |host: &mut Dependency| {
     let Ok(began) = run_shared(monotonic_time(), host);
-    let ended = console_core_iteration::iterate(host, |waiting| {
+    let ended = console_core_iteration::iterate((host, initial), |(waiting, state)| {
       let Ok(now) = run_shared(monotonic_time(), waiting);
       let remaining = patience.saturating_sub(now.saturating_duration_since(began));
-
-      match remaining {
-        Duration::ZERO => return Ok(Step::Halt(Err(DrawingError::Timeout))),
-        _remaining => {}
-      }
-
-      let received = host::drawing_within(drawn, remaining).run(waiting);
-
-      Ok(match first_drawing(received) {
-        Err(DrawingError::Discarded) => Step::Again(waiting),
-        Ok(()) => Step::Halt(Ok(())),
-        Err(fault) => Step::Halt(Err(fault)),
+      let Ok(turn) = Opening::handle(state, opening::Request::TimeLeft(remaining));
+      let reply = match turn.effect {
+        Some(opening::Work::Wait(span)) => {
+          let received = host::drawing_within(drawn, span).run(waiting);
+          let Ok(next) =
+            Opening::handle(turn.state, opening::Request::Frame(first_drawing(received)));
+          next
+        }
+        Some(
+          opening::Work::Acquire
+          | opening::Work::Duplicate
+          | opening::Work::Dismiss
+          | opening::Work::Launch
+          | opening::Work::Replace
+          | opening::Work::Reject(..),
+        )
+        | None => turn,
+      };
+      Ok(match reply.effect {
+        Some(opening::Work::Replace) => Step::Halt(Ok(())),
+        Some(opening::Work::Reject(fault, recovery)) => Step::Halt(Err((fault, recovery))),
+        None => Step::Again((waiting, reply.state)),
+        Some(
+          opening::Work::Wait(_)
+          | opening::Work::Acquire
+          | opening::Work::Duplicate
+          | opening::Work::Dismiss
+          | opening::Work::Launch,
+        ) => Step::Halt(Err((DrawingError::Cancelled, opening::Recovery::Report))),
       })
     });
 
     match ended {
-      Ok(finished) => finished,
-      Err(_endless) => Err(DrawingError::Timeout),
+      Ok(outcome) => outcome,
+      Err(_endless) => Err((DrawingError::Timeout, opening::Recovery::Report)),
     }
   }
 }
@@ -1207,6 +1353,40 @@ enum Finish {
   Unpresented(DrawingError),
 }
 
+#[doc = "The write end reports ERR when the drawing thread releases the last reader, even before polling."]
+#[must_use = "this effect does nothing until it is run"]
+fn wait_for_close<Dependency: MonotonicClock<Instant = Instant> + Polling>(
+  monitor: &OwnedFd,
+  patience: Duration,
+) -> impl Effect<Outcome, Never, Dependency> {
+  move |host: &mut Dependency| {
+    let Ok(began) = run_shared(monotonic_time(), host);
+    let waited = console_core_iteration::iterate(host, |waiting| {
+      let Ok(now) = run_shared(monotonic_time(), waiting);
+      let remaining = patience.saturating_sub(now.saturating_duration_since(began));
+      let mut watch = [PollFd::new(monitor, PollFlags::empty())];
+
+      match descriptor_wait::wait(&mut watch, Some(remaining)).run(waiting) {
+        Ok(Wake::Ready) => Ok(Step::Halt(Outcome::Happened)),
+        Ok(Wake::TimedOut) => Ok(Step::Halt(Outcome::RanOut)),
+        Ok(Wake::Interrupted) => Ok(match remaining {
+          Duration::ZERO => Step::Halt(Outcome::RanOut),
+          _remaining => Step::Again(waiting),
+        }),
+        Err(fault) => {
+          console_core_logging::warn!("waiting for the panel to close: {fault}");
+          Ok(Step::Halt(Outcome::RanOut))
+        }
+      }
+    });
+
+    Ok(match waited {
+      Ok(outcome) => outcome,
+      Err(_endless) => Outcome::RanOut,
+    })
+  }
+}
+
 fn finish(up: Up, finished: Finish, host: &mut impl Host) -> Result<(), Never> {
   let Ok(mut closing) = LocalTiming::run(console_response_times::Waiting::here(
     console_response_times::Wait {
@@ -1220,20 +1400,10 @@ fn finish(up: Up, finished: Finish, host: &mut impl Host) -> Result<(), Never> {
     shut: _,
     drawing,
     mut owner,
-    while_it_is_up: _,
+    while_it_is_up,
     done,
   } = up;
-  let Ok(patience) = Schedule::asking_every(CLOSE_PATIENCE, CLOSE_CHECK);
-  let Ok(mut clock) = host.close_clock();
-  let Ok(stopped) = until(patience, || {
-    let Ok(state) = drawing.state();
-
-    Ok(match state {
-      WorkerState::Finished => Ready::Yes,
-      WorkerState::Pending => Ready::NotYet,
-    })
-  })
-  .run(&mut clock);
+  let Ok(stopped) = wait_for_close(&while_it_is_up, CLOSE_PATIENCE).run(host);
 
   match stopped {
     Outcome::Happened => {}
@@ -1283,7 +1453,10 @@ fn say(writer: &UnixStream, progress: Progress) -> Result<(), Never> {
   match run_shared(unix_stream::write_available(frame.as_bytes()), writer) {
     Ok(()) => {}
     Err(_cannot_finish_frame) => {
-      let _closed = run_shared(unix_stream::shutdown(std::net::Shutdown::Both), writer);
+      let _closed = run_shared(
+        unix_stream::close_direction(std::net::Shutdown::Both),
+        writer,
+      );
     }
   }
 
@@ -1315,7 +1488,7 @@ fn drawn_by_hand(who: &str, arguments: &[String]) -> Result<ExitCode, Never> {
   Ok(ExitCode::SUCCESS)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn asked_for<
   Sockets: Connector + Listeners,
   Places: Locations,
@@ -1351,6 +1524,27 @@ mod tests {
   use host::LocalHost;
   use std::error::Error;
   use std::io::Write;
+
+  #[test]
+  fn every_hosted_panel_has_a_direct_route_for_its_name_and_installed_path() {
+    for panel in PANELS {
+      let Ok(name) = panel.program.name();
+      let Ok(path) = panel.program.path();
+      let arguments: Vec<String> = (panel.program == InternalProgram::Update)
+        .then(|| console_device::update_menu::PROMPT_ARGUMENT.to_owned())
+        .into_iter()
+        .collect();
+      assert_eq!(
+        handoff::resident_panel(name, &arguments),
+        Ok(Some(panel.who))
+      );
+      assert_eq!(
+        handoff::resident_panel(path, &arguments),
+        Ok(Some(panel.who))
+      );
+      assert_eq!(refusal(&panel.command, &arguments), Ok(None));
+    }
+  }
 
   #[test]
   fn startup_retires_a_stale_socket_and_preserves_other_paths() -> Result<(), Box<dyn Error>> {
@@ -1427,7 +1621,15 @@ mod tests {
     report.send(surface::Drawing::Presented)?;
 
     assert_eq!(
-      wait_for_drawing(&drawing, picker::COMING).run(&mut LocalHost::default()),
+      wait_for_drawing(
+        &drawing,
+        picker::COMING,
+        opening::State::Drawing {
+          visible: None,
+          incoming: opening::Owner::StandIn
+        }
+      )
+      .run(&mut LocalHost::default()),
       Ok(())
     );
 
@@ -1438,8 +1640,16 @@ mod tests {
   fn an_unpresented_frame_cannot_finish_after_its_deadline() {
     let (_report, drawing) = mpsc::sync_channel(1);
     assert_eq!(
-      wait_for_drawing(&drawing, Duration::ZERO).run(&mut LocalHost::default()),
-      Err(DrawingError::Timeout)
+      wait_for_drawing(
+        &drawing,
+        Duration::ZERO,
+        opening::State::Drawing {
+          visible: None,
+          incoming: opening::Owner::StandIn
+        }
+      )
+      .run(&mut LocalHost::default()),
+      Err((DrawingError::Timeout, opening::Recovery::Report))
     );
   }
 
@@ -1454,7 +1664,7 @@ mod tests {
       console_operating_system_linux::unix_stream::bind(&at),
     )?;
     let _another_open = console_operating_system_linux::unix_stream::LocalSocket::run(
-      console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+      console_operating_system_linux::unix_stream::connect(at.as_ref()),
     )?;
     let (asked_by, mut asker) = UnixStream::pair()?;
 
@@ -1462,8 +1672,7 @@ mod tests {
 
     asked_by.set_read_timeout(Some(CLOSE_PATIENCE))?;
     let mut reader = BufReader::new(asked_by);
-    let limit = u32::try_from(REQUEST_BYTES)?;
-    let Ok(mut frame) = Line::new(limit, LineEnding::Required);
+    let Ok(mut frame) = Line::new(REQUEST_BYTES, LineEnding::Required);
     let opening = frame.read().run(&mut reader)?;
     assert_eq!(opening, Some(b"open launcher".as_slice()));
 
@@ -1691,6 +1900,18 @@ mod tests {
         panel.who
       );
     }
+  }
+
+  #[test]
+  fn close_wait_observes_the_lifetime_without_a_timer_tick() -> io::Result<()> {
+    let mut host = LocalHost::default();
+    let DrawingLifetime { monitor, drawing } = host.drawing_lifetime()?;
+    let Ok(pending) = wait_for_close(&monitor, Duration::ZERO).run(&mut host);
+    assert_eq!(pending, Outcome::RanOut);
+    drop(drawing);
+    let Ok(stopped) = wait_for_close(&monitor, Duration::ZERO).run(&mut host);
+    assert_eq!(stopped, Outcome::Happened);
+    Ok(())
   }
 
   #[test]

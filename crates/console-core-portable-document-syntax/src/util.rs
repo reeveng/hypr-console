@@ -1,12 +1,12 @@
-#[cfg(not(feature = "std"))]
-use core::cell::OnceCell;
-#[cfg(feature = "std")]
-use std::sync::OnceLock;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
+#[cfg(not(feature = "std"))]
+use core::cell::OnceCell;
 use core::cmp::Ordering;
+#[cfg(feature = "std")]
+use std::sync::OnceLock;
 
 pub(crate) trait OptionLog {
   fn error_none(self, f: &str) -> Self;

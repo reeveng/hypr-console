@@ -72,7 +72,7 @@ impl<'a> Kernel<'a> {
 
     (::core::primitive::u64::wrapping_mul(u64::from(width), u64::from(height)) == length)
       .then_some(())
-      .ok_or_else(|| Error::InvalidRegion)?;
+      .ok_or(Error::InvalidRegion)?;
 
     let Ok(alpha) = filter.preserve_alpha();
     let Ok(edge) = filter.edge_mode();

@@ -82,7 +82,7 @@ pub fn serialize(every: &BTreeMap<String, String>) -> Result<String, Never> {
   Ok(text)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn every<Dependency: Reader>(
   home: &Path,
 ) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
@@ -98,7 +98,7 @@ pub fn every<Dependency: Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn physical_layout<Dependency: Reader>(
   home: &Path,
 ) -> impl Effect<Option<String>, Never, Dependency> {
@@ -135,7 +135,7 @@ pub fn among(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: Reader>(
   home: &Path,
   whose: &str,
@@ -174,7 +174,7 @@ impl From<console_core_atomic_writes::Unwritten> for Unremembered {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remember<Dependency: Reader + Writer + filesystem::FileSystem>(
   home: &Path,
   whose: &str,
@@ -216,7 +216,7 @@ impl fmt::Display for Unselected {
 
 impl std::error::Error for Unselected {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn select<Dependency: Reader + Writer + filesystem::FileSystem>(
   home: &Path,
   alphabet: &Alphabet,

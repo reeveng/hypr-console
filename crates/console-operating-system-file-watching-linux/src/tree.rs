@@ -31,7 +31,7 @@ use super::{Notice, NoticeBuffer, Watcher, changed_path, next};
 const MOST: u32 = 4096;
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Listening {
+pub enum WatchControl {
   Continue,
   Stop,
   Interrupted,
@@ -58,10 +58,10 @@ impl TreeWatch {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn watch(
     stopped: BorrowedFd<'_>,
-    tell: impl FnMut(FileInvalidation) -> io::Result<Listening>,
+    tell: impl FnMut(FileInvalidation) -> io::Result<WatchControl>,
   ) -> impl crate::Effect<WatchRound, io::Error, Self> {
     move |tree: &mut Self| tree.watch_round(stopped, tell)
   }
@@ -69,7 +69,7 @@ impl TreeWatch {
   fn watch_round(
     &mut self,
     stopped: BorrowedFd<'_>,
-    mut tell: impl FnMut(FileInvalidation) -> io::Result<Listening>,
+    mut tell: impl FnMut(FileInvalidation) -> io::Result<WatchControl>,
   ) -> io::Result<WatchRound> {
     let (state, ended) = round(&self.folder, self.state, stopped, &mut tell)?;
     self.state = state;
@@ -80,11 +80,11 @@ impl TreeWatch {
 
 fn deliver(
   effect: Option<TreeEffect>,
-  tell: &mut impl FnMut(FileInvalidation) -> io::Result<Listening>,
-) -> io::Result<Listening> {
+  tell: &mut impl FnMut(FileInvalidation) -> io::Result<WatchControl>,
+) -> io::Result<WatchControl> {
   match effect {
     Some(TreeEffect::Publish(invalidation)) => tell(invalidation),
-    None => Ok(Listening::Continue),
+    None => Ok(WatchControl::Continue),
   }
 }
 
@@ -92,7 +92,7 @@ fn round(
   folder: &Path,
   state: TreeState,
   stopped: BorrowedFd<'_>,
-  tell: &mut impl FnMut(FileInvalidation) -> io::Result<Listening>,
+  tell: &mut impl FnMut(FileInvalidation) -> io::Result<WatchControl>,
 ) -> io::Result<(TreeState, WatchRound)> {
   let listening = match Watcher::open() {
     Ok(listening) => listening,
@@ -120,9 +120,9 @@ fn round(
   let action = deliver(registered.effect, tell)?;
 
   match action {
-    Listening::Stop => return Ok((registered.state, WatchRound::Finished)),
-    Listening::Interrupted => return Ok((registered.state, WatchRound::Interrupted)),
-    Listening::Continue => {}
+    WatchControl::Stop => return Ok((registered.state, WatchRound::Finished)),
+    WatchControl::Interrupted => return Ok((registered.state, WatchRound::Interrupted)),
+    WatchControl::Continue => {}
   }
 
   let mut room = [MaybeUninit::uninit(); 16 << 10];
@@ -163,9 +163,9 @@ fn round(
       let Ok(turn) = Tree::handle(current, request);
 
       match deliver(turn.effect, publish) {
-        Ok(Listening::Stop) => return Ok(Step::Halt(Ok((turn.state, WatchRound::Finished)))),
-        Ok(Listening::Continue) => {}
-        Ok(Listening::Interrupted) => {
+        Ok(WatchControl::Stop) => return Ok(Step::Halt(Ok((turn.state, WatchRound::Finished)))),
+        Ok(WatchControl::Continue) => {}
+        Ok(WatchControl::Interrupted) => {
           return Ok(Step::Halt(Ok((turn.state, WatchRound::Interrupted))));
         }
         Err(fault) => return Ok(Step::Halt(Err(fault))),
@@ -195,7 +195,7 @@ fn request(
   let (directory, name, flags) = match notice {
     Notice::Overflow => return Ok(Transfer::Complete(TreeRequest::Overflow)),
     Notice::Ignored => return Ok(Transfer::Complete(TreeRequest::TopologyChanged)),
-    Notice::Changed {
+    Notice::Modified {
       directory,
       name,
       flags,
@@ -226,7 +226,7 @@ fn request(
         Transfer::Interrupted => return Ok(Transfer::Interrupted),
       }
     }
-    (false, false, _, true, _) => TreeRequest::Quiet,
+    (false, false, _, true, _) => TreeRequest::Idle,
     (_, false, _, false, _) => {
       let Ok(path) = file_paths::encode(&at);
 
@@ -378,7 +378,7 @@ mod tests {
     let Ok(expected) = file_paths::encode(&destination);
     assert!(matches!(
       turn.effect,
-      Some(TreeEffect::Publish(FileInvalidation::Changed(path))) if path == expected
+      Some(TreeEffect::Publish(FileInvalidation::Modified(path))) if path == expected
     ));
 
     Ok(())

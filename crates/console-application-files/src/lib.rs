@@ -23,6 +23,7 @@ pub mod paths;
 pub mod places;
 pub mod standing;
 pub mod thumbnails;
+pub mod transfer;
 pub mod unzipping;
 pub mod walk;
 

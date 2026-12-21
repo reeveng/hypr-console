@@ -143,7 +143,7 @@ impl FilmFiles for LocalFilmFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Dependency: FilmFiles>(
   at: &Path,
 ) -> impl Effect<Option<Film>, FilmError, Dependency> {
@@ -214,7 +214,7 @@ impl Film {
     }))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn cues<'film>(subtitles: &Subtitles) -> impl Effect<Vec<Cue>, FilmError, &'film Self> {
     move |film: &mut &'film Self| {
       tracks::cues(&film.container, &film.opened, subtitles)
@@ -222,7 +222,7 @@ impl Film {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn first_picture<'film>(
     workers: &impl console_core_parallel_execution::Workers,
   ) -> impl Effect<Option<Picture>, FilmError, &'film Self> {
@@ -230,7 +230,12 @@ impl Film {
       let pictures = film.pictures(Seconds(0.0), workers)?;
 
       match pictures {
-        Some(mut reader) => Pictures::next_picture().run(&mut reader),
+        Some(mut reader) => {
+          let result = Pictures::next_picture().run(&mut reader);
+          let Ok(()) = run_shared(reader.close(), workers);
+
+          result
+        }
         None => Ok(None),
       }
     }
@@ -254,7 +259,15 @@ pub struct Pictures<'a> {
 }
 
 impl Pictures<'_> {
-  #[must_use]
+  #[doc = "End playback and join decoder workers, including after a seek or a failed read."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn close<'executor, Executor: console_core_parallel_execution::Workers>(
+    self,
+  ) -> impl Effect<(), Never, &'executor Executor> {
+    move |workers: &mut &'executor Executor| self.decoder.close(*workers)
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
   pub fn next_picture() -> impl Effect<Option<Picture>, FilmError, Self> {
     Self::read_picture
   }

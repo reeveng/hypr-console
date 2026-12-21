@@ -1,5 +1,8 @@
 //! Topology analysis of segments and edges.
 
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use alloc::vec::Vec;
 mod edges;
 mod segments;
@@ -12,84 +15,81 @@ use super::{
 pub(crate) use edges::{compute_blue_edges, compute_edges};
 pub(crate) use segments::{compute_segments, link_segments};
 
-/// Source for an alignment zone.
+#[doc = " Source for an alignment zone."]
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub struct BlueProvenance {
-  /// Index of the blue in the associated metrics.
+  #[doc = " Index of the blue in the associated metrics."]
   pub index: u16,
-  /// Was the blue an overshoot?
+  #[doc = " Was the blue an overshoot?"]
   pub is_shoot: bool,
 }
 
-/// Maximum number of segments and edges stored inline.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.h#L306>
-
-/// The dimension of an axis.
+#[doc = " The dimension of an axis."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub enum Dimension {
-  /// Metrics and geometry in the horizontal direction.
+  #[doc = " Metrics and geometry in the horizontal direction."]
   #[default]
-  Horizontal = 0,
-  /// Metrics and geometry in the vertical direction.
-  Vertical = 1,
+  Horizontal,
+  #[doc = " Metrics and geometry in the vertical direction."]
+  Vertical,
 }
 
-impl<T> core::ops::Index<Dimension> for [T] {
-  type Output = T;
-
-  fn index(&self, index: Dimension) -> &Self::Output {
-    &self[index as usize]
-  }
-}
-
-/// Segments and edges for one dimension of an outline.
-///
-
+#[doc = " Segments and edges for one dimension of an outline."]
+#[doc = ""]
 #[derive(Clone, Default, Debug)]
 pub struct Axis {
-  /// Either horizontal or vertical.
+  #[doc = " Either horizontal or vertical."]
   pub(crate) dim: Dimension,
-  /// Depends on dimension and outline orientation.
+  #[doc = " Depends on dimension and outline orientation."]
   pub(crate) major_dir: Direction,
-  /// Collection of segments for the axis.
+  #[doc = " Collection of segments for the axis."]
   pub(crate) segments: Vec<Segment>,
-  /// Collection of edges for the axis.
+  #[doc = " Collection of edges for the axis."]
   pub(crate) edges: Vec<Edge>,
 }
 
 impl Axis {
-  /// Returns the dimension of the axis.
-  pub fn dimension(&self) -> Dimension {
-    self.dim
+  #[doc = " Returns the dimension of the axis."]
+  #[must_use]
+  pub fn dimension(&self) -> Result<Dimension, Never> {
+    Ok(self.dim)
   }
 
-  /// Returns the dominant direction, depending on dimension and the
-  /// orientation of the outline.
-  pub fn major_direction(&self) -> Direction {
-    self.major_dir
+  #[doc = " Returns the dominant direction, depending on dimension and the"]
+  #[doc = " orientation of the outline."]
+  #[must_use]
+  pub fn major_direction(&self) -> Result<Direction, Never> {
+    Ok(self.major_dir)
   }
 
-  /// Returns the collection of computed segments.
-  pub fn segments(&self) -> &[Segment] {
-    self.segments.as_slice()
+  #[doc = " Returns the collection of computed segments."]
+  #[must_use]
+  pub fn segments(&self) -> Result<&[Segment], Never> {
+    Ok(self.segments.as_slice())
   }
 
-  /// Returns the collection of computed edges.
-  pub fn edges(&self) -> &[Edge] {
-    self.edges.as_slice()
+  #[doc = " Returns the collection of computed edges."]
+  #[must_use]
+  pub fn edges(&self) -> Result<&[Edge], Never> {
+    Ok(self.edges.as_slice())
   }
 }
 
 impl Axis {
   #[cfg(test)]
-  pub(crate) fn new(dim: Dimension, orientation: Option<Orientation>) -> Self {
+  #[must_use]
+  pub(crate) fn new(dim: Dimension, orientation: Option<Orientation>) -> Result<Self, Never> {
     let mut axis = Self::default();
-    axis.reset(dim, orientation);
-    axis
+    let Ok(()) = axis.reset(dim, orientation);
+
+    Ok(axis)
   }
 
-  pub(crate) fn reset(&mut self, dim: Dimension, orientation: Option<Orientation>) {
+  pub(crate) fn reset(
+    &mut self,
+    dim: Dimension,
+    orientation: Option<Orientation>,
+  ) -> Result<(), Never> {
     self.dim = dim;
     self.major_dir = match (dim, orientation) {
       (Dimension::Horizontal, Some(Orientation::Clockwise)) => Direction::Down,
@@ -99,110 +99,164 @@ impl Axis {
     };
     self.segments.clear();
     self.edges.clear();
+
+    Ok(())
   }
 
-  /// Inserts the given edge into the sorted edge list.
-  ///
-  /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L197>
-  pub(crate) fn insert_edge(&mut self, edge: Edge, top_to_bottom_hinting: bool) {
+  #[doc = " Inserts the given edge into the sorted edge list."]
+  #[doc = ""]
+  #[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afhints.c#L197>"]
+  pub(crate) fn insert_edge(
+    &mut self,
+    edge: Edge,
+    hint_direction: crate::explicit_answers::HintDirection,
+  ) -> Result<(), Never> {
+    let top_to_bottom_hinting = matches!(
+      hint_direction,
+      crate::explicit_answers::HintDirection::Descending
+    );
+
     self.edges.push(edge);
     let edges = self.edges.as_mut_slice();
 
-    match edges.len() == 1 {
-      true => {
-        return;
-      }
-      false => {}
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(edges.len());
+
+    match console_core_computer_concepts::Equality::from(fixed_index == 1) {
+      console_core_computer_concepts::Equality::Equal => return Ok(()),
+      console_core_computer_concepts::Equality::Unequal => {}
     }
 
-    let mut ix = edges.len() - 1;
-    while ix > 0 {
-      let prev_ix = ix - 1;
-      let prev_fpos = edges[prev_ix].fpos;
-      match (top_to_bottom_hinting && prev_fpos > edge.fpos)
-        || (!top_to_bottom_hinting && prev_fpos < edge.fpos)
-      {
-        true => {
-          break;
-        }
-        false => {}
+    let mut ix = {
+      let Ok(length) = console_core_number_conversion::fixed_index(edges.len());
+      length
+    }
+    .wrapping_sub(1);
+
+    for _ in (::core::ops::Range { start: 0, end: ix }).rev() {
+      let prev_ix = ix.wrapping_sub(1);
+      let prev_fpos = match edges.font_record(prev_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      }
+      .fpos;
+
+      match crate::explicit_answers::Alternatives::from(
+        (top_to_bottom_hinting && prev_fpos > edge.fpos)
+          || (!top_to_bottom_hinting && prev_fpos < edge.fpos),
+      ) {
+        crate::explicit_answers::Alternatives::Any => break,
+        crate::explicit_answers::Alternatives::None => {}
       }
 
-      match prev_fpos == edge.fpos && edge.dir == self.major_dir {
-        true => {
-          break;
-        }
-        false => {}
+      match crate::explicit_answers::Requirements::from(
+        prev_fpos == edge.fpos && edge.dir == self.major_dir,
+      ) {
+        crate::explicit_answers::Requirements::Met => break,
+        crate::explicit_answers::Requirements::Unmet => {}
       }
-      let prev_edge = edges[prev_ix];
-      edges[ix] = prev_edge;
-      ix -= 1;
+
+      let prev_edge = *match edges.font_record(prev_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+      *match edges.font_record_mut(ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      } = prev_edge;
+      ix = (::core::num::Wrapping(ix) - ::core::num::Wrapping(1)).0;
     }
-    edges[ix] = edge;
+
+    *match edges.font_record_mut(ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    } = edge;
+
+    Ok(())
   }
 
-  /// Links the given segment and edge.
-  pub(crate) fn append_segment_to_edge(&mut self, segment_ix: usize, edge_ix: usize) {
-    let edge = &mut self.edges[edge_ix];
+  #[doc = " Links the given segment and edge."]
+  pub(crate) fn append_segment_to_edge(
+    &mut self,
+    crate::arguments::SegmentLink {
+      segment_ix,
+      edge_ix,
+    }: crate::arguments::SegmentLink,
+  ) -> Result<(), Never> {
+    let edge = match self.edges.font_record_mut(edge_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
     let first_ix = edge.first_ix;
     let last_ix = edge.last_ix;
-    edge.last_ix = ({
+    edge.last_ix = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
+      migrated_value
+    };
+    let segment = match self.segments.font_record_mut(segment_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+    segment.edge_next_ix = Some(first_ix);
+    match self.segments.font_record_mut(u64::from(last_ix)) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    }
+    .edge_next_ix = Some({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
       migrated_value
     });
-    let segment = &mut self.segments[segment_ix];
-    segment.edge_next_ix = Some(first_ix);
-    self.segments[({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(last_ix);
-      migrated_value
-    })]
-    .edge_next_ix = Some(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
-        migrated_value
-      }),
-    );
+
+    Ok(())
   }
 }
 
-/// Flags that define the properties of segments and edges.
-///
-
+#[doc = " Flags that define the properties of segments and edges."]
+#[doc = ""]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct TopoFlags(pub(crate) u8);
 
 impl TopoFlags {
-  /// Regular segment or edge.
+  #[doc = " Regular segment or edge."]
   pub const NORMAL: Self = Self(0);
-  /// Segment or edge has rounded geometry.
+  #[doc = " Segment or edge has rounded geometry."]
   pub const ROUND: Self = Self(1);
-  /// Segment or edge represents a serif.
+  #[doc = " Segment or edge represents a serif."]
   pub const SERIF: Self = Self(2);
-  /// Segment or edge has been successfully processed.
+  #[doc = " Segment or edge has been successfully processed."]
   pub const DONE: Self = Self(4);
-  /// Segment or edge aligns to a neutral blue zone.
+  #[doc = " Segment or edge aligns to a neutral blue zone."]
   pub const NEUTRAL: Self = Self(8);
 }
 
 impl TopoFlags {
-  /// Creates new flags, truncating the given bits to valid values.
-  pub const fn from_bits_truncate(bits: u8) -> Self {
-    Self(bits & 0b1111)
+  #[doc = " Creates new flags, truncating the given bits to valid values."]
+  #[must_use]
+  pub const fn from_bits_truncate(bits: u8) -> Result<Self, Never> {
+    Ok(Self(bits & 0b1111))
   }
 
-  /// Returns the underlying flag bits.
-  pub const fn to_bits(self) -> u8 {
-    self.0
+  #[doc = " Returns the underlying flag bits."]
+  #[must_use]
+  pub const fn to_bits(self) -> Result<u8, Never> {
+    Ok(self.0)
   }
 
-  /// Returns true if `self` contains all flags in `other`.
-  pub const fn contains(self, other: Self) -> bool {
-    (self.0 & other.0) == other.0
+  #[doc = " Returns true if `self` contains all flags in `other`."]
+  #[must_use]
+  pub const fn contains(self, other: Self) -> Result<crate::explicit_answers::Membership, Never> {
+    Ok(match other.0 & !self.0 {
+      0 => crate::explicit_answers::Membership::Included,
+      _ => crate::explicit_answers::Membership::Excluded,
+    })
   }
 
-  /// Returns true if `self` contains any flags in `other`.
-  pub const fn intersects(self, other: Self) -> bool {
-    (self.0 & other.0) != 0
+  #[doc = " Returns true if `self` contains any flags in `other`."]
+  #[must_use]
+  pub const fn intersects(self, other: Self) -> Result<crate::explicit_answers::Overlap, Never> {
+    Ok(match self.0 & other.0 {
+      0 => crate::explicit_answers::Overlap::Disjoint,
+      _ => crate::explicit_answers::Overlap::Overlapping,
+    })
   }
 }
 
@@ -242,277 +296,305 @@ impl core::ops::BitAndAssign for TopoFlags {
   }
 }
 
-/// Sequence of points with a single dominant direction.
-///
-
+#[doc = " Sequence of points with a single dominant direction."]
+#[doc = ""]
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub struct Segment {
-  /// Flags describing the properties of the segment.
+  #[doc = " Flags describing the properties of the segment."]
   pub(crate) flags: TopoFlags,
-  /// Dominant direction of the segment.
+  #[doc = " Dominant direction of the segment."]
   pub(crate) dir: Direction,
-  /// Position of the segment.
+  #[doc = " Position of the segment."]
   pub(crate) pos: i16,
-  /// Deviation from segment position.
+  #[doc = " Deviation from segment position."]
   pub(crate) delta: i16,
-  /// Minimum coordinate of the segment.
+  #[doc = " Minimum coordinate of the segment."]
   pub(crate) min_coord: i16,
-  /// Maximum coordinate of the segment.
+  #[doc = " Maximum coordinate of the segment."]
   pub(crate) max_coord: i16,
-  /// Hinted segment height.
+  #[doc = " Hinted segment height."]
   pub(crate) height: i16,
-  /// Used during stem matching.
+  #[doc = " Used during stem matching."]
   pub(crate) score: i32,
-  /// Used during stem matching.
+  #[doc = " Used during stem matching."]
   pub(crate) len: i32,
-  /// Index of best candidate for a stem link.
+  #[doc = " Index of best candidate for a stem link."]
   pub(crate) link_ix: Option<u16>,
-  /// Index of best candidate for a serif link.
+  #[doc = " Index of best candidate for a serif link."]
   pub(crate) serif_ix: Option<u16>,
-  /// Index of first point in the outline.
+  #[doc = " Index of first point in the outline."]
   pub(crate) first_ix: u16,
-  /// Index of last point in the outline.
+  #[doc = " Index of last point in the outline."]
   pub(crate) last_ix: u16,
-  /// Index of edge that is associated with the segment.
+  #[doc = " Index of edge that is associated with the segment."]
   pub(crate) edge_ix: Option<u16>,
-  /// Index of next segment in edge's segment list.
+  #[doc = " Index of next segment in edge's segment list."]
   pub(crate) edge_next_ix: Option<u16>,
 }
 
 impl Segment {
-  /// Returns flags describing the properties of the segment.
-  pub fn flags(&self) -> TopoFlags {
-    self.flags
+  #[doc = " Returns flags describing the properties of the segment."]
+  #[must_use]
+  pub fn flags(&self) -> Result<TopoFlags, Never> {
+    Ok(self.flags)
   }
 
-  /// Returns the dominant direction of the segment.
-  pub fn direction(&self) -> Direction {
-    self.dir
+  #[doc = " Returns the dominant direction of the segment."]
+  #[must_use]
+  pub fn direction(&self) -> Result<Direction, Never> {
+    Ok(self.dir)
   }
 
-  /// Returns the computed position of the segment.
-  pub fn position(&self) -> i16 {
-    self.pos
+  #[doc = " Returns the computed position of the segment."]
+  #[must_use]
+  pub fn position(&self) -> Result<i16, Never> {
+    Ok(self.pos)
   }
 
-  /// Returns the deviation from the computed position.
-  pub fn delta(&self) -> i16 {
-    self.delta
+  #[doc = " Returns the deviation from the computed position."]
+  #[must_use]
+  pub fn delta(&self) -> Result<i16, Never> {
+    Ok(self.delta)
   }
 
-  /// Returns the minimum coordinate of the segment.
-  pub fn min_coord(&self) -> i16 {
-    self.min_coord
+  #[doc = " Returns the minimum coordinate of the segment."]
+  #[must_use]
+  pub fn min_coord(&self) -> Result<i16, Never> {
+    Ok(self.min_coord)
   }
 
-  /// Returns the maximum coordinate of the segment.
-  pub fn max_coord(&self) -> i16 {
-    self.max_coord
+  #[doc = " Returns the maximum coordinate of the segment."]
+  #[must_use]
+  pub fn max_coord(&self) -> Result<i16, Never> {
+    Ok(self.max_coord)
   }
 
-  /// Returns the hinted height of the segment.
-  pub fn height(&self) -> i16 {
-    self.height
+  #[doc = " Returns the hinted height of the segment."]
+  #[must_use]
+  pub fn height(&self) -> Result<i16, Never> {
+    Ok(self.height)
   }
 
-  /// Returns the computed score of the segment; used during stem matching.
-  pub fn score(&self) -> i32 {
-    self.score
+  #[doc = " Returns the computed score of the segment; used during stem matching."]
+  #[must_use]
+  pub fn score(&self) -> Result<i32, Never> {
+    Ok(self.score)
   }
 
-  /// Returns the computed length of the segment; used during stem matching.
-  pub fn length(&self) -> i32 {
-    self.len
+  #[doc = " Returns the computed length of the segment; used during stem matching."]
+  #[must_use]
+  pub fn length(&self) -> Result<i32, Never> {
+    Ok(self.len)
   }
 
-  /// Returns the index of the best candidate for a stem link.
-  pub fn link_index(&self) -> Option<u16> {
-    self.link_ix
+  #[doc = " Returns the index of the best candidate for a stem link."]
+  #[must_use]
+  pub fn link_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.link_ix)
   }
 
-  /// Returns the index of the best candidate for a serif link.
-  pub fn serif_index(&self) -> Option<u16> {
-    self.serif_ix
+  #[doc = " Returns the index of the best candidate for a serif link."]
+  #[must_use]
+  pub fn serif_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.serif_ix)
   }
 
-  /// Returns the indices of first and last points that define the segment.
-  pub fn point_indices(&self) -> (u16, u16) {
-    (self.first_ix, self.last_ix)
+  #[doc = " Returns the indices of first and last points that define the segment."]
+  #[must_use]
+  pub fn point_indices(&self) -> Result<(u16, u16), Never> {
+    Ok((self.first_ix, self.last_ix))
   }
 
-  /// Returns the index of edge that is associated with the segment.
-  pub fn edge_index(&self) -> Option<u16> {
-    self.edge_ix
+  #[doc = " Returns the index of edge that is associated with the segment."]
+  #[must_use]
+  pub fn edge_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.edge_ix)
   }
 
-  /// Returns the index of next segment in the associated edge's segment
-  /// list.
-  pub fn next_in_edge_index(&self) -> Option<u16> {
-    self.edge_next_ix
+  #[doc = " Returns the index of next segment in the associated edge's segment"]
+  #[doc = " list."]
+  #[must_use]
+  pub fn next_in_edge_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.edge_next_ix)
   }
 }
 
 impl Segment {
-  pub(crate) fn first(&self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.first_ix);
-      migrated_value
-    })
+  #[must_use]
+  pub(crate) fn first(&self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.first_ix);
+
+    Ok(migrated_value)
   }
 
-  pub(crate) fn first_point<'a>(&self, points: &'a [Point]) -> &'a Point {
-    &points[self.first()]
+  #[must_use]
+  pub(crate) fn first_point<'a>(&self, points: &'a [Point]) -> Result<Option<&'a Point>, Never> {
+    let Ok(first_self) = console_core_number_conversion::index({
+      let Ok(explicit_value) = self.first();
+      explicit_value
+    });
+
+    Ok(points.get(first_self))
   }
 
-  pub(crate) fn last(&self) -> usize {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.last_ix);
-      migrated_value
-    })
+  #[must_use]
+  pub(crate) fn last(&self) -> Result<u64, Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.last_ix);
+
+    Ok(migrated_value)
   }
 
-  pub(crate) fn last_point<'a>(&self, points: &'a [Point]) -> &'a Point {
-    &points[self.last()]
+  #[must_use]
+  pub(crate) fn last_point<'a>(&self, points: &'a [Point]) -> Result<Option<&'a Point>, Never> {
+    let Ok(last_self) = console_core_number_conversion::index({
+      let Ok(explicit_value) = self.last();
+      explicit_value
+    });
+
+    Ok(points.get(last_self))
   }
 
-  pub(crate) fn edge<'a>(&self, edges: &'a [Edge]) -> Option<&'a Edge> {
-    (edges.get(self.edge_ix.map(|ix| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-        migrated_value
-      })
-    })?))
+  #[must_use]
+  pub(crate) fn edge<'a>(&self, edges: &'a [Edge]) -> Result<Option<&'a Edge>, Never> {
+    linked(edges, self.edge_ix)
   }
 
-  /// Returns the next segment in this segment's parent edge.
-  pub(crate) fn next_in_edge<'a>(&self, segments: &'a [Segment]) -> Option<&'a Segment> {
-    (segments.get(self.edge_next_ix.map(|ix| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-        migrated_value
-      })
-    })?))
+  #[doc = " Returns the next segment in this segment's parent edge."]
+  #[must_use]
+  pub(crate) fn next_in_edge<'a>(
+    &self,
+    segments: &'a [Segment],
+  ) -> Result<Option<&'a Segment>, Never> {
+    linked(segments, self.edge_next_ix)
   }
 
-  pub(crate) fn link<'a>(&self, segments: &'a [Segment]) -> Option<&'a Segment> {
-    (segments.get(self.link_ix.map(|ix| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-        migrated_value
-      })
-    })?))
+  #[must_use]
+  pub(crate) fn link<'a>(&self, segments: &'a [Segment]) -> Result<Option<&'a Segment>, Never> {
+    linked(segments, self.link_ix)
   }
 }
 
-/// Sequence of segments used for grid-fitting.
-///
-
+#[doc = " Sequence of segments used for grid-fitting."]
+#[doc = ""]
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub struct Edge {
-  /// Original, unscaled position in font units.
+  #[doc = " Original, unscaled position in font units."]
   pub(crate) fpos: i16,
-  /// Original, scaled position.
+  #[doc = " Original, scaled position."]
   pub(crate) opos: i32,
-  /// Current position.
+  #[doc = " Current position."]
   pub(crate) pos: i32,
-  /// Edge flags.
+  #[doc = " Edge flags."]
   pub(crate) flags: TopoFlags,
-  /// Edge direction.
+  #[doc = " Edge direction."]
   pub(crate) dir: Direction,
-  /// Present if this is a blue edge.
+  #[doc = " Present if this is a blue edge."]
   pub(crate) blue_edge: Option<ScaledWidth>,
-  /// Retains which blue zone was selected and whether the overshoot
-  /// position won so recorders can reproduce CVT references later.
+  #[doc = " Retains which blue zone was selected and whether the overshoot"]
+  #[doc = " position won so recorders can reproduce CVT references later."]
   pub(crate) blue_provenance: Option<BlueProvenance>,
-  /// Index of linked edge.
+  #[doc = " Index of linked edge."]
   pub(crate) link_ix: Option<u16>,
-  /// Index of primary edge for serif.
+  #[doc = " Index of primary edge for serif."]
   pub(crate) serif_ix: Option<u16>,
-  /// Used to speed up edge interpolation.
+  #[doc = " Used to speed up edge interpolation."]
   pub(crate) scale: i32,
-  /// Index of first segment in edge.
+  #[doc = " Index of first segment in edge."]
   pub(crate) first_ix: u16,
-  /// Index of last segment in edge.
+  #[doc = " Index of last segment in edge."]
   pub(crate) last_ix: u16,
 }
 
 impl Edge {
-  /// Returns the original unscaled position in font units.
-  pub fn original_position(&self) -> i16 {
-    self.fpos
+  #[doc = " Returns the original unscaled position in font units."]
+  #[must_use]
+  pub fn original_position(&self) -> Result<i16, Never> {
+    Ok(self.fpos)
   }
 
-  /// Returns the original scaled position.
-  pub fn scaled_position(&self) -> i32 {
-    self.opos
+  #[doc = " Returns the original scaled position."]
+  #[must_use]
+  pub fn scaled_position(&self) -> Result<i32, Never> {
+    Ok(self.opos)
   }
 
-  /// Returns the hinted position.
-  pub fn position(&self) -> i32 {
-    self.pos
+  #[doc = " Returns the hinted position."]
+  #[must_use]
+  pub fn position(&self) -> Result<i32, Never> {
+    Ok(self.pos)
   }
 
-  /// Returns flags that define the properties of the edge.
-  pub fn flags(&self) -> TopoFlags {
-    self.flags
+  #[doc = " Returns flags that define the properties of the edge."]
+  #[must_use]
+  pub fn flags(&self) -> Result<TopoFlags, Never> {
+    Ok(self.flags)
   }
 
-  /// Returns the dominant direction of the edge.
-  pub fn direction(&self) -> Direction {
-    self.dir
+  #[doc = " Returns the dominant direction of the edge."]
+  #[must_use]
+  pub fn direction(&self) -> Result<Direction, Never> {
+    Ok(self.dir)
   }
 
-  /// Returns the width of the captured blue zone.
-  pub fn blue_edge(&self) -> Option<ScaledWidth> {
-    self.blue_edge
+  #[doc = " Returns the width of the captured blue zone."]
+  #[must_use]
+  pub fn blue_edge(&self) -> Result<Option<ScaledWidth>, Never> {
+    Ok(self.blue_edge)
   }
 
-  /// Returns which blue zone was selected and whether the overshoot
-  /// position won so recorders can reproduce CVT references later.
-  pub fn blue_provenance(&self) -> Option<BlueProvenance> {
-    self.blue_provenance
+  #[doc = " Returns which blue zone was selected and whether the overshoot"]
+  #[doc = " position won so recorders can reproduce CVT references later."]
+  #[must_use]
+  pub fn blue_provenance(&self) -> Result<Option<BlueProvenance>, Never> {
+    Ok(self.blue_provenance)
   }
 
-  /// Returns the index of the linked edge.
-  pub fn link_index(&self) -> Option<u16> {
-    self.link_ix
+  #[doc = " Returns the index of the linked edge."]
+  #[must_use]
+  pub fn link_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.link_ix)
   }
 
-  /// Returns the index of the associated serif edge.
-  pub fn serif_index(&self) -> Option<u16> {
-    self.serif_ix
+  #[doc = " Returns the index of the associated serif edge."]
+  #[must_use]
+  pub fn serif_index(&self) -> Result<Option<u16>, Never> {
+    Ok(self.serif_ix)
   }
 
-  /// Returns the computed scale factor of the edge.
-  pub fn scale(&self) -> i32 {
-    self.scale
+  #[doc = " Returns the computed scale factor of the edge."]
+  #[must_use]
+  pub fn scale(&self) -> Result<i32, Never> {
+    Ok(self.scale)
   }
 
-  /// Returns the indices of the first and last segments that define the
-  /// edge.
-  ///
-  /// Use [`Segment::next_in_edge_index`] to walk the segment list.
-  pub fn segment_indices(&self) -> (u16, u16) {
-    (self.first_ix, self.last_ix)
+  #[doc = " Returns the indices of the first and last segments that define the"]
+  #[doc = " edge."]
+  #[doc = ""]
+  #[doc = " Use [`Segment::next_in_edge_index`] to walk the segment list."]
+  #[must_use]
+  pub fn segment_indices(&self) -> Result<(u16, u16), Never> {
+    Ok((self.first_ix, self.last_ix))
   }
 }
 
 impl Edge {
-  pub(crate) fn link<'a>(&self, edges: &'a [Edge]) -> Option<&'a Edge> {
-    (edges.get(self.link_ix.map(|ix| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-        migrated_value
-      })
-    })?))
+  #[must_use]
+  pub(crate) fn link<'a>(&self, edges: &'a [Edge]) -> Result<Option<&'a Edge>, Never> {
+    linked(edges, self.link_ix)
   }
 
-  pub(crate) fn serif<'a>(&self, edges: &'a [Edge]) -> Option<&'a Edge> {
-    (edges.get(self.serif_ix.map(|ix| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-        migrated_value
-      })
-    })?))
+  #[must_use]
+  pub(crate) fn serif<'a>(&self, edges: &'a [Edge]) -> Result<Option<&'a Edge>, Never> {
+    linked(edges, self.serif_ix)
+  }
+}
+
+fn linked<T>(items: &[T], slot: Option<u16>) -> Result<Option<&T>, Never> {
+  match slot {
+    Some(raw) => {
+      let Ok(index) = console_core_number_conversion::index(raw);
+      Ok(items.get(index))
+    }
+    None => Ok(None),
   }
 }

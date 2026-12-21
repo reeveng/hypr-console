@@ -28,7 +28,6 @@ fn js_round(value: f64, precision: i32) -> Option<f64> {
     rounded.is_finite().then_some(rounded)
 }
 
-/// Mirrors Mermaid 11.16 `utils.calcLabelPosition` for finite SVG geometry.
 #[must_use]
 pub(super) fn calc_label_position(label_path_points: &[LayoutPoint]) -> Option<LayoutPoint> {
     if label_path_points
@@ -126,7 +125,6 @@ pub(super) fn is_label_coordinate_in_path(point: &LayoutPoint, d_attr: &str) -> 
     sanitized.contains(&rounded_x) || sanitized.contains(&rounded_y)
 }
 
-/// Mermaid 12.1 keeps layout label offsets when paint-time clipping moves the route.
 #[must_use]
 pub(super) fn position_edge_label(
     dagre_anchor: LayoutPoint,
@@ -218,7 +216,7 @@ fn round_decimal_numbers_in_path(d_attr: &str) -> Option<String> {
             }
         };
 
-        cursor += character.len_utf8();
+        match (character.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if changed {
@@ -238,7 +236,7 @@ fn decimal_number_match_end_at(value: &str, start: usize) -> Option<usize> {
         return None;
     }
 
-    let fraction_start = cursor + 1;
+    let fraction_start = cursor.wrapping_add(1);
     cursor = consume_ascii_digits(value, fraction_start);
     (cursor != fraction_start).then_some(cursor)
 }
@@ -246,7 +244,7 @@ fn decimal_number_match_end_at(value: &str, start: usize) -> Option<usize> {
 #[must_use]
 fn consume_ascii_digits(value: &str, mut cursor: usize) -> usize {
     while value.as_bytes().get(cursor).is_some_and(u8::is_ascii_digit) {
-        cursor += 1;
+        cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
     }
 
     cursor

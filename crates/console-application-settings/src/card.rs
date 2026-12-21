@@ -1,9 +1,8 @@
 //! Entry point and tab order for the settings panel.
 
+use crate::platform::{DisplaySettings, General, Linux, Platform};
 use console_application_settings_navigation::Navigation;
 use console_application_settings_navigation::choosing::Settings;
-use console_compositor::HyprctlError;
-use console_compositor::setup::Output;
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_panel_user_interface::card::{Card, Door};
@@ -26,53 +25,16 @@ pub fn door(arguments: &[String]) -> Result<Door, Never> {
 }
 
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
-  card_with_outputs(arguments, || {
-    let Ok(observations) = console_panel_user_interface::before::LocalObservations::new();
-    console_compositor::Effect::run(
-      console_application_settings_display::read_outputs(),
-      &mut (console_compositor::LocalCompositor::default(), observations),
-    )
-  })
+  card_with::<Linux>(arguments)
 }
 
-fn card_with_outputs(
-  arguments: &[String],
-  read: impl Fn() -> Result<Vec<Output>, HyprctlError> + Send + Sync + 'static,
-) -> Result<Card, Never> {
+pub fn card_with<P: Platform>(arguments: &[String]) -> Result<Card, Never> {
   let Ok(card) = Card::supervised::<Settings, _>((), move |looking| {
-    pages(
-      &Navigation {
-        address: looking.clone(),
-        save_workspace: |assignment| {
-          let mut services = (
-            console_compositor::quick_workspace::LocalWorkspace::default(),
-            console_notifications::LocalNotifications::default(),
-          );
-          console_compositor::Effect::run(
-            console_application_settings_general::quick_workspace::save(assignment),
-            &mut services,
-          )
-        },
-        set_home_screen: |shape| {
-          let mut services = (
-            console_compositor::LocalCompositor::default(),
-            console_core_atomic_writes::LocalFiles,
-            console_panel_user_interface::door::send_to_home,
-          );
-
-          match console_compositor::Effect::run(
-            console_application_settings_display::home_set(shape),
-            &mut services,
-          ) {
-            Ok(()) => {}
-            Err(fault) => console_core_logging::warn!("settings-panel: {fault}"),
-          }
-
-          Ok(())
-        },
-      },
-      read,
-    )
+    pages::<P>(&Navigation {
+      address: looking.clone(),
+      save_workspace: P::General::save_workspace,
+      set_home_screen: P::Display::set_grid,
+    })
   });
 
   let Ok(tab) = requested_tab(arguments);
@@ -91,10 +53,7 @@ fn requested_tab(arguments: &[String]) -> Result<Option<std::borrow::Cow<'_, str
   })
 }
 
-fn pages(
-  looking: &Navigation,
-  read_outputs: impl Fn() -> Result<Vec<Output>, HyprctlError> + Send + Sync + 'static,
-) -> Result<Vec<Page>, Never> {
+fn pages<P: Platform>(looking: &Navigation) -> Result<Vec<Page>, Never> {
   let Ok(
     [
       sound,
@@ -113,22 +72,31 @@ fn pages(
     ],
   ) = tabs();
 
-  let Ok(sound_2) = console_application_settings_sound::page(&sound);
-  let Ok(bluetooth_2) = console_application_settings_network::bluetooth_page(&bluetooth, looking);
-  let Ok(wifi_2) = console_application_settings_network::wifi_page(&wifi, looking);
-  let Ok(battery_2) = console_application_settings_battery::page(&battery);
+  let Ok(sound_2) =
+    console_application_settings_sound::page_with::<P::Sound, P::Microphone>(&sound);
+  let Ok(bluetooth_2) = console_application_settings_network::bluetooth_page_with::<P::Bluetooth>(
+    &bluetooth, looking,
+  );
+  let Ok(wifi_2) =
+    console_application_settings_network::wifi_page_with::<P::Wifi>(&wifi, looking);
+  let Ok(battery_2) = console_application_settings_battery::page_with::<P::Battery>(&battery);
 
-  let Ok(notifications_2) = console_application_settings_notifications::page(&notifications);
+  let Ok(notifications_2) =
+    console_application_settings_notifications::page_with::<P::Notifications>(&notifications);
 
-  let Ok(size_2) = console_application_settings_display::page(&size, looking, read_outputs);
-  let Ok(status_bar_page) = console_application_settings_status_bar::page(&status_bar);
-  let Ok(theme_page) = console_application_settings_theme::page(&theme);
-  let Ok(wallpaper_2) = console_application_settings_wallpaper::page(&wallpaper, looking);
-  let Ok(language_2) = console_application_settings_language::page(&language, looking);
-  let Ok(configuration_2) = console_application_settings_general::page(&configuration, looking);
+  let Ok(size_2) = console_application_settings_display::page_with::<P::Display>(&size, looking);
+  let Ok(status_bar_page) =
+    console_application_settings_status_bar::page_with::<P::StatusBar>(&status_bar);
+  let Ok(theme_page) = console_application_settings_theme::page_with::<P::Theme>(&theme);
+  let Ok(wallpaper_2) =
+    console_application_settings_wallpaper::page_with::<P::Wallpaper>(&wallpaper, looking);
+  let Ok(language_2) =
+    console_application_settings_language::page_with::<P::Language>(&language, looking);
+  let Ok(configuration_2) =
+    console_application_settings_general::page_with::<P::General>(&configuration, looking);
 
-  let Ok(books_2) = console_application_settings_books::page(&books);
-  let Ok(security_2) = console_application_settings_security::page(&security);
+  let Ok(books_2) = console_application_settings_books::page_with::<P::Books>(&books);
+  let Ok(security_2) = console_application_settings_security::page_with::<P::Security>(&security);
 
   Ok(vec![
     sound_2,

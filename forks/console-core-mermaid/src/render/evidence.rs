@@ -1,10 +1,5 @@
 pub use merman_render::family::ThemeDiagnostic;
 
-/// Coarse terminal state for one bounded theme-evidence scope.
-///
-/// The renderer keeps mechanism keys, selectors, element receipts, and residual ledgers private.
-/// Callers only need to know whether the scope was fully accounted for and how much bounded
-/// evidence remained outside the portable path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ThemeEvidenceStatus {
@@ -15,7 +10,6 @@ pub enum ThemeEvidenceStatus {
 }
 
 impl ThemeEvidenceStatus {
-    /// Alpha, revision-scoped discovery view for the coarse evidence states exposed by the facade.
     pub const ALL: &'static [Self] = &[
         Self::NotApplicable,
         Self::Verified,
@@ -24,10 +18,6 @@ impl ThemeEvidenceStatus {
     ];
 }
 
-/// Coarse document-level projection of renderer-owned theme evidence.
-///
-/// This is intentionally not a mechanism ledger. It answers whether root and family work was
-/// accounted for while keeping the proof implementation private and free to evolve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThemeEvidenceSummary {
     status: ThemeEvidenceStatus,
@@ -35,6 +25,7 @@ pub struct ThemeEvidenceSummary {
 }
 
 impl ThemeEvidenceSummary {
+    #[must_use]
     const fn new(status: ThemeEvidenceStatus, output_mutated: bool) -> Self {
         Self {
             status,
@@ -42,20 +33,22 @@ impl ThemeEvidenceSummary {
         }
     }
 
+    #[must_use]
     pub const fn status(self) -> ThemeEvidenceStatus {
         self.status
     }
 
+    #[must_use]
     pub const fn output_mutated(self) -> bool {
         self.output_mutated
     }
 
+    #[must_use]
     pub const fn is_verified(self) -> bool {
         matches!(self.status, ThemeEvidenceStatus::Verified) && !self.output_mutated
     }
 
-    /// Returns whether the document either required no theme evidence or verified all required
-    /// evidence without a later output mutation.
+    #[must_use]
     pub const fn is_satisfied(self) -> bool {
         matches!(
             self.status,
@@ -76,10 +69,12 @@ pub(crate) struct ThemeEvidenceScopeProjection {
 }
 
 impl ThemeEvidenceScopeProjection {
+    #[must_use]
     pub(crate) const fn incomplete_count(self) -> usize {
         self.required_count.saturating_sub(self.accounted_count)
     }
 
+    #[must_use]
     pub(crate) const fn is_satisfied(self) -> bool {
         matches!(
             self.status,
@@ -90,7 +85,6 @@ impl ThemeEvidenceScopeProjection {
     }
 }
 
-/// Workspace-only projection used by the non-published theme acceptance harness.
 #[cfg(merman_internal_theme_acceptance)]
 pub(crate) struct ThemeAcceptanceEvidenceProjection<'a> {
     pub(crate) root: ThemeEvidenceScopeProjection,
@@ -113,9 +107,6 @@ struct ThemeAcceptanceEvidenceSnapshot {
     mermaid_compatibility_residual_count: usize,
 }
 
-/// Immutable native font measurement diagnostics from one completed SVG operation.
-///
-/// This snapshot does not retain font services or describe later painting operations.
 #[cfg(feature = "native-fonts")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeFontDiagnostics {
@@ -125,22 +116,15 @@ pub struct NativeFontDiagnostics {
 
 #[cfg(feature = "native-fonts")]
 impl NativeFontDiagnostics {
-    /// Context policy and initially admitted bytes, not a cross-process font fingerprint.
     pub fn identity(&self) -> &str {
         &self.identity
     }
 
-    /// Names and collection indices selected by successful native shaping probes.
     pub fn selected_faces(&self) -> &[String] {
         &self.selected_faces
     }
 }
 
-/// Immutable evidence captured by a completed SVG operation.
-///
-/// The evidence is created only by the renderer after SVG emission/postprocessing succeeds. It
-/// is intentionally a narrow projection: callers can inspect measurement provenance and runtime
-/// identity without gaining access to SVG session services or family layout internals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderEvidence {
     execution_path: super::OperationExecutionPath,
@@ -168,6 +152,7 @@ pub struct RenderEvidence {
 }
 
 impl RenderEvidence {
+    #[must_use]
     pub(super) fn from_family(
         family: merman_render::family::FamilyRenderReport,
         required_capabilities: Vec<merman_render::RenderCapability>,
@@ -242,20 +227,22 @@ impl RenderEvidence {
         self
     }
 
-    /// Native measurement diagnostics frozen at SVG completion, when native fonts were selected.
     #[cfg(feature = "native-fonts")]
     pub fn native_font_diagnostics(&self) -> Option<&NativeFontDiagnostics> {
         self.native_font_diagnostics.as_ref()
     }
 
+    #[must_use]
     pub const fn execution_path(&self) -> super::OperationExecutionPath {
         self.execution_path
     }
 
+    #[must_use]
     pub(super) const fn session(&self) -> &merman_render::environment::RenderSessionReport {
         &self.session
     }
 
+    #[must_use]
     pub(super) fn portability_requirement(
         &self,
     ) -> merman_render::diagram_theme::ThemePortabilityRequirement {
@@ -281,73 +268,81 @@ impl RenderEvidence {
         self.architecture_text_receipt.as_ref()
     }
 
+    #[must_use]
     pub fn measurement_routes(&self) -> &[merman_render::environment::TextMeasurementRoute; 4] {
         self.session().measurement_routes()
     }
 
+    #[must_use]
     pub fn measurement(&self) -> &merman_render::environment::TextMeasurementReport {
         self.session().measurement()
     }
 
+    #[must_use]
     pub fn operation_context(&self) -> &merman_model::runtime::OperationContext {
         self.session().operation_context()
     }
 
+    #[must_use]
     pub const fn unix_millis(&self) -> i64 {
         self.session().unix_millis()
     }
 
+    #[must_use]
     pub const fn local_date(&self) -> merman_model::time::CivilDate {
         self.session().local_date()
     }
 
+    #[must_use]
     pub fn local_time_zone(&self) -> &merman_model::time::LocalTimeZoneProvenance {
         self.session().local_time_zone()
     }
 
+    #[must_use]
     pub fn render_seed(&self) -> std::num::NonZeroU64 {
         self.session().render_seed()
     }
 
+    #[must_use]
     pub const fn layout_work_units(&self) -> usize {
         self.session().layout_work_units()
     }
 
+    #[must_use]
     pub const fn family_id(&self) -> merman_model::family::DiagramFamilyId {
         self.family_id
     }
 
+    #[must_use]
     pub fn theme_recipe_fingerprint(
         &self,
     ) -> Option<merman_render::diagram_theme::ThemeRecipeFingerprint> {
         self.session().theme_recipe_fingerprint()
     }
 
+    #[must_use]
     pub const fn font_catalog_fingerprint(
         &self,
     ) -> merman_render::diagram_theme::FontCatalogFingerprint {
         self.session().font_catalog_fingerprint()
     }
 
-    /// Explanations of unverified theme work, captured from this completed operation.
-    /// An empty list does not replace theme evidence or target admission checks.
+    #[must_use]
     pub fn theme_diagnostics(&self) -> &[ThemeDiagnostic] {
         &self.theme_diagnostics
     }
 
+    #[must_use]
     pub const fn theme_evidence(&self) -> ThemeEvidenceSummary {
         self.theme_evidence
     }
 
-    /// Executed Mermaid palette from the same operation, not a source declaration or certificate.
+    #[must_use]
     pub const fn materialized_theme(&self) -> Option<merman_model::config::MermaidThemeId> {
         self.materialized_theme
     }
 
-    /// Returns the optional render capabilities selected during family preparation.
-    ///
-    /// The production renderer freezes this projection during layout/render preparation. Hosts
-    /// and acceptance code consume it without re-deriving family requirements.
+    #[must_use]
     pub fn required_capabilities(&self) -> &[merman_render::RenderCapability] {
         &self.required_capabilities
     }
@@ -376,6 +371,7 @@ impl RenderEvidence {
     }
 }
 
+#[must_use]
 fn theme_evidence_scopes(
     report: &merman_render::family::FamilyRenderReport,
 ) -> (
@@ -389,19 +385,21 @@ fn theme_evidence_scopes(
     )
 }
 
+#[must_use]
 pub(super) fn theme_evidence_from_summaries(
     root: merman_render::__private::RootEvidenceSummary,
     family: merman_render::__private::FamilyEvidenceSummary,
 ) -> ThemeEvidenceSummary {
-    let (root, family_scope, family) = theme_evidence_scope_projections(root, family);
+    let (root_2, family_scope, family_2) = theme_evidence_scope_projections(root, family);
     summarize_theme_evidence(
-        root,
+        root_2,
         family_scope,
-        family.source_residual_count(),
-        family.mermaid_compatibility_residual_count(),
+        family_2.source_residual_count(),
+        family_2.mermaid_compatibility_residual_count(),
     )
 }
 
+#[must_use]
 fn theme_evidence_scope_projections(
     root: merman_render::__private::RootEvidenceSummary,
     family: merman_render::__private::FamilyEvidenceSummary,
@@ -461,6 +459,7 @@ fn theme_evidence_scope_projections(
     )
 }
 
+#[must_use]
 fn summarize_theme_evidence(
     root: ThemeEvidenceScopeProjection,
     family: ThemeEvidenceScopeProjection,

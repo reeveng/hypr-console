@@ -376,13 +376,13 @@ fn glyph_id_from_ranges<T: CharsetRange>(
       None => {}
     }
 
-    match (::core::primitive::u32::wrapping_add(n_left, 1), &mut gid) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+        (::core::primitive::u32::wrapping_add(n_left, 1), &mut gid);
+      *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
   }
 
@@ -527,13 +527,12 @@ where
 
     match self.gid {
       0 => {
-        match (1, &mut self.gid) {
-          (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-            *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-              *explicit_arithmetic_place,
-              explicit_arithmetic_amount,
-            )
-          }
+        {
+          let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.gid);
+          *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+            *explicit_arithmetic_place,
+            explicit_arithmetic_amount,
+          )
         };
 
         let Ok(value_11) = GlyphId::new(0);
@@ -576,11 +575,10 @@ where
     }
 
     let checked_value = match self.first.checked_add({
-      let checked_value_4 = match gid.checked_sub(self.prev_end) {
+      match gid.checked_sub(self.prev_end) {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
-      };
-      checked_value_4
+      }
     }) {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),

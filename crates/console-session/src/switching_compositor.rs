@@ -4,8 +4,8 @@ use std::io;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
-use console_operating_system_linux::unix_stream::{LocalSocket, connect};
+use console_core_places::Locations;
+use console_operating_system_linux::unix_stream::{Connector, connect};
 
 use crate::Effect;
 
@@ -13,7 +13,7 @@ pub const SOCKET: &str = "CONSOLE_COMPOSITOR_SWITCH";
 pub const REQUEST: &str = "--switch-compositor";
 pub const CONTROL_RECORD: &str = "control";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| {
     let Ok(value) = places.variable(SOCKET);
@@ -21,12 +21,15 @@ pub fn socket<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places
   }
 }
 
-pub fn request() -> io::Result<()> {
-  let Ok(socket) = socket().run(&mut LocalPlaces);
-  let at = socket
-    .ok_or_else(|| io::Error::other("compositor switching is unavailable in this session"))?;
-  let connection = LocalSocket::run(connect(&at))?;
-  drop(connection);
-
-  Ok(())
+#[must_use = "this effect does nothing until it is run"]
+pub fn request<Places: Locations, Sockets: Connector>()
+-> impl Effect<(), io::Error, (Places, Sockets)> {
+  |(places, sockets): &mut (Places, Sockets)| {
+    let Ok(socket) = socket().run(places);
+    let at = socket
+      .ok_or_else(|| io::Error::other("compositor switching is unavailable in this session"))?;
+    let connection = connect(&at).run(sockets)?;
+    drop(connection);
+    Ok(())
+  }
 }

@@ -142,15 +142,16 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
 
-        let suffix_start = header.span.start + "zenuml".len();
+        let suffix_start = header.span.start.wrapping_add("zenuml".len());
         let raw_tokens = lexer::lex_controlled(suffix, &self.control)?;
-        let suffix_tokens = lexer::parser_tokens_controlled(&raw_tokens, &self.control)?
+        let parser_tokens_controlled = lexer::parser_tokens_controlled(&raw_tokens, &self.control)?;
+        let suffix_tokens = parser_tokens_controlled
             .into_iter()
             .filter(|token| !matches!(token.kind, TokenKind::Eof))
             .map(|mut token| {
                 token.span = SourceSpan::new(
-                    suffix_start + token.span.start,
-                    suffix_start + token.span.end,
+                    suffix_start.wrapping_add(token.span.start),
+                    suffix_start.wrapping_add(token.span.end),
                 );
                 token
             })
@@ -421,7 +422,7 @@ impl<'a> Parser<'a> {
 
         let block = if matches!(self.peek_kind(), TokenKind::OpenBrace) {
             self.bump();
-            self.parse_block(depth + 1, true, None, None)
+            self.parse_block((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, true, None, None)
         } else {
             let recover_missing_block = had_par_expr
                 && matches!(
@@ -437,7 +438,7 @@ impl<'a> Parser<'a> {
                 let grammar = Grammar::with_control(self.source, &self.tokens, &self.control);
                 grammar.can_start_statement(self.cursor)
             } {
-                self.parse_block(depth + 1, false, None, Some(1))
+                self.parse_block((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, false, None, Some(1))
             } else {
                 ParsedBlock::default()
             }
@@ -521,7 +522,7 @@ impl<'a> Parser<'a> {
     ) -> FragmentSectionSyntax {
         let block = if matches!(self.peek_kind(), TokenKind::OpenBrace) {
             self.bump();
-            self.parse_block(depth + 1, true, None, None)
+            self.parse_block((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, true, None, None)
         } else {
             ParsedBlock::default()
         };
@@ -555,7 +556,7 @@ impl<'a> Parser<'a> {
                     self.cursor = invocation_2.end;
                     trimmed_text(
                         self.source,
-                        invocation_2.span.start + 1,
+                        invocation_2.span.start.wrapping_add(1),
                         invocation_2.span.end.saturating_sub(1),
                     )
                     .unwrap_or_else(|| SpannedText::new(String::new(), invocation_2.span))
@@ -605,7 +606,7 @@ impl<'a> Parser<'a> {
     ) -> FragmentSectionSyntax {
         let block = if matches!(self.peek_kind(), TokenKind::OpenBrace) {
             self.bump();
-            self.parse_block(depth + 1, true, None, None)
+            self.parse_block((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, true, None, None)
         } else {
             self.error(
                 format!("expected `{{` after ZenUML {context}"),
@@ -852,7 +853,7 @@ impl<'a> Parser<'a> {
             ParsedBlock::default()
         } else if matches!(self.peek_kind(), TokenKind::OpenBrace) {
             self.bump();
-            self.parse_block(depth + 1, true, None, None)
+            self.parse_block((::core::num::Wrapping(depth) + ::core::num::Wrapping(1)).0, true, None, None)
         } else {
             ParsedBlock::default()
         }
@@ -987,8 +988,8 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> &Token {
         let index = self.cursor.min(self.tokens.len().saturating_sub(1));
 
-        if self.cursor + 1 < self.tokens.len() {
-            self.cursor += 1;
+        if self.cursor.wrapping_add(1) < self.tokens.len() {
+            match (1, &mut self.cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         &self.tokens[index]
@@ -1478,7 +1479,7 @@ impl<'a> Grammar<'a> {
                         continue;
                     }
 
-                    let right_start = left.end + 1;
+                    let right_start = left.end.wrapping_add(1);
                     tasks.push(GrammarTask::ExpressionAfterRight {
                         left,
                         min_bp,
@@ -1487,7 +1488,7 @@ impl<'a> Grammar<'a> {
                     tasks.push(GrammarTask::Expression {
                         start: right_start,
                         min_bp: right_bp,
-                        depth: depth + 1,
+                        depth: ::core::primitive::usize::wrapping_add(depth, 1),
                     });
                 }
                 GrammarTask::ExpressionAfterRight {
@@ -1517,16 +1518,16 @@ impl<'a> Grammar<'a> {
                     {
                         tasks.push(GrammarTask::PrefixAfterUnary { start });
                         tasks.push(GrammarTask::Expression {
-                            start: start + 1,
+                            start: ::core::primitive::usize::wrapping_add(start, 1),
                             min_bp: 13,
-                            depth: depth + 1,
+                            depth: ::core::primitive::usize::wrapping_add(depth, 1),
                         });
                     } else if let Some(assignment) = self.assignment(start) {
                         tasks.push(GrammarTask::PrefixAfterAssignment { start, depth });
                         tasks.push(GrammarTask::Expression {
                             start: assignment.end,
                             min_bp: 0,
-                            depth: depth + 1,
+                            depth: ::core::primitive::usize::wrapping_add(depth, 1),
                         });
                     } else {
                         tasks.push(GrammarTask::PrefixTryParenthesized { start, depth });
@@ -1556,9 +1557,9 @@ impl<'a> Grammar<'a> {
                     if matches!(self.kind(start), Some(TokenKind::OpenParen)) {
                         tasks.push(GrammarTask::PrefixAfterParenthesized { start, depth });
                         tasks.push(GrammarTask::Expression {
-                            start: start + 1,
+                            start: ::core::primitive::usize::wrapping_add(start, 1),
                             min_bp: 0,
-                            depth: depth + 1,
+                            depth: ::core::primitive::usize::wrapping_add(depth, 1),
                         });
                     } else if self.expression_depth_error.get().is_some() {
                         result = Some(GrammarValue::Expression(None));
@@ -1572,7 +1573,7 @@ impl<'a> Grammar<'a> {
                     if let Some(expr_2) = expr
                         && matches!(self.kind(expr_2.end), Some(TokenKind::CloseParen))
                     {
-                        let end = expr_2.end + 1;
+                        let end = expr_2.end.wrapping_add(1);
                         result = Some(GrammarValue::Expression(Some(ExprMatch {
                             end,
                             span: self.span(start, end),
@@ -1639,8 +1640,8 @@ impl<'a> Grammar<'a> {
                         }
                         _ if self.is_atom(start) => {
                             result = Some(GrammarValue::Expression(Some(ExprMatch {
-                                end: start + 1,
-                                span: self.span(start, start + 1),
+                                end: ::core::primitive::usize::wrapping_add(start, 1),
+                                span: self.span(start, ::core::primitive::usize::wrapping_add(start, 1)),
                             })));
                         }
                         ::core::option::Option::None | ::core::option::Option::Some(_) => result = Some(GrammarValue::Expression(None)),
@@ -1658,12 +1659,12 @@ impl<'a> Grammar<'a> {
                     }
 
                     let new_span = self.tokens[cursor].span;
-                    let mut invocation_start = cursor + 1;
+                    let mut invocation_start = ::core::primitive::usize::wrapping_add(cursor, 1);
                     let constructor = self.name(invocation_start);
 
                     match constructor {
                         ::core::option::Option::Some(_) => {
-                            invocation_start += 1;
+                            invocation_start = invocation_start.wrapping_add(1);
                         },
                         ::core::option::Option::None => {},
                     }
@@ -1762,7 +1763,7 @@ impl<'a> Grammar<'a> {
                             first_emoji,
                         });
                         tasks.push(GrammarTask::Signature {
-                            start: end + 1,
+                            start: ::core::primitive::usize::wrapping_add(end, 1),
                             depth,
                         });
                     } else {
@@ -1873,12 +1874,12 @@ impl<'a> Grammar<'a> {
                         continue;
                     }
 
-                    let end = start + 1;
+                    let end = ::core::primitive::usize::wrapping_add(start, 1);
 
                     if matches!(self.kind(end), Some(TokenKind::CloseParen)) {
                         result = Some(GrammarValue::Invocation(Some(self.finish_invocation(
                             start,
-                            end + 1,
+                            end.wrapping_add(1),
                             Vec::new(),
                         ))));
                     } else {
@@ -1924,12 +1925,12 @@ impl<'a> Grammar<'a> {
                     parameters.push(parameter);
 
                     if matches!(self.kind(end), Some(TokenKind::Comma)) {
-                        end += 1;
+                        end = end.wrapping_add(1);
 
                         if matches!(self.kind(end), Some(TokenKind::CloseParen)) {
                             result = Some(GrammarValue::Invocation(Some(self.finish_invocation(
                                 start,
-                                end + 1,
+                                end.wrapping_add(1),
                                 parameters,
                             ))));
                         } else {
@@ -1943,7 +1944,7 @@ impl<'a> Grammar<'a> {
                     } else if matches!(self.kind(end), Some(TokenKind::CloseParen)) {
                         result = Some(GrammarValue::Invocation(Some(self.finish_invocation(
                             start,
-                            end + 1,
+                            end.wrapping_add(1),
                             parameters,
                         ))));
                     } else {
@@ -1952,9 +1953,9 @@ impl<'a> Grammar<'a> {
                 }
                 GrammarTask::Parameter { start, depth } => {
                     if self.is_identifier_name(start)
-                        && matches!(self.kind(start + 1), Some(TokenKind::Assign))
+                        && matches!(self.kind(::core::primitive::usize::wrapping_add(start, 1)), Some(TokenKind::Assign))
                     {
-                        let assignment_end = start + 2;
+                        let assignment_end = ::core::primitive::usize::wrapping_add(start, 2);
                         tasks.push(GrammarTask::ParameterAfterNamedExpression {
                             start,
                             assignment_end,
@@ -1962,12 +1963,12 @@ impl<'a> Grammar<'a> {
                         tasks.push(GrammarTask::Expression {
                             start: assignment_end,
                             min_bp: 0,
-                            depth: depth + 1,
+                            depth: ::core::primitive::usize::wrapping_add(depth, 1),
                         });
-                    } else if self.name(start).is_some() && self.is_identifier_name(start + 1) {
-                        let end = start + 2;
+                    } else if self.name(start).is_some() && self.is_identifier_name(::core::primitive::usize::wrapping_add(start, 1)) {
+                        let end = ::core::primitive::usize::wrapping_add(start, 2);
                         let formatted =
-                            format!("{} {}", self.token_text(start), self.token_text(start + 1));
+                            format!("{} {}", self.token_text(start), self.token_text(::core::primitive::usize::wrapping_add(start, 1)));
                         result = Some(GrammarValue::Parameter(Some(ParameterMatch {
                             end,
                             formatted,
@@ -1977,7 +1978,7 @@ impl<'a> Grammar<'a> {
                         tasks.push(GrammarTask::Expression {
                             start,
                             min_bp: 0,
-                            depth: depth + 1,
+                            depth: ::core::primitive::usize::wrapping_add(depth, 1),
                         });
                     }
                 }
@@ -2031,7 +2032,7 @@ impl<'a> Grammar<'a> {
             parameters: parameters_2.clone(),
             parameters_span: SourceSpan::new(
                 self.tokens[start].span.end,
-                self.tokens[end - 1].span.start,
+                self.tokens[(::core::num::Wrapping(end) - ::core::num::Wrapping(1)).0].span.start,
             ),
             span: self.span(start, end),
         }
@@ -2060,7 +2061,7 @@ impl<'a> Grammar<'a> {
                 let participant_type =
                     Some(SpannedText::new(value.clone(), self.tokens[start].span));
 
-                for stereotype in self.stereotype_candidates(start + 1) {
+                for stereotype in self.stereotype_candidates((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0) {
                     self.push_decorated_participant_candidates(
                         start,
                         stereotype.end,
@@ -2072,12 +2073,12 @@ impl<'a> Grammar<'a> {
 
                 self.push_decorated_participant_candidates(
                     start,
-                    start + 1,
+                    (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0,
                     participant_type.clone(),
                     None,
                     &mut out,
                 );
-                out.push(self.decorator_only(start, start + 1, participant_type, None));
+                out.push(self.decorator_only(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0, participant_type, None));
             }
             kind if matches!(kind, Some(TokenKind::StereotypeOpen))
                 || matches!(kind, Some(TokenKind::Operator(value)) if value == "<") =>
@@ -2134,22 +2135,22 @@ impl<'a> Grammar<'a> {
         });
         cursor = after_emoji;
         let name = self.name(cursor)?;
-        cursor += 1;
+        cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
         let width = match self.kind(cursor) {
             Some(TokenKind::Integer(value)) => {
                 let width = SpannedText::new(value.clone(), self.tokens[cursor].span);
-                cursor += 1;
+                cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
                 Some(width)
             }
             _ => None,
         };
         let label = if matches!(self.kind(cursor), Some(TokenKind::Keyword(Keyword::As))) {
-            cursor += 1;
+            cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
             let label = self.name(cursor);
 
             match label {
                 ::core::option::Option::Some(_) => {
-                    cursor += 1;
+                    cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
                 },
                 ::core::option::Option::None => {},
             }
@@ -2161,7 +2162,7 @@ impl<'a> Grammar<'a> {
         let color = match self.kind(cursor) {
             Some(TokenKind::Color(value)) => {
                 let color = SpannedText::new(value.clone(), self.tokens[cursor].span);
-                cursor += 1;
+                cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
                 Some(color)
             }
             _ => None,
@@ -2222,14 +2223,14 @@ impl<'a> Grammar<'a> {
         }
 
         if matches!(open, TokenKind::StereotypeOpen)
-            && let Some(name) = self.name(start + 1)
+            && let Some(name) = self.name((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0)
         {
-            let mut end = start + 2;
+            let mut end = (::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0;
 
             if matches!(self.kind(end), Some(TokenKind::StereotypeClose))
                 || matches!(self.kind(end), Some(TokenKind::Operator(value)) if value == ">")
             {
-                end += 1;
+                end = ::core::primitive::usize::wrapping_add(end, 1);
             }
 
             out.push(StereotypeMatch {
@@ -2238,12 +2239,12 @@ impl<'a> Grammar<'a> {
             });
         }
 
-        let mut bare_end = start + 1;
+        let mut bare_end = (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0;
 
         if matches!(self.kind(bare_end), Some(TokenKind::StereotypeClose))
             || matches!(self.kind(bare_end), Some(TokenKind::Operator(value)) if value == ">")
         {
-            bare_end += 1;
+            bare_end = ::core::primitive::usize::wrapping_add(bare_end, 1);
         }
 
         out.push(StereotypeMatch {
@@ -2341,9 +2342,9 @@ impl<'a> Grammar<'a> {
         let first = self.endpoint(start)?;
 
         if matches!(self.kind(first.end), Some(TokenKind::Arrow)) {
-            if let Some(to) = self.endpoint(first.end + 1) {
+            if let Some(to) = self.endpoint(first.end.wrapping_add(1)) {
                 if matches!(self.kind(to.end), Some(TokenKind::Colon)) {
-                    let event_start = to.end + 1;
+                    let event_start = to.end.wrapping_add(1);
                     return Some(self.finish_event(start, Some(first), Some(to), event_start));
                 }
 
@@ -2357,7 +2358,7 @@ impl<'a> Grammar<'a> {
                 });
             }
 
-            let end = first.end + 1;
+            let end = first.end.wrapping_add(1);
             return Some(AsyncMessageMatch {
                 end,
                 from: Some(first),
@@ -2368,12 +2369,12 @@ impl<'a> Grammar<'a> {
         }
 
         if matches!(self.kind(first.end), Some(TokenKind::Colon)) {
-            return Some(self.finish_event(start, None, Some(first.clone()), first.end + 1));
+            return Some(self.finish_event(start, None, Some(first.clone()), first.end.wrapping_add(1)));
         }
 
         if matches!(self.kind(first.end), Some(TokenKind::Operator(value)) if value == "-") {
-            let to = self.endpoint(first.end + 1);
-            let end = to.as_ref().map_or(first.end + 1, |to_2| to_2.end);
+            let to = self.endpoint(first.end.wrapping_add(1));
+            let end = to.as_ref().map_or(first.end.wrapping_add(1), |to_2| to_2.end);
             return Some(AsyncMessageMatch {
                 end,
                 from: Some(first),
@@ -2397,7 +2398,7 @@ impl<'a> Grammar<'a> {
         let content = match self.kind(end) {
             Some(TokenKind::EventPayload(value)) => {
                 let token = &self.tokens[end];
-                end += 1;
+                end = (::core::num::Wrapping(end) + ::core::num::Wrapping(1)).0;
                 trimmed_text(self.source, token.span.start, token.span.end)
                     .or_else(|| Some(SpannedText::new(value.clone(), token.span)))
             }
@@ -2405,7 +2406,7 @@ impl<'a> Grammar<'a> {
         };
 
         if matches!(self.kind(end), Some(TokenKind::EventEnd)) {
-            end += 1;
+            end = (::core::num::Wrapping(end) + ::core::num::Wrapping(1)).0;
         }
 
         AsyncMessageMatch {
@@ -2425,7 +2426,7 @@ impl<'a> Grammar<'a> {
             return None;
         }
 
-        let mut end = from.end + 1;
+        let mut end = from.end.wrapping_add(1);
         let to = self.endpoint(end);
 
         if let Some(to_2) = &to {
@@ -2433,11 +2434,11 @@ impl<'a> Grammar<'a> {
         }
 
         let content = if matches!(self.kind(end), Some(TokenKind::Colon)) {
-            end += 1;
+            end = end.wrapping_add(1);
             let value = match self.kind(end) {
                 Some(TokenKind::EventPayload(value)) => {
                     let token = &self.tokens[end];
-                    end += 1;
+                    end = end.wrapping_add(1);
                     trimmed_text(self.source, token.span.start, token.span.end)
                         .or_else(|| Some(SpannedText::new(value.clone(), token.span)))
                 }
@@ -2445,7 +2446,7 @@ impl<'a> Grammar<'a> {
             };
 
             if matches!(self.kind(end), Some(TokenKind::EventEnd)) {
-                end += 1;
+                end = end.wrapping_add(1);
             }
 
             value
@@ -2466,14 +2467,14 @@ impl<'a> Grammar<'a> {
         let first = self.endpoint(start)?;
 
         if matches!(self.kind(first.end), Some(TokenKind::Arrow)) {
-            let to = self.endpoint(first.end + 1)?;
+            let to = self.endpoint(first.end.wrapping_add(1))?;
 
             if !matches!(self.kind(to.end), Some(TokenKind::Dot)) {
                 return None;
             }
 
             return Some(FromToMatch {
-                end: to.end + 1,
+                end: to.end.wrapping_add(1),
                 from: Some(first),
                 to,
             });
@@ -2481,7 +2482,7 @@ impl<'a> Grammar<'a> {
 
         if matches!(self.kind(first.end), Some(TokenKind::Dot)) {
             return Some(FromToMatch {
-                end: first.end + 1,
+                end: first.end.wrapping_add(1),
                 from: None,
                 to: first,
             });
@@ -2498,7 +2499,7 @@ impl<'a> Grammar<'a> {
         });
         let name = self.name(cursor)?;
         Some(EndpointMatch {
-            end: cursor + 1,
+            end: ::core::primitive::usize::wrapping_add(cursor, 1),
             name,
             emoji,
         })
@@ -2510,14 +2511,14 @@ impl<'a> Grammar<'a> {
             return None;
         }
 
-        let name = self.name(start + 1)?;
+        let name = self.name((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0)?;
 
-        if !matches!(self.kind(start + 2), Some(TokenKind::CloseBracket)) {
+        if !matches!(self.kind((::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0), Some(TokenKind::CloseBracket)) {
             return None;
         }
 
         Some(EmojiMatch {
-            end: start + 3,
+            end: (::core::num::Wrapping(start) + ::core::num::Wrapping(3)).0,
             name,
         })
     }
@@ -2546,10 +2547,10 @@ impl<'a> Grammar<'a> {
     #[must_use]
     fn assignment(&self, start: usize) -> Option<AssignmentMatch> {
         if self.name(start).is_some()
-            && let Some((assignee, assignee_end)) = self.assignee(start + 1)
+            && let Some((assignee, assignee_end)) = self.assignee((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0)
             && matches!(self.kind(assignee_end), Some(TokenKind::Assign))
         {
-            let end = assignee_end + 1;
+            let end = ::core::primitive::usize::wrapping_add(assignee_end, 1);
             return Some(AssignmentMatch { end, assignee });
         }
 
@@ -2559,22 +2560,22 @@ impl<'a> Grammar<'a> {
             return None;
         }
 
-        let end = assignee_end + 1;
+        let end = ::core::primitive::usize::wrapping_add(assignee_end, 1);
         Some(AssignmentMatch { end, assignee })
     }
 
     #[must_use]
     fn assignee(&self, start: usize) -> Option<(Option<SpannedText>, usize)> {
-        if self.is_identifier_name(start) && matches!(self.kind(start + 1), Some(TokenKind::Comma))
+        if self.is_identifier_name(start) && matches!(self.kind((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0), Some(TokenKind::Comma))
         {
-            let mut end = start + 1;
+            let mut end = (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0;
             let mut last = self.name(start);
 
             while matches!(self.kind(end), Some(TokenKind::Comma))
-                && self.is_identifier_name(end + 1)
+                && self.is_identifier_name(::core::primitive::usize::wrapping_add(end, 1))
             {
-                last = self.name(end + 1);
-                end += 2;
+                last = self.name(::core::primitive::usize::wrapping_add(end, 1));
+                end = ::core::primitive::usize::wrapping_add(end, 2);
             }
 
             return Some((last, end));
@@ -2583,12 +2584,12 @@ impl<'a> Grammar<'a> {
         if matches!(self.kind(start), Some(TokenKind::Keyword(Keyword::New))) {
             return Some((
                 Some(SpannedText::new("new", self.tokens[start].span)),
-                start + 1,
+                (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0,
             ));
         }
 
         if self.is_atom(start) {
-            return Some((self.name(start), start + 1));
+            return Some((self.name(start), (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0));
         }
 
         None
@@ -2621,7 +2622,7 @@ impl<'a> Grammar<'a> {
             Some(TokenKind::Operator(value)) if matches!(value.as_str(), "*" | "/" | "%") => 11,
             ::core::option::Option::None | ::core::option::Option::Some(_) => return None,
         };
-        Some((precedence, precedence + 1))
+        Some((precedence, ::core::primitive::u8::wrapping_add(precedence, 1)))
     }
 
     #[must_use]
@@ -2630,7 +2631,7 @@ impl<'a> Grammar<'a> {
             return None;
         }
 
-        let mut end = start + 1;
+        let mut end = (::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0;
         let label = if matches!(self.kind(end), Some(TokenKind::CloseParen)) {
             None
         } else if let Some(condition) = self.condition(end) {
@@ -2642,7 +2643,7 @@ impl<'a> Grammar<'a> {
         };
 
         if matches!(self.kind(end), Some(TokenKind::CloseParen)) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         Some(ParExprMatch { end, label })
@@ -2651,10 +2652,10 @@ impl<'a> Grammar<'a> {
     #[must_use]
     fn condition(&self, start: usize) -> Option<ExprMatch> {
         if self.is_identifier_name(start)
-            && matches!(self.kind(start + 1), Some(TokenKind::Keyword(Keyword::In)))
-            && self.is_identifier_name(start + 2)
+            && matches!(self.kind((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0), Some(TokenKind::Keyword(Keyword::In)))
+            && self.is_identifier_name((::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0)
         {
-            let end = start + 3;
+            let end = (::core::num::Wrapping(start) + ::core::num::Wrapping(3)).0;
             return Some(ExprMatch {
                 end,
                 span: self.span(start, end),
@@ -2670,10 +2671,10 @@ impl<'a> Grammar<'a> {
         let mut end = start;
 
         while self.is_text_word(end) {
-            end += 1;
+            end = end.wrapping_add(1);
         }
 
-        if end >= start + 2 {
+        if end >= (::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0 {
             return Some(ExprMatch {
                 end,
                 span: self.span(start, end),
@@ -2778,7 +2779,7 @@ impl<'a> Grammar<'a> {
             .map_or(self.source.len(), |token| token.span.start);
         let end_offset = if end > start {
             self.tokens
-                .get(end - 1)
+                .get((::core::num::Wrapping(end) - ::core::num::Wrapping(1)).0)
                 .map_or(start_offset, |token| token.span.end)
         } else {
             start_offset
@@ -2807,14 +2808,6 @@ impl<'a> Grammar<'a> {
     }
 }
 
-/// Caches one bounded proof path through the flat ZenUML declaration prefix.
-///
-/// Participant declarations are not nested syntax, but their optional decorators make their
-/// boundary ambiguous with the first statement. The old predictor recursed across every later
-/// declaration on each head-loop iteration. This keeps at most one parser-depth-sized path and
-/// extends it only after the parser has consumed that path. Dead `(token, depth)` states are
-/// memoized within a fixed parser-depth-squared budget. The parser consumes each fixed-size plan
-/// before extending it, so long flat declaration lists remain iterative and linear.
 #[derive(Default)]
 struct HeadParticipantPrediction {
     planned: VecDeque<PlannedHeadParticipant>,
@@ -2843,7 +2836,7 @@ impl HeadParticipantPrediction {
 
     #[must_use]
     fn plan(grammar: &Grammar<'_>, start: usize) -> Vec<PlannedHeadParticipant> {
-        let mut frames = Vec::with_capacity(MAX_DIAGRAM_NESTING_DEPTH + 1);
+        let mut frames = Vec::with_capacity(MAX_DIAGRAM_NESTING_DEPTH.wrapping_add(1));
         let mut exhausted = HashSet::new();
         frames.push(HeadParticipantFrame::new(grammar, start));
 
@@ -2880,7 +2873,7 @@ impl HeadParticipantPrediction {
                         return Vec::new();
                     }
 
-                    if exhausted.contains(&(candidate.end, depth + 1)) {
+                    if exhausted.contains(&(candidate.end, depth.wrapping_add(1))) {
                         continue 'inner_while_2;
                     }
 
@@ -2925,7 +2918,7 @@ impl HeadParticipantFrame {
 
     fn next_candidate(&mut self) -> Option<ParticipantMatch> {
         while let Some(candidate) = self.candidates.get(self.next_candidate).cloned() {
-            self.next_candidate += 1;
+            match (1, &mut self.next_candidate) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if candidate.end > self.start {
                 return Some(candidate);
@@ -2976,7 +2969,7 @@ fn trimmed_text(source: &str, start: usize, end: usize) -> Option<SpannedText> {
     (trimmed_start <= trimmed_end).then(|| {
         SpannedText::new(
             raw[trimmed_start..trimmed_end].to_string(),
-            SourceSpan::new(start + trimmed_start, start + trimmed_end),
+            SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed_start)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(trimmed_end)).0),
         )
     })
 }

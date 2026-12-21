@@ -1,3 +1,6 @@
+use crate::explicit_answers::{Flag, GlyphMatch, PossibleMember, Presence, UpperBound};
+use console_core_font_reading::array::FontSlice;
+
 use crate::hb::buffer::GlyphInfo;
 use crate::hb::ot::{CoverageInfo, coverage_index, coverage_index_cached};
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
@@ -11,115 +14,146 @@ use alloc::boxed::Box;
 use console_core_font_reading::tables::gsub::{Ligature, LigatureSet, LigatureSubstFormat1};
 use console_core_font_reading::types::GlyphId;
 
-const MAX_LIGATURE_CACHE_WORK: usize = 16_384;
+const MAX_LIGATURE_CACHE_WORK: u64 = 16_384;
 
 impl WouldApply for Ligature<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
+  fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
     let Ok(components) = self.component_glyph_ids();
-    ctx.glyphs.len() == components.len() + 1
-      && components
-        .iter()
-        .map(|comp| {
-          GlyphId::from(
-            ({
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    GlyphMatch::from(
+      fixed_index == {
+        let Ok(length) = console_core_number_conversion::fixed_index(components.len());
+        length
+      }
+      .wrapping_add(1)
+        && components
+          .iter()
+          .map(|comp| {
+            GlyphId::from({
               let Ok(value) = comp.get();
               value
-            }),
-          )
-        })
-        .enumerate()
-        .all(|(i, comp)| ctx.glyphs[i + 1] == comp)
+            })
+          })
+          .enumerate()
+          .all(|(i, comp)| {
+            *match ctx.glyphs.get({
+              let Ok(position) = console_core_number_conversion::index(u64::wrapping_add(
+                {
+                  let Ok(converted) = console_core_number_conversion::fixed_index(i);
+                  converted
+                },
+                1,
+              ));
+              position
+            }) {
+              Some(item) => item,
+              None => return false,
+            } == comp
+          }),
+    )
   }
 }
 
 impl Apply for Ligature<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> Result<Option<()>, console_core_never::Never> {
     let Ok(components) = self.component_glyph_ids();
-    match components.is_empty() {
-      true => {
+
+    Ok(match components {
+      [] => {
         let Ok(ligature_glyph) = self.ligature_glyph();
-        ctx.replace_glyph(ligature_glyph.into());
+        let Ok(()) = ctx.replace_glyph(
+          <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+            ::console_core_font_reading::types::GlyphId16,
+          >>::from(ligature_glyph),
+        );
         Some(())
       }
-      false => {
+      [_, ..] => {
         let f = |info: &mut GlyphInfo, index| {
-          let value = ({
-            let Ok(value) = ({
-              let Ok(value) = components
-                .get(
-                  ({
-                    let Ok(migrated_value) = console_core_number_conversion::wrapped_index(index);
-                    migrated_value
-                  }),
-                )
-                .unwrap()
-                .get();
-              value
-            })
-            .to_u32();
+          let Ok(value) = ({
+            let Ok(value) = match components.font_record(u64::from(index)) {
+              Ok(component) => component.get(),
+              Err(_out_of_bounds) => return false,
+            };
             value
-          });
-          match_glyph(info, (value))
+          })
+          .to_u32();
+
+          matches!(
+            {
+              let Ok(explicit_value) = match_glyph(info, value);
+              explicit_value
+            },
+            GlyphMatch::Matched
+          )
         };
 
         let mut match_end = 0;
         let mut total_component_count = 0;
 
-        match !match_input(
-          ctx,
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u16>(components.len());
-            migrated_value
-          }),
-          f,
-          &mut match_end,
-          Some(&mut total_component_count),
-        ) {
-          true => {
-            ctx
-              .buffer
-              .unsafe_to_concat(Some(ctx.buffer.idx), Some(match_end));
-            return None;
+        {
+          let Ok(explicit_value) = match_input(
+            ctx,
+            {
+              let Ok(fixed_index) = console_core_number_conversion::fixed_index(components.len());
+              let Ok(migrated_value) =
+                console_core_number_conversion::wrapped::<_, u16>(fixed_index);
+              migrated_value
+            },
+            f,
+            &mut match_end,
+            Some(&mut total_component_count),
+          );
+
+          match explicit_value {
+            GlyphMatch::Mismatched => {
+              let Ok(()) = ctx
+                .buffer
+                .unsafe_to_concat(Some(ctx.buffer.idx), Some(match_end));
+              return Ok(None);
+            }
+            GlyphMatch::Matched => {}
           }
-          false => {}
         }
-        let count = components.len() + 1;
-        ligate_input(
-          ({
-            let explicit_value = ({
-              let explicit_value = ctx;
-              explicit_value
-            });
-            explicit_value
-          }),
-          count,
-          match_end,
+
+        let Ok(fixed_index) = console_core_number_conversion::fixed_index(components.len());
+        let count = fixed_index.wrapping_add(1);
+        let Ok(()) = ligate_input(
+          ctx,
+          crate::arguments::LigatureInput { count, match_end },
           total_component_count,
-          ({
+          <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+            ::console_core_font_reading::types::GlyphId16,
+          >>::from({
             let Ok(value) = self.ligature_glyph();
             value
-          })
-          .into(),
+          }),
         );
         Some(())
       }
-    }
+    })
   }
 }
 
 impl WouldApply for LigatureSet<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    ({
-      let value = ({
-        let Ok(array) = self.ligatures();
-        let Ok(items) = array.iter();
-        items
-      });
-      value
-    })
-    .filter_map(Result::ok)
-    .any(|lig| lig.would_apply(ctx))
+  fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
+    GlyphMatch::from(
+      ({
+        let value = {
+          let Ok(array) = self.ligatures();
+          let Ok(items) = array.iter();
+          items
+        };
+        value
+      })
+      .filter_map(Result::ok)
+      .any(|lig| lig.would_apply(ctx) == GlyphMatch::Matched),
+    )
   }
 }
 
@@ -129,131 +163,161 @@ pub trait ApplyLigatureSet {
 
 impl ApplyLigatureSet for LigatureSet<'_> {
   fn apply(&self, ctx: &mut hb_ot_apply_context_t, seconds: &hb_set_digest_t) -> Option<()> {
-    let mut second = ({
-      let Ok(value) = GlyphId::new(u32::MAX);
-      value
-    });
+    let Ok(mut second) = GlyphId::new(u32::MAX);
     let mut unsafe_to = 0;
     let Ok(ligatures) = self.ligatures();
-    let slow_path = if ({
-      let Ok(value) = ligatures.len();
-      value
-    }) <= 1
-    {
-      true
-    } else {
-      let mut iter = skipping_iterator_t::with_match_fn(ctx, true, Some(match_always));
-      iter.reset(iter.buffer.idx);
-      let matched = iter.next(Some(&mut unsafe_to));
-      match !matched {
-        true => true,
-        false => {
-          second = iter.buffer.info[iter.index()].glyph_id.into();
-          unsafe_to = iter.index() + 1;
+    let slow_path = match crate::explicit_answers::Maximum::from(
+      ({
+        let Ok(value) = ligatures.len();
+        value
+      }) <= 1,
+    ) {
+      crate::explicit_answers::Maximum::Within => true,
+      crate::explicit_answers::Maximum::Outside => {
+        let Ok(mut iter) = skipping_iterator_t::with_match_fn(
+          ctx,
+          crate::explicit_answers::MatchScope::Context,
+          Some(|info: &mut GlyphInfo, index| {
+            let Ok(found) = match_always(info, index);
 
-          iter.may_skip(&iter.buffer.info[iter.index()]) != may_skip_t::SKIP_NO
+            matches!(found, GlyphMatch::Matched)
+          }),
+        );
+        let Ok(()) = iter.reset(iter.buffer.idx);
+        let Ok(next) = iter.next(Some(&mut unsafe_to));
+        let matched = matches!(next, crate::explicit_answers::Movement::Moved);
+
+        match crate::explicit_answers::PatternMatch::from(matched) {
+          crate::explicit_answers::PatternMatch::Mismatched => true,
+          crate::explicit_answers::PatternMatch::Matched => {
+            let checked_value = iter.buffer.info.get({
+              let Ok(index_2) = iter.index();
+              let Ok(position) = console_core_number_conversion::index(index_2);
+              position
+            })?;
+            second = <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+              u32,
+            >>::from(checked_value.glyph_id);
+            let Ok(index_3) = iter.index();
+            unsafe_to = index_3.wrapping_add(1);
+
+            ({
+              let Ok(skip) = iter.may_skip(checked_value);
+              skip
+            }) != may_skip_t::SKIP_NO
+          }
         }
       }
     };
 
-    match slow_path {
-      true => {
-        for lig in ({
-          let Ok(value) = ligatures.iter();
-          value
-        })
-        .filter_map(Result::ok)
-        {
-          match lig.apply(ctx).is_some() {
-            true => {
+    match Flag::from(slow_path) {
+      Flag::Set => {
+        let Ok(ligatures_items) = ligatures.iter();
+
+        for lig in ligatures_items.filter_map(Result::ok) {
+          let Ok(lig_apply) = lig.apply(ctx);
+
+          match Presence::from(lig_apply.is_some()) {
+            Presence::Present => {
               return Some(());
             }
-            false => {}
+            Presence::Absent => {}
           }
         }
       }
-      false => {
-        match !seconds.may_have(second.into()) {
-          true => {
-            return None;
-          }
-          false => {}
+      Flag::Clear => {
+        let Ok(may_have) = seconds.may_have(<u32 as ::core::convert::From<
+          ::console_core_font_reading::types::GlyphId,
+        >>::from(second));
+
+        match may_have {
+          PossibleMember::Excluded => return None,
+          PossibleMember::Possible => {}
         }
+
         let mut unsafe_to_concat = false;
-        for lig in ({
-          let Ok(value) = ligatures.iter();
-          value
-        })
-        .filter_map(|lig| lig.ok())
-        {
+
+        let Ok(ligatures_items_2) = ligatures.iter();
+
+        for lig in ligatures_items_2.filter_map(|lig| match lig {
+          Ok(value_) => Some(value_),
+          Err(_unreadable_font_data) => None,
+        }) {
           let Ok(components) = lig.component_glyph_ids();
-          if components.is_empty()
-            || ({
-              let Ok(value) = components[0].get();
-              value
-            }) == second
-          {
-            match lig.apply(ctx).is_some() {
-              true => {
-                match unsafe_to_concat {
-                  true => {
-                    ctx
-                      .buffer
-                      .unsafe_to_concat(Some(ctx.buffer.idx), Some(unsafe_to));
-                  }
-                  false => {}
-                }
-                return Some(());
-              }
-              false => {}
-            }
-          } else {
-            match !components.is_empty() {
-              true => {
-                unsafe_to_concat = true;
-              }
-              false => {}
+
+          match crate::explicit_answers::Alternatives::from(
+            components.is_empty()
+              || ({
+                let checked_value_3 = components.first()?;
+                let Ok(value) = (*checked_value_3).get();
+                value
+              }) == second,
+          ) {
+            crate::explicit_answers::Alternatives::Any => {}
+            crate::explicit_answers::Alternatives::None => {
+              unsafe_to_concat = true;
+              continue;
             }
           }
+
+          let Ok(lig_apply_2) = lig.apply(ctx);
+
+          match Presence::from(lig_apply_2.is_some()) {
+            Presence::Absent => continue,
+            Presence::Present => {}
+          }
+
+          match Flag::from(unsafe_to_concat) {
+            Flag::Set => {
+              let Ok(()) = ctx
+                .buffer
+                .unsafe_to_concat(Some(ctx.buffer.idx), Some(unsafe_to));
+            }
+            Flag::Clear => {}
+          }
+
+          return Some(());
         }
-        match unsafe_to_concat {
-          true => {
-            ctx
+
+        match Flag::from(unsafe_to_concat) {
+          Flag::Set => {
+            let Ok(()) = ctx
               .buffer
               .unsafe_to_concat(Some(ctx.buffer.idx), Some(unsafe_to));
           }
-          false => {}
+          Flag::Clear => {}
         }
       }
     }
+
     None
   }
 }
 
 impl WouldApply for LigatureSubstFormat1<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    self
-      .coverage()
-      .ok()
-      .and_then(|coverage| coverage.get(ctx.glyphs[0]))
+  fn would_apply(&self, ctx: &WouldApplyContext) -> GlyphMatch {
+    GlyphMatch::from(
+      match self.coverage() {
+        Ok(value) => Some(value),
+        Err(_invalid_coverage) => None,
+      }
+      .and_then(|coverage| {
+        let first = ctx.glyphs.first()?;
+        coverage.get(*first)
+      })
       .and_then(|index| {
         let Ok(ligature_sets) = self.ligature_sets();
 
-        ligature_sets
-          .get(
-            ({
-              let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-                ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped_index(index);
-                  migrated_value
-                }),
-              );
-              value
-            }),
-          )
-          .ok()
+        match ligature_sets.get({
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(index);
+          migrated_value
+        }) {
+          Ok(value_) => Some(value_),
+          Err(_unreadable_font_data) => None,
+        }
       })
-      .is_some_and(|set| set.would_apply(ctx))
+      .is_some_and(|set| set.would_apply(ctx) == GlyphMatch::Matched),
+    )
   }
 }
 
@@ -262,99 +326,154 @@ impl Apply for LigatureSubstFormat1<'_> {
     &self,
     ctx: &mut hb_ot_apply_context_t,
     external_cache: &SubtableExternalCache,
-  ) -> Option<()> {
-    let glyph = ctx.buffer.cur(0).as_glyph();
+  ) -> Result<Option<()>, console_core_never::Never> {
+    let Ok(glyph) = ({
+      let explicit_value = match ctx.buffer.cur(0) {
+        Ok(glyph) => glyph,
+        Err(limit) => {
+          let Ok(()) = ctx.buffer.record_limit(limit);
+          return Ok(None);
+        }
+      };
+      explicit_value
+    })
+    .as_glyph();
 
     let (index, seconds) = match external_cache {
       SubtableExternalCache::LigatureSubstFormat1Cache(cache) => (
-        coverage_index_cached(|gid| self.coverage().ok()?.get(gid), glyph, &cache.coverage)?,
+        (match coverage_index_cached(
+          |gid| {
+            let coverage = match self.coverage() {
+              Ok(value_) => Some(value_),
+              Err(_unreadable_font_data) => None,
+            }?;
+            coverage.get(gid)
+          },
+          glyph,
+          &cache.coverage,
+        ) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        }),
         &cache.seconds,
       ),
       SubtableExternalCache::LigatureSubstFormat1SmallCache(cache) => (
-        cache.coverage.index(
+        (match cache.coverage.index(
           &({
             let Ok(data) = self.offset_data();
             data
           }),
           glyph,
-        )?,
+        ) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        }),
         &cache.seconds,
       ),
-      _ => (
-        coverage_index(self.coverage(), glyph)?,
-        &hb_set_digest_t::full(),
+      SubtableExternalCache::None
+      | SubtableExternalCache::PairPosFormat1Cache(_)
+      | SubtableExternalCache::PairPosFormat1SmallCache(_)
+      | SubtableExternalCache::PairPosFormat2Cache(_)
+      | SubtableExternalCache::PairPosFormat2SmallCache(_)
+      | SubtableExternalCache::ContextFormat2Cache(_)
+      | SubtableExternalCache::ChainContextFormat2Cache(_) => (
+        {
+          let checked_value = {
+            let Ok(explicit_value) = coverage_index(self.coverage(), glyph);
+
+            match explicit_value {
+              Some(explicit_value_2) => explicit_value_2,
+              None => return Ok(None),
+            }
+          };
+          checked_value
+        },
+        &({
+          let Ok(explicit_value) = hb_set_digest_t::full();
+          explicit_value
+        }),
       ),
     };
     let Ok(ligature_sets) = self.ligature_sets();
 
-    ligature_sets
-      .get(
-        ({
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-            ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index(index);
-              migrated_value
-            }),
-          );
-          value
-        }),
-      )
-      .ok()
-      .and_then(|set| set.apply(ctx, seconds))
+    let Ok(record) = console_core_number_conversion::wrapped::<_, u64>(index);
+
+    Ok(match ligature_sets.get(record) {
+      Ok(set) => set.apply(ctx, seconds),
+      Err(_unreadable_set) => None,
+    })
   }
 
-  fn external_cache_create(&self, mode: SubtableExternalCacheMode) -> SubtableExternalCache {
-    match mode {
-      SubtableExternalCacheMode::Full => SubtableExternalCache::LigatureSubstFormat1Cache(
-        Box::new(LigatureSubstFormat1Cache::new(collect_seconds(self))),
-      ),
+  fn external_cache_create(
+    &self,
+    mode: SubtableExternalCacheMode,
+  ) -> Result<SubtableExternalCache, console_core_never::Never> {
+    Ok(match mode {
+      SubtableExternalCacheMode::Full => {
+        SubtableExternalCache::LigatureSubstFormat1Cache(Box::new({
+          let Ok(explicit_value) = LigatureSubstFormat1Cache::new({
+            let Ok(explicit_value) = collect_seconds(self);
+            explicit_value
+          });
+          explicit_value
+        }))
+      }
       SubtableExternalCacheMode::Small => {
-        match CoverageInfo::new(
+        let Ok(explicit_value) = CoverageInfo::new(
           &({
             let Ok(data) = self.offset_data();
             data
           }),
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
-              ({
-                let Ok(coverage_offset) = self.coverage_offset();
-                let Ok(value) = coverage_offset.to_u32();
-                value
-              }),
-            );
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>({
+              let Ok(coverage_offset) = self.coverage_offset();
+              let Ok(value) = coverage_offset.to_u32();
+              value
+            });
             migrated_value
-          }),
-        ) {
+          },
+        );
+
+        match explicit_value {
           Some(coverage) => SubtableExternalCache::LigatureSubstFormat1SmallCache(
             LigatureSubstFormat1SmallCache {
               coverage,
-              seconds: collect_seconds(self),
+              seconds: ({
+                let Ok(explicit_value_2) = collect_seconds(self);
+                explicit_value_2
+              }),
             },
           ),
           None => SubtableExternalCache::None,
         }
       }
-      SubtableExternalCacheMode::None => SubtableExternalCache::None,
-    }
+    })
   }
 }
 
-fn collect_seconds(lig_subst: &LigatureSubstFormat1) -> hb_set_digest_t {
-  let mut seconds = hb_set_digest_t::new();
+#[must_use]
+fn collect_seconds(
+  lig_subst: &LigatureSubstFormat1,
+) -> Result<hb_set_digest_t, console_core_never::Never> {
+  let Ok(mut seconds) = hb_set_digest_t::new();
   let mut remaining_work = MAX_LIGATURE_CACHE_WORK;
   let Ok(ligature_sets) = lig_subst.ligature_sets();
-  if ({
-    let Ok(value) = ligature_sets.len();
-    value
-  }) > ({
-    let Ok(value) = console_core_number_conversion::fitted::<_, u64>(remaining_work);
-    value
-  }) {
-    return hb_set_digest_t::full();
+
+  match UpperBound::from(
+    ({
+      let Ok(value) = ligature_sets.len();
+      value
+    }) > (remaining_work),
+  ) {
+    UpperBound::Above => {
+      return hb_set_digest_t::full();
+    }
+    UpperBound::NotAbove => {}
   }
+
   let Ok(count) = ligature_sets.len();
-  let Ok(count) = console_core_number_conversion::index(count);
-  remaining_work -= count;
+  let count_2 = count;
+  remaining_work = remaining_work.wrapping_sub(count_2);
 
   for lig_set in ({
     let Ok(value) = ligature_sets.iter();
@@ -363,18 +482,22 @@ fn collect_seconds(lig_subst: &LigatureSubstFormat1) -> hb_set_digest_t {
   .filter_map(Result::ok)
   {
     let Ok(ligatures) = lig_set.ligatures();
-    if ({
-      let Ok(value) = ligatures.len();
-      value
-    }) > ({
-      let Ok(value) = console_core_number_conversion::fitted::<_, u64>(remaining_work);
-      value
-    }) {
-      return hb_set_digest_t::full();
+
+    match UpperBound::from(
+      ({
+        let Ok(value) = ligatures.len();
+        value
+      }) > (remaining_work),
+    ) {
+      UpperBound::Above => {
+        return hb_set_digest_t::full();
+      }
+      UpperBound::NotAbove => {}
     }
-    let Ok(count) = ligatures.len();
-    let Ok(count) = console_core_number_conversion::index(count);
-    remaining_work -= count;
+
+    let Ok(count_3) = ligatures.len();
+    let count_4 = count_3;
+    remaining_work = remaining_work.wrapping_sub(count_4);
 
     for lig in ({
       let Ok(value) = ligatures.iter();
@@ -386,13 +509,12 @@ fn collect_seconds(lig_subst: &LigatureSubstFormat1) -> hb_set_digest_t {
 
       match component_glyph_ids.first() {
         Some(gid) => {
-          seconds.add(
-            ({
-              let Ok(value) = gid.get();
-              value
-            })
-            .into(),
-          );
+          let Ok(()) = seconds.add(<u32 as ::core::convert::From<
+            ::console_core_font_reading::types::GlyphId16,
+          >>::from({
+            let Ok(value) = gid.get();
+            value
+          }));
         }
         None => {
           return hb_set_digest_t::full();
@@ -400,7 +522,8 @@ fn collect_seconds(lig_subst: &LigatureSubstFormat1) -> hb_set_digest_t {
       }
     }
   }
-  seconds
+
+  Ok(seconds)
 }
 
 #[cfg(test)]
@@ -408,64 +531,65 @@ mod tests {
   use super::*;
   use console_core_font_reading::{FontData, FontRead};
 
-  fn assert_full_digest(digest: hb_set_digest_t) {
-    assert!(digest.may_have(0));
-    assert!(digest.may_have(12345));
-    assert!(digest.may_have(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(u16::MAX);
-        migrated_value
-      })
+  fn assert_full_digest(digest: hb_set_digest_t) -> Result<(), ::console_core_never::Never> {
+    let Ok(may_have) = digest.may_have(0);
+    assert!(matches!(may_have, PossibleMember::Possible));
+    let Ok(digest_may_have) = digest.may_have(12345);
+    assert!(matches!(digest_may_have, PossibleMember::Possible));
+    assert!(matches!(
+      {
+        let Ok(explicit_value) = digest.may_have({
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(u16::MAX);
+          migrated_value
+        });
+        explicit_value
+      },
+      PossibleMember::Possible
     ));
+    Ok(())
   }
 
   #[test]
-  fn collect_seconds_bails_on_too_many_ligature_sets() {
-    let ligature_set_count = MAX_LIGATURE_CACHE_WORK + 1;
-    let mut data = vec![0; 6 + ligature_set_count * 2];
-    data[0..2].copy_from_slice(&(1u16.to_be_bytes()));
-    data[4..6].copy_from_slice(
-      &(({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(ligature_set_count);
-        migrated_value
-      })
-      .to_be_bytes()),
-    );
+  fn collect_seconds_bails_on_too_many_ligature_sets()
+  -> Result<(), console_core_font_reading::ReadError> {
+    let ligature_set_count = MAX_LIGATURE_CACHE_WORK.wrapping_add(1);
+    let Ok(count) = console_core_number_conversion::wrapped::<_, u16>(ligature_set_count);
+    let [high, low] = count.to_be_bytes();
+    let mut data = vec![0, 1, 0, 0, high, low];
+    let Ok(length) =
+      console_core_number_conversion::index(ligature_set_count.wrapping_mul(2).wrapping_add(6));
+    data.resize(length.min(131_080), 0);
 
-    let lig_subst = LigatureSubstFormat1::read(
-      ({
-        let Ok(value) = FontData::new(&data);
-        value
-      }),
-    )
-    .unwrap();
-    assert_full_digest(collect_seconds(&lig_subst));
+    let lig_subst = LigatureSubstFormat1::read({
+      let Ok(value) = FontData::new(&data);
+      value
+    })?;
+    let Ok(()) = assert_full_digest({
+      let Ok(explicit_value) = collect_seconds(&lig_subst);
+      explicit_value
+    });
+    Ok(())
   }
 
   #[test]
-  fn collect_seconds_bails_on_too_many_ligatures() {
+  fn collect_seconds_bails_on_too_many_ligatures()
+  -> Result<(), console_core_font_reading::ReadError> {
     let ligature_count = MAX_LIGATURE_CACHE_WORK;
-    let mut data = vec![0; 10 + ligature_count * 2];
-    data[0..2].copy_from_slice(&(1u16.to_be_bytes()));
-    data[4..6].copy_from_slice(&(1u16.to_be_bytes()));
-    data[6..8].copy_from_slice(&(8u16.to_be_bytes()));
-    data[8..10].copy_from_slice(
-      &(({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(ligature_count);
-        migrated_value
-      })
-      .to_be_bytes()),
-    );
+    let Ok(count) = console_core_number_conversion::wrapped::<_, u16>(ligature_count);
+    let [high, low] = count.to_be_bytes();
+    let mut data = vec![0, 1, 0, 0, 0, 1, 0, 8, high, low];
+    let Ok(length) =
+      console_core_number_conversion::index(ligature_count.wrapping_mul(2).wrapping_add(10));
+    data.resize(length.min(131_080), 0);
 
-    let lig_subst = LigatureSubstFormat1::read(
-      ({
-        let Ok(value) = FontData::new(&data);
-        value
-      }),
-    )
-    .unwrap();
-    assert_full_digest(collect_seconds(&lig_subst));
+    let lig_subst = LigatureSubstFormat1::read({
+      let Ok(value) = FontData::new(&data);
+      value
+    })?;
+    let Ok(()) = assert_full_digest({
+      let Ok(explicit_value) = collect_seconds(&lig_subst);
+      explicit_value
+    });
+    Ok(())
   }
 }

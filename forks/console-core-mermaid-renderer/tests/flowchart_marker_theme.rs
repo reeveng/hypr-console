@@ -329,7 +329,6 @@ fn neo_margin_marker_ownership_does_not_claim_visible_stroke_pixels_or_own_the_u
                 .unwrap()
                 .contains("stroke-width: 0;")
         );
-        // NA proves source precedence of the requested color, not a visible or Applied stroke.
         assert_evidence(rendered, 0, 1, 0);
 
         let source = "flowchart LR\nA <--> B\nlinkStyle 0 stroke:#246801\n";
@@ -341,7 +340,6 @@ fn neo_margin_marker_ownership_does_not_claim_visible_stroke_pixels_or_own_the_u
         )
         .unwrap();
         assert_eq!(marker_references(rendered.svg()).len(), 2);
-        // PointStart-margin has no per-shape paint attributes; PointEnd cannot mask it.
         assert_evidence(rendered, 0, 0, 1);
     }
 }
@@ -678,8 +676,6 @@ fn source_and_typed_same_color_do_not_alias_distinct_marker_shapes() {
         ThemeTarget::Edge,
         ThemeStylePatch::default().with_stroke(CanvasPaint::solid("#ca3579").unwrap()),
     )]);
-    // The source-owned Neo start marker preserves its existing unpainted shape; the typed
-    // start marker needs its own definition even though their color values are identical.
     let source = "flowchart LR\nA <--> B\nC <--> D\nlinkStyle 0 stroke:#ca3579\n";
     let rendered = render(
         source,

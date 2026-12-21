@@ -1,12 +1,12 @@
 use console_compositor::DispatchResult;
 use console_compositor::quick_workspace::{
-  self, AppSelection, Applications, Assignment, WorkspaceServices, Workspaces,
+  self, AppSelection, Applications, Assignment, WorkspaceServices,
 };
 use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
 use console_core_controls::Switch;
-use console_core_internal_programs::InternalProgram;
+
 use console_core_never::Never;
-use console_default_applications::editors;
+
 use console_notifications::{Application, notify, saying::Delivery};
 use console_panel_user_interface::page::{Aside, Handler, Row};
 
@@ -19,20 +19,25 @@ pub fn rows(
   back: impl Chosen,
   open: impl Fn(Deeper) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
+  rows_with::<console_application_settings_controls::Linux>(back, open)
+}
+
+pub fn rows_with<P: crate::General>(
+  back: impl Chosen,
+  open: impl Fn(Deeper) -> Result<Handler, Never>,
+) -> Result<Vec<Row>, Never> {
   let Ok(configuration) = console_application_settings_controls::rows::configuration();
   let Ok(way_back) = Row::back(&configuration, move |showing| back(showing));
   let Ok(heading) = Row::naming(TITLE, Aside(""));
-  let Ok(buttons) = InternalProgram::MappingPanel.path();
+  let Ok(buttons) = P::buttons();
   let Ok(shortcuts) = Row::new(
     "Create Workspaces and Set Shortcuts",
     Aside("Buttons"),
-    Handler::Run(vec![buttons.to_owned()]),
+    buttons,
   );
   let mut rows = vec![way_back, heading, shortcuts];
-  let Ok(registered) = console_input_mapping::table::LocalMappings::run(
-    console_input_mapping::table::special_workspaces(),
-  );
-  let saved = load();
+  let Ok(registered) = P::workspace_names();
+  let saved = P::workspaces();
   let workspaces = match saved {
     Ok(workspaces) => workspaces,
     Err(fault) => {
@@ -74,12 +79,20 @@ pub fn app_rows(
   back: impl Chosen,
   select: impl Fn(Assignment) -> Result<Handler, Never>,
 ) -> Result<Vec<Row>, Never> {
+  app_rows_with::<console_application_settings_controls::Linux>(workspace, back, select)
+}
+
+pub fn app_rows_with<P: crate::General>(
+  workspace: &str,
+  back: impl Chosen,
+  select: impl Fn(Assignment) -> Result<Handler, Never>,
+) -> Result<Vec<Row>, Never> {
   let Ok(configuration) = console_application_settings_controls::rows::configuration();
   let Ok(way_back) = Row::back(&configuration, move |showing| back(showing));
   let Ok(label) = workspace_label(workspace);
   let Ok(heading) = Row::naming(label, Aside("Apps"));
   let mut rows = vec![way_back, heading];
-  let saved = load();
+  let saved = P::workspaces();
   let workspaces = match saved {
     Ok(workspaces) => workspaces,
     Err(fault) => {
@@ -92,8 +105,7 @@ pub fn app_rows(
     Some(apps) => apps.clone(),
     None => Applications::new(),
   };
-  let Ok(applications) =
-    console_default_applications::LocalDesktopPreferences::run(editors::installed());
+  let Ok(applications) = P::applications();
 
   for app in applications {
     let Ok(classes) = app.window_classes();
@@ -174,13 +186,6 @@ fn workspace_label(workspace: &str) -> Result<&str, Never> {
   })
 }
 
-fn load() -> std::io::Result<Workspaces> {
-  let Ok(at) = quick_workspace::LocalPlaces::run(quick_workspace::path());
-  let file = at.ok_or_else(|| std::io::Error::other("No configuration directory"))?;
-
-  quick_workspace::LocalFiles::run(quick_workspace::load_workspaces(&file))
-}
-
 fn read_error(fault: &std::io::Error) -> Result<Row, Never> {
   Row::text(
     "Could not read Quick Workspace settings",
@@ -188,7 +193,7 @@ fn read_error(fault: &std::io::Error) -> Result<Row, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save<Workspace: WorkspaceServices<Files: Writer + FileSystem>, Notifications: Delivery>(
   assignment: &Assignment,
 ) -> impl Effect<(), Never, (Workspace, Notifications)> {

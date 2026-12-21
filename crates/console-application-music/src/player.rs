@@ -151,7 +151,7 @@ fn run_output(arguments: &[&str], player: &mut impl Playback) -> Result<String, 
   player.output(&command)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn about<Player: Playback>() -> impl Effect<About, Never, Player> {
   move |player: &mut Player| {
     let Ok(listed) = run_output(&["--user", "--no-legend", "list"], player);
@@ -184,7 +184,7 @@ pub fn worth_moving_the_clock(line: &str) -> Result<Worth, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn playing<Player: Playback>() -> impl Effect<Option<Playing>, Never, Player> {
   move |player: &mut Player| {
     let status = property("PlaybackStatus", player)?;
@@ -318,7 +318,7 @@ impl Over {
     for over in Over::ROUND {
       let name = over.said()?;
 
-      match name.cmp(&said) {
+      match name.cmp(said) {
         Ordering::Equal => return Ok(over),
         Ordering::Less | Ordering::Greater => {}
       }
@@ -337,7 +337,7 @@ impl Over {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn shuffling<Player: Playback>() -> impl Effect<Order, Never, Player> {
   move |player: &mut Player| {
     let shuffle = property("Shuffle", player)?;
@@ -349,7 +349,7 @@ pub fn shuffling<Player: Playback>() -> impl Effect<Order, Never, Player> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn over<Player: Playback>() -> impl Effect<Over, Never, Player> {
   move |player: &mut Player| {
     let status = property("LoopStatus", player)?;
@@ -405,7 +405,7 @@ pub fn presses(from: Over, to: Over) -> Result<u32, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn shuffle<Player: Playback>(any_order: Order) -> impl Effect<(), Never, Player> {
   move |player: &mut Player| {
     let shuffling = shuffling().run(player)?;
@@ -426,7 +426,7 @@ pub fn shuffle<Player: Playback>(any_order: Order) -> impl Effect<(), Never, Pla
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn repeat<Player: Playback>(wanted: Over) -> impl Effect<(), Never, Player> {
   move |player: &mut Player| {
     let over = over().run(player)?;
@@ -450,7 +450,7 @@ const COMES_UP: console_core_time::Duration = console_core_time::Duration::from_
 
 const BREATH: console_core_time::Duration = console_core_time::Duration::from_millis(150);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn onward<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, Player> {
   move |player: &mut Player| {
     let about = waited_for(player)?;
@@ -465,7 +465,7 @@ pub fn onward<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn onward_only<Player: Playback>() -> impl Effect<About, Never, Player> {
   move |player: &mut Player| {
     let about = waited_for(player)?;
@@ -486,7 +486,7 @@ fn continue_playing(player: &mut impl Playback) -> Result<(), Never> {
   repeat(Over::Round).run(player)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, Player> {
   move |player: &mut Player| {
     let location = on_bus(song)?;
@@ -544,27 +544,27 @@ fn waited_for(player: &mut impl Playback) -> Result<About, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn play_pause<Player: Playback>() -> impl Effect<(), Never, Player> {
   move |player: &mut Player| call("PlayPause", player)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn pause<Player: Playback>() -> impl Effect<(), Never, Player> {
   move |player: &mut Player| call("Pause", player)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn next<Player: Playback>() -> impl Effect<(), Never, Player> {
   move |player: &mut Player| call("Next", player)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn previous<Player: Playback>() -> impl Effect<(), Never, Player> {
   move |player: &mut Player| call("Previous", player)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn position<Player: Playback>() -> impl Effect<i64, Never, Player> {
   move |player: &mut Player| {
     let at = property("Position", player)?;
@@ -576,7 +576,7 @@ pub fn position<Player: Playback>() -> impl Effect<i64, Never, Player> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn length<Player: Playback>() -> impl Effect<i64, Never, Player> {
   move |player: &mut Player| {
     let metadata = property("Metadata", player)?;
@@ -612,7 +612,7 @@ fn how_long(metadata: &Value) -> Result<i64, Never> {
 )]
 pub struct TrackFraction(pub f64);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn seek<Player: Playback>(
   TrackFraction(fraction): TrackFraction,
 ) -> impl Effect<(), Never, Player> {
@@ -685,6 +685,29 @@ pub fn opening_words(path: &Path, under: &Path) -> Result<Vec<String>, Never> {
     "--folder-uri".to_owned(),
     library,
   ])
+}
+
+impl From<bool> for About {
+  fn from(available: bool) -> Self {
+    match available {
+      true => Self::Yes,
+      false => Self::No,
+    }
+  }
+}
+
+enum RepeatChange {
+  Unchanged,
+  Set,
+}
+
+impl From<bool> for RepeatChange {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Unchanged,
+      false => Self::Set,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -906,29 +929,6 @@ mod tests {
         "busctl will not read the call this makes: {why}",
       ))),
       None => Ok(()),
-    }
-  }
-}
-
-impl From<bool> for About {
-  fn from(available: bool) -> Self {
-    match available {
-      true => Self::Yes,
-      false => Self::No,
-    }
-  }
-}
-
-enum RepeatChange {
-  Unchanged,
-  Set,
-}
-
-impl From<bool> for RepeatChange {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Unchanged,
-      false => Self::Set,
     }
   }
 }

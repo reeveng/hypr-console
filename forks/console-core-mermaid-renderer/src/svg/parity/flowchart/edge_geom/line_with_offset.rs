@@ -29,10 +29,10 @@ pub(in crate::svg::parity::flowchart) fn collapse_short_terminal_marker_stub(
     }
 
     let n = points.len();
-    let incoming_x = points[n - 2].x - points[n - 3].x;
-    let incoming_y = points[n - 2].y - points[n - 3].y;
-    let terminal_x = points[n - 1].x - points[n - 2].x;
-    let terminal_y = points[n - 1].y - points[n - 2].y;
+    let incoming_x = points[n.wrapping_sub(2)].x - points[n.wrapping_sub(3)].x;
+    let incoming_y = points[n.wrapping_sub(2)].y - points[n.wrapping_sub(3)].y;
+    let terminal_x = points[n.wrapping_sub(1)].x - points[n.wrapping_sub(2)].x;
+    let terminal_y = points[n.wrapping_sub(1)].y - points[n.wrapping_sub(2)].y;
     let terminal_len = terminal_x.hypot(terminal_y);
 
     match target_boundary {
@@ -40,12 +40,12 @@ pub(in crate::svg::parity::flowchart) fn collapse_short_terminal_marker_stub(
             let min_segment_length = 8.0_f64.max(offset * 2.0);
 
             if terminal_len >= min_segment_length
-                || !point_is_on_rect_border(&boundary, &points[n - 2], 1.0)
+                || !point_is_on_rect_border(&boundary, &points[n.wrapping_sub(2)], 1.0)
             {
                 return false;
             }
 
-            points.remove(n - 2);
+            points.remove(n.wrapping_sub(2));
             return true;
         },
         ::core::option::Option::None => {},
@@ -54,7 +54,7 @@ pub(in crate::svg::parity::flowchart) fn collapse_short_terminal_marker_stub(
     let continues_forward = incoming_x * terminal_x + incoming_y * terminal_y >= 0.0;
 
     if terminal_len > 0.0 && terminal_len <= offset && continues_forward {
-        points.remove(n - 2);
+        points.remove(n.wrapping_sub(2));
         true
     } else {
         false

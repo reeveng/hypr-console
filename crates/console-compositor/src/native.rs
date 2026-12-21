@@ -10,15 +10,16 @@ use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index, whole_u16, whole_u32};
 use console_core_time::Duration;
-use console_operating_system_linux::run_shared;
-use console_operating_system_linux::unix_datagram::{self, LocalDatagrams, Timeouts};
+pub use console_operating_system_linux::unix_datagram::LocalDatagrams;
+use console_operating_system_linux::unix_datagram::{self, Datagrams, Timeouts};
 use console_operating_system_linux::unix_stream::{self, Connector};
-use serde::de::IgnoredAny;
+pub use console_operating_system_linux::{Effect, run_shared};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use crate::setup::{Mode, Output, OutputFocus, OutputRule, OutputScale, RefreshHertz};
 use crate::{
-  Action, Carrying, RequestedDirection, Layer, Monitor, TileChange, Workspace, WorkspaceTarget,
+  Action, Carrying, Layer, Monitor, RequestedDirection, TileChange, Workspace, WorkspaceTarget,
 };
 
 mod actions;
@@ -30,6 +31,7 @@ pub(crate) use shell::snapshot;
 pub use shell::{Changes, Shell};
 
 const PATIENCE: Duration = Duration::from_millis(250);
+const LAYOUT_PATIENCE: Duration = Duration::from_secs(1);
 const SLOW_REQUEST_PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn control_path(display: &Path) -> Result<PathBuf, Never> {
@@ -75,16 +77,19 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-pub fn subscribe(control: &Path, sockets: &mut impl Connector) -> io::Result<UnixStream> {
-  use console_operating_system_linux::Effect;
+#[must_use = "this effect does nothing until it is run"]
+pub fn subscribe<Sockets: Connector>(
+  control: &Path,
+) -> impl Effect<UnixStream, io::Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let events = control.with_extension("events");
 
-  let events = control.with_extension("events");
-
-  unix_stream::connect_nonblocking(&events).run(sockets)
+    unix_stream::connect_nonblocking(&events).run(sockets)
+  }
 }
 
 pub enum WorkspaceUpdate {
-  Changed,
+  Modified,
   Pending,
   Disconnected,
 }
@@ -103,34 +108,39 @@ impl From<bool> for UpdateReadFailure {
   }
 }
 
-pub fn read_update(stream: &UnixStream) -> io::Result<WorkspaceUpdate> {
-  let mut buffer = [0; 4096];
+#[must_use = "this effect does nothing until it is run"]
+pub fn read_update<'a>() -> impl Effect<WorkspaceUpdate, io::Error, &'a UnixStream> {
+  move |stream: &mut &'a UnixStream| {
+    let mut buffer = [0; 4096];
 
-  match run_shared(unix_stream::read_available(&mut buffer), stream) {
-    Ok([]) => Ok(WorkspaceUpdate::Disconnected),
-    Ok(events) => match events.iter().find(|&&version| version != 1) {
-      None => Ok(WorkspaceUpdate::Changed),
-      Some(_unsupported_version) => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        "unknown compositor notification",
-      )),
-    },
-    Err(fault) => match UpdateReadFailure::from(matches!(
-      fault.kind(),
-      io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-    )) {
-      UpdateReadFailure::Retry => Ok(WorkspaceUpdate::Pending),
-      UpdateReadFailure::Failed => Err(fault),
-    },
+    match run_shared(unix_stream::read_available(&mut buffer), *stream) {
+      Ok([]) => Ok(WorkspaceUpdate::Disconnected),
+      Ok(events) => match events.iter().find(|&&version| version != 1) {
+        None => Ok(WorkspaceUpdate::Modified),
+        Some(_unsupported_version) => Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "unknown compositor notification",
+        )),
+      },
+      Err(fault) => match UpdateReadFailure::from(matches!(
+        fault.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+      )) {
+        UpdateReadFailure::Retry => Ok(WorkspaceUpdate::Pending),
+        UpdateReadFailure::Failed => Err(fault),
+      },
+    }
   }
 }
 
+use console_compositor_commands::workspace::{
+  ControlWorkspace, ToggleSpecialWorkspace, parse_special,
+};
+pub use console_compositor_commands::{CONTROL_ENV, LockBehavior, RepeatMode, Shortcut};
 use console_compositor_commands::{
   Command, Envelope, OutputConfiguration, RequestedPower, RequestedVisit, VERSION,
 };
-use console_compositor_commands::workspace::{ControlWorkspace, ToggleSpecialWorkspace, parse_special};
 use console_monitor::AvailableMode;
-pub use console_compositor_commands::{CONTROL_ENV, LockBehavior, RepeatMode, Shortcut};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -202,33 +212,49 @@ impl From<ProtectionSnapshot> for Protection {
   }
 }
 
-pub fn session_protection(at: &Path) -> Result<Protection, Error> {
-  let (answer, _text) = exchange(at, Command::SessionProtection)?;
+#[must_use = "this effect does nothing until it is run"]
+pub fn session_protection<Sockets: Datagrams>(
+  at: &Path,
+) -> impl Effect<Protection, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let (answer, _text) = exchange(sockets, at, Command::SessionProtection)?;
 
-  match answer {
-    Answer::SessionProtection(state) => Ok(state),
-    Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Applied => Err(Error::InvalidReply),
+    match answer {
+      Answer::SessionProtection(state) => Ok(state),
+      Answer::Workspaces(_) | Answer::Outputs(_) | Answer::Applied => Err(Error::InvalidReply),
+    }
   }
 }
 
-pub fn stop_when_unlocked(at: &Path) -> Result<Protection, Error> {
-  let (answer, _text) = exchange(at, Command::StopWhenUnlocked)?;
+#[must_use = "this effect does nothing until it is run"]
+pub fn stop_when_unlocked<Sockets: Datagrams>(
+  at: &Path,
+) -> impl Effect<Protection, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let (answer, _text) = exchange(sockets, at, Command::StopWhenUnlocked)?;
 
-  match answer {
-    Answer::Applied => Ok(Protection::Unlocked),
-    Answer::SessionProtection(state) => Ok(state),
-    Answer::Workspaces(_) | Answer::Outputs(_) => Err(Error::InvalidReply),
+    match answer {
+      Answer::Applied => Ok(Protection::Unlocked),
+      Answer::SessionProtection(state) => Ok(state),
+      Answer::Workspaces(_) | Answer::Outputs(_) => Err(Error::InvalidReply),
+    }
   }
 }
 
-pub fn set_display_power(at: &Path, power: Power) -> Result<(), Error> {
-  let requested = match power {
-    Power::On => RequestedPower::On,
-    Power::Off => RequestedPower::Off,
-  };
-  let (answer, _text) = exchange(at, Command::SetDisplayPower { power: requested })?;
+#[must_use = "this effect does nothing until it is run"]
+pub fn set_display_power<Sockets: Datagrams>(
+  at: &Path,
+  power: Power,
+) -> impl Effect<(), Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let requested = match power {
+      Power::On => RequestedPower::On,
+      Power::Off => RequestedPower::Off,
+    };
+    let (answer, _text) = exchange(sockets, at, Command::SetDisplayPower { power: requested })?;
 
-  applied(answer)
+    applied(answer)
+  }
 }
 
 #[derive(Deserialize)]
@@ -316,26 +342,38 @@ struct LayerEntry {
 
 #[doc = "Bound each reply at the datagram boundary before decoding any string or collection."]
 #[doc = "Send a typed command and return the version-checked JSON reply."]
-pub fn send(at: &Path, command: Command) -> Result<serde_json::Value, Error> {
-  let (reply, _) = receive(at, command)?;
-  Ok(reply)
+#[must_use = "this effect does nothing until it is run"]
+pub fn send<Sockets: Datagrams>(
+  at: &Path,
+  command: Command,
+) -> impl Effect<serde_json::Value, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let (reply, _) = receive(sockets, at, command)?;
+    Ok(reply)
+  }
 }
 
-fn exchange(at: &Path, request: Command) -> Result<(Answer, String), Error> {
-  let (reply, text) = receive::<Reply>(at, request)?;
+fn exchange(
+  sockets: &mut impl Datagrams,
+  at: &Path,
+  request: Command,
+) -> Result<(Answer, String), Error> {
+  let (reply, text) = receive::<Reply>(sockets, at, request)?;
   let answer = reply.answer()?;
   Ok((answer, text))
 }
 
 fn receive<T: serde::de::DeserializeOwned>(
+  sockets: &mut impl Datagrams,
   at: &Path,
   request: Command,
 ) -> Result<(T, String), Error> {
-  let (reply, text, _) = transaction(at, request)?;
+  let (reply, text, _) = transaction(sockets, at, request)?;
   Ok((reply, text))
 }
 
 fn transaction<T: serde::de::DeserializeOwned>(
+  sockets: &mut impl Datagrams,
   at: &Path,
   request: Command,
 ) -> Result<(T, String, std::os::unix::net::UnixDatagram), Error> {
@@ -351,23 +389,24 @@ fn transaction<T: serde::de::DeserializeOwned>(
     | Command::Stop
     | Command::Preselect { .. }
     | Command::TogglePinned { .. }
-    | Command::PlaceBeside { .. }
     | Command::WorkspaceToOutput { .. }
     | Command::MoveToRoot
-    | Command::ResizeWindow { .. }
     | Command::SwapSplit
     | Command::DisconnectWindow { .. }
     | Command::SetColorGains { .. }
     | Command::PasteInto { .. }
     | Command::RegisterShortcuts { .. } => PATIENCE,
-    Command::Shell
-    | Command::FocusWindow { .. }
+    Command::FocusWindow { .. }
     | Command::FocusOutput { .. }
     | Command::ToggleSpecialWorkspace(_)
     | Command::ToggleFloating { .. }
     | Command::SetFloatingGeometry { .. }
     | Command::SetSplitRatio { .. }
     | Command::ReloadConfiguration => PATIENCE,
+    Command::Shell
+    | Command::PlaceBeside { .. }
+    | Command::MoveWindowToWorkspace { .. }
+    | Command::ResizeWindow { .. } => LAYOUT_PATIENCE,
     Command::SetLayouts { .. }
     | Command::SwitchLayout { .. }
     | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
@@ -377,7 +416,6 @@ fn transaction<T: serde::de::DeserializeOwned>(
     | Command::SessionProtection
     | Command::StopWhenUnlocked
     | Command::SwitchWorkspace { .. }
-    | Command::MoveWindowToWorkspace { .. }
     | Command::FocusDirection { .. }
     | Command::SwapDirection { .. }
     | Command::CloseWindow { .. }
@@ -389,7 +427,7 @@ fn transaction<T: serde::de::DeserializeOwned>(
     request,
   })
   .map_err(Error::Json)?;
-  let socket = LocalDatagrams::run(unix_datagram::unnamed()).map_err(Error::Io)?;
+  let socket = unix_datagram::unnamed().run(sockets).map_err(Error::Io)?;
   let limits = Timeouts {
     receive: patience,
     send: patience,
@@ -469,15 +507,23 @@ pub struct WorkspaceState {
   pub numbered: Vec<Workspace>,
 }
 
-pub fn workspace_state(at: &Path) -> Result<WorkspaceState, Error> {
-  let (state, _text) = workspace_reply(at)?;
+#[must_use = "this effect does nothing until it is run"]
+pub fn workspace_state<Sockets: Datagrams>(
+  at: &Path,
+) -> impl Effect<WorkspaceState, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let (state, _text) = workspace_reply(sockets, at)?;
 
-  Ok(state)
+    Ok(state)
+  }
 }
 
 #[doc = "The existing bar's workspace buttons dispatch numeric IDs."]
-fn workspace_reply(at: &Path) -> Result<(WorkspaceState, String), Error> {
-  let (answer, text) = exchange(at, Command::Workspaces)?;
+fn workspace_reply(
+  sockets: &mut impl Datagrams,
+  at: &Path,
+) -> Result<(WorkspaceState, String), Error> {
+  let (answer, text) = exchange(sockets, at, Command::Workspaces)?;
   let workspaces = match answer {
     Answer::Workspaces(workspaces) => workspaces,
     Answer::Outputs(_) | Answer::SessionProtection(_) | Answer::Applied => {
@@ -516,16 +562,21 @@ fn workspace_reply(at: &Path) -> Result<(WorkspaceState, String), Error> {
   ))
 }
 
-pub fn output_configurations(at: &Path) -> Result<(Vec<Output>, String), Error> {
-  let (answer, text) = exchange(at, Command::OutputConfigurations)?;
-  let outputs = match answer {
-    Answer::Outputs(outputs) => outputs,
-    Answer::Workspaces(_) | Answer::SessionProtection(_) | Answer::Applied => {
-      return Err(Error::InvalidReply);
-    }
-  };
-  let displays = displays(&outputs)?;
-  Ok((displays, text))
+#[must_use = "this effect does nothing until it is run"]
+pub fn output_configurations<Sockets: Datagrams>(
+  at: &Path,
+) -> impl Effect<(Vec<Output>, String), Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let (answer, text) = exchange(sockets, at, Command::OutputConfigurations)?;
+    let outputs = match answer {
+      Answer::Outputs(outputs) => outputs,
+      Answer::Workspaces(_) | Answer::SessionProtection(_) | Answer::Applied => {
+        return Err(Error::InvalidReply);
+      }
+    };
+    let displays = displays(&outputs)?;
+    Ok((displays, text))
+  }
 }
 
 fn displays(outputs: &[OutputEntry]) -> Result<Vec<Output>, Error> {
@@ -569,56 +620,60 @@ fn displays(outputs: &[OutputEntry]) -> Result<Vec<Output>, Error> {
   Ok(displays)
 }
 
-pub fn configure_output(
+#[must_use = "this effect does nothing until it is run"]
+pub fn configure_output<Sockets: Datagrams>(
   at: &Path,
   identifier: i64,
   rule: OutputRule<'_>,
-) -> Result<OutputScale, Error> {
-  match Equality::from(rule.mirror.is_none()) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Error::Unsupported),
+) -> impl Effect<OutputScale, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    match Equality::from(rule.mirror.is_none()) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(Error::Unsupported),
+    }
+
+    let output = u32::try_from(identifier).map_err(|_| Error::InvalidOutputConfiguration)?;
+    let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+    let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+    let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
+    let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
+    let scale = rule.scale.0 * 100.0;
+    let frequency = rule.refresh.0 * 1000.0;
+
+    match Equality::from(
+      (1.0..=f64::from(u16::MAX)).contains(&scale)
+        && (1.0..=f64::from(u32::MAX)).contains(&frequency),
+    ) {
+      Equality::Equal => {}
+      Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
+    }
+
+    let Ok(scale_percent) = whole_u16(scale);
+    let Ok(refresh_millihertz) = whole_u32(frequency);
+    let settings = OutputConfiguration {
+      mode: AvailableMode {
+        width,
+        height,
+        refresh_millihertz,
+      },
+      x,
+      y,
+      scale_percent,
+      transform: rule.transform,
+    };
+    let (answer, _) = exchange(
+      sockets,
+      at,
+      Command::ConfigureOutput {
+        output,
+        connector: rule.connector.to_owned(),
+        settings,
+      },
+    )?;
+    applied(answer)?;
+
+    Ok(OutputScale(f64::from(scale_percent) / 100.0))
   }
-
-  let output = u32::try_from(identifier).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let width = u32::try_from(rule.mode.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let height = u32::try_from(rule.mode.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let x = i32::try_from(rule.position.0).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let y = i32::try_from(rule.position.1).map_err(|_| Error::InvalidOutputConfiguration)?;
-  let scale = rule.scale.0 * 100.0;
-  let frequency = rule.refresh.0 * 1000.0;
-
-  match Equality::from(
-    (1.0..=f64::from(u16::MAX)).contains(&scale)
-      && (1.0..=f64::from(u32::MAX)).contains(&frequency),
-  ) {
-    Equality::Equal => {}
-    Equality::Unequal => return Err(Error::InvalidOutputConfiguration),
-  }
-
-  let Ok(scale_percent) = whole_u16(scale);
-  let Ok(refresh_millihertz) = whole_u32(frequency);
-  let settings = OutputConfiguration {
-    mode: AvailableMode {
-      width,
-      height,
-      refresh_millihertz,
-    },
-    x,
-    y,
-    scale_percent,
-    transform: rule.transform,
-  };
-  let (answer, _) = exchange(
-    at,
-    Command::ConfigureOutput {
-      output,
-      connector: rule.connector.to_owned(),
-      settings,
-    },
-  )?;
-  applied(answer)?;
-
-  Ok(OutputScale(f64::from(scale_percent) / 100.0))
 }
 
 pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
@@ -645,16 +700,8 @@ pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
         },
       }
     }
-    Action::Focus(direction) => {
-      Command::FocusDirection {
-        direction,
-      }
-    }
-    Action::Tile(TileChange::Swap(direction)) => {
-      Command::SwapDirection {
-        direction,
-      }
-    }
+    Action::Focus(direction) => Command::FocusDirection { direction },
+    Action::Tile(TileChange::Swap(direction)) => Command::SwapDirection { direction },
     Action::Tile(TileChange::ToggleSplit) => Command::ToggleSplit,
     Action::CloseWindow => Command::CloseWindow { id: None },
     Action::ToggleFullscreen => Command::ToggleFullscreen { id: None },
@@ -691,7 +738,7 @@ pub(crate) fn dispatch(at: &Path, action: Action) -> Result<(), Error> {
       }
     }
   };
-  let (answer, _text) = exchange(at, request)?;
+  let (answer, _text) = exchange(&mut LocalDatagrams, at, request)?;
 
   applied(answer)
 }
@@ -705,27 +752,37 @@ impl std::os::fd::AsFd for ShortcutFeed {
 }
 
 impl ShortcutFeed {
-  pub fn register(at: &Path, shortcuts: Vec<Shortcut>) -> Result<Self, Error> {
-    let (reply, _, socket) = transaction::<Reply>(at, Command::RegisterShortcuts { shortcuts })?;
-    let answer = reply.answer()?;
-    applied(answer)?;
-    run_shared(unix_datagram::nonblocking(), &socket).map_err(Error::Io)?;
-    Ok(Self(socket))
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn register<Sockets: Datagrams>(
+    at: &Path,
+    shortcuts: Vec<Shortcut>,
+  ) -> impl Effect<Self, Error, Sockets> {
+    move |sockets: &mut Sockets| {
+      let (reply, _, socket) =
+        transaction::<Reply>(sockets, at, Command::RegisterShortcuts { shortcuts })?;
+      let answer = reply.answer()?;
+      applied(answer)?;
+      run_shared(unix_datagram::nonblocking(), &socket).map_err(Error::Io)?;
+      Ok(Self(socket))
+    }
   }
 
-  pub fn pressed(&self) -> Result<Option<u32>, Error> {
-    let mut buffer = [0; 5];
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn pressed<'a>() -> impl Effect<Option<u32>, Error, &'a Self> {
+    move |feed: &mut &'a Self| {
+      let mut buffer = [0; 5];
 
-    match run_shared(unix_datagram::receive(&mut buffer), &self.0) {
-      Ok(4) => {
-        let [a, b, c, d, _] = buffer;
-        Ok(Some(u32::from_le_bytes([a, b, c, d])))
+      match run_shared(unix_datagram::receive(&mut buffer), &feed.0) {
+        Ok(4) => {
+          let [a, b, c, d, _] = buffer;
+          Ok(Some(u32::from_le_bytes([a, b, c, d])))
+        }
+        Ok(_) => Err(Error::InvalidReply),
+        Err(why) => match why.kind().cmp(&io::ErrorKind::WouldBlock) {
+          std::cmp::Ordering::Equal => Ok(None),
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Error::Io(why)),
+        },
       }
-      Ok(_) => Err(Error::InvalidReply),
-      Err(why) => match why.kind().cmp(&io::ErrorKind::WouldBlock) {
-        std::cmp::Ordering::Equal => Ok(None),
-        std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(Error::Io(why)),
-      },
     }
   }
 }
@@ -751,11 +808,48 @@ fn spawn(mut program: std::process::Command) -> Result<u32, Error> {
 }
 
 #[doc = "RGB multipliers, with 256 representing the unchanged channel."]
-pub fn set_color_gains(at: &Path, matrix: [f64; 3]) -> Result<(), Error> {
-  let gains = matrix.map(|value| {
-    let Ok(gain) = whole_u16(value.clamp(0.0, 2.0) * 256.0);
-    gain
-  });
-  let (reply, _) = exchange(at, Command::SetColorGains { gains })?;
-  applied(reply)
+#[must_use = "this effect does nothing until it is run"]
+pub fn set_color_gains<Sockets: Datagrams>(
+  at: &Path,
+  matrix: [f64; 3],
+) -> impl Effect<(), Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    let gains = matrix.map(|value| {
+      let Ok(gain) = whole_u16(value.clamp(0.0, 2.0) * 256.0);
+      gain
+    });
+    let (reply, _) = exchange(sockets, at, Command::SetColorGains { gains })?;
+    applied(reply)
+  }
+}
+
+#[cfg(test)]
+mod subscription_tests {
+  use super::*;
+  use unix_stream::{Address, Mode};
+
+  #[derive(Default)]
+  struct Recorder(Vec<PathBuf>);
+
+  impl Connector for Recorder {
+    fn connect(&mut self, address: Address<'_>, mode: Mode) -> io::Result<UnixStream> {
+      match (address, mode) {
+        (Address::Path(path), Mode::Nonblocking) => self.0.push(path.to_owned()),
+        _ => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
+      }
+
+      Err(io::Error::from(io::ErrorKind::ConnectionRefused))
+    }
+  }
+
+  #[test]
+  fn running_the_subscription_requests_the_event_socket_once() {
+    let path = Path::new("desktop.control");
+    let mut recorder = Recorder::default();
+    let request = subscribe(path);
+    assert!(recorder.0.is_empty());
+    let result = request.run(&mut recorder);
+    assert_eq!(recorder.0, [PathBuf::from("desktop.events")]);
+    assert!(result.is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused));
+  }
 }

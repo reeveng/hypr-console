@@ -324,13 +324,13 @@ impl SequenceDb {
             if msg.message_type == LINETYPE_ACTIVE_START
                 && msg.from.as_deref().is_some_and(|a| a == actor)
             {
-                count += 1;
+                count = ::core::primitive::i32::wrapping_add(count, 1);
             }
 
             if msg.message_type == LINETYPE_ACTIVE_END
                 && msg.from.as_deref().is_some_and(|a| a == actor)
             {
-                count -= 1;
+                count = ::core::primitive::i32::wrapping_sub(count, 1);
             }
         }
 
@@ -639,7 +639,7 @@ impl SequenceDb {
             wrap,
             actor_keys: Vec::new(),
         });
-        self.current_box = Some(self.boxes.len() - 1);
+        self.current_box = Some(self.boxes.len().wrapping_sub(1));
     }
 
     #[must_use]
@@ -892,7 +892,7 @@ pub(super) fn split_box_color_and_title(input: &str) -> (&str, &str) {
             && let Some(end) = input.find(')')
         {
             let color = &input[..=end];
-            let rest = &input[end + 1..];
+            let rest = &input[::core::primitive::usize::wrapping_add(end, 1)..];
             return (color.trim(), rest);
         }
     }
@@ -901,7 +901,7 @@ pub(super) fn split_box_color_and_title(input: &str) -> (&str, &str) {
 
     for (idx, c) in input.char_indices() {
         if c.is_ascii_alphanumeric() || c == '_' {
-            end = idx + c.len_utf8();
+            end = (::core::num::Wrapping(idx) + ::core::num::Wrapping(c.len_utf8())).0;
             continue;
         }
 

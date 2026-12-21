@@ -19,7 +19,6 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
-use std::time::Instant;
 
 use console_audio_streams::{Effect, LocalAudio, Recording};
 use console_core_atomic_writes::LocalFiles;

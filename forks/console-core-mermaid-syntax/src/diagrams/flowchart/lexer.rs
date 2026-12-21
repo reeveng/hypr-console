@@ -128,7 +128,7 @@ fn skip_ecmascript_whitespace(input: &str, mut pos: usize) -> usize {
             break;
         }
 
-        pos += ch.len_utf8();
+        match (ch.len_utf8(), &mut pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
     }
 
     pos
@@ -260,7 +260,9 @@ impl<'input> Lexer<'input> {
         }
 
         let start = self.pos;
-        self.pos += keyword.len();
+
+        match (keyword.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(LexError::with_span(
             format!("Unexpected flowchart keyword {keyword}"),
             SourceSpan::new(start, self.pos),
@@ -273,7 +275,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -284,32 +286,32 @@ impl<'input> Lexer<'input> {
         match checked_value {
             b'\n' => {
                 let bytes = self.input.as_bytes();
-                let mut look = self.pos + 1;
+                let mut look = self.pos.wrapping_add(1);
 
                 while let Some(ch) = self.input[look..].chars().next() {
                     if ch == '\n' || !is_ecmascript_trim_char(ch) {
                         break;
                     }
 
-                    look += ch.len_utf8();
+                    match (ch.len_utf8(), &mut look) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 if look < bytes.len() {
                     let is_linkish = match bytes[look] {
                         b'~' => {
-                            look + 2 < bytes.len()
-                                && bytes[look + 1] == b'~'
-                                && bytes[look + 2] == b'~'
+                            look.wrapping_add(2) < bytes.len()
+                                && bytes[look.wrapping_add(1)] == b'~'
+                                && bytes[look.wrapping_add(2)] == b'~'
                         }
-                        b'=' => match <[_]>::get(&*bytes, look + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'=', ::core::option::Option::None => false },
+                        b'=' => match <[_]>::get(&*bytes, look.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'=', ::core::option::Option::None => false },
                         b'-' => {
-                            match <[_]>::get(&*bytes, look + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'-' || checked_element == b'.', ::core::option::Option::None => false }
+                            match <[_]>::get(&*bytes, look.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'-' || checked_element == b'.', ::core::option::Option::None => false }
                         }
                         b'o' | b'x' | b'<' => {
-                            look + 2 < bytes.len()
-                                && ((bytes[look + 1] == b'-'
-                                    && (bytes[look + 2] == b'-' || bytes[look + 2] == b'.'))
-                                    || (bytes[look + 1] == b'=' && bytes[look + 2] == b'='))
+                            look.wrapping_add(2) < bytes.len()
+                                && ((bytes[look.wrapping_add(1)] == b'-'
+                                    && (bytes[look.wrapping_add(2)] == b'-' || bytes[look.wrapping_add(2)] == b'.'))
+                                    || (bytes[look.wrapping_add(1)] == b'=' && bytes[look.wrapping_add(2)] == b'='))
                         }
                         _ => false,
                     };
@@ -320,11 +322,13 @@ impl<'input> Lexer<'input> {
                     }
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some((start, Tok::Sep, self.pos))
             }
             b';' if !self.allow_header_direction => {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some((start, Tok::Sep, self.pos))
             }
             _ => None,
@@ -341,7 +345,7 @@ impl<'input> Lexer<'input> {
 
         for d in ["TB", "TD", "BT", "LR", "RL", "BR"] {
             if rest.starts_with(d) {
-                let after = self.pos + d.len();
+                let after = self.pos.wrapping_add(d.len());
 
                 if !self.header_direction_has_separator(after) {
                     return None;
@@ -366,7 +370,7 @@ impl<'input> Lexer<'input> {
 
                 match mapped {
                     Some(d) => {
-                        let after = self.pos + 1;
+                        let after = self.pos.wrapping_add(1);
 
                         if !self.header_direction_has_separator(after) {
                             return None;
@@ -407,7 +411,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "direction".len();
+        match ("direction".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
 
         let direction_start = self.pos;
@@ -417,7 +422,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let direction_end = self.pos;
@@ -427,7 +432,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let statement_end = self.pos;
@@ -496,7 +501,8 @@ impl<'input> Lexer<'input> {
                     in_double_quote = false;
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -509,14 +515,17 @@ impl<'input> Lexer<'input> {
                     in_single_quote = false;
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             match b {
                 b'"' => {
                     in_double_quote = true;
-                    self.pos += 1;
+
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 _ => {},
@@ -525,7 +534,9 @@ impl<'input> Lexer<'input> {
             match b {
                 b'\'' => {
                     in_single_quote = true;
-                    self.pos += 1;
+
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 _ => {},
@@ -535,7 +546,7 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         (start, self.input[start..self.pos].to_string(), self.pos)
@@ -566,7 +577,8 @@ impl<'input> Lexer<'input> {
         let start = self.pos;
 
         if self.input[self.pos..].starts_with(":::") {
-            self.pos += 3;
+            match (3, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::StyleSep, self.pos));
         }
 
@@ -582,7 +594,7 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += 2;
+        match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
 
@@ -600,8 +612,10 @@ impl<'input> Lexer<'input> {
             if !in_string {
                 match b {
                     b'"' => {
-                        out.push_str(&self.input[segment_start..self.pos + 1]);
-                        self.pos += 1;
+                        out.push_str(&self.input[segment_start..self.pos.wrapping_add(1)]);
+
+                        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         segment_start = self.pos;
                         in_string = true;
                         continue;
@@ -612,20 +626,25 @@ impl<'input> Lexer<'input> {
                 match b {
                     b'}' => {
                         out.push_str(&self.input[segment_start..self.pos]);
-                        self.pos += 1;
+
+                        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         return Some(Ok((start, Tok::ShapeData(out), self.pos)));
                     },
                     _ => {},
                 }
 
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             match b {
                 b'"' => {
-                    out.push_str(&self.input[segment_start..self.pos + 1]);
-                    self.pos += 1;
+                    out.push_str(&self.input[segment_start..self.pos.wrapping_add(1)]);
+
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     segment_start = self.pos;
                     in_string = false;
                     continue;
@@ -637,7 +656,8 @@ impl<'input> Lexer<'input> {
                 b'\n' => {
                     out.push_str(&self.input[segment_start..self.pos]);
                     out.push_str("<br/>");
-                    self.pos += 1;
+
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                     'inner_while_2: while self.pos < self.input.len() {
                         match bytes[self.pos] {
@@ -652,7 +672,7 @@ impl<'input> Lexer<'input> {
                 _ => {},
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         out.push_str(&self.input[segment_start..self.pos]);
@@ -692,7 +712,7 @@ impl<'input> Lexer<'input> {
 
             match ch {
                 '@' => {
-                    let next = self.input[cursor + 1..].chars().next();
+                    let next = self.input[cursor.wrapping_add(1)..].chars().next();
 
                     if cursor > start && matches!(next, Some(next_2) if next_2 != '{' && next_2 != '"') {
                         at = Some(cursor);
@@ -701,11 +721,11 @@ impl<'input> Lexer<'input> {
                 _ => {},
             }
 
-            cursor += ch.len_utf8();
+            match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let at_2 = at?;
-        self.pos = at_2 + 1;
+        self.pos = ::core::primitive::usize::wrapping_add(at_2, 1);
         Some((
             start,
             Tok::EdgeId(self.input[start..at_2].to_string()),
@@ -722,7 +742,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "style".len();
+        match ("style".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         let (rest_start, rest, end) = self.capture_to_stmt_end();
         #[cfg(feature = "editor-facts")]
@@ -779,7 +800,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "classDef".len();
+        match ("classDef".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         let (_rest_start, rest, end) = self.capture_to_stmt_end();
         #[cfg(feature = "editor-facts")]
@@ -834,7 +856,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "class".len();
+        match ("class".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         let (_rest_start, rest, end) = self.capture_to_stmt_end();
         #[cfg(feature = "editor-facts")]
@@ -902,7 +925,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "click".len();
+        match ("click".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         let (rest_start, rest, end) = self.capture_to_stmt_end();
         #[cfg(feature = "editor-facts")]
@@ -980,7 +1004,8 @@ impl<'input> Lexer<'input> {
             return None;
         }
 
-        self.pos += "linkStyle".len();
+        match ("linkStyle".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         let (rest_start, rest, end) = self.capture_to_stmt_end();
 
@@ -1012,7 +1037,7 @@ impl<'input> Lexer<'input> {
             && ch != '\r'
             && is_ecmascript_trim_char(ch)
         {
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let start = self.pos;
@@ -1033,7 +1058,8 @@ impl<'input> Lexer<'input> {
 
             match string_state.consume_delimiter(&self.input[self.pos..]) {
                 Some(consumed) => {
-                    self.pos += consumed;
+                    match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 ::core::option::Option::None => {},
@@ -1043,7 +1069,9 @@ impl<'input> Lexer<'input> {
                 break;
             }
 
-            self.pos += self.input[self.pos..].chars().next()?.len_utf8();
+            let next = self.input[self.pos..].chars().next()?;
+
+            match (next.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let raw_id_end = self.pos;
@@ -1079,7 +1107,9 @@ impl<'input> Lexer<'input> {
 
         if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b'[' {
             id_equals_title = false;
-            self.pos += 1;
+
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let title_start = self.pos;
             string_state = LabelStringState::default();
 
@@ -1088,7 +1118,8 @@ impl<'input> Lexer<'input> {
 
                 match string_state.consume_delimiter(&self.input[self.pos..]) {
                     Some(consumed) => {
-                        self.pos += consumed;
+                        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         continue;
                     },
                     ::core::option::Option::None => {},
@@ -1098,7 +1129,9 @@ impl<'input> Lexer<'input> {
                     break;
                 }
 
-                self.pos += self.input[self.pos..].chars().next()?.len_utf8();
+                let next = self.input[self.pos..].chars().next()?;
+
+                match (next.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             let authored_title = &self.input[title_start..self.pos];
@@ -1115,7 +1148,7 @@ impl<'input> Lexer<'input> {
             title_kind = kind;
 
             if self.pos < self.input.len() && self.input.as_bytes()[self.pos] == b']' {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -1125,8 +1158,8 @@ impl<'input> Lexer<'input> {
                 raw_id,
                 header_span: Some(SourceSpan::new(keyword_start, self.pos)),
                 raw_id_span: Some(SourceSpan::new(
-                    start + id_selection.start,
-                    start + id_selection.end,
+                    start.wrapping_add(id_selection.start),
+                    start.wrapping_add(id_selection.end),
                 )),
                 raw_title,
                 title_kind,
@@ -1147,7 +1180,8 @@ impl<'input> Lexer<'input> {
             },
         }
 
-        self.pos += 1;
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some((start, Tok::Amp, self.pos))
     }
 
@@ -1163,15 +1197,15 @@ impl<'input> Lexer<'input> {
 
 
         if first.is_ascii_alphanumeric() || matches!(first, b'_' | b'%') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
-            self.pos += non_ascii_id_char_len(self.input, start)?;
+            match (non_ascii_id_char_len(self.input, start)?, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         while self.pos < bytes.len() {
-            if self.pos + 1 < bytes.len()
-                && (bytes[self.pos] == b'-' && bytes[self.pos + 1] == b'-'
-                    || bytes[self.pos] == b'=' && bytes[self.pos + 1] == b'=')
+            if self.pos.wrapping_add(1) < bytes.len()
+                && (bytes[self.pos] == b'-' && bytes[self.pos.wrapping_add(1)] == b'-'
+                    || bytes[self.pos] == b'=' && bytes[self.pos.wrapping_add(1)] == b'=')
             {
                 break;
             }
@@ -1179,13 +1213,15 @@ impl<'input> Lexer<'input> {
             let b = bytes[self.pos];
 
             if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'%') {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             match non_ascii_id_char_len(self.input, self.pos) {
                 Some(len) => {
-                    self.pos += len;
+                    match (len, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 ::core::option::Option::None => {},
@@ -1193,17 +1229,18 @@ impl<'input> Lexer<'input> {
 
             match b {
                 b'-' => {
-                    if match <[_]>::get(&*bytes, self.pos + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
+                    if match <[_]>::get(&*bytes, self.pos.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
                         break;
                     }
 
 
 
-                    if match <[_]>::get(&*bytes, self.pos + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'.', ::core::option::Option::None => false } {
+                    if match <[_]>::get(&*bytes, self.pos.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'.', ::core::option::Option::None => false } {
                         break;
                     }
 
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 _ => {},
@@ -1214,11 +1251,12 @@ impl<'input> Lexer<'input> {
 
 
 
-                    if match <[_]>::get(&*bytes, self.pos + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
+                    if match <[_]>::get(&*bytes, self.pos.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
                         break;
                     }
 
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 _ => {},
@@ -1278,7 +1316,7 @@ impl<'input> Lexer<'input> {
             let start_marker = bytes[cur];
 
             if matches!(start_marker, b'x' | b'o' | b'<') {
-                cur += 1;
+                cur = cur.wrapping_add(1);
 
                 if cur >= len {
                     return None;
@@ -1296,7 +1334,7 @@ impl<'input> Lexer<'input> {
                             _ => break,
                         };
 
-                        tildes += 1;
+                        tildes = tildes.wrapping_add(1);
                         cur = (::core::num::Wrapping(cur) + ::core::num::Wrapping(1)).0;
                     }
 
@@ -1319,7 +1357,7 @@ impl<'input> Lexer<'input> {
                         cur = (::core::num::Wrapping(cur) + ::core::num::Wrapping(1)).0;
                     }
 
-                    let hyphens = cur - hyphen_start;
+                    let hyphens = cur.wrapping_sub(hyphen_start);
 
                     if hyphens < 2 {
                         return None;
@@ -1328,7 +1366,7 @@ impl<'input> Lexer<'input> {
                     if cur < len {
                         match bytes[cur] {
                             b'x' | b'o' | b'>' => {
-                                cur += 1;
+                                cur = cur.wrapping_add(1);
                             }
                             _ => {
 
@@ -1353,7 +1391,7 @@ impl<'input> Lexer<'input> {
                         cur = (::core::num::Wrapping(cur) + ::core::num::Wrapping(1)).0;
                     }
 
-                    let eqs = cur - eq_start;
+                    let eqs = cur.wrapping_sub(eq_start);
 
                     if eqs < 2 {
                         return None;
@@ -1362,7 +1400,7 @@ impl<'input> Lexer<'input> {
                     if cur < len {
                         match bytes[cur] {
                             b'x' | b'o' | b'>' => {
-                                cur += 1;
+                                cur = cur.wrapping_add(1);
                             }
                             _ => {
 
@@ -1377,7 +1415,7 @@ impl<'input> Lexer<'input> {
                 }
                 LinkFamily::Dotted => {
                     if cur < len && bytes[cur] == b'-' {
-                        cur += 1;
+                        cur = cur.wrapping_add(1);
                     }
 
                     let mut dots = 0usize;
@@ -1388,7 +1426,7 @@ impl<'input> Lexer<'input> {
                             _ => break,
                         };
 
-                        dots += 1;
+                        dots = dots.wrapping_add(1);
                         cur = (::core::num::Wrapping(cur) + ::core::num::Wrapping(1)).0;
                     }
 
@@ -1403,10 +1441,10 @@ impl<'input> Lexer<'input> {
                         return None;
                     }
 
-                    cur += 1;
+                    cur = cur.wrapping_add(1);
 
                     if cur < len && matches!(bytes[cur], b'x' | b'o' | b'>') {
-                        cur += 1;
+                        cur = cur.wrapping_add(1);
                     }
                 }
             }
@@ -1484,7 +1522,7 @@ impl<'input> Lexer<'input> {
                         let pipe_pos = self.pos;
 
                         if pipe_pos < self.input.len() && bytes[pipe_pos] == b'|' {
-                            self.pos = pipe_pos + 1;
+                            self.pos = pipe_pos.wrapping_add(1);
                             let label_start = self.pos;
                             let label_end = match self.find_label_end(label_start, "|") {
                                 Ok(end) => end,
@@ -1499,11 +1537,14 @@ impl<'input> Lexer<'input> {
                                     let parsed = match lex::parse_node_label_text(raw) {
                                         Ok(parsed) => parsed,
                                         Err(error) => {
-                                            self.pos += 1;
+                                            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                                             return Some(Err(LexError::with_span(error.message, raw_span)));
                                         }
                                     };
-                                    self.pos += 1;
+
+                                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                                     let token_span = SourceSpan::new(pipe_pos, self.pos);
                                     let label = labeled_text_with_spans(parsed, token_span, raw_span);
                                     self.pending
@@ -1554,15 +1595,15 @@ impl<'input> Lexer<'input> {
             let mut cur = operator_start;
 
             if matches!(bytes[cur], b'x' | b'o' | b'<') {
-                cur += 1;
+                cur = cur.wrapping_add(1);
 
                 if cur >= len {
                     return None;
                 }
             }
 
-            if cur + 1 < len && bytes[cur] == b'-' && bytes[cur + 1] == b'-' {
-                cur += 2;
+            if cur.wrapping_add(1) < len && bytes[cur] == b'-' && bytes[cur.wrapping_add(1)] == b'-' {
+                cur = cur.wrapping_add(2);
                 return Some(StartLinkMatch {
                     family: LinkFamily::Normal,
                     operator: input[operator_start..cur].to_string(),
@@ -1572,8 +1613,8 @@ impl<'input> Lexer<'input> {
                 });
             }
 
-            if cur + 1 < len && bytes[cur] == b'=' && bytes[cur + 1] == b'=' {
-                cur += 2;
+            if cur.wrapping_add(1) < len && bytes[cur] == b'=' && bytes[cur.wrapping_add(1)] == b'=' {
+                cur = cur.wrapping_add(2);
                 return Some(StartLinkMatch {
                     family: LinkFamily::Thick,
                     operator: input[operator_start..cur].to_string(),
@@ -1583,8 +1624,8 @@ impl<'input> Lexer<'input> {
                 });
             }
 
-            if cur + 1 < len && bytes[cur] == b'-' && bytes[cur + 1] == b'.' {
-                cur += 2;
+            if cur.wrapping_add(1) < len && bytes[cur] == b'-' && bytes[cur.wrapping_add(1)] == b'.' {
+                cur = cur.wrapping_add(2);
                 return Some(StartLinkMatch {
                     family: LinkFamily::Dotted,
                     operator: input[operator_start..cur].to_string(),
@@ -1601,7 +1642,7 @@ impl<'input> Lexer<'input> {
             let operator_start = skip_ecmascript_whitespace(self.input, self.pos);
 
             if self.input[operator_start..].starts_with("->") {
-                self.pos = operator_start + 2;
+                self.pos = operator_start.wrapping_add(2);
                 let selection = SourceSpan::new(operator_start, self.pos);
                 return Some(Err({
                     let error =
@@ -1636,7 +1677,8 @@ impl<'input> Lexer<'input> {
 
             match state.consume_delimiter(rest) {
                 Some(consumed) => {
-                    scan += consumed;
+                    match (consumed, &mut scan) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue;
                 },
                 ::core::option::Option::None => {},
@@ -1718,7 +1760,7 @@ impl<'input> Lexer<'input> {
                         .chars()
                         .next()
                         .expect("edge label scan position must contain a character");
-                    let error_end = scan + ch.len_utf8();
+                    let error_end = scan.wrapping_add(ch.len_utf8());
                     self.pos = error_end;
                     return Some(Err(LexError::with_span(
                         "Invalid character sequence in flowchart edge label",
@@ -1731,7 +1773,8 @@ impl<'input> Lexer<'input> {
                 .chars()
                 .next()
                 .expect("edge label scan position must contain a character");
-            scan += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut scan) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         self.pos = self.input.len();
@@ -1758,7 +1801,7 @@ impl<'input> Lexer<'input> {
 
         if rest.starts_with("[\\") {
             let open = "[\\";
-            let content_start = self.pos + open.len();
+            let content_start = self.pos.wrapping_add(open.len());
             let end_slash = match self.find_label_end(content_start, "/]") {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
@@ -1812,7 +1855,7 @@ impl<'input> Lexer<'input> {
                 }
             };
 
-            let token_end = end_start + close.len();
+            let token_end = (::core::num::Wrapping(end_start) + ::core::num::Wrapping(close.len())).0;
             let token = match build_node_label_token(
                 self.input,
                 shape,
@@ -1833,7 +1876,7 @@ impl<'input> Lexer<'input> {
 
         if rest.starts_with("[/") {
             let open = "[/";
-            let content_start = self.pos + open.len();
+            let content_start = self.pos.wrapping_add(open.len());
             let end_slash = match self.find_label_end(content_start, "/]") {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
@@ -1887,7 +1930,7 @@ impl<'input> Lexer<'input> {
                 }
             };
 
-            let token_end = end_start + close.len();
+            let token_end = (::core::num::Wrapping(end_start) + ::core::num::Wrapping(close.len())).0;
             let token = match build_node_label_token(
                 self.input,
                 shape,
@@ -1922,14 +1965,14 @@ impl<'input> Lexer<'input> {
                 continue;
             }
 
-            let content_start = self.pos + open.len();
+            let content_start = self.pos.wrapping_add(open.len());
             let end = match self.find_label_end(content_start, close) {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
             };
             let token = match end {
                 Some(end_start) => {
-                    let token_end = end_start + close.len();
+                    let token_end = (::core::num::Wrapping(end_start) + ::core::num::Wrapping(close.len())).0;
                     let token = match build_node_label_token(
                         self.input,
                         shape,
@@ -1984,20 +2027,20 @@ impl<'input> Lexer<'input> {
         }
 
         if rest.starts_with("[") {
-            let content_start = self.pos + 1;
+            let content_start = self.pos.wrapping_add(1);
             let end = match self.find_label_end(content_start, "]") {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
             };
             let token = match end {
                 Some(end_start) => {
-                    let token_end = end_start + 1;
+                    let token_end = ::core::primitive::usize::wrapping_add(end_start, 1);
                     let raw = &self.input[content_start..end_start];
                     let raw_span = SourceSpan::new(content_start, end_start);
                     let (shape, label_raw, label_offset) = lex::parse_rect_border_label(raw);
                     let label_span = SourceSpan::new(
-                        raw_span.start + label_offset,
-                        raw_span.start + label_offset + label_raw.len(),
+                        raw_span.start.wrapping_add(label_offset),
+                        raw_span.start.wrapping_add(label_offset).wrapping_add(label_raw.len()),
                     );
                     let token = match build_node_label_token_from_raw(
                         self.input,
@@ -2032,8 +2075,8 @@ impl<'input> Lexer<'input> {
                         self.capture_recovery_to_stmt_end_from(content_start);
                     let (shape, label_raw, label_offset) = lex::parse_rect_border_label(&raw);
                     let label_span = SourceSpan::new(
-                        raw_start + label_offset,
-                        raw_start + label_offset + label_raw.len(),
+                        raw_start.wrapping_add(label_offset),
+                        raw_start.wrapping_add(label_offset).wrapping_add(label_raw.len()),
                     );
                     let token = build_partial_node_label_token_from_raw(
                         self.input,
@@ -2060,14 +2103,14 @@ impl<'input> Lexer<'input> {
         }
 
         if rest.starts_with("{") {
-            let content_start = self.pos + 1;
+            let content_start = self.pos.wrapping_add(1);
             let end = match self.find_label_end(content_start, "}") {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
             };
             let token = match end {
                 Some(end_start) => {
-                    let token_end = end_start + 1;
+                    let token_end = ::core::primitive::usize::wrapping_add(end_start, 1);
                     let token = match build_node_label_token(
                         self.input,
                         "diamond",
@@ -2122,14 +2165,14 @@ impl<'input> Lexer<'input> {
         }
 
         if rest.starts_with("(") {
-            let content_start = self.pos + 1;
+            let content_start = self.pos.wrapping_add(1);
             let end = match self.find_label_end(content_start, ")") {
                 Ok(end) => end,
                 Err(error) => return Some(Err(error)),
             };
             let token = match end {
                 Some(end_start) => {
-                    let token_end = end_start + 1;
+                    let token_end = ::core::primitive::usize::wrapping_add(end_start, 1);
                     let token = match build_node_label_token(
                         self.input,
                         "round",
@@ -2276,8 +2319,8 @@ fn labeled_text_with_spans(
     text.span = Some(token_span);
     text.selection = Some(text.selection.map_or(content_span, |relative| {
         SourceSpan::new(
-            content_span.start + relative.start,
-            content_span.start + relative.end,
+            content_span.start.wrapping_add(relative.start),
+            content_span.start.wrapping_add(relative.end),
         )
     }));
     text

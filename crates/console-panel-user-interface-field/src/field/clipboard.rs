@@ -7,11 +7,11 @@ use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use console_concurrency::{HostWorkers, Latest, Workers};
-use console_core_computer_concepts::Equality;
 use console_core_internal_programs::LocalInternalPrograms;
 use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, InternalProgram};
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_core_operation_slots::{InsertError, LatestOperation, ReplyStatus};
 use console_core_processes::pipe::{LocalPipes, PipeService};
 use console_core_state_machine::portable;
 use console_core_state_machine::{
@@ -50,8 +50,7 @@ pub fn shortcut(press: KeyPress) -> Result<Shortcut, Never> {
 
 #[derive(Default)]
 struct Pending {
-  last: u64,
-  active: Option<u64>,
+  operation: LatestOperation,
 }
 
 enum Request {
@@ -80,6 +79,7 @@ pub enum Change {
 enum Effect {
   Clipboard(Work),
   Edit(Change),
+  Rejected(InsertError),
 }
 
 impl EffectDependencies for Effect {
@@ -87,6 +87,7 @@ impl EffectDependencies for Effect {
     Ok(match self {
       Self::Clipboard(_) => &[Service::Clipboard],
       Self::Edit(_) => &[],
+      Self::Rejected(_) => &[Service::Console],
     })
   }
 }
@@ -107,39 +108,32 @@ impl SingleEffectMachine for Pending {
   fn handle(mut state: Self, request: Request) -> Result<SingleTransition<Self, Effect>, Never> {
     let effect = match request {
       Request::Copy(text) => Some(Effect::Clipboard(Work::Write { text, cut: None })),
-      Request::Cut(text) => {
-        let Ok(id) = state.begin();
-        Some(Effect::Clipboard(Work::Write {
+      Request::Cut(text) => Some(match state.operation.begin() {
+        Ok(id) => Effect::Clipboard(Work::Write {
           text,
           cut: Some(id),
-        }))
-      }
-      Request::Paste => {
-        let Ok(id) = state.begin();
-        Some(Effect::Clipboard(Work::Read(id)))
-      }
+        }),
+        Err(error) => Effect::Rejected(error),
+      }),
+      Request::Paste => Some(match state.operation.begin() {
+        Ok(id) => Effect::Clipboard(Work::Read(id)),
+        Err(error) => Effect::Rejected(error),
+      }),
       Request::Cancel => {
-        state.active = None;
+        let Ok(()) = state.operation.cancel();
         None
       }
-      Request::Reply(reply) => match Equality::from(state.active == Some(reply.id)) {
-        Equality::Equal => {
-          state.active = None;
-          reply.change.map(Effect::Edit)
+      Request::Reply(reply) => {
+        let Ok(status) = state.operation.complete(reply.id);
+
+        match status {
+          ReplyStatus::Current => reply.change.map(Effect::Edit),
+          ReplyStatus::Stale => None,
         }
-        Equality::Unequal => None,
-      },
+      }
     };
 
     Ok(SingleTransition { state, effect })
-  }
-}
-
-impl Pending {
-  fn begin(&mut self) -> Result<u64, Never> {
-    self.last = self.last.wrapping_add(1);
-    self.active = Some(self.last);
-    Ok(self.last)
   }
 }
 
@@ -197,7 +191,7 @@ impl Clipboard {
 
       match effect {
         Some(Effect::Edit(change)) => return Ok(Some(change)),
-        Some(Effect::Clipboard(_)) | None => {}
+        Some(Effect::Clipboard(_) | Effect::Rejected(_)) | None => {}
       }
     }
 
@@ -219,6 +213,10 @@ impl Clipboard {
     let Ok(effect) = self.request(request);
     let work = match effect {
       Some(Effect::Clipboard(work)) => work,
+      Some(Effect::Rejected(error)) => {
+        console_core_logging::warn!("starting clipboard work: {error:?}");
+        return Ok(());
+      }
       Some(Effect::Edit(_)) | None => return Ok(()),
     };
     let completion = match work {
@@ -271,7 +269,7 @@ struct Worker {
 }
 
 impl Worker {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn start<Dependency: Workers<StartError = io::Error>>()
   -> impl portable::Effect<Self, io::Error, Dependency> {
     move |workers: &mut Dependency| {
@@ -397,13 +395,13 @@ impl ClipboardContents for LocalClipboard {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn read_text<Dependency: ClipboardContents>()
 -> impl portable::Effect<Option<String>, io::Error, Dependency> {
   Dependency::read_text
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn copy_text<Dependency: ClipboardContents>(
   text: &str,
 ) -> impl portable::Effect<(), io::Error, Dependency> {

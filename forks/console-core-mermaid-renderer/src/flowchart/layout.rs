@@ -270,7 +270,11 @@ fn annotate_flowchart_edge_owner(label: &mut EdgeLabel, owner_index: usize) {
 
 #[must_use]
 fn flowchart_edge_owner_index(label: &EdgeLabel) -> Option<usize> {
-    match usize::try_from(label.extras.get(EDGE_OWNER_INDEX_EXTRA)?.as_u64()?) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
+    let extra = label.extras.get(EDGE_OWNER_INDEX_EXTRA)?;
+
+    let checked_value = extra.as_u64()?;
+
+    match usize::try_from(checked_value) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
 }
 
 #[must_use]
@@ -289,16 +293,22 @@ fn flowchart_layout_segment_key(label: &EdgeLabel) -> Option<FlowchartLayoutSegm
 
 #[must_use]
 fn flowchart_self_loop_segment_meta(label: &EdgeLabel) -> Option<FlowchartSelfLoopSegmentMeta> {
-    let logical_edge_id = label.extras.get(SELF_LOOP_ID_EXTRA)?.as_str()?.to_string();
-    let node_id = label
+    let extra = label.extras.get(SELF_LOOP_ID_EXTRA)?;
+    let checked_value = extra.as_str()?;
+    let logical_edge_id = checked_value.to_string();
+    let label_extra = label
         .extras
-        .get(SELF_LOOP_NODE_EXTRA)?
-        .as_str()?
+        .get(SELF_LOOP_NODE_EXTRA)?;
+    let checked_value_2 = label_extra
+        .as_str()?;
+    let node_id = checked_value_2
         .to_string();
     let order = match u8::try_from(label.extras.get(SELF_LOOP_ORDER_EXTRA)?.as_u64()?) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }?;
+    let owner_index = flowchart_edge_owner_index(label)?;
+
     Some(FlowchartSelfLoopSegmentMeta {
         logical_edge_id,
-        owner_index: flowchart_edge_owner_index(label)?,
+        owner_index,
         node_id,
         order,
     })
@@ -1010,7 +1020,7 @@ fn checked_n_log_n(value: usize, work_control: &DagreOperationWorkControl) -> Re
         ::core::cmp::Ordering::Greater => {},
     }
 
-    let passes = usize::BITS as usize - (value - 1).leading_zeros() as usize;
+    let passes = (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(value) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0;
     work_control.checked_mul(value, passes)
 }
 
@@ -1024,7 +1034,7 @@ fn ordered_key_update_work_upper_bound(
             1
         },
         ::core::cmp::Ordering::Greater => {
-            let log = usize::BITS as usize - (entry_bound - 1).leading_zeros() as usize;
+            let log = (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(entry_bound) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0;
             work_control.checked_add(log, 1)?
         },
     };
@@ -1171,7 +1181,7 @@ fn unparented_parent_batch_work_upper_bound(
             0
         },
         ::core::cmp::Ordering::Greater => {
-            usize::BITS as usize - (node_slots - 1).leading_zeros() as usize
+            (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(node_slots) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0
         },
     };
 
@@ -1841,9 +1851,10 @@ fn layout_flowchart_with_model(
                 node_id: e.from.clone(),
                 order: order as u8,
             });
-            let slot = first_slot
+            let transpose = first_slot
                 .map(|first| work_control.checked_add(first, order))
-                .transpose()?
+                .transpose()?;
+            let slot = transpose
                 .unwrap_or(render_edges.len());
 
             if slot == render_edges.len() {
@@ -2402,7 +2413,8 @@ fn layout_flowchart_with_model(
                         match (g_2.node_ix(id), g_2.node_ix(parent)) {
                             (Some(child_ix), Some(parent_ix)) => {
                                 parent_assignments.push((child_ix, parent_ix));
-                                *numeric_parent_assignments += usize::from(is_javascript_array_index(id));
+
+                                match (usize::from(is_javascript_array_index(id)), &mut *numeric_parent_assignments) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                             },
                             (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {},
                         };
@@ -2538,7 +2550,8 @@ fn layout_flowchart_with_model(
                         .node_ix(p)
                         .expect("the base node parent is present in the layout graph");
                     self_loop_parent_assignments.push((child_ix, parent_ix));
-                    numeric_self_loop_parent_assignments += usize::from(is_javascript_array_index(id));
+
+                    match (usize::from(is_javascript_array_index(id)), &mut numeric_self_loop_parent_assignments) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {},
             };
@@ -3183,13 +3196,14 @@ fn layout_flowchart_with_model(
                 }
 
                 if graph.parent(&node_id).is_some() {
-                    existing_parent_count += 1;
+                    existing_parent_count = ::core::primitive::usize::wrapping_add(existing_parent_count, 1);
                 } else {
                     let child_ix = graph
                         .node_ix(&node_id)
                         .expect("a node snapshot contains only live nodes");
                     parent_assignments.push((child_ix, cluster_ix));
-                    numeric_parent_assignments += usize::from(is_javascript_array_index(&node_id));
+
+                    match (usize::from(is_javascript_array_index(&node_id)), &mut numeric_parent_assignments) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
             }
 
@@ -4649,15 +4663,16 @@ fn layout_flowchart_with_model(
             .get(id)
             .expect("the extraction order references an extracted graph");
         work_control.charge_adapter(graph.edge_slot_count())?;
+        let fold = graph
+            .edges()
+            .try_fold(extracted_edge_point_work, |inner_total, edge_key| {
+                let points = graph
+                    .edge_by_key(edge_key)
+                    .map_or(0, |edge| edge.points.len());
+                work_control.checked_add(inner_total, points)
+            })?;
         extracted_edge_point_work =
-            graph
-                .edges()
-                .try_fold(extracted_edge_point_work, |inner_total, edge_key| {
-                    let points = graph
-                        .edge_by_key(edge_key)
-                        .map_or(0, |edge| edge.points.len());
-                    work_control.checked_add(inner_total, points)
-                })?;
+            fold;
     }
 
     let edge_projection_work = work_control.checked_add(
@@ -4947,9 +4962,9 @@ fn layout_flowchart_with_model(
                 let n = e.points.len();
 
                 {
-                    match diamond_intersection(node, &e.points[n - 2]) {
+                    match diamond_intersection(node, &e.points[n.wrapping_sub(2)]) {
                         Some(p) => {
-                            e.points[n - 1] = p;
+                            e.points[n.wrapping_sub(1)] = p;
                         },
                         ::core::option::Option::None => {},
                     };

@@ -743,10 +743,10 @@ fn push_transitions(
             r#"<path class="cynefinArrowLine" d="{}" fill="none" marker-end="url(#cynefin-arrow-{diagram_id})""#,
             escape_attr_display(&d),
         );
-        let style = paint_plan.style(ThemeTarget::Edge, index + 1, false)?;
+        let style = paint_plan.style(ThemeTarget::Edge, index.wrapping_add(1), false)?;
         let stroke = paint_plan.paint(
             ThemeTarget::Edge,
-            index + 1,
+            index.wrapping_add(1),
             style.as_ref(),
             ResolvedStyleProperty::Stroke,
             &[
@@ -780,7 +780,7 @@ fn push_transitions(
                 out,
                 paint_plan,
                 ThemeTarget::EdgeLabel,
-                index + 1,
+                index.wrapping_add(1),
                 false,
                 &base.text_color,
             )? {

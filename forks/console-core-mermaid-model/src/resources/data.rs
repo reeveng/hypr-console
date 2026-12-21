@@ -195,7 +195,6 @@ pub fn model_complexity_from_radar(model: &RadarDiagramModel) -> ModelComplexity
     )
 }
 
-/// Computes Ishikawa model complexity iteratively without growing the stack with cause depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(feature = "diagram-ishikawa")]
 pub struct IshikawaComplexity {
@@ -221,16 +220,21 @@ impl IshikawaComplexity {
             nesting_depth: 0,
         };
 
-        let Some(root) = model.root.and_then(|id| model.nodes.get(id)) else {
-            return complexity;
+        let root = {
+            let optional_root = model.root.and_then(|id| model.nodes.get(id));
+
+            match optional_root {
+                Some(matched_root) => matched_root,
+                ::core::option::Option::None => return complexity,
+            }
         };
 
         let mut pending = vec![(root, 0usize)];
         let mut visited = vec![false; model.nodes.len()];
 
         match model.root {
-            Some(root) => {
-                visited[root] = true;
+            Some(root_2) => {
+                visited[root_2] = true;
             },
             ::core::option::Option::None => {},
         }

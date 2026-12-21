@@ -337,6 +337,20 @@ fn find_glyph_and_point_count(
   ))
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use std::collections::HashMap;
@@ -666,22 +680,20 @@ mod tests {
     for (coords, deltas) in a_cases {
       assert_eq!(
         ({
-          let deltas_2 = compute_phantom_deltas(&font, coords, {
+          compute_phantom_deltas(&font, coords, {
             let Ok(explicit_value) = GlyphId::new(1);
             explicit_value
-          })?;
-          deltas_2
+          })?
         }),
         deltas
       );
 
       assert_eq!(
         ({
-          let deltas_3 = compute_phantom_deltas(&font, coords, {
+          compute_phantom_deltas(&font, coords, {
             let Ok(explicit_value) = GlyphId::new(2);
             explicit_value
-          })?;
-          deltas_3
+          })?
         }),
         deltas
       );
@@ -700,11 +712,10 @@ mod tests {
     for (coords, deltas) in grave_cases {
       assert_eq!(
         ({
-          let deltas_4 = compute_phantom_deltas(&font, coords, {
+          compute_phantom_deltas(&font, coords, {
             let Ok(explicit_value) = GlyphId::new(3);
             explicit_value
-          })?;
-          deltas_4
+          })?
         }),
         deltas
       );
@@ -821,19 +832,5 @@ mod tests {
     }
 
     ::core::result::Result::Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

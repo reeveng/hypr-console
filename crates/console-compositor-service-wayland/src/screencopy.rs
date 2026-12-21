@@ -78,7 +78,7 @@ impl Revisions {
 
 type Manager = Mutex<HashMap<(OutputId, Cursor), (OutputBinding, u64)>>;
 
-pub struct Spec {
+pub struct Configuration {
   manager: ZwlrScreencopyManagerV1,
   output: OutputBinding,
   bounds: Rectangle<u32>,
@@ -96,7 +96,7 @@ enum Timing {
 struct Capture {
   wire: ZwlrScreencopyFrameV1,
   buffer: wl_buffer::WlBuffer,
-  spec: Spec,
+  spec: Configuration,
   timing: Timing,
 }
 
@@ -145,7 +145,7 @@ impl Captures {
       matches!(lock, LockStatus::Locked)
         || matches!(
           capture.spec.check_output(desktop),
-          Err(OutputFault::Missing | OutputFault::GeometryChanged)
+          Err(OutputFault::NotFound | OutputFault::GeometryChanged)
         )
         || !capture.buffer.is_alive()
         || capture.timing == Timing::NextFrame
@@ -333,7 +333,7 @@ pub fn copy_output(
   backing.write_capture(&scene, pitch, Point::default())
 }
 
-impl Spec {
+impl Configuration {
   fn last_capture(&self) -> Result<Option<u64>, Never> {
     Ok(match self.manager.data::<Manager>() {
       Some(manager) => match manager.try_lock() {
@@ -373,7 +373,7 @@ impl Spec {
         Equality::Equal => Ok(()),
         Equality::Unequal => Err(OutputFault::GeometryChanged),
       },
-      None => Err(OutputFault::Missing),
+      None => Err(OutputFault::NotFound),
     }
   }
 
@@ -472,7 +472,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, Manager> for Desktop {
     let clip = binding.and_then(|binding_2| {
       let Ok(display) = state.bound_display(binding_2);
       let display_2 = display?;
-      let Ok(bounds) = Spec::clip(display_2.geometry, region);
+      let Ok(bounds) = Configuration::clip(display_2.geometry, region);
       bounds.map(|area| (binding_2, display_2, area))
     });
 
@@ -482,7 +482,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, Manager> for Desktop {
           0 => Cursor::Hidden,
           _ => Cursor::Visible,
         };
-        let offered = State::Offered(Spec {
+        let offered = State::Offered(Configuration {
           manager: manager.clone(),
           output: output_2,
           bounds,

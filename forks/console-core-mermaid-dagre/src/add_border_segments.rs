@@ -40,9 +40,9 @@ impl DummyNodeIdGen {
             }
         };
 
-        // The legacy port used `for i in 1.. { format!("{prefix}{i}") ; has_node(...) }`,
-        // which is O(n^2) and alloc-heavy. Keep the exact naming scheme but use a per-prefix
-        // monotonic counter to make the common case O(1).
+
+
+
         let mut next = suffix;
 
         loop {
@@ -83,8 +83,8 @@ pub(crate) fn add_border_segments_controlled(
         ::core::option::Option::None => {},
     }
 
-    // Admit the metadata scan before inspecting rank spans, then admit the complete expansion
-    // before allocating traversal snapshots, border arrays, dummy nodes, edges, or parent state.
+
+
     work_control.charge(g.node_order_slot_count())?;
     let work_plan = checked_border_segment_work_plan(g)?;
     work_control.charge(work_plan.execution_work_units)?;
@@ -174,11 +174,11 @@ fn checked_border_segment_work_plan(
                 ::core::option::Option::None => {},
             }
 
-            let span = usize::try_from(i64::from(max_rank) - i64::from(min_rank) + 1)
+            let span = usize::try_from(::core::primitive::i64::wrapping_add(::core::primitive::i64::wrapping_sub(i64::from(max_rank), i64::from(min_rank)), 1))
                 .map_err(|_| WorkError::ArithmeticOverflow)?;
             span_work = checked_add(span_work, checked_mul(span, 6)?)?;
             parent_assignment_count = checked_add(parent_assignment_count, checked_mul(span, 2)?)?;
-            let slots = usize::try_from(i64::from(max_rank.max(0)) + 1)
+            let slots = usize::try_from(::core::primitive::i64::wrapping_add(i64::from(max_rank.max(0)), 1))
                 .map_err(|_| WorkError::ArithmeticOverflow)?;
             array_slots = checked_add(array_slots, checked_mul(slots, 2)?)?;
             Ok(())
@@ -219,7 +219,7 @@ fn add_border_segments_for_node(
     parent_assignments: &mut Vec<(usize, usize)>,
 ) -> Result<(), WorkError> {
     let (min_rank, max_rank) = {
-        let optional_min_rank = g.node(v).and_then(|n| Some((n.min_rank?, n.max_rank?)));
+        let optional_min_rank = g.node(v).and_then(|n| Some(({ let checked_value = n.min_rank?; checked_value }, { let checked_value_2 = n.max_rank?; checked_value_2 })));
 
         match optional_min_rank {
             Some((matched_min_rank, matched_max_rank)) => (matched_min_rank, matched_max_rank),

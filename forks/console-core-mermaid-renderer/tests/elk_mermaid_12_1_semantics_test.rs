@@ -118,8 +118,6 @@ fn render_with_environment(
                 .find(|child| has_class(*child, "label") && child.attribute("data-id").is_some())
                 .expect("main label identity");
             let offset = translation(inner.attribute("transform").expect("label centering"));
-            // Requirement's SVG text is horizontally centered inside the label group;
-            // its x translation is zero. Read the emitted measured box when available.
             let dimensions = inner
                 .descendants()
                 .find(|child| {
@@ -187,8 +185,6 @@ fn provider_points(layout: &Value) -> Vec<Value> {
 }
 
 fn assert_pair_labels(source: &str) {
-    // Box deliberately has no provider sections. Both labels therefore start at the same
-    // fallback midpoint, making the source's pair correction observable without layout goldens.
     let disabled = render(
         source,
         "elk.box",
@@ -220,8 +216,6 @@ fn assert_pair_labels(source: &str) {
     };
     assert!(a.width > 0.0 && b.width > 0.0);
     assert!((a.center.1 - b.center.1).abs() < 0.001);
-    // OPPOSITE_LABEL_MIN_GAP in pinned render.ts is 4; it applies to exactly two labels
-    // sharing an unordered endpoint pair, including two same-direction declarations.
     let gap = (b.center.0 - a.center.0).abs() - a.width / 2.0 - b.width / 2.0;
     assert!(
         (gap - 4.0).abs() < 0.003,
@@ -358,8 +352,6 @@ fn assert_compound_feedback(source: &str) {
 #[cfg(feature = "diagram-state")]
 #[test]
 fn state_feedback_restores_semantic_endpoints_across_nested_containers() {
-    // State dataFetcher assigns the current non-root parent on every reference. Declare
-    // the inner group last so its members retain Group, rather than Outer, as their parent.
     assert_compound_feedback(
         "stateDiagram-v2\nstate Outer {\nB --> X: outgoing\nX --> A: feedback\nstate Group {\nA --> B\n}\n}\n",
     );
@@ -368,8 +360,6 @@ fn state_feedback_restores_semantic_endpoints_across_nested_containers() {
 #[cfg(feature = "diagram-usecase")]
 #[test]
 fn usecase_feedback_restores_semantic_endpoints_across_a_system_boundary() {
-    // Pinned usecase.parser.spec.ts rejects nested boundaries. Exercise the supported
-    // compound boundary here; State and ER cover feedback at a nested hierarchy level.
     assert_compound_feedback(
         "usecase-beta\nsystemBoundary Group(Group)\nA(Alpha)\nB(Beta)\nend\nX(External)\nA --> B\nB -- outgoing --> X\nX -- feedback --> A\n",
     );
@@ -386,8 +376,6 @@ fn er_feedback_restores_semantic_endpoints_across_nested_containers() {
 #[cfg(feature = "diagram-requirement")]
 #[test]
 fn requirement_plain_cycle_is_unchanged_by_compound_feedback_orientation() {
-    // Requirement has no subgraph syntax. Its plain cycle is explicitly outside the new
-    // orientation policy and remains the provider's cycle-breaking responsibility.
     let source = "requirementDiagram\nelement A {\ntype: part\n}\nelement B {\ntype: part\n}\nelement C {\ntype: part\n}\nA - satisfies -> B\nB - refines -> C\nC - traces -> A\n";
     let enabled = render(
         source,
@@ -473,8 +461,6 @@ fn assert_labels_follow_straightened_routes(sources: &[String]) {
                 continue;
             }
             moved_labels += 1;
-            // The pinned integration regression (#8292) checks distance to the actual route.
-            // This checks the family call site, not a duplicate of the moved-run algorithm.
             assert!(
                 distance_to_route(label.center, &after.points) < 0.003,
                 "a moved main label follows its rendered channel: {label:?} / {after:?}"
@@ -549,9 +535,6 @@ fn usecase_boundary_label_guard_rejects_a_candidate_after_an_earlier_route_moves
     struct FixedFixtureBounds;
     impl TextMeasurer for FixedFixtureBounds {
         fn measure(&self, text: &str, style: &TextStyle) -> TextMetrics {
-            // Freeze the complete scenario: 12px node text and 14px boundary/edge text.
-            // Ordinary SVG nodes now inherit the root font, so usecaseFontSize alone cannot
-            // preserve these routes. Source createText adds 2px per side to edge labels.
             let (width, height) = match text {
                 "Draft" => (27.839999999999996, 13.200000000000001),
                 "Review" => (35.400000000000006, 13.200000000000001),
@@ -587,8 +570,6 @@ fn usecase_boundary_label_guard_rejects_a_candidate_after_an_earlier_route_moves
         }
     }
 
-    // Independent oracle for this orthogonal fixture. The candidate lies strictly inside the
-    // label box, so source-specific boundary contacts and Liang-Barsky are not needed here.
     let covers = |route: &[(f64, f64)], label: &Label| {
         let (left, right) = (
             label.center.0 - label.width / 2.0,
@@ -709,8 +690,6 @@ fn usecase_boundary_label_guard_rejects_a_candidate_after_an_earlier_route_moves
         );
         assert!(!covers(&moved, label));
 
-        // The captured provider route has 30px terminal runs and an 8px jog. Both ports share
-        // a horizontal lane, so removing the jog produces the explicit straight candidate.
         assert_eq!(rejected[0].1, rejected[5].1);
         assert_eq!(rejected[0].1, rejected[1].1);
         assert_eq!(rejected[1].0, rejected[2].0);

@@ -1,3 +1,4 @@
+use console_core_never::Never;
 #[cfg(test)]
 pub mod test_glyph_defs;
 
@@ -8,12 +9,9 @@ use console_core_font_reading::{
 };
 use serde::{Deserialize, Serialize};
 
-use std::{
-  env,
-  fs::OpenOptions,
-  io::{self, BufRead, Write},
-  string::String,
-};
+use console_core_atomic_writes::{LocalFiles, whole};
+use console_core_font_reading::types::Scalar;
+use std::{env, fmt::Write, string::String};
 
 use crate::{
   MetadataProvider,
@@ -25,6 +23,12 @@ use crate::{
 };
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+#[allow(
+  unknown_lints,
+  explicit064_no_unvalidated_input,
+  reason = "paint operations are read only from the compile-time include_str fixture for this test"
+)]
 struct PaintDump {
   glyph_id: u32,
   ops: Vec<PaintOps>,
@@ -114,22 +118,25 @@ pub enum BrushParams {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DumpTransform(Transform);
 
-const NEARLY_EQUAL_TOLERANCE: f32 = 1.0 / (1 << 12) as f32;
-
-fn nearly_equal(a: f32, b: f32) -> bool {
-  (a - b).abs() < NEARLY_EQUAL_TOLERANCE
-}
+const NEARLY_EQUAL_TOLERANCE: f32 = 1.0 / 4096.0;
 
 impl PartialEq<DumpTransform> for DumpTransform {
-  fn eq(&self, other: &DumpTransform) -> bool {
-    nearly_equal(self.0.xx, other.0.xx)
-      && nearly_equal(self.0.xy, other.0.xy)
-      && nearly_equal(self.0.yx, other.0.yx)
-      && nearly_equal(self.0.yy, other.0.yy)
-      && nearly_equal(self.0.dx, other.0.dx)
-      && nearly_equal(self.0.dy, other.0.dy)
+  fn eq(&self, other: &Self) -> bool {
+    let a = &self.0;
+    let b = &other.0;
+    [
+      (a.xx, b.xx),
+      (a.xy, b.xy),
+      (a.yx, b.yx),
+      (a.yy, b.yy),
+      (a.dx, b.dx),
+      (a.dy, b.dy),
+    ]
+    .into_iter()
+    .all(|(left, right)| (left - right).abs() < NEARLY_EQUAL_TOLERANCE)
   }
 }
 
@@ -169,9 +176,12 @@ enum PaintOps {
 impl ColorPainter for PaintDump {
   fn push_transform(&mut self, transform: Transform) {
     self.ops.push(PaintOps::PushTransform {
-      transform: transform.into(),
+      transform: <crate::color::traversal_tests::DumpTransform as ::core::convert::From<
+        ::console_core_font_reading::types::Matrix<f32>,
+      >>::from(transform),
     });
   }
+
   fn pop_transform(&mut self) {
     self.ops.push(PaintOps::PopTransform);
   }
@@ -195,41 +205,66 @@ impl ColorPainter for PaintDump {
 
   fn fill(&mut self, brush: Brush) {
     self.ops.push(PaintOps::FillBrush {
-      brush: brush.into(),
+      brush: <crate::color::traversal_tests::BrushParams as ::core::convert::From<
+        crate::color::Brush<'_>,
+      >>::from(brush),
     });
   }
 
-  fn fill_glyph(&mut self, glyph_id: GlyphId, transform: Option<Transform>, brush: Brush) {
+  fn fill_glyph(
+    &mut self,
+    glyph_id: GlyphId,
+    transform: Option<Transform>,
+    brush: Brush,
+  ) -> Result<(), Never> {
     self.ops.push(PaintOps::FillGlyph {
       gid: ({
         let Ok(value) = glyph_id.to_u32();
         value
       }),
-      transform: transform.unwrap_or_default().into(),
-      brush: brush.into(),
+      transform: <crate::color::traversal_tests::DumpTransform as ::core::convert::From<
+        ::console_core_font_reading::types::Matrix<f32>,
+      >>::from(match transform {
+        Some(matrix) => matrix,
+        None => Transform::default(),
+      }),
+      brush: <crate::color::traversal_tests::BrushParams as ::core::convert::From<
+        crate::color::Brush<'_>,
+      >>::from(brush),
     });
+
+    Ok(())
   }
 
   fn push_layer(&mut self, composite_mode: CompositeMode) {
     self.ops.push(PaintOps::PushLayer {
-      composite_mode: composite_mode as u8,
+      composite_mode: {
+        let Ok(raw) = composite_mode.to_raw();
+        let Ok(value) = u8::from_raw(raw);
+        value
+      },
     });
   }
-  fn pop_layer(&mut self) {
+
+  fn pop_layer(&mut self) -> Result<(), Never> {
     self.ops.push(PaintOps::PopLayer);
+
+    Ok(())
   }
 }
 
 impl PaintDump {
-  pub fn new(gid: u32) -> Self {
-    Self {
+  #[must_use]
+  pub fn new(gid: u32) -> Result<Self, Never> {
+    Ok(Self {
       glyph_id: gid,
       ..Default::default()
-    }
+    })
   }
 }
 
-fn location_to_filename<I>(set_name: &str, settings: I) -> String
+#[must_use]
+fn location_to_filename<I>(set_name: &str, settings: I) -> Result<String, Never>
 where
   I: IntoIterator,
   I::Item: Into<VariationSetting>,
@@ -237,19 +272,30 @@ where
   let formatted_settings: Vec<String> = settings
     .into_iter()
     .map(|entry| {
-      let entry_setting = entry.into();
+      let entry_setting = <_ as ::core::convert::Into<crate::setting::Setting<f32>>>::into(entry);
       format!("{:}_{:}", entry_setting.selector, entry_setting.value)
     })
     .collect();
-  let suffix = match formatted_settings.len() {
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(formatted_settings.len());
+  let suffix = match fixed_index {
     0 => String::new(),
     _ => format!("_{}", formatted_settings.join("_")),
   };
-  format!("colrv1_{}{}", set_name.to_lowercase(), suffix)
+
+  Ok(format!("colrv1_{}{}", set_name.to_lowercase(), suffix))
 }
 
-fn should_rebaseline() -> bool {
-  env::var("REBASELINE_COLRV1_TESTS").is_ok()
+#[allow(
+  unknown_lints,
+  explicit026_env_read_once,
+  reason = "REBASELINE_COLRV1_TESTS is the opt-in switch owned by these color glyph fixture tests"
+)]
+fn should_rebaseline() -> Result<crate::explicit_answers::Rebaseline, Never> {
+  use crate::explicit_answers::Rebaseline;
+  Ok(match env::var("REBASELINE_COLRV1_TESTS") {
+    Ok(_requested) => Rebaseline::Required,
+    Err(env::VarError::NotPresent | env::VarError::NotUnicode(_)) => Rebaseline::Unneeded,
+  })
 }
 
 fn colrv1_traversal_test(
@@ -257,93 +303,102 @@ fn colrv1_traversal_test(
   test_chars: &[char],
   settings: &[(&str, f32)],
   required_format: crate::color::ColorGlyphFormat,
-) -> Result<(), console_core_font_fixtures::colrv1_json::MissingExpectedData> {
-  let colr_font = console_core_font_fixtures::COLRV0V1_VARIABLE;
-  let font = FontRef::new(colr_font).unwrap();
+) -> Result<(), std::io::Error> {
+  use crate::explicit_answers::Rebaseline;
+  let font =
+    FontRef::new(console_core_font_fixtures::COLRV0V1_VARIABLE).map_err(std::io::Error::other)?;
+  let Ok(location) = font.axes().location(settings);
+  let Ok(coords) = location.coords();
+  let Ok(mode) = should_rebaseline();
+  let expected = match mode {
+    Rebaseline::Required => "",
+    Rebaseline::Unneeded => console_core_font_fixtures::colrv1_json::expected(set_name, settings)
+      .map_err(std::io::Error::other)?,
+  };
+  let mut lines = expected.lines();
+  let mut replacement = String::new();
 
-  let location = ({
-    let value = font.axes();
-    value
-  })
-  .location(settings);
+  for codepoint in test_chars {
+    let Ok(mapped) = font.charmap().map(*codepoint);
+    let gid =
+      mapped.ok_or_else(|| std::io::Error::other(format!("no glyph for {codepoint:?}")))?;
+    let Ok(identifier) = gid.to_u32();
+    let Ok(mut actual) = PaintDump::new(identifier);
+    let Ok(entry) = font.color_glyphs().get_with_format(gid, required_format);
+    let glyph =
+      entry.ok_or_else(|| std::io::Error::other(format!("missing color glyph {identifier}")))?;
+    glyph.paint(coords, &mut actual).map_err(|fault| {
+      std::io::Error::other(format!("glyph {identifier} failed to paint with {fault:?}"))
+    })?;
 
-  let dumpfile_path = format!(
-    "../console-core-font-fixtures/test_data/colrv1_json/{}",
-    location_to_filename(set_name, settings)
-  );
-
-  let test_gids = test_chars
-    .iter()
-    .map(|codepoint| font.charmap().map(*codepoint).unwrap());
-
-  let paint_dumps_iter = test_gids.map(|gid| {
-    let mut color_painter = PaintDump::new(
-      ({
-        let Ok(value) = gid.to_u32();
-        value
-      }),
-    );
-
-    let color_glyph = font.color_glyphs().get_with_format(gid, required_format);
-
-    assert!(color_glyph.is_some());
-
-    let result = color_glyph
-      .unwrap()
-      .paint(location.coords(), &mut color_painter);
-
-    assert!(result.is_ok());
-
-    color_painter
-  });
-
-  match should_rebaseline() {
-    true => {
-      let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(dumpfile_path)
-        .unwrap();
-
-      paint_dumps_iter.for_each(|dump| {
-        writeln!(file, "{}", serde_json::to_string(&dump).unwrap())
-          .expect("Writing to file failed.")
-      });
-    }
-    false => {
-      let expected = console_core_font_fixtures::colrv1_json::expected(set_name, settings)?;
-      let mut lines = io::BufReader::new(expected.as_bytes()).lines();
-      for dump in paint_dumps_iter {
-        match lines.next() {
-          Some(line) => {
-            assert!(
-              dump
-                == serde_json::from_str(
-                  line
-                    .as_ref()
-                    .expect("Failed to read expectations line from file.")
-                )
-                .expect("Failed to parse expectations line."),
-              "Result did not match expectation for glyph id: {}\nActual: {}\nExpected: {}\n",
-              dump.glyph_id,
-              serde_json::to_string(&dump).unwrap(),
-              &line.unwrap()
-            )
-          }
-          None => panic!("Expectation not found for glyph id: {}", dump.glyph_id),
-        }
+    match mode {
+      Rebaseline::Required => {
+        let json = serde_json::to_string(&actual).map_err(std::io::Error::other)?;
+        writeln!(replacement, "{json}").map_err(std::io::Error::other)?;
+      }
+      Rebaseline::Unneeded => {
+        let line = lines.next().ok_or_else(|| {
+          std::io::Error::other(format!("missing expectation for glyph {identifier}"))
+        })?;
+        let reference = serde_json::from_str::<PaintDump>(line).map_err(std::io::Error::other)?;
+        assert!(
+          reference == actual,
+          "unexpected paint operations for glyph {identifier} in {set_name}"
+        );
       }
     }
   }
-  Ok(())
+
+  match mode {
+    Rebaseline::Required => {
+      let Ok(name) = location_to_filename(set_name, settings);
+      let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing crate parent"))?;
+      let mut components = std::path::Path::new(&name).components();
+      let file = match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(file)), None) => file,
+        (None, _)
+        | (Some(_), Some(_))
+        | (
+          Some(
+            std::path::Component::ParentDir
+            | std::path::Component::CurDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_),
+          ),
+          None,
+        ) => return Err(std::io::Error::other("invalid color fixture name")),
+      };
+      #[cfg_attr(
+        dylint_lib = "explicit086_no_climbing_join",
+        expect(
+          explicit086_no_climbing_join,
+          reason = "the component check above accepts exactly one normal file name"
+        )
+      )]
+      let path = root
+        .join("console-core-font-fixtures/test_data/colrv1_json")
+        .join(file);
+      LocalFiles::run(whole(&path, replacement.as_bytes())).map_err(std::io::Error::other)
+    }
+    Rebaseline::Unneeded => {
+      assert_eq!(lines.next(), None);
+      Ok(())
+    }
+  }
 }
 
+#[allow(
+  unknown_lints,
+  explicit080_macro_budget,
+  reason = "one row supplies the name, glyph set and variation coordinates for each of the 48 separately runnable COLRv1 tests"
+)]
 macro_rules! colrv1_traversal_tests {
         ($($test_name:ident: $glyph_set:ident, $settings:expr,)*) => {
         $(
             #[test]
-            fn $test_name() -> Result<(), console_core_font_fixtures::colrv1_json::MissingExpectedData> {
+            fn $test_name() -> Result<(), std::io::Error> {
                 colrv1_traversal_test(stringify!($glyph_set), $glyph_set, $settings, crate::color::ColorGlyphFormat::ColrV1)
             }
         )*
@@ -401,17 +456,12 @@ sweep_coincident:SWEEP_COINCIDENT,&[],
 paint_glyph_nested:PAINT_GLYPH_NESTED,&[],
 );
 
-macro_rules! colrv0_traversal_tests {
-    ($($test_name:ident: $glyph_set:ident,)*) => {
-    $(
-        #[test]
-        fn $test_name() {
-            colrv1_traversal_test(stringify!($glyph_set), $glyph_set, &[], crate::color::ColorGlyphFormat::ColrV0);
-        }
-    )*
+#[test]
+fn colored_circles() -> Result<(), std::io::Error> {
+  colrv1_traversal_test(
+    "COLORED_CIRCLES_V0",
+    COLORED_CIRCLES_V0,
+    &[],
+    crate::color::ColorGlyphFormat::ColrV0,
+  )
 }
-}
-
-colrv0_traversal_tests!(
-    colored_circles:COLORED_CIRCLES_V0,
-);

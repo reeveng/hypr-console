@@ -312,7 +312,6 @@ fn malformed_empty_and_over_limit_memory_fonts_return_structured_errors() {
             Err(NativeFontError::Limit { resource: actual, .. }) if actual == resource
         ));
     }
-    // A collection's advertised cardinality is bounded before fontdb parses its faces.
     let mut collection = b"ttcf\x00\x01\x00\x00".to_vec();
     collection.extend_from_slice(&u32::MAX.to_be_bytes());
     assert!(matches!(
@@ -1055,8 +1054,6 @@ fn implicit_fonts_prefer_compatible_serif_sans_and_monospace_faces() {
             .with_font_file(&ordered[1])
             .load(&OperationControl::new())
             .unwrap();
-        // V is genuinely covered by all three text fixtures, so this checks painting
-        // without invoking the independent glyph-level fallback policy.
         for (family, expected) in [
             ("serif", "DejaVuSerif"),
             ("sans-serif", "NotoSans-Regular"),

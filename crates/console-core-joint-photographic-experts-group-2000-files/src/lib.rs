@@ -196,9 +196,9 @@ impl<'a> Image<'a> {
   pub fn new(data: &'a [u8], settings: &DecodeSettings) -> Result<Self> {
     match PrefixMatch::from(data.starts_with(JP2_MAGIC)) {
       PrefixMatch::Found => jp2::parse(data, *settings),
-      PrefixMatch::Missing => match PrefixMatch::from(data.starts_with(CODESTREAM_MAGIC)) {
+      PrefixMatch::NotFound => match PrefixMatch::from(data.starts_with(CODESTREAM_MAGIC)) {
         PrefixMatch::Found => j2c::parse(data, settings),
-        PrefixMatch::Missing => Err(<crate::error::DecodeError as ::core::convert::From<
+        PrefixMatch::NotFound => Err(<crate::error::DecodeError as ::core::convert::From<
           crate::error::FormatError,
         >>::from(FormatError::InvalidSignature)),
       },
@@ -524,7 +524,7 @@ fn convert_color_space(image: &mut DecodedImage<'_>, bit_depth: u8) -> Result<()
       | EnumeratedColorspace::ScRgb
       | EnumeratedColorspace::ScRgbGray => {}
     },
-    ColorSpecificationBox::Missing
+    ColorSpecificationBox::Absent
     | ColorSpecificationBox::Present(
       jp2::colr::ColorSpace::Icc(_) | jp2::colr::ColorSpace::Unknown,
     ) => {}
@@ -584,7 +584,7 @@ fn get_color_space(boxes: &ImageBoxes, num_components: u64) -> Result<ColorSpace
       }
     }
     ColorSpecificationBox::Present(jp2::colr::ColorSpace::Unknown)
-    | ColorSpecificationBox::Missing => match num_components {
+    | ColorSpecificationBox::Absent => match num_components {
       1 => ColorSpace::Gray,
       3 => ColorSpace::RGB,
       4 => ColorSpace::CMYK,
@@ -784,14 +784,14 @@ fn sycc_to_rgb(components: &mut [ComponentData], bit_depth: u8) -> Result<()> {
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

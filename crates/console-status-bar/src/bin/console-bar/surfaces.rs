@@ -12,9 +12,10 @@ use console_concurrency::Latest;
 use console_core_atomic_writes::Reader;
 use console_core_effect::{Cause, Exit, Fiber, ScopeStatus};
 use console_core_places::Locations;
+pub(super) use console_core_state_machine::refresh::Publish;
+use console_core_state_machine::refresh::{self, Refresh};
 use console_core_state_machine::{
-  EffectDependencies, Machine, Never, Queue, Service, SingleEffectMachine, SingleTransition,
-  Transition,
+  EffectDependencies, Machine, Never, Queue, Service, Transition,
 };
 use console_events::ipc::Watch;
 use console_operating_system_linux::{Effect, latch};
@@ -42,113 +43,11 @@ pub(super) struct PanelSnapshot {
   pub(super) tab: Result<Option<String>, console_onscreen::Error>,
 }
 
-#[derive(Clone, Copy)]
-enum ObservationState {
-  Idle,
-  Reading,
-  RefreshPending,
-  Stopped,
-}
-
-enum ObservationRequest<T> {
-  Refresh,
-  Answered(Option<T>),
-  Stopped,
-}
-
-enum ObservationEffect<T> {
-  Read(&'static [Service]),
-  ReadAndPublish(&'static [Service], T),
-  Publish(T),
-}
-
-impl<T> EffectDependencies for ObservationEffect<T> {
-  fn services(&self) -> Result<&'static [Service], Never> {
-    Ok(match self {
-      Self::Read(services) | Self::ReadAndPublish(services, _) => services,
-      Self::Publish(_) => &[],
-    })
-  }
-}
-
-struct Observe<T>(std::marker::PhantomData<T>);
-
-#[derive(Clone, Copy)]
-pub(super) enum Publish {
-  Latest,
-  Each,
-}
-
-#[derive(Clone, Copy)]
-struct Observation {
-  services: &'static [Service],
-  publish: Publish,
-}
-
-impl<T> SingleEffectMachine for Observe<T> {
-  type Input = Observation;
-  type State = ObservationState;
-  type Request = (Observation, ObservationRequest<T>);
-  type Effect = ObservationEffect<T>;
-
-  fn initialize(
-    observation: &Observation,
-    _previous: Option<ObservationState>,
-  ) -> Result<SingleTransition<ObservationState, ObservationEffect<T>>, Never> {
-    Self::handle(
-      ObservationState::Idle,
-      (*observation, ObservationRequest::Refresh),
-    )
-  }
-
-  fn handle(
-    state: ObservationState,
-    (observation, request): (Observation, ObservationRequest<T>),
-  ) -> Result<SingleTransition<ObservationState, ObservationEffect<T>>, Never> {
-    let Observation { services, publish } = observation;
-    let (next, effect) = match (state, request) {
-      (ObservationState::Idle, ObservationRequest::Refresh) => (
-        ObservationState::Reading,
-        Some(ObservationEffect::Read(services)),
-      ),
-      (ObservationState::RefreshPending, ObservationRequest::Answered(answer)) => (
-        ObservationState::Reading,
-        Some(match (publish, answer) {
-          (Publish::Each, Some(snapshot)) => {
-            ObservationEffect::ReadAndPublish(services, snapshot)
-          }
-          (Publish::Latest, _) | (Publish::Each, None) => ObservationEffect::Read(services),
-        }),
-      ),
-      (
-        ObservationState::Reading | ObservationState::RefreshPending,
-        ObservationRequest::Refresh,
-      ) => (ObservationState::RefreshPending, None),
-      (ObservationState::Reading, ObservationRequest::Answered(Some(snapshot))) => (
-        ObservationState::Idle,
-        Some(ObservationEffect::Publish(snapshot)),
-      ),
-      (ObservationState::Reading, ObservationRequest::Answered(None))
-      | (ObservationState::Idle, ObservationRequest::Answered(_)) => {
-        (ObservationState::Idle, None)
-      }
-      (ObservationState::Stopped, _) | (_, ObservationRequest::Stopped) => {
-        (ObservationState::Stopped, None)
-      }
-    };
-
-    Ok(SingleTransition {
-      state: next,
-      effect,
-    })
-  }
-}
-
 pub(super) struct Observer<T> {
-  state: ObservationState,
+  state: refresh::State,
+  effects: Queue<refresh::Effect<Option<T>>>,
   worker: Latest,
   answers: Receiver<Option<T>>,
-  observation: Observation,
   wake: Option<OwnedFd>,
 }
 
@@ -188,24 +87,27 @@ impl<T: Send + 'static> Observer<T> {
       Ok(())
     })
     .run(host.workers())?;
-    let observation = Observation { services, publish };
+    let policy = refresh::Policy {
+      publish,
+      reading: services,
+      publishing: &[],
+    };
+    let Ok(mut effects) = Queue::with_capacity(2);
+    let Ok(state) = Refresh::initialize(&policy, None, &mut effects);
     let mut watcher = Self {
-      state: ObservationState::Idle,
+      state,
+      effects,
       worker,
       answers,
-      observation,
       wake: Some(pipe.waiting),
     };
-    let Ok(initial) = Observe::initialize(&observation, None);
-    let Ok(_no_snapshot_yet) = watcher.perform(initial);
+    let Ok(()) = watcher.refresh();
 
     Ok(watcher)
   }
 
   pub(super) fn refresh(&mut self) -> Result<(), Never> {
-    let Ok(transition) =
-      Observe::handle(self.state, (self.observation, ObservationRequest::Refresh));
-    let Ok(_no_snapshot_yet) = self.perform(transition);
+    let Ok(_no_snapshot_yet) = self.advance(refresh::Request::Refresh);
 
     Ok(())
   }
@@ -224,65 +126,46 @@ impl<T: Send + 'static> Observer<T> {
     };
     let Ok(()) = latch::drain(wake).run(wakeups);
     let request = match self.answers.try_recv() {
-      Ok(snapshot) => ObservationRequest::Answered(snapshot),
+      Ok(snapshot) => refresh::Request::Completed(snapshot),
       Err(TryRecvError::Empty) => return Ok(None),
-      Err(TryRecvError::Disconnected) => ObservationRequest::Stopped,
+      Err(TryRecvError::Disconnected) => {
+        let Ok(()) = self.stop();
+        return Ok(None);
+      }
     };
-    let Ok(transition) = Observe::handle(self.state, (self.observation, request));
 
-    self.perform(transition)
+    self.advance(request)
   }
 
-  fn perform(
-    &mut self,
-    transition: SingleTransition<ObservationState, ObservationEffect<T>>,
-  ) -> Result<Option<T>, Never> {
-    let previously = self.state;
-    self.state = transition.state;
+  fn advance(&mut self, request: refresh::Request<Option<T>>) -> Result<Option<T>, Never> {
+    let Ok(next) = Refresh::handle(self.state, request, &mut self.effects);
+    self.state = next;
+    let Ok(effects) = self.effects.drain();
+    let mut snapshot = None;
+    let mut scheduled = Ok(());
 
-    let snapshot = match transition.effect {
-      Some(ObservationEffect::Read(_)) => {
-        let Ok(()) = self.schedule();
-
-        None
+    for effect in effects {
+      match effect {
+        refresh::Effect::Publish(_, answer) => snapshot = answer,
+        refresh::Effect::Read(_) => scheduled = self.worker.schedule(),
       }
-      Some(ObservationEffect::ReadAndPublish(_, snapshot)) => {
-        let Ok(()) = self.schedule();
+    }
 
-        Some(snapshot)
+    match scheduled {
+      Ok(()) => {}
+      Err(_stopped) => {
+        let Ok(()) = self.stop();
       }
-      Some(ObservationEffect::Publish(snapshot)) => return Ok(Some(snapshot)),
-      None => None,
-    };
-
-    match (previously, self.state) {
-      (
-        ObservationState::Idle | ObservationState::Reading | ObservationState::RefreshPending,
-        ObservationState::Stopped,
-      ) => {
-        self.wake = None;
-        console_core_logging::warn!("console-bar: observation worker stopped");
-      }
-      (ObservationState::Stopped, _)
-      | (
-        _,
-        ObservationState::Idle | ObservationState::Reading | ObservationState::RefreshPending,
-      ) => {}
     }
 
     Ok(snapshot)
   }
 
-  fn schedule(&mut self) -> Result<(), Never> {
-    match self.worker.schedule() {
-      Ok(()) => {}
-      Err(_stopped) => {
-        let Ok(stopped) =
-          Observe::<T>::handle(self.state, (self.observation, ObservationRequest::Stopped));
-        self.state = stopped.state;
-      }
-    }
-
+  fn stop(&mut self) -> Result<(), Never> {
+    let Ok(stopped) = Refresh::handle(self.state, refresh::Request::Stop, &mut self.effects);
+    self.state = stopped;
+    self.wake = None;
+    console_core_logging::warn!("console-bar: observation worker stopped");
     Ok(())
   }
 }
@@ -293,13 +176,13 @@ fn panel_snapshot(
 ) -> Result<Option<PanelSnapshot>, Never> {
   let Ok(observed) = reading(console_compositor::Layers, compositor);
 
-  Ok(match observed {
-    Some(layers) => Some(PanelSnapshot {
+  match observed {
+    Some(layers) => Ok(Some(PanelSnapshot {
       layers,
       tab: console_onscreen::tab().run(files),
-    }),
-    None => None,
-  })
+    })),
+    None => Ok(None),
+  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,7 +209,7 @@ enum State {
 enum Request {
   Refresh,
   Switch(i64),
-  Answered,
+  Response,
   Unavailable,
 }
 
@@ -361,9 +244,9 @@ impl Machine for State {
       (Self::Reading | Self::RefreshPending | Self::SwitchPending(_), Request::Switch(id)) => {
         Ok(Self::SwitchPending(id))
       }
-      (Self::RefreshPending, Request::Answered) => Self::start(Work::Read, effects),
-      (Self::SwitchPending(id), Request::Answered) => Self::start(Work::Switch(id), effects),
-      (Self::Idle | Self::Reading, Request::Answered) | (_, Request::Unavailable) => {
+      (Self::RefreshPending, Request::Response) => Self::start(Work::Read, effects),
+      (Self::SwitchPending(id), Request::Response) => Self::start(Work::Switch(id), effects),
+      (Self::Idle | Self::Reading, Request::Response) | (_, Request::Unavailable) => {
         Ok(Self::Idle)
       }
     }
@@ -529,7 +412,7 @@ impl Worker {
         },
         Reply::Workspaces(workspaces) => {
           observed.workspaces = fresh.and(workspaces);
-          let Ok(()) = self.request(Request::Answered);
+          let Ok(()) = self.request(Request::Response);
         }
       }
     }
@@ -687,7 +570,9 @@ fn observe(
 
   match native {
     Some(at) => {
-      let observed = match console_compositor::native::workspace_state(&at) {
+      let observed = match console_compositor::native::LocalDatagrams::run(
+        console_compositor::native::workspace_state(&at),
+      ) {
         Ok(state) => {
           deliver(Reply::Focus(state.active), replies, waking).map_err(Cause::Fail)?;
           Some(state.numbered)
@@ -751,6 +636,7 @@ mod tests {
   use super::*;
   use crate::{Cannot, host::LocalHost, workspace_feed};
   use console_core_effect::{Runtime, async_effect::TestClock};
+  use console_core_state_machine::SingleEffectMachine;
   use console_program_lifetime::threads::LocalThreads;
   use console_status_bar::panels::{self, Panel, PanelEvent, Panels};
   use console_status_bar::showing::Lit;
@@ -801,7 +687,7 @@ mod tests {
         console_events::ipc::LocalEvents::run(Watch::at_with_runtime(
           &socket,
           feed.saying,
-          console_events::ipc::Trace::Quiet,
+          console_events::ipc::Trace::Disabled,
           Runtime::with_test_clock(clock),
         ))
         .map(Some)
@@ -943,17 +829,7 @@ mod tests {
   fn wait_for_layers(worker: &Observer<PanelSnapshot>) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(wake) = worker.wake();
     let fd = wake.ok_or("the panel worker stopped")?;
-    let mut watched = [PollFd::from_borrowed_fd(fd, PollFlags::IN)];
-    let timeout = Timespec {
-      tv_sec: 2,
-      tv_nsec: 0,
-    };
-
-    match poll(&mut watched, Some(&timeout)) {
-      Ok(1) => Ok(()),
-      Ok(_) => Err(Box::from("panel observation did not wake the bar")),
-      Err(fault) => Err(Box::from(fault)),
-    }
+    crate::wait_for_worker(fd, "panel observation did not wake the bar")
   }
 
   #[test]
@@ -966,9 +842,9 @@ mod tests {
     assert!(first.effects.is_empty());
     assert!(second.effects.is_empty());
 
-    let Ok(checked) = State::transition(second.state, Request::Answered);
+    let Ok(checked) = State::transition(second.state, Request::Response);
     assert_eq!(checked.effects, [Work::Read]);
-    let Ok(settled) = State::transition(checked.state, Request::Answered);
+    let Ok(settled) = State::transition(checked.state, Request::Response);
     assert_eq!(settled.state, State::Idle);
     assert!(settled.effects.is_empty());
   }

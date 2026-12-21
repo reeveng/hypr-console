@@ -84,18 +84,18 @@ impl Writer for LocalFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn beside<FileWriter: Writer>(live: &Path) -> impl Effect<PathBuf, Never, FileWriter> {
   move |files: &mut FileWriter| files.stage_name(live)
 }
 
 #[doc = "Open a lock file and create it if needed, retaining the inode and bytes of an existing file."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_lock_file<FileWriter: Writer>(at: &Path) -> impl Effect<File, io::Error, FileWriter> {
   move |files: &mut FileWriter| files.open_lock_file(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -104,7 +104,7 @@ pub fn whole<FileWriter: Writer>(
 }
 
 #[doc = "Replace a runtime observation atomically without waiting for it to reach persistent storage."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -112,7 +112,7 @@ pub fn publish<FileWriter: Writer>(
   write(at, bytes, WritePolicy::Publish)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole_with_permissions<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -121,7 +121,7 @@ pub fn whole_with_permissions<FileWriter: Writer>(
   write(at, bytes, WritePolicy::ReplaceWithPermissions(permissions))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole_without_overwriting<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -129,7 +129,7 @@ pub fn whole_without_overwriting<FileWriter: Writer>(
   write(at, bytes, WritePolicy::Create)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole_with_folders<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -137,7 +137,7 @@ pub fn whole_with_folders<FileWriter: Writer>(
   write(at, bytes, WritePolicy::ReplaceWithFolders)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole_with_folders_and_permissions<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -150,7 +150,7 @@ pub fn whole_with_folders_and_permissions<FileWriter: Writer>(
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn whole_in_new_file_with_folders<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -158,7 +158,7 @@ pub fn whole_in_new_file_with_folders<FileWriter: Writer>(
   write(at, bytes, WritePolicy::CreateWithFolders)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write_and_sync<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -166,7 +166,7 @@ pub fn write_and_sync<FileWriter: Writer>(
   write(at, bytes, WritePolicy::WriteAndSync)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn write<FileWriter: Writer>(
   at: &Path,
   bytes: &[u8],
@@ -175,7 +175,7 @@ fn write<FileWriter: Writer>(
   move |files: &mut FileWriter| files.write(at, bytes, policy)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn rename_without_overwriting<FileWriter: Writer>(
   from: &Path,
   to: &Path,
@@ -183,14 +183,14 @@ pub fn rename_without_overwriting<FileWriter: Writer>(
   move |files: &mut FileWriter| files.rename_without_overwriting(from, to)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sync_parent_directory<FileWriter: Writer>(
   at: &Path,
 ) -> impl Effect<(), Unwritten, FileWriter> {
   move |files: &mut FileWriter| files.sync_parent_directory(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn gone<FileWriter: Writer>(at: &Path) -> impl Effect<(), Ungone, FileWriter> {
   move |files: &mut FileWriter| files.remove(at)
 }

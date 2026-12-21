@@ -334,6 +334,13 @@ impl OutputView {
   pub const fn special(&self) -> Result<Option<&WorkspaceId>, Never> {
     Ok(self.special.as_ref())
   }
+
+  fn foreground(&self) -> Result<&WorkspaceId, Never> {
+    Ok(match &self.special {
+      Some(special) => special,
+      None => &self.active,
+    })
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -507,13 +514,10 @@ impl Workspaces {
           return Ok(());
         }
       },
-      Ordering::Less | Ordering::Greater => {
-        let view = self
-          .other_outputs
-          .remove(&id)
-          .ok_or(Rejected::UnknownOutput)?;
-        view
-      }
+      Ordering::Less | Ordering::Greater => self
+        .other_outputs
+        .remove(&id)
+        .ok_or(Rejected::UnknownOutput)?,
     };
     let _previous = self.disconnected.insert(id, removed);
 
@@ -525,10 +529,7 @@ impl Workspaces {
   }
 
   pub fn foreground(&self) -> Result<&WorkspaceId, Never> {
-    Ok(match &self.current.special {
-      Some(special) => special,
-      None => &self.current.active,
-    })
+    self.current.foreground()
   }
 
   pub fn workspace_of(&self, window: u64) -> Result<Option<&WorkspaceId>, Never> {
@@ -619,7 +620,7 @@ impl Workspaces {
 
   pub fn request(&mut self, request: Request) -> Result<Effect, Rejected> {
     match request {
-      Request::ToOutput { workspace, output } => self.to_output(workspace, output),
+      Request::ToOutput { workspace, output } => self.move_to_output(workspace, output),
       Request::ToRoot(window) => {
         let workspace = self
           .membership
@@ -663,7 +664,11 @@ impl Workspaces {
           .get_mut(&workspace)
           .ok_or(Rejected::UnknownWindow)?;
         let Ok(()) = group.set_placement(window, WindowPlacement::Tiled);
-        let Ok(()) = group.tree.beside(Beside { window, anchor, side });
+        let Ok(()) = group.tree.beside(Beside {
+          window,
+          anchor,
+          side,
+        });
         let Ok(()) = group.remember(window);
         Ok(Effect::Visibility {
           moved: Some(window),
@@ -1059,7 +1064,11 @@ impl Workspaces {
     Ok(positions)
   }
 
-  fn to_output(&mut self, workspace: WorkspaceId, output: OutputId) -> Result<Effect, Rejected> {
+  fn move_to_output(
+    &mut self,
+    workspace: WorkspaceId,
+    output: OutputId,
+  ) -> Result<Effect, Rejected> {
     let Ok(previous) = self.selected_output();
     let Ok(owner) = self.workspace_output(&workspace);
     let _selected = self.select_output(output)?;
@@ -1170,13 +1179,19 @@ impl Workspaces {
       ::core::option::Option::None => {}
     }
 
-    let foreground = match &self.current.special {
-      Some(special) => special,
-      None => &self.current.active,
+    let workspace = match window {
+      Some(selected) => match self.membership.get(&selected) {
+        Some(owner) => owner,
+        None => return Ok(()),
+      },
+      None => {
+        let Ok(foreground) = self.current.foreground();
+        foreground
+      }
     };
-    let Ok(work_area) = layout_area(foreground, area);
+    let Ok(work_area) = layout_area(workspace, area);
 
-    match self.groups.get_mut(foreground) {
+    match self.groups.get_mut(workspace) {
       Some(group) => group.tree.adjust(window, change, work_area),
       None => Ok(()),
     }

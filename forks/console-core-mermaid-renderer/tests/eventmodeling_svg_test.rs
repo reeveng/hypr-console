@@ -392,7 +392,6 @@ fn eventmodeling_label_and_marker_strokes_remain_residual_on_real_elements() {
             );
         }
     }
-    // A definition without an attached relation has no visible Marker occurrence.
     let theme = DiagramThemeCompiler::new()
         .compile(
             DiagramThemeSpec::new().with_styles(ThemeRuleSet::default().with_rule(ThemeRule::new(
@@ -724,8 +723,6 @@ fn eventmodeling_inherited_text_paint(svg: &str) -> (String, String, usize, usiz
         swimlanes += usize::from(swimlane);
         boxes += usize::from(box_text);
     }
-    // This proves the emitted CSS and inheritance structure. The browser probe separately
-    // checks computed values and author-CSS precedence, without approximating the cascade here.
     (fill, color, swimlanes, boxes)
 }
 

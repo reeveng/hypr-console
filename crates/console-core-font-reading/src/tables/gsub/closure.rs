@@ -2,8 +2,8 @@
 //!
 //! This means taking a set of glyphs and updating it to include any other glyphs
 //! reachable from those glyphs via substitution, recursively.
-use console_core_integer_sets::Overlap;
 use console_core_font_types::GlyphId;
+use console_core_integer_sets::Overlap;
 
 use crate::{
   FontRead, ReadError, Tag,
@@ -28,8 +28,8 @@ use crate::tables::layout::{
 };
 
 mod ctx {
-  use console_core_never::Never;
   use console_core_font_types::GlyphId;
+  use console_core_never::Never;
   use std::collections::HashMap;
 
   use crate::{
@@ -88,9 +88,7 @@ mod ctx {
       &mut self,
       glyphs: IntSet<GlyphId>,
     ) -> core::result::Result<(), console_core_never::Never> {
-      {
-        self.active_glyphs_stack.push(glyphs)
-      };
+      self.active_glyphs_stack.push(glyphs);
 
       Ok(())
     }
@@ -121,26 +119,26 @@ mod ctx {
         _ => {}
       }
 
-      match (1, &mut self.nesting_level_left) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+          (1, &mut self.nesting_level_left);
+        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
       let Ok(()) = self.push_cur_active_glyphs(glyphs);
 
       match self.visit_lookup(lookup_index) {
         Ok(VisitDecision::Skip) => {
-          match (1, &mut self.nesting_level_left) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+              (1, &mut self.nesting_level_left);
+            *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
 
           let Ok(()) = self.pop_cur_done_glyphs();
@@ -161,13 +159,13 @@ mod ctx {
       let subtables = lookup.subtables()?;
       subtables.closure_glyphs(self, lookup_list, lookup_index)?;
 
-      match (1, &mut self.nesting_level_left) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+          (1, &mut self.nesting_level_left);
+        *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
 
       let Ok(()) = self.pop_cur_done_glyphs();
@@ -270,9 +268,7 @@ mod ctx {
       &mut self,
       iter: impl IntoIterator<Item = GlyphId>,
     ) -> core::result::Result<(), console_core_never::Never> {
-      {
-        self.output.extend(iter)
-      };
+      self.output.extend(iter);
 
       Ok(())
     }
@@ -1283,8 +1279,8 @@ fn selected_context_classes<'a>(
   contextual: &'a ContextFormat2<'_>,
   ctx: &ClosureCtx,
 ) -> Result<Option<ContextClasses<'a>>, ReadError> {
-  use console_core_integer_sets::Emptiness;
   use console_core_font_types::Nullness;
+  use console_core_integer_sets::Emptiness;
 
   let coverage_table = contextual.coverage()?;
   let coverage = match coverage_table {
@@ -2116,7 +2112,8 @@ mod tests {
   #[test]
   fn recursive_context() -> Result<(), Failure> {
     let gsub = get_gsub(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let glyph_map =
+      GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["b", "B"])?;
     check_closure(&glyph_map, &nop, &["b", "B"])?;
@@ -2142,7 +2139,8 @@ mod tests {
   #[test]
   fn chain_context_format3() -> Result<(), Failure> {
     let gsub = get_gsub(console_core_font_fixtures::closure::CHAIN_CONTEXT_FORMAT3_BITS)?;
-    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
+    let glyph_map =
+      GlyphMap::new(console_core_font_fixtures::closure::CHAIN_CONTEXT_FORMAT3_BITS_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["c", "z"])?;
     check_closure(&glyph_map, &nop, &["c", "z"])?;
@@ -2156,7 +2154,8 @@ mod tests {
   fn closure_ignore_unreachable_glyphs() -> Result<(), Failure> {
     let font = FontRef::new(console_core_font_fixtures::closure::CONTEXT_ONLY_REACHABLE)?;
     let gsub = font.gsub()?;
-    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
+    let glyph_map =
+      GlyphMap::new(console_core_font_fixtures::closure::CONTEXT_ONLY_REACHABLE_GLYPHS)?;
     let result = compute_closure(&gsub, &glyph_map, &["a", "b", "c", "d", "e", "f", "period"])?;
     check_closure(
       &glyph_map,
@@ -2169,7 +2168,8 @@ mod tests {
   #[test]
   fn cyclical_context() -> Result<(), Failure> {
     let gsub = get_gsub(console_core_font_fixtures::closure::CYCLIC_CONTEXTUAL)?;
-    let glyph_map = GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
+    let glyph_map =
+      GlyphMap::new(console_core_font_fixtures::closure::RECURSIVE_CONTEXTUAL_GLYPHS)?;
 
     let nop = compute_closure(&gsub, &glyph_map, &["a", "b", "c"])?;
     check_closure(&glyph_map, &nop, &["a", "b", "c"])?;

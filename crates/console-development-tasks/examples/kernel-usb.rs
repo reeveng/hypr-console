@@ -1,5 +1,6 @@
 //! Boots Console with an xHCI keyboard and types through the guest's USB path.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::Program;
 use console_core_iteration::{Step, iterate};
@@ -53,16 +54,6 @@ enum CalculatorBoot {
 enum EffectCheck {
   Skip,
   Verify,
-}
-
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    let _cleanup = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.0),
-    );
-  }
 }
 
 enum QmpMessage {
@@ -859,18 +850,27 @@ fn main() -> Result<(), Failure> {
   let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
     console_core_temporary_directories::private_under(&canonical_root, "usb"),
   )?;
-  let scratch = Scratch(directory);
+  let Ok(scratch) = TemporaryPath::directory(directory, |_, fault| {
+    eprintln!("removing kernel test directory: {fault}")
+  });
 
+  let outcome = check_in(&esp, &scratch, check);
+  let Ok(()) = console_core_atomic_writes::LocalFiles::run(scratch.cleanup());
+
+  outcome
+}
+
+fn check_in(esp: &Path, scratch: &Path, check: Check) -> Result<(), Failure> {
   match check {
     Check::Calculator { effect, .. } => {
       let source = ovmf(FirmwareImage::Variables)?;
       let _bytes = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::copy(source, scratch.0.join("vars.fd")),
+        console_core_atomic_writes::filesystem::copy(source, scratch.join("vars.fd")),
       )?;
-      run(&esp, &scratch.0, check)?;
+      run(esp, scratch, check)?;
       run(
-        &esp,
-        &scratch.0,
+        esp,
+        scratch,
         Check::Calculator {
           boot: CalculatorBoot::Reopen,
           effect,
@@ -879,6 +879,6 @@ fn main() -> Result<(), Failure> {
       println!("Calculator reopened the saved number format after reboot.");
       Ok(())
     }
-    Check::Keyboard(_) | Check::Browser | Check::Launcher => run(&esp, &scratch.0, check),
+    Check::Keyboard(_) | Check::Browser | Check::Launcher => run(esp, scratch, check),
   }
 }

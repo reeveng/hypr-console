@@ -20,7 +20,7 @@ const MEMBERS: u64 = 4096;
 const PATH_BYTES: u64 = 4095;
 const INVALID: ErrorKind = ErrorKind::InvalidData;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn unpack<'files, Dependency: Programs>(
   archive: &'files Path,
   contents: &'files Path,

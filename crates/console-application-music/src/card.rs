@@ -26,7 +26,7 @@ use std::path::Path;
 use crate::ascii;
 use crate::library::{self, Kind};
 use crate::looking::{self, Song};
-use crate::management::{Job, Request, Status, Work};
+use crate::management::{Request, Status, Task, Work};
 use crate::player::{self, Order, Over, Playing, Sound};
 use crate::update::{Closes, Music, MusicEffect, MusicEvent, Standing, closes};
 use crate::{album_art, albums, review};
@@ -190,17 +190,9 @@ fn playing_rows(held: &Panel) -> Result<Vec<Row>, Never> {
   match asked.as_ref() {
     Some(playing) => match playing.sound {
       Sound::Playing | Sound::Paused => playing_card(held, playing),
-      Sound::Stopped => {
-        let Ok(row) = Row::placeholder("Not Playing");
-
-        Ok(vec![row])
-      }
+      Sound::Stopped => queue::stopped(held, Some(Sound::Stopped)),
     },
-    None => {
-      let Ok(row) = Row::placeholder("Not Playing");
-
-      Ok(vec![row])
-    }
+    None => queue::stopped(held, None),
   }
 }
 
@@ -518,30 +510,6 @@ fn played(held: &Panel, song: &Song, folder: &Path) -> Result<Row, Never> {
   queue::offer_song(row_2, held, says, &song.path)
 }
 
-fn shown_in_the_files(
-  held: &Panel,
-  path: &Path,
-) -> Result<impl Fn(&dyn Showing) + Send + Sync + 'static, Never> {
-  let held_2 = held.clone();
-  let path_2 = path.to_path_buf();
-
-  Ok(move |_: &dyn Showing| {
-    let Ok(effects) = decided(&held_2, MusicEvent::Shown(path_2.clone()));
-
-    for effect in &effects {
-      let Ok(runs) = effect.as_spawn();
-
-      match runs {
-        Some(runs_2) => {
-          let Ok(whole) = running::words_of(runs_2);
-          let Ok(()) = running::pressed(running::left_running(&whole));
-        }
-        None => {}
-      }
-    }
-  })
-}
-
 fn plays(held: &Panel, path: &Path, folder: Kind) -> Result<Handler, Never> {
   let held_2 = held.clone();
   let path_2 = path.to_path_buf();
@@ -612,7 +580,9 @@ fn music_page(held: &Panel, purpose: Holds) -> Result<Page, Never> {
       let Ok(watching_player) =
         searchable.with_subscription(EventGroup::Player, player::worth_asking_after);
 
-      console_panel_user_interface::background_job::watch(watching_player)
+      console_panel_user_interface::background_job::LocalJobs::run(
+        console_panel_user_interface::background_job::watch(watching_player),
+      )
     }
     Holds::Library | Holds::Playing => Ok(searchable),
   }

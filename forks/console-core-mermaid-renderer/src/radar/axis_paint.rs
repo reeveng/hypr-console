@@ -18,8 +18,6 @@ use crate::family::{
 };
 use crate::resources::OperationWorkMeter;
 
-/// Radar historically projects one stroke-or-fill Axis value into three CSS properties.
-/// Keep that precedence while independently respecting source ownership of both config channels.
 #[derive(Debug)]
 pub(crate) struct RadarAxisPaintPlan {
     line_color: Box<str>,
@@ -214,7 +212,7 @@ impl RadarAxisPaintPlan {
 
                 fill_overridden
                     .as_mut()
-                    .expect("allocated stroke fallback mask")[ordinal - 1] = true;
+                    .expect("allocated stroke fallback mask")[::core::primitive::usize::wrapping_sub(ordinal, 1)] = true;
             }
 
             work_meter.charge(routes.len())?;
@@ -351,7 +349,6 @@ impl RadarAxisPaintPlan {
     }
 }
 
-/// One completed CSS pass and both terminal classes for every actual axis.
 #[derive(Debug)]
 pub(crate) struct RadarAxisPaintReceipt {
     expected_line: Box<str>,

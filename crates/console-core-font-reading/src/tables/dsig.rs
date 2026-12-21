@@ -80,7 +80,7 @@ mod tests {
     assert_eq!(dsig.flags(), Ok(PermissionFlags::CANNOT_BE_RESIGNED));
 
     let Ok(dsig_signature_records) = dsig.signature_records();
-    let record = *match <[_]>::get(&*dsig_signature_records, 0) {
+    let record = *match <[_]>::get(dsig_signature_records, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -105,7 +105,7 @@ mod tests {
     let Ok(signature_records) = dsig.signature_records();
     assert_eq!(signature_records.len(), 1);
     let Ok(dsig_signature_records) = dsig.signature_records();
-    let record = *match <[_]>::get(&*dsig_signature_records, 0) {
+    let record = *match <[_]>::get(dsig_signature_records, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -130,7 +130,7 @@ mod tests {
     let Ok(signature_records) = dsig.signature_records();
     assert_eq!(signature_records.len(), 1);
     let Ok(dsig_signature_records) = dsig.signature_records();
-    let record = *match <[_]>::get(&*dsig_signature_records, 0) {
+    let record = *match <[_]>::get(dsig_signature_records, 0) {
       ::core::option::Option::Some(indexed_value) => indexed_value,
       ::core::option::Option::None => {
         return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);

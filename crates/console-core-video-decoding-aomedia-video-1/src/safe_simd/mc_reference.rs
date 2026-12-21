@@ -337,6 +337,14 @@ mod tests {
     stride: i64,
   }
 
+  fn reference_plane<BD: BitDepth>(
+    source: PicOffset<'_>,
+  ) -> Result<(SourceGuard<'_, BD>, u64), console_core_never::Never> {
+    let Ok(origin) = fixed_index(source.offset);
+
+    Ok((source.data.slice::<BD, _>(..), origin))
+  }
+
   fn check_warp<BD: BitDepth>(
     token: archmage::Desktop64,
     source: PicOffset,
@@ -344,12 +352,7 @@ mod tests {
     depth: BD,
   ) -> Rav1dResult<([u8; 128], [i16; 64])> {
     let (tight, base) = warp_guard::<BD>(source)?;
-    let (full, origin) = match source.full_guard::<BD>() {
-      (guard, first) => {
-        let Ok(position) = fixed_index(first);
-        (guard, position)
-      }
-    };
+    let Ok((full, origin)) = reference_plane::<BD>(source);
     let mut put = [[0_u8; 128]; 2];
     let mut prep = [[0_i16; 64]; 2];
     let Ok(pixel_size) = fixed_index(core::mem::size_of::<BD::Pixel>());
@@ -595,12 +598,7 @@ mod tests {
       tight_predictors,
       depth,
     )?;
-    let (full, origin) = match source.full_guard::<BD>() {
-      (guard, position) => {
-        let Ok(relative) = fixed_index(position);
-        (guard, relative)
-      }
-    };
+    let Ok((full, origin)) = reference_plane::<BD>(source);
     let comparison = PixelWindow {
       bytes: full.as_bytes(),
       base: origin,

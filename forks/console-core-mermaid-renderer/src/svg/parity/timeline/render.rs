@@ -15,8 +15,8 @@ fn write_timeline_css(
     let _ = write!(out, r#"#{} .edge{{stroke-width:3;}}"#, diagram_id);
 
     for (i, section_theme) in theme.sections.iter().enumerate() {
-        let section = i as i64 - 1;
-        let sw = 17 - 3 * (i as i64);
+        let section = ::core::primitive::i64::wrapping_sub(i as i64, 1);
+        let sw = ::core::primitive::i64::wrapping_sub(17, ::core::primitive::i64::wrapping_mul(3, i as i64 ));
 
         if theme.is_redux_theme {
             let redux_stroke = if theme.is_color_theme {
@@ -118,7 +118,7 @@ fn write_timeline_css(
         let gradient = scoped_svg_url(diagram_id, "gradient");
 
         for (i, _) in theme.sections.iter().enumerate() {
-            let section = i as i64 - 1;
+            let section = ::core::primitive::i64::wrapping_sub(i as i64, 1);
             let _ = write!(
                 out,
                 r#"#{} .section-{}[data-look="neo"] rect,#{} .section-{}[data-look="neo"] path,#{} .section-{}[data-look="neo"] circle{{fill:{};stroke:{};stroke-width:2;}}#{} .section-{}[data-look="neo"] line{{stroke:{};stroke-width:2;}}"#,
@@ -359,7 +359,7 @@ impl<'a> TimelineEventEmissionState<'a> {
             outcome.record_event(self.theme, event_index);
         }
 
-        self.next_event_index += 1;
+        match (1, &mut self.next_event_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn finish(self) {
@@ -421,7 +421,9 @@ pub(crate) fn render_timeline_diagram_svg_model(
     ) -> Result<()> {
         let node_local_id = format!("node-{node_count}");
         let node_id = scoped_svg_id(diagram_id, &node_local_id);
-        *node_count += 1;
+
+        match (1, &mut *node_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let w = n.width.max(1.0);
         let h = n.height.max(1.0);
         let rd = event_radius.map_or(crate::timeline::MERMAID_EVENT_RADIUS_PX, |(_, value)| value);

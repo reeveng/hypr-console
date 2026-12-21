@@ -109,7 +109,9 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_root<'data, 'plan>(
                 };
 
                 let id = frame_6.dom_order[frame_6.next_dom_index];
-                frame_6.next_dom_index += 1;
+
+                match (1, &mut frame_6.next_dom_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 id
             };
 
@@ -232,7 +234,8 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_elk_root_groups(
     session: &mut FlowchartRootRenderSession<'_, '_, '_, '_>,
 ) -> crate::Result<()> {
     ctx.checkpoint_emit()?;
-    session.details.root_calls += 1;
+
+    match (1, &mut session.details.root_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
 
@@ -421,7 +424,9 @@ fn initialize_flowchart_root_frame<'data, 'plan>(
     frame: &mut FlowchartRootFrame<'data, 'plan>,
 ) -> crate::Result<()> {
     ctx.checkpoint_emit()?;
-    session.details.root_calls += 1;
+
+    match (1, &mut session.details.root_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let root_emission = session.hierarchy_plan.root(frame.cluster_id)?;
 
     let (origin_x, origin_y, transform_attr) = if let Some(cid) = frame.cluster_id {

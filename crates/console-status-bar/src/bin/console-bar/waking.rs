@@ -82,7 +82,7 @@ const POWER_MATCH: &str = concat!(
   "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.UPower'"
 );
 
-pub(super) fn resume(services: &mut impl Services) -> io::Result<Source> {
+pub(super) fn resume_source(services: &mut impl Services) -> io::Result<Source> {
   let wake = latch::pipe().run(services.wakeups())?;
   let stop = latch::pipe().run(services.wakeups())?;
   let Ok((connection, signals, clock)) = services.resume_services();
@@ -171,7 +171,7 @@ fn watch_compositor(
   sockets: &mut LocalSocket,
   wait: &mut impl Wakeups,
 ) -> io::Result<Ready> {
-  let stream = native::subscribe(control, sockets)?;
+  let stream = console_compositor::native::Effect::run(native::subscribe(control), sockets)?;
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -189,10 +189,10 @@ fn watch_compositor(
       Ready::Readable => {}
     }
 
-    let update = native::read_update(&stream)?;
+    let update = console_compositor::native::run_shared(native::read_update(), &stream)?;
 
     match update {
-      WorkspaceUpdate::Changed => pulse(wake).map_err(io::Error::from)?,
+      WorkspaceUpdate::Modified => pulse(wake).map_err(io::Error::from)?,
       WorkspaceUpdate::Pending => {}
       WorkspaceUpdate::Disconnected => return Ok(Ready::Readable),
     }
@@ -305,10 +305,20 @@ fn power_edge(message: &Message) -> Result<Option<Sample>, Never> {
   Ok(properties.iter().find_map(|property| {
     let group = match property {
       Value::Group(pair) => pair,
-      Value::Byte(_) | Value::Truth(_) | Value::Signed16(_) | Value::Unsigned16(_)
-      | Value::Signed32(_) | Value::Unsigned32(_) | Value::Signed64(_) | Value::Unsigned64(_)
-      | Value::Fraction(_) | Value::Word(_) | Value::Path(_) | Value::Shape(_)
-      | Value::List(_) | Value::Variant { .. } => return None,
+      Value::Byte(_)
+      | Value::Truth(_)
+      | Value::Signed16(_)
+      | Value::Unsigned16(_)
+      | Value::Signed32(_)
+      | Value::Unsigned32(_)
+      | Value::Signed64(_)
+      | Value::Unsigned64(_)
+      | Value::Fraction(_)
+      | Value::Word(_)
+      | Value::Path(_)
+      | Value::Shape(_)
+      | Value::List(_)
+      | Value::Variant { .. } => return None,
     };
     let (name, payload) = match group.as_slice() {
       [Value::Word(name), payload] => (name, payload),
@@ -529,7 +539,10 @@ mod tests {
         "sa{sv}as",
         vec![
           Value::Word(POWER_INTERFACE.to_owned()),
-          Value::List(vec![Value::Group(vec![Value::Word(name.to_owned()), payload])]),
+          Value::List(vec![Value::Group(vec![
+            Value::Word(name.to_owned()),
+            payload,
+          ])]),
           Value::List(Vec::new()),
         ],
       );

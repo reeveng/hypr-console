@@ -1,9 +1,9 @@
 //! A GPOS ValueRecord
 
-use console_core_integer_sets::Presence;
-use console_core_never::Never;
 use console_core_font_types::Nullable;
 use console_core_font_types::{BigEndian, F2Dot14, FixedSize, Offset16};
+use console_core_integer_sets::Presence;
+use console_core_never::Never;
 
 use super::ValueFormat;
 use crate::{

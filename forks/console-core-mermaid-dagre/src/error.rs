@@ -3,11 +3,6 @@
 use crate::WorkError;
 use crate::graphlib::EdgeKey;
 
-/// Failure returned by the complete Dagre layout pipeline.
-///
-/// Low-level rank helpers and the complete pipeline preserve `minlen = 0`, matching Mermaid's
-/// dagre-d3-es companion. Rankers that leave an edge endpoint and its route point coincident fail
-/// transactionally with a typed error instead of reproducing the companion's JavaScript throw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LayoutError {

@@ -234,7 +234,7 @@ fn state_edge_clip_self_loop_points_to_node(
         x: boundary.x,
         y: boundary.y,
     };
-    let inner = &input[1..input.len() - 1];
+    let inner = &input[1..input.len().wrapping_sub(1)];
 
     match inner {
         [] => {
@@ -243,13 +243,13 @@ fn state_edge_clip_self_loop_points_to_node(
         [_, ..] => {},
     }
 
-    let mut out = Vec::with_capacity(inner.len() + 2);
+    let mut out = Vec::with_capacity(inner.len().wrapping_add(2));
     out.push(state_edge_rect_intersection(&boundary, &center, &inner[0]));
     out.extend(inner.iter().cloned());
     out.push(state_edge_rect_intersection(
         &boundary,
         &center,
-        &inner[inner.len() - 1],
+        &inner[inner.len().wrapping_sub(1)],
     ));
     Some(out)
 }
@@ -298,16 +298,16 @@ fn state_edge_fix_corners(
 
     for (idx, point) in line_data.iter().enumerate() {
         let is_corner = idx > 0
-            && idx + 1 < line_data.len()
-            && state_edge_is_corner_point(&line_data[idx - 1], point, &line_data[idx + 1]);
+            && idx.wrapping_add(1) < line_data.len()
+            && state_edge_is_corner_point(&line_data[idx.wrapping_sub(1)], point, &line_data[idx.wrapping_add(1)]);
 
         if !is_corner {
             out.push(point.clone());
             continue;
         }
 
-        let prev_point = &line_data[idx - 1];
-        let next_point = &line_data[idx + 1];
+        let prev_point = &line_data[idx.wrapping_sub(1)];
+        let next_point = &line_data[idx.wrapping_add(1)];
         let corner_point = point;
         let new_prev_point = state_edge_find_adjacent_point(prev_point, corner_point, 5.0);
         let new_next_point = state_edge_find_adjacent_point(next_point, corner_point, 5.0);
@@ -388,10 +388,10 @@ fn state_rounded_end_marker_offset_points(
 
 
     let mut out = input.to_vec();
-    let end = &input[input.len() - 1];
-    let previous = &input[input.len() - 2];
+    let end = &input[input.len().wrapping_sub(1)];
+    let previous = &input[input.len().wrapping_sub(2)];
     let angle = (end.y - previous.y).atan2(end.x - previous.x);
-    out[input.len() - 1] = crate::model::LayoutPoint {
+    out[input.len().wrapping_sub(1)] = crate::model::LayoutPoint {
         x: end.x - offset * angle.cos(),
         y: end.y - offset * angle.sin(),
     };
@@ -428,7 +428,7 @@ fn state_line_with_end_marker_offset_points(
     }
 
     let start = &input[0];
-    let end = &input[input.len() - 1];
+    let end = &input[input.len().wrapping_sub(1)];
     let x_direction_is_left = start.x < end.x;
     let y_direction_is_down = start.y < end.y;
     let extra_room = 1.0;
@@ -439,9 +439,9 @@ fn state_line_with_end_marker_offset_points(
         let mut offset_x = 0.0;
         let mut offset_y = 0.0;
 
-        if idx == input.len() - 1 {
+        if idx == input.len().wrapping_sub(1) {
             let (angle, delta_x, delta_y) =
-                calculate_delta_and_angle(&input[input.len() - 1], &input[input.len() - 2]);
+                calculate_delta_and_angle(&input[input.len().wrapping_sub(1)], &input[input.len().wrapping_sub(2)]);
             offset_x = end_marker_height * angle.cos() * if delta_x >= 0.0 { 1.0 } else { -1.0 };
             offset_y =
                 end_marker_height * angle.sin().abs() * if delta_y >= 0.0 { 1.0 } else { -1.0 };

@@ -35,7 +35,7 @@ pub fn project_controlled(
 
     for (index, edge) in model.edges.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -52,7 +52,7 @@ pub fn project_controlled(
 
     for (index, node) in model.nodes.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -74,7 +74,7 @@ pub fn project_controlled(
 
     for (index, group) in model.groups.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -94,7 +94,7 @@ pub fn project_controlled(
 
     for (hint_index, hint) in model.layout_hints.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(hint_index % 128 == 0, ())
+            ::core::primitive::bool::then_some(hint_index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -106,7 +106,7 @@ pub fn project_controlled(
 
         for (member_index, member) in hint.members.iter().enumerate() {
             match {
-                ::core::primitive::bool::then_some(member_index % 128 == 0, ())
+                ::core::primitive::bool::then_some(member_index.wrapping_rem(128) == 0, ())
             } {
                 ::core::option::Option::Some(()) => {
                     control.checkpoint()?;
@@ -166,7 +166,7 @@ fn architecture_render_node_to_compat_json(
 
     for (index, edge_index) in node.edge_indices.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;

@@ -638,12 +638,30 @@ impl Decoder {
 
     next.map(|_drained| frames)
   }
+
+  #[doc = "Stop the decoder and reap its workers through their executor. Flush first when the remaining pictures are needed."]
+  pub fn close(mut self, executor: &impl Workers) -> core::result::Result<(), Never> {
+    let workers = std::mem::take(&mut self.worker_handles);
+
+    self
+      .ctx
+      .stop_workers(workers, |worker| executor.join(worker))
+  }
 }
 
 impl Drop for Decoder {
   fn drop(&mut self) {
+    match self.worker_handles.len() {
+      0 => return,
+      _ => {}
+    }
+
     let workers = std::mem::take(&mut self.worker_handles);
-    let Ok(()) = self.ctx.stop_workers(workers);
+    let Ok(()) = console_core_state_machine::portable::run_on_drop(
+      move |decoder: &mut Self| decoder.ctx.stop_workers(workers, Worker::join),
+      self,
+      "the decoder must signal and join its workers before releasing frame storage, including on unwind",
+    );
   }
 }
 

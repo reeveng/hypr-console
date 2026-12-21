@@ -73,7 +73,7 @@ pub(super) fn poll_exit(process: BorrowedFd<'_>, timeout: &Timespec) -> rustix::
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn signal<Dependency: ProcessSignals>(
   process: i32,
   signal: Signal,
@@ -91,7 +91,7 @@ pub fn signal<Dependency: ProcessSignals>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn interrupt_and_wait<Dependency: ProcessSignals>(
   process: BorrowedFd<'_>,
   signal: Signal,

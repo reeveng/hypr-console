@@ -1183,7 +1183,6 @@ fn xychart_text_and_axis_paint_are_portable_on_every_existing_consumer() {
                                 .filter(|node| node.has_tag_name("text"))
                                 .all(|node| node.attribute("fill") == Some(expected))
                         );
-                        // The pinned upstream renderer also emits data labels for legend rectangles.
                         let markers = legend
                             .children()
                             .find(|node| node.attribute("class") == Some("markers"))

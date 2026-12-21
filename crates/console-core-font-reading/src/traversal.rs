@@ -13,12 +13,12 @@
 
 use core::{fmt::Debug, ops::Deref};
 
-use console_core_integer_sets::Emptiness;
-use console_core_never::Never;
 use console_core_font_types::{
   BigEndian, F2Dot14, FWord, Fixed, GlyphId16, GlyphId24, Int24, LongDateTime, MajorMinor,
   NameId, Nullable, Offset16, Offset24, Offset32, Scalar, Tag, UfWord, Uint24, Version16Dot16,
 };
+use console_core_integer_sets::Emptiness;
+use console_core_never::Never;
 
 use crate::{
   FontData, FontRead, FontReadWithArgs, ReadError, VarSize,
@@ -69,9 +69,9 @@ impl OffsetType {
       Self::Offset16(val) => {
         <::core::primitive::u32 as ::core::convert::From<::core::primitive::u16>>::from(val)
       }
-      Self::Offset24(val) => {
-        <::core::primitive::u32 as ::core::convert::From<::console_core_font_types::Uint24>>::from(val)
-      }
+      Self::Offset24(val) => <::core::primitive::u32 as ::core::convert::From<
+        ::console_core_font_types::Uint24,
+      >>::from(val),
       Self::Offset32(val) => val,
     })
   }

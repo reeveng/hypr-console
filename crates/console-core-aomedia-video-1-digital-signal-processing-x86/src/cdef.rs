@@ -2,7 +2,7 @@
 
 use archmage::intrinsics::x86_64;
 use archmage::{Desktop64, arcane, rite};
-use console_core_aomedia_video_1_digital_signal_processing::cdef::{
+use console_core_aomedia_video_1_digital_signal_processing_scalar::cdef::{
   DirectionBounds, DirectionSums,
 };
 use console_core_number_conversion::index;

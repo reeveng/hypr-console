@@ -1,11 +1,11 @@
-// Copyright 2021 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Minimum distance between two Bézier curves
 //!
 //! This implements the algorithm in "Computing the minimum distance between
 //! two Bézier curves", Chen et al., *Journal of Computational and Applied
 //! Mathematics* 229(2009), 294-301
+//!
+//! Copyright 2021 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::Vec2;
 use core::cmp::Ordering;
@@ -13,19 +13,7 @@ use core::cmp::Ordering;
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// Given the control points of n- and m-dimensional Bézier curves in `bez1` and `bez2`
-/// respectively, calculate the minimum distance between the two curves.
-///
-/// This should work for arbitrary Bézier curves up to and including degree 255, but only lines,
-/// quadratics and cubics are tested.
-///
-/// Returns a tuple of the distance, the path time `t1` of the closest point on the first Bézier,
-/// and the path time `t2` of the closest point on the second Bézier.
-///
-/// # Panics
-///
-/// This panics if more than 256 control points are given in `bez1` or `bez2`, i.e., if either
-/// Bézier is of degree greater than 255.
+#[must_use]
 pub(crate) fn min_dist_param(
     bez1: &[Vec2],
     bez2: &[Vec2],
@@ -35,8 +23,8 @@ pub(crate) fn min_dist_param(
     best_alpha: Option<f64>,
 ) -> (f64, f64, f64) {
     assert!(!bez1.is_empty() && !bez2.is_empty());
-    let n = u8::try_from(bez1.len() - 1).expect("At most 256 control points");
-    let m = u8::try_from(bez2.len() - 1).expect("At most 256 control points");
+    let n = u8::try_from(bez1.len().wrapping_sub(1)).expect("At most 256 control points");
+    let m = u8::try_from(bez2.len().wrapping_sub(1)).expect("At most 256 control points");
     let (umin, umax) = u;
     let (vmin, vmax) = v;
     let umid = (umin + umax) / 2.0;
@@ -48,80 +36,100 @@ pub(crate) fn min_dist_param(
         (S(umax, vmax, bez1, bez2), umax, vmax),
     ];
     let alpha: f64 = svalues.iter().map(|(a, _, _)| *a).reduce(f64::min).unwrap();
-    if let Some(best) = best_alpha {
-        if alpha > best {
-            return (alpha, umid, vmid);
-        }
+
+    match best_alpha {
+        Some(best) => {
+            if alpha > best {
+                return (alpha, umid, vmid);
+            }
+        },
+        ::core::option::Option::None => {},
     }
 
     if (umax - umin).abs() < epsilon || (vmax - vmin).abs() < epsilon {
         return (alpha, umid, vmid);
     }
 
-    // Property one: D(r>k) > alpha
+
     let mut is_outside = true;
     let mut min_drk = None;
     let mut min_ij = None;
-    for r in 0..(2 * n) {
-        for k in 0..(2 * m) {
+
+    for r in 0..::core::primitive::u8::wrapping_mul(2, n) {
+        for k in 0..::core::primitive::u8::wrapping_mul(2, m) {
             let d_rk = D_rk(r, k, bez1, bez2);
+
             if d_rk < alpha {
                 is_outside = false;
             }
+
             if min_drk.is_none() || Some(d_rk) < min_drk {
                 min_drk = Some(d_rk);
                 min_ij = Some((r, k));
             }
         }
     }
+
     if is_outside {
         return (alpha, umid, vmid);
     }
 
-    // Property two: boundary check
+
     let mut at_boundary0on_bez1 = true;
     let mut at_boundary1on_bez1 = true;
     let mut at_boundary0on_bez2 = true;
     let mut at_boundary1on_bez2 = true;
-    for i in 0..2 * n {
-        for j in 0..2 * m {
+
+    for i in 0..::core::primitive::u8::wrapping_mul(2, n) {
+        for j in 0..::core::primitive::u8::wrapping_mul(2, m) {
             let dij = D_rk(i, j, bez1, bez2);
             let dkj = D_rk(0, j, bez1, bez2);
+
             if dij < dkj {
                 at_boundary0on_bez1 = false;
             }
-            let dkj = D_rk(2 * n, j, bez1, bez2);
-            if dij < dkj {
+
+            let dkj_2 = D_rk(::core::primitive::u8::wrapping_mul(2, n), j, bez1, bez2);
+
+            if dij < dkj_2 {
                 at_boundary1on_bez1 = false;
             }
-            let dkj = D_rk(i, 0, bez1, bez2);
-            if dij < dkj {
+
+            let dkj_3 = D_rk(i, 0, bez1, bez2);
+
+            if dij < dkj_3 {
                 at_boundary0on_bez2 = false;
             }
-            let dkj = D_rk(i, 2 * m, bez1, bez2);
-            if dij < dkj {
+
+            let dkj_4 = D_rk(i, ::core::primitive::u8::wrapping_mul(2, m), bez1, bez2);
+
+            if dij < dkj_4 {
                 at_boundary1on_bez2 = false;
             }
         }
     }
+
     if at_boundary0on_bez1 && at_boundary0on_bez2 {
-        return svalues[0];
+        return match svalues { [_explicit_element, ..] => _explicit_element };
     }
+
     if at_boundary0on_bez1 && at_boundary1on_bez2 {
-        return svalues[1];
+        return match svalues { [_, _explicit_element, ..] => _explicit_element };
     }
+
     if at_boundary1on_bez1 && at_boundary0on_bez2 {
-        return svalues[2];
+        return match svalues { [_, _, _explicit_element, ..] => _explicit_element };
     }
+
     if at_boundary1on_bez1 && at_boundary1on_bez2 {
-        return svalues[3];
+        return match svalues { [_, _, _, _explicit_element, ..] => _explicit_element };
     }
 
     let (min_i, min_j) = min_ij.unwrap();
-    let new_umid = umin + (umax - umin) * (min_i as f64 / (2 * n) as f64);
-    let new_vmid = vmin + (vmax - vmin) * (min_j as f64 / (2 * m) as f64);
+    let new_umid = umin + (umax - umin) * (<f64 as ::core::convert::From<::core::primitive::u8>>::from(min_i) / <f64 as ::core::convert::From<::core::primitive::u8>>::from(::core::primitive::u8::wrapping_mul(2, n)));
+    let new_vmid = vmin + (vmax - vmin) * (<f64 as ::core::convert::From<::core::primitive::u8>>::from(min_j) / <f64 as ::core::convert::From<::core::primitive::u8>>::from(::core::primitive::u8::wrapping_mul(2, m)));
 
-    // Subdivide
+
     let results = [
         min_dist_param(
             bez1,
@@ -159,100 +167,119 @@ pub(crate) fn min_dist_param(
 
     *results
         .iter()
-        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Less))
+        .min_by(|a, b| match a.0.partial_cmp(&b.0) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => Ordering::Less,
+        })
         .unwrap()
 }
 
-// $ S(u,v)=\sum_{r=0}^{2n} \sum _{k=0}^{2m} D_{r,k} B_{2n}^r(u) B_{2m}^k(v) $
+
 
 #[allow(non_snake_case)]
+#[must_use]
 fn S(u: f64, v: f64, bez1: &[Vec2], bez2: &[Vec2]) -> f64 {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "By the checks in `min_dist_param` we know `bez1.len()` and `bez2.len()` are less than or equal to 256"
     )]
-    let (n, m) = { ((bez1.len() - 1) as u8, (bez2.len() - 1) as u8) };
+    let (n, m) = { (bez1.len().wrapping_sub(1) as u8, bez2.len().wrapping_sub(1) as u8) };
     let mut summand = 0.0;
-    for r in 0..=2 * n {
-        for k in 0..=2 * m {
+
+    for r in 0..=::core::primitive::u8::wrapping_mul(2, n) {
+        for k in 0..=::core::primitive::u8::wrapping_mul(2, m) {
             summand +=
-                D_rk(r, k, bez1, bez2) * basis_function(2 * n, r, u) * basis_function(2 * m, k, v);
+                D_rk(r, k, bez1, bez2) * basis_function(::core::primitive::u8::wrapping_mul(2, n), r, u) * basis_function(::core::primitive::u8::wrapping_mul(2, m), k, v);
         }
     }
+
     summand
 }
 
-// $ C_{r,k} = ( \sum_{i=\theta}^\upsilon P_i C_n^i C_n^{r-i} / C_{2n}^r ) \cdot (\sum_{j=\sigma}^\varsigma Q_j C_m^j C_m^{k-j} / C_{2m}^k ) $
+
 #[allow(non_snake_case)]
+#[must_use]
 fn C_rk(r: u8, k: u8, bez1: &[Vec2], bez2: &[Vec2]) -> f64 {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "By the checks in `min_dist_param` we know `bez1.len()` and `bez2.len()` are less than or equal to 256"
     )]
-    let (n, m) = { ((bez1.len() - 1) as u8, (bez2.len() - 1) as u8) };
+    let (n, m) = { (bez1.len().wrapping_sub(1) as u8, bez2.len().wrapping_sub(1) as u8) };
     let upsilon = r.min(n);
-    let theta = r - n.min(r);
+    let theta = ::core::primitive::u8::wrapping_sub(r, n.min(r));
     let mut left: Vec2 = Vec2::ZERO;
-    for i in theta..upsilon + 1 {
+
+    for i in theta..::core::primitive::u8::wrapping_add(upsilon, 1) {
         let item = bez1[usize::from(i)];
-        left += item * (choose(n, i) * choose(n, r - i)) as f64 / (choose(2 * n, r) as f64);
+        left += item * <f64 as ::core::convert::From<::core::primitive::u32>>::from(::core::primitive::u32::wrapping_mul(choose(n, i), choose(n, ::core::primitive::u8::wrapping_sub(r, i)))) / <f64 as ::core::convert::From<::core::primitive::u32>>::from(choose(::core::primitive::u8::wrapping_mul(2, n), r));
     }
 
     let varsigma = k.min(m);
-    let sigma = k - m.min(k);
+    let sigma = ::core::primitive::u8::wrapping_sub(k, m.min(k));
     let mut right: Vec2 = Vec2::ZERO;
-    for j in sigma..varsigma + 1 {
+
+    for j in sigma..::core::primitive::u8::wrapping_add(varsigma, 1) {
         let item = bez2[usize::from(j)];
-        right += item * (choose(m, j) * choose(m, k - j)) as f64 / (choose(2 * m, k) as f64);
+        right += item * <f64 as ::core::convert::From<::core::primitive::u32>>::from(::core::primitive::u32::wrapping_mul(choose(m, j), choose(m, ::core::primitive::u8::wrapping_sub(k, j)))) / <f64 as ::core::convert::From<::core::primitive::u32>>::from(choose(::core::primitive::u8::wrapping_mul(2, m), k));
     }
+
     left.dot(right)
 }
 
-// $ A_r=\sum _{i=\theta} ^\upsilon (P_i \cdot P_{r-i}) C_n^i C_n^{r-i} / C_{2n}^r $
-// ($ B_k $ is just the same as $ A_r $ but for the other curve.)
+
+
 
 #[allow(non_snake_case)]
+#[must_use]
 fn A_r(r: u8, p: &[Vec2]) -> f64 {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "By the checks in `min_dist_param` we know `p.len()` is less than or equal to 256"
     )]
-    let n = (p.len() - 1) as u8;
+    let n = p.len().wrapping_sub(1) as u8;
     let upsilon = r.min(n);
-    let theta = r - n.min(r);
+    let theta = ::core::primitive::u8::wrapping_sub(r, n.min(r));
     (theta..=upsilon)
         .map(|i| {
-            let dot = p[usize::from(i)].dot(p[usize::from(r - i)]); // These are bounds checked by the sum limits
-            let factor = (choose(n, i) * choose(n, r - i)) as f64 / (choose(2 * n, r) as f64);
+            let dot = p[usize::from(i)].dot(p[usize::from(::core::primitive::u8::wrapping_sub(r, i))]);
+            let factor = <f64 as ::core::convert::From<::core::primitive::u32>>::from(::core::primitive::u32::wrapping_mul(choose(n, i), choose(n, ::core::primitive::u8::wrapping_sub(r, i)))) / <f64 as ::core::convert::From<::core::primitive::u32>>::from(choose(::core::primitive::u8::wrapping_mul(2, n), r));
             dot * factor
         })
         .sum()
 }
 
 #[allow(non_snake_case)]
+#[must_use]
 fn D_rk(r: u8, k: u8, bez1: &[Vec2], bez2: &[Vec2]) -> f64 {
-    // In the paper, B_k is used for the second factor, but it's the same thing
+
     A_r(r, bez1) + A_r(k, bez2) - 2.0 * C_rk(r, k, bez1, bez2)
 }
 
-// Bézier basis function
+
+#[must_use]
 fn basis_function(n: u8, i: u8, u: f64) -> f64 {
-    choose(n, i) as f64 * (1.0 - u).powi((n - i) as i32) * u.powi(i as i32)
+    <f64 as ::core::convert::From<::core::primitive::u32>>::from(choose(n, i)) * (1.0 - u).powi(<i32 as ::core::convert::From<::core::primitive::u8>>::from(::core::primitive::u8::wrapping_sub(n, i))) * u.powi(<i32 as ::core::convert::From<::core::primitive::u8>>::from(i))
 }
 
-// Binomial co-efficient, but returning zeros for values outside of domain
+
+#[must_use]
 fn choose(n: u8, k: u8) -> u32 {
-    let mut n = n as u32;
-    let k = k as u32;
-    if k > n {
+    let mut n_2 = <u32 as ::core::convert::From<::core::primitive::u8>>::from(n);
+    let k_2 = <u32 as ::core::convert::From<::core::primitive::u8>>::from(k);
+
+    if k_2 > n_2 {
         return 0;
     }
+
     let mut p = 1;
-    for i in 1..=(n - k) {
-        p *= n;
+
+    for i in 1..=::core::primitive::u32::wrapping_sub(n_2, k_2) {
+        match (n_2, &mut p) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_mul(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         p /= i;
-        n -= 1;
+        n_2 = ::core::primitive::u32::wrapping_sub(n_2, 1);
     }
+
     p
 }
 

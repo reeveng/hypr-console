@@ -1,6 +1,3 @@
-// Copyright 2022 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Simplification of a Bézier path.
 //!
 //! This module is currently experimental.
@@ -29,6 +26,9 @@
 //!
 //! [`fit_to_bezpath`]: crate::fit_to_bezpath
 //! [`fit_to_bezpath_opt`]: crate::fit_to_bezpath_opt
+//!
+//! Copyright 2022 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use alloc::vec::Vec;
 
@@ -42,32 +42,21 @@ use crate::{
     PathSeg, Point, QuadBez, Vec2, fit_to_bezpath, fit_to_bezpath_opt,
 };
 
-/// A Bézier path which has been prepared for simplification.
-///
-/// See the [module-level documentation] for a bit more discussion of the approach,
-/// and how this struct is to be used.
-///
-/// [module-level documentation]: crate::simplify
 pub struct SimplifyBezPath(Vec<SimplifyCubic>);
 
 struct SimplifyCubic {
     c: CubicBez,
-    // The inclusive prefix sum of the moment integrals
+
     moments: (f64, f64, f64),
 }
 
-/// Options for simplifying paths.
 pub struct SimplifyOptions {
-    /// The tangent of the minimum angle below which the path is considered smooth.
     angle_thresh: f64,
     opt_level: SimplifyOptLevel,
 }
 
-/// Optimization level for simplification.
 pub enum SimplifyOptLevel {
-    /// Subdivide; faster but not as optimized results.
     Subdivide,
-    /// Optimize subdivision points.
     Optimize,
 }
 
@@ -82,10 +71,7 @@ impl Default for SimplifyOptions {
 }
 
 #[doc(hidden)]
-/// Compute moment integrals.
-///
-/// This is exposed for testing purposes but is an internal detail. We can
-/// add to the public, documented interface if there is a use case.
+#[must_use]
 pub fn moment_integrals(c: CubicBez) -> (f64, f64, f64) {
     let (x0, y0) = (c.p0.x, c.p0.y);
     let (x1, y1) = (c.p1.x - x0, c.p1.y - y0);
@@ -118,7 +104,7 @@ pub fn moment_integrals(c: CubicBez) -> (f64, f64, f64) {
     let r23 = y1.powi(2);
     let a = -r0 * y2 - r0 * y3 + r1 * x2 + r1 * x3 - 6. * r2 + 6. * r3 + 10. * r4;
 
-    // Scale and add chord
+
     let lift = x3 * y0;
     let area = a * 0.05 + lift;
     let x = r10 * r9 - r11 * r4 + r12 * r13 + r14 * x2 - r15 * r16 - r15 * r7 - r17 * r18
@@ -147,10 +133,7 @@ pub fn moment_integrals(c: CubicBez) -> (f64, f64, f64) {
 }
 
 impl SimplifyBezPath {
-    /// Set up a new Bézier path for simplification.
-    ///
-    /// Currently this is not dealing with discontinuities at all, but it
-    /// could be extended to do so.
+    #[must_use]
     pub fn new(path: impl IntoIterator<Item = PathEl>) -> Self {
         let (mut a, mut x, mut y) = (0.0, 0.0, 0.0);
         let els = crate::segments(path)
@@ -169,17 +152,16 @@ impl SimplifyBezPath {
         SimplifyBezPath(els)
     }
 
-    /// Resolve a `t` value to a cubic.
-    ///
-    /// Also return the resulting `t` value for the selected cubic.
+    #[must_use]
     fn scale(&self, t: f64) -> (usize, f64) {
         let t_scale = t * self.0.len() as f64;
         let t_floor = t_scale.floor();
         (t_floor as usize, t_scale - t_floor)
     }
 
+    #[must_use]
     fn moment_integrals(&self, i: usize, range: Range<f64>) -> (f64, f64, f64) {
-        if range.end == range.start {
+        if <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&range.end, &range.start) == ::core::option::Option::Some(::core::cmp::Ordering::Equal) {
             (0.0, 0.0, 0.0)
         } else {
             moment_integrals(self.0[i].c.subsegment(range))
@@ -191,45 +173,52 @@ impl ParamCurveFit for SimplifyBezPath {
     fn sample_pt_deriv(&self, t: f64) -> (Point, Vec2) {
         let (mut i, mut t0) = self.scale(t);
         let n = self.0.len();
+
         if i == n {
-            i -= 1;
+            i = i.wrapping_sub(1);
             t0 = 1.0;
         }
+
         let c = self.0[i].c;
         (c.eval(t0), c.deriv().eval(t0).to_vec2() * n as f64)
     }
 
     fn sample_pt_tangent(&self, t: f64, _: f64) -> CurveFitSample {
         let (mut i, mut t0) = self.scale(t);
+
         if i == self.0.len() {
-            i -= 1;
+            i = i.wrapping_sub(1);
             t0 = 1.0;
         }
+
         let c = self.0[i].c;
         let p = c.eval(t0);
         let tangent = c.deriv().eval(t0).to_vec2();
         CurveFitSample { p, tangent }
     }
 
-    // We could use the default implementation, but provide our own, mostly
-    // because it is possible to efficiently provide an analytically accurate
-    // answer.
+
+
+
     fn moment_integrals(&self, range: Range<f64>) -> (f64, f64, f64) {
         let (i0, t0) = self.scale(range.start);
         let (i1, t1) = self.scale(range.end);
+
         if i0 == i1 {
             self.moment_integrals(i0, t0..t1)
         } else {
             let (a0, x0, y0) = self.moment_integrals(i0, t0..1.0);
             let (a1, x1, y1) = self.moment_integrals(i1, 0.0..t1);
             let (mut a, mut x, mut y) = (a0 + a1, x0 + x1, y0 + y1);
-            if i1 > i0 + 1 {
+
+            if i1 > i0.wrapping_add(1) {
                 let (a2, x2, y2) = self.0[i0].moments;
-                let (a3, x3, y3) = self.0[i1 - 1].moments;
+                let (a3, x3, y3) = self.0[i1.wrapping_sub(1)].moments;
                 a += a3 - a2;
                 x += x3 - x2;
                 y += y3 - y2;
             }
+
             (a, x, y)
         }
     }
@@ -251,6 +240,7 @@ impl SimplifyState {
         if self.queue.is_empty() {
             self.queue.move_to(seg.start());
         }
+
         match seg {
             PathSeg::Line(l) => self.queue.line_to(l.p1),
             PathSeg::Quad(q) => self.queue.quad_to(q.p1, q.p2),
@@ -262,11 +252,12 @@ impl SimplifyState {
         if self.queue.is_empty() {
             return;
         }
+
         if self.queue.elements().len() == 2 {
-            // Queue is just one segment (count is moveto + primitive)
-            // Just output the segment, no simplification is possible.
+
+
             self.result
-                .extend(self.queue.iter().skip(!self.needs_moveto as usize));
+                .extend(self.queue.iter().skip(<usize as ::core::convert::From<::core::primitive::bool>>::from(!self.needs_moveto)));
         } else {
             let s = SimplifyBezPath::new(&self.queue);
             let b = match options.opt_level {
@@ -274,27 +265,15 @@ impl SimplifyState {
                 SimplifyOptLevel::Optimize => fit_to_bezpath_opt(&s, accuracy),
             };
             self.result
-                .extend(b.iter().skip(!self.needs_moveto as usize));
+                .extend(b.iter().skip(<usize as ::core::convert::From<::core::primitive::bool>>::from(!self.needs_moveto)));
         }
+
         self.needs_moveto = false;
         self.queue.truncate(0);
     }
 }
 
-/// Simplify a Bézier path.
-///
-/// This function simplifies an arbitrary Bézier path; it is designed to handle
-/// multiple subpaths and also corners.
-///
-/// The underlying curve-fitting approach works best if the source path is very
-/// smooth. If it contains higher frequency noise, then results may be poor, as
-/// the resulting curve matches the original with G1 continuity at each subdivision
-/// point, and also preserves the area. For such inputs, consider some form of
-/// smoothing or low-pass filtering before simplification. In particular, if the
-/// input is derived from a sequence of points, consider fitting a smooth spline.
-///
-/// We may add such capabilities in the future, possibly as opt-in smoothing
-/// specified through the options.
+#[must_use]
 pub fn simplify_bezpath(
     path: impl IntoIterator<Item = PathEl>,
     accuracy: f64,
@@ -303,8 +282,10 @@ pub fn simplify_bezpath(
     let mut last_pt = None;
     let mut last_seg: Option<PathSeg> = None;
     let mut state = SimplifyState::default();
+
     for el in path {
         let mut this_seg = None;
+
         match el {
             PathEl::MoveTo(p) => {
                 state.flush(accuracy, options);
@@ -313,23 +294,29 @@ pub fn simplify_bezpath(
             }
             PathEl::LineTo(p) => {
                 let last = last_pt.unwrap();
+
                 if last == p {
                     continue;
                 }
+
                 this_seg = Some(PathSeg::Line(Line::new(last, p)));
             }
             PathEl::QuadTo(p1, p2) => {
                 let last = last_pt.unwrap();
+
                 if last == p1 && last == p2 {
                     continue;
                 }
+
                 this_seg = Some(PathSeg::Quad(QuadBez::new(last, p1, p2)));
             }
             PathEl::CurveTo(p1, p2, p3) => {
                 let last = last_pt.unwrap();
+
                 if last == p1 && last == p2 && last == p3 {
                     continue;
                 }
+
                 this_seg = Some(PathSeg::Cubic(CubicBez::new(last, p1, p2, p3)));
             }
             PathEl::ClosePath => {
@@ -340,36 +327,44 @@ pub fn simplify_bezpath(
                 continue;
             }
         }
-        if let Some(seg) = this_seg {
-            if let Some(last) = last_seg {
-                let last_tan = last.tangents().1;
-                let this_tan = seg.tangents().0;
-                if last_tan.cross(this_tan).abs()
-                    > last_tan.dot(this_tan).abs() * options.angle_thresh
-                {
-                    state.flush(accuracy, options);
+
+        match this_seg {
+            Some(seg) => {
+                match last_seg {
+                    Some(last) => {
+                        let last_tan = last.tangents().1;
+                        let this_tan = seg.tangents().0;
+
+                        if last_tan.cross(this_tan).abs()
+                            > last_tan.dot(this_tan).abs() * options.angle_thresh
+                        {
+                            state.flush(accuracy, options);
+                        }
+                    },
+                    ::core::option::Option::None => {},
                 }
-            }
-            last_pt = Some(seg.end());
-            state.add_seg(seg);
+
+                last_pt = Some(seg.end());
+                state.add_seg(seg);
+            },
+            ::core::option::Option::None => {},
         }
+
         last_seg = this_seg;
     }
+
     state.flush(accuracy, options);
     state.result
 }
 
 impl SimplifyOptions {
-    /// Set optimization level.
+    #[must_use]
     pub fn opt_level(mut self, level: SimplifyOptLevel) -> Self {
         self.opt_level = level;
         self
     }
 
-    /// Set angle threshold.
-    ///
-    /// The tangent of the angle below which joins are considered smooth and
-    /// not corners. The default is approximately 1 milliradian.
+    #[must_use]
     pub fn angle_thresh(mut self, thresh: f64) -> Self {
         self.angle_thresh = thresh;
         self
@@ -384,7 +379,7 @@ mod tests {
 
     #[test]
     fn simplify_lines_corner() {
-        // Make sure lines are passed through unchanged if there is a corner.
+
         let mut path = BezPath::new();
         path.move_to((1., 2.));
         path.line_to((3., 4.));

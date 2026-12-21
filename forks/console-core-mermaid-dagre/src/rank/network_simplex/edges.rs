@@ -71,9 +71,9 @@ pub fn enter_edge(
             ::core::primitive::bool::then_some(g_ix >= t_has_by_gix.len(), ())
         } {
             ::core::option::Option::Some(()) => {
-                t_has_by_gix.resize(g_ix + 1, false);
-                t_low_by_gix.resize(g_ix + 1, 0);
-                t_lim_by_gix.resize(g_ix + 1, 0);
+                t_has_by_gix.resize(::core::primitive::usize::wrapping_add(g_ix, 1), false);
+                t_low_by_gix.resize(::core::primitive::usize::wrapping_add(g_ix, 1), 0);
+                t_lim_by_gix.resize(::core::primitive::usize::wrapping_add(g_ix, 1), 0);
             },
             ::core::option::Option::None => {},
         }
@@ -178,16 +178,16 @@ pub fn enter_edge(
             ::core::option::Option::None => {},
         };
 
-        let v_lim = match t_lim_by_gix.get(g_v_ix).copied() {
+        let v_lim_2 = match t_lim_by_gix.get(g_v_ix).copied() {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
         };
-        let w_lim = match t_lim_by_gix.get(g_w_ix).copied() {
+        let w_lim_2 = match t_lim_by_gix.get(g_w_ix).copied() {
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 0,
         };
-        let v_desc = tail_low <= v_lim && v_lim <= tail_lim;
-        let w_desc = tail_low <= w_lim && w_lim <= tail_lim;
+        let v_desc = tail_low <= v_lim_2 && v_lim_2 <= tail_lim;
+        let w_desc = tail_low <= w_lim_2 && w_lim_2 <= tail_lim;
 
         match {
             ::core::primitive::bool::then_some(flip == v_desc && flip != w_desc, ())
@@ -202,11 +202,11 @@ pub fn enter_edge(
                     ::core::option::Option::None => 0,
                 };
                 let minlen = lbl.minlen as i128;
-                let slack = i128::from(w_rank) - i128::from(v_rank) - minlen;
+                let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(i128::from(w_rank), i128::from(v_rank)), minlen);
 
                 match &best {
                     Some((best_slack, _)) if slack >= *best_slack => {}
-                    _ => best = Some((slack, key.clone())),
+                    ::core::option::Option::None | ::core::option::Option::Some(_) => best = Some((slack, key.clone())),
                 }
             },
             ::core::option::Option::None => {},
@@ -289,17 +289,17 @@ fn update_ranks(
         });
         let rank = match ::core::primitive::bool::then_some(flipped, ()) {
             ::core::option::Option::Some(()) => {
-                parent_rank + minlen
+                ::core::primitive::i128::wrapping_add(parent_rank, minlen)
             },
             ::core::option::Option::None => {
-                parent_rank - minlen
+                ::core::primitive::i128::wrapping_sub(parent_rank, minlen)
             },
         };
-        let rank = i32::try_from(rank).map_err(|_| crate::WorkError::ArithmeticOverflow)?;
+        let rank_2 = i32::try_from(rank).map_err(|_| crate::WorkError::ArithmeticOverflow)?;
 
         match g.node_mut(&v) {
             Some(node) => {
-                node.rank = Some(rank);
+                node.rank = Some(rank_2);
             },
             ::core::option::Option::None => {},
         }
@@ -311,12 +311,12 @@ fn update_ranks(
                         ::core::primitive::bool::then_some(ix >= rank_by_ix.len(), ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            rank_by_ix.resize(ix + 1, 0);
+                            rank_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), 0);
                         },
                         ::core::option::Option::None => {},
                     }
 
-                    rank_by_ix[ix] = rank;
+                    rank_by_ix[ix] = rank_2;
                 },
                 ::core::option::Option::None => {},
             };

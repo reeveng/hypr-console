@@ -1,7 +1,7 @@
-// Copyright 2024 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Triangle shape
+//!
+//! Copyright 2024 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 use crate::{Circle, PathEl, Point, Rect, Shape, Vec2};
 
 use console_core_geometry::Winding;
@@ -12,53 +12,39 @@ use core::ops::{Add, Sub};
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// Triangle
-//     A
-//     *
-//    / \
-//   /   \
-//  *-----*
-//  B     C
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Triangle {
-    /// vertex a.
     pub a: Point,
-    /// vertex b.
     pub b: Point,
-    /// vertex c.
     pub c: Point,
 }
 
 impl Triangle {
-    /// The empty [`Triangle`] at the origin.
     pub const ZERO: Self = Self::from_coords((0., 0.), (0., 0.), (0., 0.));
 
-    /// Equilateral [`Triangle`] with the x-axis unit vector as its base.
     pub const EQUILATERAL: Self = Self::from_coords(
         (
             1.0 / 2.0,
-            1.732050807568877293527446341505872367_f64 / 2.0, /* (sqrt 3)/2 */
+            1.732050807568877293527446341505872367_f64 / 2.0,
         ),
         (0.0, 0.0),
         (1.0, 0.0),
     );
 
-    /// A new [`Triangle`] from three vertices ([`Point`]s).
     #[inline(always)]
+    #[must_use]
     pub fn new(a: impl Into<Point>, b: impl Into<Point>, c: impl Into<Point>) -> Self {
         Self {
-            a: a.into(),
-            b: b.into(),
-            c: c.into(),
+            a: <_ as ::core::convert::Into<crate::point::Point>>::into(a),
+            b: <_ as ::core::convert::Into<crate::point::Point>>::into(b),
+            c: <_ as ::core::convert::Into<crate::point::Point>>::into(c),
         }
     }
 
-    /// A new [`Triangle`] from three float vertex coordinates.
-    ///
-    /// Works as a constant [`Triangle::new`].
     #[inline(always)]
+    #[must_use]
     pub const fn from_coords(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> Self {
         Self {
             a: Point::new(a.0, a.1),
@@ -67,15 +53,15 @@ impl Triangle {
         }
     }
 
-    /// The centroid of the [`Triangle`].
     #[inline]
+    #[must_use]
     pub fn centroid(&self) -> Point {
         let Ok(centroid) = console_core_geometry::Triangle::from(*self).centroid();
         Point::from(centroid)
     }
 
-    /// The offset of each vertex from the centroid.
     #[inline]
+    #[must_use]
     pub fn offsets(&self) -> [Vec2; 3] {
         let centroid = self.centroid().to_vec2();
 
@@ -86,32 +72,30 @@ impl Triangle {
         ]
     }
 
-    /// The area of the [`Triangle`].
     #[inline]
+    #[must_use]
     pub fn area(&self) -> f64 {
         let Ok(area) = console_core_geometry::Triangle::from(*self).signed_area();
         area
     }
 
-    /// Whether this [`Triangle`] has zero area.
     #[doc(alias = "is_empty")]
     #[inline]
+    #[must_use]
     pub fn is_zero_area(&self) -> bool {
-        self.area() == 0.0
+        ::core::matches!(::core::primitive::f64::classify(self.area()), ::core::num::FpCategory::Zero)
     }
 
-    /// The inscribed circle of [`Triangle`].
-    ///
-    /// This is defined as the greatest [`Circle`] that lies within the [`Triangle`].
     #[doc(alias = "incircle")]
     #[inline]
+    #[must_use]
     pub fn inscribed_circle(&self) -> Circle {
         let ab = self.a.distance(self.b);
         let bc = self.b.distance(self.c);
         let ac = self.a.distance(self.c);
 
-        // [`Vec2::div`] also multiplies by the reciprocal of the argument, but as this reciprocal
-        // is reused below to calculate the radius, there's explicitly only one division needed.
+
+
         let perimeter_recip = 1. / (ab + bc + ac);
         let incenter = (self.a.to_vec2() * bc + self.b.to_vec2() * ac + self.c.to_vec2() * ab)
             * perimeter_recip;
@@ -119,11 +103,9 @@ impl Triangle {
         Circle::new(incenter.to_point(), 2.0 * self.area() * perimeter_recip)
     }
 
-    /// The circumscribed circle of [`Triangle`].
-    ///
-    /// This is defined as the smallest [`Circle`] which intercepts each vertex of the [`Triangle`].
     #[doc(alias = "circumcircle")]
     #[inline]
+    #[must_use]
     pub fn circumscribed_circle(&self) -> Circle {
         let b = self.b - self.a;
         let c = self.c - self.a;
@@ -138,8 +120,8 @@ impl Triangle {
         Circle::new(self.a + Vec2::new(x, y), r)
     }
 
-    /// Expand the triangle by a constant amount (`scalar`) in all directions.
     #[doc(alias = "offset")]
+    #[must_use]
     pub fn inflate(&self, scalar: f64) -> Self {
         let centroid = self.centroid();
 
@@ -150,18 +132,14 @@ impl Triangle {
         )
     }
 
-    /// Is this [`Triangle`] [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(&self) -> bool {
         self.a.is_finite() && self.b.is_finite() && self.c.is_finite()
     }
 
-    /// Is this [`Triangle`] [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(&self) -> bool {
         self.a.is_nan() || self.b.is_nan() || self.c.is_nan()
     }
@@ -233,6 +211,7 @@ impl Shape for Triangle {
     #[inline]
     fn winding(&self, pt: Point) -> i32 {
         let Ok(winding) = console_core_geometry::Triangle::from(*self).winding(console_core_geometry::Point::from(pt));
+
         match winding {
             Winding::Positive => 1,
             Winding::Negative => -1,
@@ -247,13 +226,14 @@ impl Shape for Triangle {
     }
 }
 
-// Note: vertices a, b and c are not guaranteed to be in order as described in the struct comments
-//       (i.e. as "vertex a is topmost, vertex b is leftmost, and vertex c is rightmost")
+
+
 impl Iterator for TrianglePathIter {
     type Item = PathEl;
 
     fn next(&mut self) -> Option<PathEl> {
-        self.ix += 1;
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         match self.ix {
             1 => Some(PathEl::MoveTo(self.triangle.a)),
             2 => Some(PathEl::LineTo(self.triangle.b)),
@@ -264,7 +244,7 @@ impl Iterator for TrianglePathIter {
     }
 }
 
-// TODO: better and more tests
+
 #[cfg(test)]
 mod tests {
     use crate::{Point, Triangle, Vec2};
@@ -312,9 +292,9 @@ mod tests {
         );
         let expected = 1079952.9157407999;
 
-        // initial
+
         assert_approx_eq(test.area(), -expected, f64::EPSILON * 100.);
-        // permutate vertex
+
         let test = Triangle::new(test.b, test.a, test.c);
         assert_approx_eq(test.area(), expected, f64::EPSILON * 100.);
     }
@@ -345,7 +325,7 @@ mod tests {
             expected,
             f64::EPSILON * 100.,
         );
-        // permute vertex
+
         let test = Triangle::new(test.b, test.a, test.c);
         assert_approx_eq(
             test.circumscribed_circle().radius,

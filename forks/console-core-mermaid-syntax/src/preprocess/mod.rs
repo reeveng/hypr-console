@@ -157,7 +157,6 @@ pub struct FrontmatterByteSpan {
     pub end: usize,
 }
 
-/// Source-backed frontmatter bounds found without materializing a dedented body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrontmatterBlockLocation<'a> {
     pub full: FrontmatterByteSpan,
@@ -188,7 +187,6 @@ pub(crate) enum DirectiveRecoveryMode {
 type DiagramTypeDetector<'a> =
     dyn Fn(&str, &OperationControl) -> OperationControlResult<Result<&'static str>> + 'a;
 
-/// Runs the common Mermaid source pipeline using only the pinned built-in detection facts.
 pub(crate) fn preprocess_builtin_semantic_controlled(
     input: &str,
     diagram_type: Option<&str>,
@@ -665,7 +663,8 @@ fn remove_mermaid_comments_controlled(
         checkpoints.scanned(ch.len_utf8())?;
 
         if at_line_start && is_js_regex_whitespace(ch) {
-            cursor += ch.len_utf8();
+            match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             #[cfg(feature = "editor-facts")]
             if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
                 line_start = cursor;
@@ -677,8 +676,8 @@ fn remove_mermaid_comments_controlled(
             let has_comment_body = after_marker.chars().next().is_some_and(|ch| ch != '\n');
 
             if !after_marker.starts_with('{') && has_comment_body {
-                let newline = find_newline_controlled(text, cursor + 2, &mut checkpoints)?;
-                let line_end = newline.map_or(text.len(), |newline| newline + 1);
+                let newline = find_newline_controlled(text, cursor.wrapping_add(2), &mut checkpoints)?;
+                let line_end = newline.map_or(text.len(), |newline| ::core::primitive::usize::wrapping_add(newline, 1));
                 #[cfg(feature = "editor-facts")]
                 if capture_editor_evidence {
                     comments.push(SourceSpan::new(
@@ -698,7 +697,8 @@ fn remove_mermaid_comments_controlled(
         }
 
         at_line_start = false;
-        cursor += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if matches!(ch, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
             #[cfg(feature = "editor-facts")]
@@ -731,7 +731,7 @@ fn remove_mermaid_comments_controlled(
             break;
         }
 
-        leading_whitespace += ch.len_utf8();
+        match (ch.len_utf8(), &mut leading_whitespace) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     checkpoints.finish()?;
@@ -766,11 +766,11 @@ fn normalize_crlf_controlled(
         checkpoints.scanned(1)?;
 
         if bytes[cursor] == b'\r' {
-            let end = cursor + usize::from(bytes.get(cursor + 1) == Some(&b'\n')) + 1;
+            let end = cursor.wrapping_add(usize::from(bytes.get(cursor.wrapping_add(1)) == Some(&b'\n'))).wrapping_add(1);
             edits.push(SourceEdit::replace(
                 cursor..end,
                 "\n",
-                if end - cursor == 1 {
+                if end.wrapping_sub(cursor) == 1 {
                     ReplacementMapping::ExactBytes
                 } else {
                     ReplacementMapping::Boundaries
@@ -778,7 +778,7 @@ fn normalize_crlf_controlled(
             ));
             cursor = end;
         } else {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
     }
 
@@ -804,18 +804,18 @@ fn normalize_html_tag_attributes_like_upstream_controlled(
     let mut edits = Vec::new();
 
     while let Some(start) = find_ascii_pattern_controlled(text, probe, b"<", &mut checkpoints)? {
-        let tag_start = start + 1;
+        let tag_start = ::core::primitive::usize::wrapping_add(start, 1);
 
         if match <[_]>::get(&*bytes, tag_start) { ::core::option::Option::Some(&checked_element) => !is_mermaid_js_word_byte(checked_element), ::core::option::Option::None => true } {
             probe = tag_start;
             continue;
         }
 
-        let mut tag_end = tag_start + 1;
+        let mut tag_end = tag_start.wrapping_add(1);
 
         while match <[_]>::get(&*bytes, tag_end) { ::core::option::Option::Some(&checked_element) => is_mermaid_js_word_byte(checked_element), ::core::option::Option::None => false } {
             checkpoints.scanned(1)?;
-            tag_end += 1;
+            tag_end = tag_end.wrapping_add(1);
         }
 
         let end = {
@@ -829,7 +829,7 @@ fn normalize_html_tag_attributes_like_upstream_controlled(
 
         html_attribute_quote_edits_controlled(text, tag_end, end, &mut edits, &mut checkpoints)?;
 
-        probe = end + 1;
+        probe = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     checkpoints.finish()?;
@@ -855,7 +855,7 @@ fn html_attribute_quote_edits_controlled(
     while let Some(start) =
         find_ascii_pattern_in_range_controlled(text, probe, attributes_end, b"=\"", checkpoints)?
     {
-        let value_start = start + 2;
+        let value_start = ::core::primitive::usize::wrapping_add(start, 2);
 
         let Some(end) = find_ascii_pattern_in_range_controlled(
             text,
@@ -869,20 +869,20 @@ fn html_attribute_quote_edits_controlled(
             continue;
         };
 
-        let opening_quote = start + 1;
+        let opening_quote = ::core::primitive::usize::wrapping_add(start, 1);
         let closing_quote = end;
         edits.push(SourceEdit::replace(
-            opening_quote..opening_quote + 1,
+            opening_quote..opening_quote.wrapping_add(1),
             "'",
             ReplacementMapping::ExactBytes,
         ));
         edits.push(SourceEdit::replace(
-            closing_quote..closing_quote + 1,
+            closing_quote..::core::primitive::usize::wrapping_add(closing_quote, 1),
             "'",
             ReplacementMapping::ExactBytes,
         ));
 
-        probe = end + 1;
+        probe = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     Ok(())
@@ -920,15 +920,15 @@ fn encode_entity_placeholders_like_upstream_controlled(
     let mut edits = Vec::new();
 
     while let Some(start) = find_ascii_pattern_controlled(text, cursor, b"#", &mut checkpoints)? {
-        let mut end = start + 1;
+        let mut end = ::core::primitive::usize::wrapping_add(start, 1);
 
         while match <[_]>::get(&*bytes, end) { ::core::option::Option::Some(&checked_element) => is_mermaid_js_word_byte(checked_element), ::core::option::Option::None => false } {
             checkpoints.scanned(1)?;
-            end += 1;
+            end = end.wrapping_add(1);
         }
 
-        if end > start + 1 && bytes.get(end) == Some(&b';') {
-            let inner = &text[start + 1..end];
+        if end > ::core::primitive::usize::wrapping_add(start, 1) && bytes.get(end) == Some(&b';') {
+            let inner = &text[::core::primitive::usize::wrapping_add(start, 1)..end];
             let mut all_digits = true;
 
             'over_byte_2: for byte in inner.bytes() {
@@ -942,18 +942,18 @@ fn encode_entity_placeholders_like_upstream_controlled(
 
             let prefix = if all_digits { "ﬂ°°" } else { "ﬂ°" };
             edits.push(SourceEdit::replace(
-                start..start + 1,
+                start..::core::primitive::usize::wrapping_add(start, 1),
                 prefix,
                 ReplacementMapping::Boundaries,
             ));
             edits.push(SourceEdit::replace(
-                end..end + 1,
+                end..end.wrapping_add(1),
                 "¶ß",
                 ReplacementMapping::Boundaries,
             ));
-            cursor = end + 1;
+            cursor = end.wrapping_add(1);
         } else {
-            cursor = start + 1;
+            cursor = ::core::primitive::usize::wrapping_add(start, 1);
         }
     }
 
@@ -994,7 +994,7 @@ fn strip_hex_style_semicolons_like_upstream_controlled(
             ::core::option::Option::None => break,
         };
 
-        line_start = newline_2 + 1;
+        line_start = ::core::primitive::usize::wrapping_add(newline_2, 1);
     }
 
     checkpoints.finish()?;
@@ -1015,8 +1015,8 @@ fn collect_hex_style_semicolon_edits_controlled(
     while let Some(semicolon) =
         { let checked_value = find_hex_style_match_controlled(text, line_start, line_end, keyword, cursor, checkpoints)?; checked_value }
     {
-        edits.push(SourceEdit::delete(semicolon..semicolon + 1));
-        cursor = semicolon + 1;
+        edits.push(SourceEdit::delete(semicolon..::core::primitive::usize::wrapping_add(semicolon, 1)));
+        cursor = ::core::primitive::usize::wrapping_add(semicolon, 1);
     }
 
     Ok(())
@@ -1041,7 +1041,7 @@ fn find_hex_style_match_controlled(
         return Ok(None);
     };
 
-    find_hex_style_match_end_controlled(text, start + keyword.len(), line_end, checkpoints)
+    find_hex_style_match_end_controlled(text, (::core::num::Wrapping(start) + ::core::num::Wrapping(keyword.len())).0, line_end, checkpoints)
 }
 
 fn find_hex_style_match_end_controlled(
@@ -1056,21 +1056,21 @@ fn find_hex_style_match_end_controlled(
         find_ascii_pattern_in_range_controlled(text, probe, line_end, b":", checkpoints)?
     {
         let mut hash = None;
-        let mut token_end = colon + 1;
+        let mut token_end = ::core::primitive::usize::wrapping_add(colon, 1);
 
-        'inner_for_2: for (rel, ch) in text[colon + 1..line_end].char_indices() {
+        'inner_for_2: for (rel, ch) in text[::core::primitive::usize::wrapping_add(colon, 1)..line_end].char_indices() {
             checkpoints.scanned(ch.len_utf8())?;
 
             if ch.is_whitespace() {
-                token_end = colon + 1 + rel;
+                token_end = ::core::primitive::usize::wrapping_add(colon, 1).wrapping_add(rel);
                 break 'inner_for_2;
             }
 
-            token_end = colon + 1 + rel + ch.len_utf8();
+            token_end = ::core::primitive::usize::wrapping_add(colon, 1).wrapping_add(rel).wrapping_add(ch.len_utf8());
 
             match ch {
                 '#' => {
-                    hash = Some(colon + 1 + rel);
+                    hash = Some(::core::primitive::usize::wrapping_add(colon, 1).wrapping_add(rel));
                     break 'inner_for_2;
                 },
                 _ => {},
@@ -1081,7 +1081,7 @@ fn find_hex_style_match_end_controlled(
             Some(hash_2) => {
                 return rfind_ascii_byte_in_range_controlled(
                     text,
-                    hash_2 + 1,
+                    ::core::primitive::usize::wrapping_add(hash_2, 1),
                     line_end,
                     b';',
                     checkpoints,
@@ -1092,7 +1092,7 @@ fn find_hex_style_match_end_controlled(
 
 
 
-        probe = token_end.max(colon + 1);
+        probe = token_end.max(::core::primitive::usize::wrapping_add(colon, 1));
     }
 
     Ok(None)
@@ -1433,7 +1433,6 @@ fn dedented_frontmatter_yaml_input_controlled<'a>(
     }
 }
 
-/// Splits an optional frontmatter block using a private, non-cancellable parse control.
 #[must_use]
 pub fn split_frontmatter_block(input: &str) -> Option<FrontmatterBlock<'_>> {
     let control = OperationControl::new();
@@ -1441,7 +1440,6 @@ pub fn split_frontmatter_block(input: &str) -> Option<FrontmatterBlock<'_>> {
         .expect("a private parse control cannot be cancelled")
 }
 
-/// Locates an optional frontmatter block without allocating a dedented body.
 pub fn locate_frontmatter_block_controlled<'a>(
     input: &'a str,
     control: &OperationControl,
@@ -1458,7 +1456,7 @@ pub fn locate_frontmatter_block_controlled<'a>(
 
     let mut opening_ends = Vec::new();
 
-    for (offset, ch) in input[indent_end + 3..].char_indices() {
+    for (offset, ch) in input[::core::primitive::usize::wrapping_add(indent_end, 3)..].char_indices() {
         checkpoints.scanned(ch.len_utf8())?;
 
         if !is_frontmatter_whitespace(ch) {
@@ -1466,7 +1464,7 @@ pub fn locate_frontmatter_block_controlled<'a>(
         }
 
         if matches!(ch, '\n' | '\r') {
-            opening_ends.push(indent_end + 3 + offset);
+            opening_ends.push(::core::primitive::usize::wrapping_add(indent_end, 3).wrapping_add(offset));
         }
     }
 
@@ -1475,12 +1473,12 @@ pub fn locate_frontmatter_block_controlled<'a>(
         return Ok(None);
     };
 
-    let earliest_body_start = first_opening_end + 1;
+    let earliest_body_start = ::core::primitive::usize::wrapping_add(first_opening_end, 1);
     let mut last_closing_fence = None;
 
     for (offset, ch) in input[earliest_body_start..].char_indices() {
         checkpoints.scanned(ch.len_utf8())?;
-        let position = earliest_body_start + offset;
+        let position = earliest_body_start.wrapping_add(offset);
 
         if matches!(ch, '\n' | '\r')
             && frontmatter_closing_end_controlled(input, position, indent, &mut checkpoints)?
@@ -1495,13 +1493,12 @@ pub fn locate_frontmatter_block_controlled<'a>(
         return Ok(None);
     };
 
-    let body_start = (match opening_ends
+    let body_start = ::core::primitive::usize::wrapping_add(match opening_ends
         .into_iter()
         .rfind(|&end| end < last_closing_fence_2) {
         ::core::option::Option::Some(explicit_present) => explicit_present,
         ::core::option::Option::None => first_opening_end,
-    })
-        + 1;
+    }, 1);
 
     for (offset, ch) in input[body_start..=last_closing_fence_2].char_indices() {
         checkpoints.scanned(ch.len_utf8())?;
@@ -1510,7 +1507,7 @@ pub fn locate_frontmatter_block_controlled<'a>(
             continue;
         }
 
-        let body_end = body_start + offset;
+        let body_end = body_start.wrapping_add(offset);
 
         {
             match frontmatter_closing_end_controlled(input, body_end, indent, &mut checkpoints)? {
@@ -1535,7 +1532,6 @@ pub fn locate_frontmatter_block_controlled<'a>(
     Ok(None)
 }
 
-/// Splits an optional frontmatter block while observing cooperative cancellation.
 pub fn split_frontmatter_block_controlled<'a>(
     input: &'a str,
     control: &OperationControl,
@@ -1569,7 +1565,6 @@ pub fn parse_frontmatter_yaml_fields(
         .expect("a private parse control cannot be cancelled")
 }
 
-/// Parses frontmatter YAML fields while observing cooperative cancellation.
 pub fn parse_frontmatter_yaml_fields_controlled(
     input: &str,
     control: &OperationControl,
@@ -1579,7 +1574,6 @@ pub fn parse_frontmatter_yaml_fields_controlled(
     Ok(frontmatter_fields_from_yaml_value(parsed))
 }
 
-/// Parses frontmatter fields with caller-owned nesting and materialization budgets.
 pub fn parse_frontmatter_yaml_fields_bounded_controlled(
     input: &str,
     max_input_bytes: usize,
@@ -1635,7 +1629,8 @@ impl<'a> ControlledScanCheckpoints<'a> {
 
         while self.bytes_since_checkpoint >= CONTROLLED_SCAN_CHECKPOINT_BYTES {
             self.control.checkpoint()?;
-            self.bytes_since_checkpoint -= CONTROLLED_SCAN_CHECKPOINT_BYTES;
+
+            match (CONTROLLED_SCAN_CHECKPOINT_BYTES, &mut self.bytes_since_checkpoint) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         Ok(())
@@ -1655,7 +1650,7 @@ fn find_newline_controlled(
         checkpoints.scanned(1)?;
 
         if *byte == b'\n' {
-            return Ok(Some(start + offset));
+            return Ok(Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0));
         }
     }
 
@@ -1674,15 +1669,15 @@ fn find_physical_line_ending_controlled(
 
         match bytes[offset] {
             b'\r' => {
-                let end = offset + 1 + usize::from(bytes.get(offset + 1) == Some(&b'\n'));
+                let end = offset.wrapping_add(1).wrapping_add(usize::from(bytes.get(offset.wrapping_add(1)) == Some(&b'\n')));
 
-                if end == offset + 2 {
+                if end == offset.wrapping_add(2) {
                     checkpoints.scanned(1)?;
                 }
 
                 return Ok(Some((offset, end)));
             }
-            b'\n' => return Ok(Some((offset, offset + 1))),
+            b'\n' => return Ok(Some((offset, offset.wrapping_add(1)))),
             _ => {}
         }
     }
@@ -1703,7 +1698,7 @@ fn frontmatter_indent_end_controlled(
             break;
         }
 
-        end = idx + ch.len_utf8();
+        end = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     Ok(end)
@@ -1720,19 +1715,19 @@ fn frontmatter_closing_end_controlled(
     indent: &str,
     checkpoints: &mut ControlledScanCheckpoints<'_>,
 ) -> OperationControlResult<Option<usize>> {
-    let fence_start = preceding_line_break + 1;
+    let fence_start = (::core::num::Wrapping(preceding_line_break) + ::core::num::Wrapping(1)).0;
 
     if !frontmatter_has_prefix_controlled(&input[fence_start..], indent, checkpoints)? {
         return Ok(None);
     }
 
-    let fence_end = fence_start + indent.len();
+    let fence_end = (::core::num::Wrapping(fence_start) + ::core::num::Wrapping(indent.len())).0;
 
     if !input[fence_end..].starts_with("---") {
         return Ok(None);
     }
 
-    let whitespace_start = fence_end + 3;
+    let whitespace_start = fence_end.wrapping_add(3);
     let mut end = None;
 
     for (offset, ch) in input[whitespace_start..].char_indices() {
@@ -1743,7 +1738,7 @@ fn frontmatter_closing_end_controlled(
         }
 
         if matches!(ch, '\n' | '\r') {
-            end = Some(whitespace_start + offset + 1);
+            end = Some(whitespace_start.wrapping_add(offset).wrapping_add(1));
         }
     }
 
@@ -1830,10 +1825,11 @@ fn push_frontmatter_str_controlled(
     for (idx, ch) in text.char_indices() {
         let ch_len = ch.len_utf8();
         checkpoints.scanned(ch_len)?;
-        chunk_len += ch_len;
+
+        match (ch_len, &mut chunk_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if chunk_len >= CONTROLLED_SCAN_CHECKPOINT_BYTES {
-            let chunk_end = idx + ch_len;
+            let chunk_end = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch_len)).0;
             out.push_str(&text[chunk_start..chunk_end]);
             chunk_start = chunk_end;
             chunk_len = 0;
@@ -2330,7 +2326,7 @@ fn directive_blocks_controlled<'a>(
     let mut pos = 0;
 
     while let Some(start) = find_ascii_pattern_controlled(input, pos, b"%%{", &mut checkpoints)? {
-        let content_start = start + 3;
+        let content_start = ::core::primitive::usize::wrapping_add(start, 3);
         let close = find_ascii_pattern_controlled(input, content_start, b"}%%", &mut checkpoints)?;
         let next_open = if directive_recovery == DirectiveRecoveryMode::RecoverLine {
             find_ascii_pattern_controlled(input, content_start, b"%%{", &mut checkpoints)?
@@ -2347,7 +2343,7 @@ fn directive_blocks_controlled<'a>(
 
         match content_end {
             Some(content_end) => {
-                let end = content_end + 3;
+                let end = ::core::primitive::usize::wrapping_add(content_end, 3);
                 let raw = &input[content_start..content_end];
                 let (trimmed_start, trimmed_end) =
                     trim_whitespace_bounds_controlled(raw, &mut checkpoints)?;
@@ -2413,12 +2409,12 @@ fn find_ascii_pattern_in_range_controlled(
     }
 
     let bytes = input.as_bytes();
-    let last_start = end_2 - pattern.len();
+    let last_start = (::core::num::Wrapping(end_2) - ::core::num::Wrapping(pattern.len())).0;
 
     for cursor in start..=last_start {
         checkpoints.scanned(1)?;
 
-        if &bytes[cursor..cursor + pattern.len()] == pattern {
+        if &bytes[cursor..cursor.wrapping_add(pattern.len())] == pattern {
             return Ok(Some(cursor));
         }
     }
@@ -2435,7 +2431,7 @@ fn find_line_break_controlled(
         checkpoints.scanned(1)?;
 
         if matches!(byte, b'\r' | b'\n') {
-            return Ok(Some(start + offset));
+            return Ok(Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0));
         }
     }
 
@@ -2539,10 +2535,10 @@ fn normalize_directive_quotes_controlled<'a>(
             },
         }
 
-        let quote = first_quote_2 + relative;
+        let quote = (::core::num::Wrapping(first_quote_2) + ::core::num::Wrapping(relative)).0;
         push_frontmatter_str_controlled(&mut normalized, &raw[cursor..quote], &mut checkpoints)?;
         normalized.push('"');
-        cursor = quote + 1;
+        cursor = quote.wrapping_add(1);
     }
 
     push_frontmatter_str_controlled(&mut normalized, &raw[cursor..], &mut checkpoints)?;
@@ -2846,7 +2842,7 @@ fn is_valid_node_color_function(value: &str, prefix: &str) -> bool {
         return false;
     }
 
-    let inner = &value[prefix.len()..value.len() - 1];
+    let inner = &value[prefix.len()..value.len().wrapping_sub(1)];
     !inner.is_empty()
         && inner.chars().all(|ch| {
             ch.is_ascii_digit() || is_js_regex_whitespace(ch) || matches!(ch, '%' | ',' | '.')
@@ -2885,10 +2881,14 @@ fn directive_value_at_path_mut<'a>(
     for segment in path {
         match segment {
             DirectiveValuePathSegment::Key(key) => {
-                value = value.as_object_mut()?.get_mut(key)?;
+                let object_mut = value.as_object_mut()?;
+                let value_object_mut = object_mut.get_mut(key)?;
+                value = value_object_mut;
             }
             DirectiveValuePathSegment::Index(idx) => {
-                value = value.as_array_mut()?.get_mut(*idx)?;
+                let array_mut = value.as_array_mut()?;
+                let value_array_mut = array_mut.get_mut(*idx)?;
+                value = value_array_mut;
             }
         }
     }
@@ -2935,7 +2935,7 @@ fn parse_directive_capture_controlled(
             break;
         }
 
-        type_end = index + ch.len_utf8();
+        type_end = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
     }
 
     match type_end {
@@ -2977,7 +2977,7 @@ fn parse_directive_capture_controlled(
     }
 
     let whitespace = trim_start_whitespace_controlled(&raw[type_end..], &mut checkpoints)?;
-    let mut position = type_end + whitespace;
+    let mut position = type_end.wrapping_add(whitespace);
     #[cfg(feature = "editor-facts")]
     let mut config_keys = Vec::new();
     #[cfg(feature = "editor-facts")]
@@ -2987,9 +2987,11 @@ fn parse_directive_capture_controlled(
 
     let args = if raw.as_bytes().get(position) == Some(&b':') {
         checkpoints.scanned(1)?;
-        position += 1;
+        position = position.wrapping_add(1);
         let whitespace = trim_start_whitespace_controlled(&raw[position..], &mut checkpoints)?;
-        position += whitespace;
+
+        match (whitespace, &mut position) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let rest = &raw[position..];
         let (rest_start, rest_end) = trim_whitespace_bounds_controlled(rest, &mut checkpoints)?;
         let rest = &rest[rest_start..rest_end];
@@ -3265,10 +3267,10 @@ fn max_yaml_indent_depth_controlled(
         let newline = find_newline_controlled(text, line_start, checkpoints)?;
         let line_end = newline.unwrap_or(text.len());
         let line_end_2 =
-            if newline.is_some() && line_end > line_start && text.as_bytes()[line_end - 1] == b'\r'
+            if newline.is_some() && line_end > line_start && text.as_bytes()[::core::primitive::usize::wrapping_sub(line_end, 1)] == b'\r'
             {
                 checkpoints.scanned(1)?;
-                line_end - 1
+                ::core::primitive::usize::wrapping_sub(line_end, 1)
             } else {
                 line_end
             };
@@ -3287,7 +3289,7 @@ fn max_yaml_indent_depth_controlled(
             indents.push(indent);
             let inline_sequence_depth =
                 yaml_inline_sequence_indicator_count_controlled(trimmed, checkpoints)?;
-            max_depth = max_depth.max(indents.len() + inline_sequence_depth.saturating_sub(1));
+            max_depth = max_depth.max(indents.len().wrapping_add(inline_sequence_depth.saturating_sub(1)));
         }
 
         let newline_2 = match newline {
@@ -3295,7 +3297,7 @@ fn max_yaml_indent_depth_controlled(
             ::core::option::Option::None => break,
         };
 
-        line_start = newline_2 + 1;
+        line_start = ::core::primitive::usize::wrapping_add(newline_2, 1);
     }
 
     Ok(max_depth)
@@ -3326,7 +3328,7 @@ fn trim_whitespace_bounds_controlled(
         checkpoints.scanned(ch.len_utf8())?;
 
         if !ch.is_whitespace() {
-            end = idx + ch.len_utf8();
+            end = (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0;
             break;
         }
     }
@@ -3350,7 +3352,7 @@ fn leading_ascii_space_count_controlled(
             },
         }
 
-        count += 1;
+        count = count.wrapping_add(1);
     }
 
     Ok(count)
@@ -3403,7 +3405,7 @@ fn yaml_inline_sequence_indicator_count_controlled(
             ::core::option::Option::None => {},
         }
 
-        count += 1;
+        count = count.wrapping_add(1);
         let trimmed_start = trim_start_whitespace_controlled(after_dash, checkpoints)?;
         text = &after_dash[trimmed_start..];
     }

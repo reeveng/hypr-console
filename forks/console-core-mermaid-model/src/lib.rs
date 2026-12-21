@@ -31,5 +31,4 @@ pub use source::SourceSpan;
 
 pub use semantic::{ParsedSemanticDiagram, SemanticDiagramModel, SemanticMetadata};
 
-/// Compatibility ceiling for nested Mermaid diagram structures.
 pub const MAX_DIAGRAM_NESTING_DEPTH: usize = 256;

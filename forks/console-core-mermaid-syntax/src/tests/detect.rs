@@ -1505,8 +1505,6 @@ fn theme_parse_evidence_reconciles_complete_conceptual_fields_and_deduplicates_p
     assert_eq!(theme.opaque_id(), "mermaid.theme");
     assert_eq!(dark_mode.opaque_id(), "mermaid.darkMode");
     let dark_mode_paths = dark_mode.surviving_assignment_paths().collect::<Vec<_>>();
-    // Base now records derived assignments at their actual execution stage. The conceptual
-    // dark-mode field owns both its explicit spellings and the color decisions it controls.
     for path in [
         "darkMode",
         "themeVariables.darkMode",
@@ -1828,7 +1826,6 @@ fn supplied_detector_registry_preserves_upstream_first_match_order() {
     registry.add_fn("host-second", test_detector_always_matches);
     let mut config = SourcePresentationConfig::empty_object();
 
-    // Mermaid detectType iterates the supplied detector records and returns the first match.
     let detected = registry
         .detect_type("sequenceDiagram\nA ->> B: hello", &mut config)
         .unwrap();

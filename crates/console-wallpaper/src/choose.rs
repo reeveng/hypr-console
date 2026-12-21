@@ -250,7 +250,7 @@ impl Default for Wanted {
 }
 
 impl Set {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load<Files: WorkingDirectory + Reader>() -> impl Effect<Option<Self>, Never, Files> {
     |files: &mut Files| {
       let Ok(at) = place::table().run(files);
@@ -322,7 +322,7 @@ impl Wanted {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load<Dependency: WallpaperFiles>() -> impl Effect<Self, Never, Dependency> {
     |wallpapers: &mut Dependency| {
       let Ok(at) = place::config_path().run(wallpapers.places());
@@ -346,7 +346,7 @@ impl Wanted {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn save<Dependency: WallpaperFiles>(&self) -> impl Effect<(), Unchosen, Dependency> {
     move |wallpapers: &mut Dependency| {
       let Ok(configured) = place::config_path().run(wallpapers.places());
@@ -391,7 +391,7 @@ pub fn pinned<'a>(pictures: &'a [Picture], asked: &Wanted) -> Result<Option<&'a 
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn still<Dependency: WallpaperFiles>(
   outside: &Outside,
   turn: Turn,
@@ -816,12 +816,12 @@ mod tests {
 
   #[test]
   fn wallpaper_selection_and_scenes_use_the_supplied_home() -> Result<(), Box<dyn Error>> {
-    struct Home {
+    struct HomeDirectory {
       path: PathBuf,
       files: place::LocalFiles,
     }
 
-    impl Locations for Home {
+    impl Locations for HomeDirectory {
       fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
         Ok(match name {
           console_core_places::HOME => Some(self.path.as_os_str().to_os_string()),
@@ -845,7 +845,7 @@ mod tests {
       }
     }
 
-    impl WallpaperFiles for Home {
+    impl WallpaperFiles for HomeDirectory {
       type Places = Self;
       type Files = place::LocalFiles;
 
@@ -861,7 +861,7 @@ mod tests {
     let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("wallpaper-selection"),
     )?;
-    let mut home = Home {
+    let mut home = HomeDirectory {
       path,
       files: place::LocalFiles,
     };

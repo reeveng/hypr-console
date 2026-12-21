@@ -65,7 +65,10 @@ impl Clipboard {
         match claim {
           SelectionClaim::Granted => Some(Selection::History(source)),
           SelectionClaim::AlreadyUsed | SelectionClaim::ConfiguredForDrag => {
-            wire.post_error(ext_data_control_device_v1::Error::UsedSource, "selection source already used");
+            wire.post_error(
+              ext_data_control_device_v1::Error::UsedSource,
+              "selection source already used",
+            );
 
             return Ok(());
           }
@@ -172,7 +175,9 @@ impl Dispatch<ExtDataControlManagerV1, ()> for Desktop {
     _: &DisplayHandle,
     data: &mut DataInit<'_, Self>,
   ) {
-    use ext_data_control_manager_v1::{REQ_CREATE_DATA_SOURCE_SINCE, REQ_DESTROY_SINCE, REQ_GET_DATA_DEVICE_SINCE, Request};
+    use ext_data_control_manager_v1::{
+      REQ_CREATE_DATA_SOURCE_SINCE, REQ_DESTROY_SINCE, REQ_GET_DATA_DEVICE_SINCE, Request,
+    };
     let opcode = request.opcode();
 
     match (wire.version(), request) {
@@ -209,7 +214,9 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Desktop {
     _: &DisplayHandle,
     _: &mut DataInit<'_, Self>,
   ) {
-    use ext_data_control_device_v1::{REQ_DESTROY_SINCE, REQ_SET_PRIMARY_SELECTION_SINCE, REQ_SET_SELECTION_SINCE, Request};
+    use ext_data_control_device_v1::{
+      REQ_DESTROY_SINCE, REQ_SET_PRIMARY_SELECTION_SINCE, REQ_SET_SELECTION_SINCE, Request,
+    };
 
     match state.lock_status() {
       Ok(LockStatus::Locked) => return,
@@ -263,14 +270,11 @@ impl Dispatch<ExtDataControlSourceV1, ()> for Desktop {
     let clipboard = &mut state.clipboard;
     let _removed = clipboard.sources.remove(&wire.id());
 
-    match clipboard
-      .selected
-      .take_if(|selected| {
-        let Ok(id) = selected.id();
+    match clipboard.selected.take_if(|selected| {
+      let Ok(id) = selected.id();
 
-        id == wire.id()
-      })
-    {
+      id == wire.id()
+    }) {
       Some(source) => {
         drop(source);
         let Ok(()) = clipboard.changed();
@@ -293,11 +297,7 @@ impl Dispatch<ExtDataControlOfferV1, Selection> for Desktop {
     use ext_data_control_offer_v1::{REQ_RECEIVE_SINCE, Request};
 
     match (wire.version(), request, state.lock_status()) {
-      (
-        REQ_RECEIVE_SINCE..,
-        Request::Receive { mime_type, fd },
-        Ok(LockStatus::Unlocked),
-      ) => {
+      (REQ_RECEIVE_SINCE.., Request::Receive { mime_type, fd }, Ok(LockStatus::Unlocked)) => {
         let Ok(source_id) = source.id();
         let permitted = state.clipboard.selected.as_ref() == Some(source)
           && state

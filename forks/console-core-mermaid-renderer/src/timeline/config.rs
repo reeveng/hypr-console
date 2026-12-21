@@ -11,8 +11,6 @@ const DEFAULT_FONT_SIZE: f64 = 16.0;
 pub(crate) const DEFAULT_THEME_COLOR_LIMIT: usize = 12;
 pub(crate) const MAX_THEME_COLOR_LIMIT: usize = 64;
 
-/// Resolve Mermaid's bounded Timeline color-scale count through the shared value-coercion helper so CSS,
-/// layout, and the typed terminal plan share JavaScript-compatible coercion and ceilings.
 #[must_use]
 pub(crate) fn timeline_theme_color_limit(effective_config: &Value) -> usize {
     let raw = effective_config
@@ -41,7 +39,6 @@ impl<'a> TimelineConfigView<'a> {
         }
     }
 
-    /// Neo's gradient stylesheet replaces both Classic and Redux section paint owners.
     #[must_use]
     pub(crate) fn uses_neo_gradient(&self) -> bool {
         crate::config::config_diagram_look(self.effective_config).is_neo()

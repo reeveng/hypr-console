@@ -1,14 +1,16 @@
 use crate::sound;
 use crate::sound::StreamVolume;
-use console_application_settings_controls::level::{Muted, slider};
+use crate::{MicrophoneSettings, Sound, microphone::Edit};
+use console_application_settings_controls::level::{Muted, Step, slider};
 use console_application_settings_controls::rows::{choices, turned};
+use console_core_audio_stream_contract::microphone::{Input, Inputs, Mute};
 use console_core_controls::Switch;
 use console_core_never::Never;
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Level, Row, Subject};
 use console_sound_effects::SoundEffects;
 use std::collections::BTreeSet;
 
-pub(crate) struct SoundControls {
+pub struct SoundControls {
   pub select: fn(&str),
   pub mute: fn(sound::VolumeTarget) -> Result<Handler, Never>,
   pub volume: fn(sound::VolumeTarget) -> Result<Level, Never>,
@@ -21,6 +23,7 @@ pub(crate) fn sound_rows(
   sinks: &[sound::Thing],
   playing: &[sound::Thing],
   default: &str,
+  microphones: Vec<Row>,
   controls: SoundControls,
 ) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
@@ -37,7 +40,15 @@ pub(crate) fn sound_rows(
           name
         }
         _several => {
-          let Ok(picker) = output_picker(&outputs, selected, controls.select);
+          let Ok(picker) = device_picker(
+            "Output",
+            outputs.iter().map(|candidate| {
+              let Ok(name) = candidate.output_name();
+              (name, candidate.name.clone())
+            }),
+            Some(selected),
+            controls.select,
+          );
           rows.push(picker);
           "Volume".to_string()
         }
@@ -56,6 +67,8 @@ pub(crate) fn sound_rows(
       rows.push(row);
     }
   }
+
+  rows.extend(microphones);
 
   let Ok(apps) = sound::applications(playing);
   let mut mix = StreamVolume::Default;
@@ -175,34 +188,104 @@ pub(crate) fn sound_rows(
   Ok(rows)
 }
 
-fn output_picker(
-  outputs: &[&sound::Thing],
-  selected: u32,
+fn device_picker(
+  label: &str,
+  devices: impl Iterator<Item = (String, String)>,
+  selected: Option<u32>,
   select: fn(&str),
 ) -> Result<Row, Never> {
-  let labels = outputs
-    .iter()
-    .map(|output| {
-      let Ok(label) = output.output_name();
-      label
-    })
-    .collect();
-  let names: Vec<_> = outputs.iter().map(|output| output.name.clone()).collect();
-  let Ok(control) = choices(labels, selected, move |showing, which| {
+  let mut labels = Vec::new();
+  let mut names = Vec::new();
+  let chosen = match selected {
+    Some(position) => position,
+    None => {
+      labels.push("Select…".to_string());
+      names.push(None);
+      0
+    }
+  };
+
+  for (device, id) in devices {
+    labels.push(device);
+    names.push(Some(id));
+  }
+
+  let Ok(control) = choices(labels, chosen, move |showing, which| {
     let Ok(at) = console_core_number_conversion::index(which);
 
-    {
-      match names.get(at) {
-        Some(name) => {
-          select(name);
-          showing.refresh();
-        }
-        ::core::option::Option::None => {}
-      };
+    match names.get(at) {
+      Some(Some(name)) => {
+        select(name);
+        showing.refresh();
+      }
+      Some(None) | None => {}
     }
   });
 
-  Row::picking("Output", control)
+  Row::picking(label, control)
+}
+
+pub(crate) fn microphone_rows<P: MicrophoneSettings>(inputs: Inputs) -> Result<Vec<Row>, Never> {
+  let Inputs { devices, selected } = inputs;
+  let active = (0_u32..)
+    .zip(&devices)
+    .find(|(_, source)| Some(&source.id) == selected.as_ref());
+  let mut rows = Vec::new();
+
+  match (devices.as_slice(), active) {
+    ([], _) => {
+      let Ok(row) = Row::placeholder("No microphone connected");
+      return Ok(vec![row]);
+    }
+    ([_], Some(_)) => {}
+    ([_], None) | ([_, _, ..], _) => {
+      let chosen = active.map(|(position, _)| position);
+      let options = devices
+        .iter()
+        .map(|device| (device.label.clone(), device.id.clone()));
+      let Ok(picker) = device_picker("Input", options, chosen, |name| {
+        let Ok(()) = Edit::Select.apply::<P>(name);
+      });
+      rows.push(picker);
+    }
+  }
+
+  match active {
+    Some((_, source)) => {
+      let Ok(volume) = microphone_volume::<P>(source);
+      let Ok(mute) = microphone_mute::<P>(source);
+      rows.extend([volume, mute]);
+    }
+    None => {}
+  }
+
+  Ok(rows)
+}
+
+fn microphone_volume<P: MicrophoneSettings>(source: &Input) -> Result<Row, Never> {
+  let name = source.id.clone();
+  let level = source.percent;
+  let Ok(standing) = slider(level);
+  let Ok(row) = Row::text("Microphone Volume", Aside(&format!("{level}%")));
+  let Ok(adjustable) = row.adjusting(move |step| {
+    let Ok(()) = Edit::Adjust(Step(step)).apply::<P>(&name);
+  });
+
+  adjustable.sliding(standing)
+}
+
+fn microphone_mute<P: MicrophoneSettings>(source: &Input) -> Result<Row, Never> {
+  let name = source.id.clone();
+  let (now, next) = match source.mute {
+    Mute::Muted => (Switch::On, Mute::Live),
+    Mute::Live => (Switch::Off, Mute::Muted),
+  };
+  let Ok(change) = Handler::and_stay(move |showing| {
+    let Ok(()) = Edit::Mute(next).apply::<P>(&name);
+    showing.refresh();
+  });
+
+  turned("Mute Microphone", now, change)
 }
 
 fn volume_row(
@@ -240,13 +323,17 @@ pub(crate) fn playback_switch(
 }
 
 pub fn sound_effects(effects: SoundEffects) -> Result<Row, Never> {
+  sound_effects_with::<console_application_settings_controls::Linux>(effects)
+}
+
+pub(crate) fn sound_effects_with<P: Sound>(effects: SoundEffects) -> Result<Row, Never> {
   let state = match effects {
     SoundEffects::On => Switch::On,
     SoundEffects::Off => Switch::Off,
   };
   let Ok(turning) = Handler::and_stay(move |showing| {
     let Ok(turned) = effects.flipped();
-    let Ok(()) = console_sound_effects::LocalDefaults::run(turned.choose());
+    let Ok(()) = P::set_effects(turned);
 
     showing.refresh();
   });
@@ -254,11 +341,24 @@ pub fn sound_effects(effects: SoundEffects) -> Result<Row, Never> {
   turned("Sound Effects", state, turning)
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_application_settings_controls::rows::adjustment;
-  use console_core_number_conversion::index;
   use console_panel_user_interface::page::Control;
 
   type Failure = Box<dyn std::error::Error>;
@@ -275,42 +375,10 @@ mod tests {
     Ok(rows.iter().map(|row| row.says.as_str()).collect())
   }
 
-  fn offered<'a>(
-    rows: &'a [Row],
-    said: &str,
-  ) -> Result<(Vec<&'a str>, Option<&'a str>), Failure> {
-    let found = row(rows, said)?;
-    let choices = found
-      .choices
-      .as_ref()
-      .ok_or(format!("{said:?} carries no choices"))?;
-    let Ok(at) = index(choices.chosen);
-    let every: Vec<&str> = choices.said.iter().map(String::as_str).collect();
-    let chosen = every.get(at).copied();
-
-    Ok((every, chosen))
-  }
-
-  fn row<'a>(rows: &'a [Row], said: &str) -> Result<&'a Row, Failure> {
-    let found = rows
-      .iter()
-      .find(|row| row.says == said)
-      .ok_or(format!("no row says {said:?}"))?;
-
-    Ok(found)
-  }
-
-  fn at(rows: &[Row], place: u32) -> Result<&Row, Failure> {
-    let Ok(place_at) = index(place);
-    let found = rows
-      .get(place_at)
-      .ok_or(format!("no row {place} among {}", rows.len()))?;
-
-    Ok(found)
-  }
+  use console_application_settings_controls::rows::testing::{at, offered, row};
 
   fn sound(sinks: &[sound::Thing], default: &str) -> Result<Vec<Row>, Never> {
-    sound_rows(sinks, &[], default, {
+    sound_rows(sinks, &[], default, Vec::new(), {
       let Ok(explicit_value) = test_sound_controls();
       explicit_value
     })
@@ -339,6 +407,38 @@ mod tests {
     );
     assert_eq!(on.control, Some(Control::Switch(Switch::On)));
     assert!(off.does.is_some(), "the row is a switch someone can press");
+  }
+
+  #[test]
+  fn only_the_default_microphone_has_controls() -> Result<(), Failure> {
+    use console_application_settings_controls::Linux;
+    let report = r#"[
+      {"name":"output.monitor"},
+      {"name":"monitor","properties":{"device.class":"monitor"}},
+      {"name":"playback","monitor_source":"sink"},
+      {"name":"loopback","monitor_of_sink":0},
+      {"name":"fallback","properties":{"wireplumber.is-fallback":"true"}},
+      {"name":"mic","description":"Built-in","monitor_source":"","mute":false},
+      {"name":"usb","description":"USB","monitor_of_sink":4294967295,"mute":true,"volume":{"mono":{"value_percent":"65%"}}}
+    ]"#;
+    let devices = sound::decode(report)?;
+    let Ok(inputs) = crate::linux::input_devices(&devices, "usb\n");
+    let Ok(rows) = microphone_rows::<Linux>(inputs);
+    let (labels, selected) = offered(&rows, "Input")?;
+    assert_eq!(labels, ["Built-in", "USB"]);
+    assert_eq!(selected, Some("USB"));
+    let volume = row(&rows, "Microphone Volume")?;
+    assert_eq!(volume.aside, "65%");
+    assert!(volume.level.is_some());
+    let mute = row(&rows, "Mute Microphone")?;
+    assert_eq!(mute.control, Some(Control::Switch(Switch::On)));
+    assert!(mute.does.is_some());
+    let Ok(missing) = crate::linux::input_devices(&devices, "gone");
+    let Ok(unselected) = microphone_rows::<Linux>(missing);
+    assert_eq!(says(&unselected), Ok(vec!["Input"]));
+    let Ok(empty) = microphone_rows::<Linux>(Inputs::default());
+    assert_eq!(says(&empty), Ok(vec!["No microphone connected"]));
+    Ok(())
   }
 
   #[test]
@@ -387,7 +487,7 @@ mod tests {
         {"index":4,"properties":{"console.balance.output":"9","application.name":"Filter"}}
       ]"#,
     );
-    let Ok(rows) = sound_rows(&[], &playing, "", {
+    let Ok(rows) = sound_rows(&[], &playing, "", Vec::new(), {
       let Ok(explicit_value) = test_sound_controls();
       explicit_value
     });
@@ -414,19 +514,5 @@ mod tests {
     let Ok(rows) = sound(&[], "");
 
     assert_eq!(says(&rows), Ok(vec!["No audio output connected"]));
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

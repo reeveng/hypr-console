@@ -161,7 +161,7 @@ fn prepare_icon_circle_geometry(
 
     let label_bbox_w = metrics.width + if has_label { 4.0 } else { 0.0 };
     let label_bbox_h = metrics.height + if has_label { 4.0 } else { 0.0 };
-    let diameter = icon_frame_diameter(common);
+    let ::core::result::Result::Ok(diameter) = icon_frame_diameter(common);
     let outer_w = diameter.max(label_bbox_w);
     let outer_h = diameter + label_bbox_h + label_padding;
     let icon_dy = if top_label {
@@ -187,7 +187,7 @@ pub(super) fn advance_rough_geometry(
     common: &super::super::FlowchartNodeGeometry<'_>,
     _label: &super::super::FlowchartNodeLabelState<'_>,
 ) {
-    let diameter = icon_frame_diameter(common);
+    let ::core::result::Result::Ok(diameter) = icon_frame_diameter(common);
     let _ = super::super::roughjs::roughjs_prepare_paths_for_circle(
         super::super::roughjs::RoughGeometryTarget::Query,
         diameter,
@@ -199,8 +199,7 @@ pub(super) fn advance_rough_geometry(
     );
 }
 
-#[must_use]
-fn icon_frame_diameter(common: &super::super::FlowchartNodeGeometry<'_>) -> f64 {
+fn icon_frame_diameter(common: &super::super::FlowchartNodeGeometry<'_>) -> ::core::result::Result<f64, ::core::convert::Infallible> {
     let icon_size = if common.node_icon.is_some_and(|s| !s.trim().is_empty()) {
         match common
             .node_asset_height {
@@ -214,5 +213,5 @@ fn icon_frame_diameter(common: &super::super::FlowchartNodeGeometry<'_>) -> f64 
     } else {
         0.0
     };
-    icon_size * std::f64::consts::SQRT_2 + FRAME_PADDING * 2.0
+    ::core::result::Result::Ok(icon_size * std::f64::consts::SQRT_2 + FRAME_PADDING * 2.0)
 }

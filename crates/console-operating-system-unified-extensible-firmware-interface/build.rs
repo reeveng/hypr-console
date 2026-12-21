@@ -11,7 +11,7 @@ use renderer::{BuildTools, LocalBuildTools};
 
 const PAGE_BYTES: u64 = 4096;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn calculator_payload<Dependency: BuildTools>(
   system: &Path,
 ) -> impl Effect<Vec<u8>, io::Error, Dependency> {
@@ -64,7 +64,7 @@ fn read_calculator(system: &Path, files: &mut impl BuildTools) -> io::Result<Vec
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn write_artifact<'artifact, Dependency: BuildTools>(
   at: &'artifact Path,
   bytes: &'artifact [u8],

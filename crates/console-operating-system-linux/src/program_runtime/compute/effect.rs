@@ -145,23 +145,26 @@ type Dispatch = dyn FnOnce(&mut Placement<'_>, &Ticket) + Send;
     reason = "the owner and submitter share a cancellation token for exactly one job"
   )
 )]
-struct Job {
+struct Task {
   ticket: Arc<Ticket>,
   execute: Box<Dispatch>,
 }
 
 enum State {
-  Open(VecDeque<Job>),
+  Open(VecDeque<Task>),
   Closed,
 }
 
 struct Mailbox {
+  closed: AtomicBool,
   jobs: Mutex<State>,
   ready: Condvar,
 }
 
 impl Mailbox {
-  fn submit(&self, job: Job) -> Result<(), ComputeError> {
+  #[doc = "Cancellation can mark a ticket while the queue is locked. Reclaim that slot before reporting a full queue and drop its captured job after unlocking."]
+  fn submit(&self, job: Task) -> Result<(), ComputeError> {
+    let mut retired = None;
     let mut state = self.jobs.lock();
 
     match &mut *state {
@@ -169,20 +172,30 @@ impl Mailbox {
         let Ok(pending) = fitted::<_, u32>(jobs.len());
 
         match pending.cmp(&MAX_PENDING) {
-          cmp::Ordering::Less => {
-            jobs.push_back(job);
-            self.ready.notify_one();
-
-            Ok(())
+          cmp::Ordering::Less => {}
+          cmp::Ordering::Equal | cmp::Ordering::Greater => {
+            match jobs
+              .iter()
+              .position(|waiting| waiting.ticket.0.load(Ordering::SeqCst))
+            {
+              Some(at) => retired = jobs.remove(at),
+              None => return Err(ComputeError::QueueFull),
+            }
           }
-          cmp::Ordering::Equal | cmp::Ordering::Greater => Err(ComputeError::QueueFull),
         }
+
+        jobs.push_back(job);
+        self.ready.notify_one();
+        drop(state);
+        drop(retired);
+
+        Ok(())
       }
       State::Closed => Err(ComputeError::Closed),
     }
   }
 
-  fn take(&self) -> Result<Option<Job>, Never> {
+  fn take(&self) -> Result<Option<Task>, Never> {
     let mut state = wait_while(&self.ready, self.jobs.lock(), |state| match state {
       State::Open(jobs) => jobs.is_empty(),
       State::Closed => false,
@@ -204,7 +217,10 @@ impl Mailbox {
   fn abandon(&self, ticket: &Arc<Ticket>) -> Result<(), Never> {
     ticket.0.store(true, Ordering::SeqCst);
     let removed = {
-      let mut state = self.jobs.lock();
+      let mut state = match self.jobs.try_lock() {
+        Some(guard) => guard,
+        None => return Ok(()),
+      };
 
       match &mut *state {
         State::Open(jobs) => match jobs.iter().position(|job| Arc::ptr_eq(&job.ticket, ticket)) {
@@ -220,8 +236,14 @@ impl Mailbox {
   }
 
   fn close(&self) -> Result<(), Never> {
+    match Shutdown::from(self.closed.load(Ordering::SeqCst)) {
+      Shutdown::Finished => return Ok(()),
+      Shutdown::Required => {}
+    }
+
     let queued = core::mem::replace(&mut *self.jobs.lock(), State::Closed);
     self.ready.notify_one();
+    self.closed.store(true, Ordering::SeqCst);
     drop(queued);
 
     Ok(())
@@ -235,38 +257,61 @@ impl Mailbox {
     reason = "the submitter can cancel the owning worker's queued or active job on drop"
   )
 )]
-struct Request<'a, T> {
+struct Request<'a> {
   mailbox: &'a Mailbox,
-  ticket: Arc<Ticket>,
-  reply: Deferred<Result<T, ComputeError>>,
+  ticket: Option<Arc<Ticket>>,
 }
 
-impl<T> Drop for Request<'_, T> {
+impl Drop for Request<'_> {
   fn drop(&mut self) {
-    let Ok(()) = self.mailbox.abandon(&self.ticket);
+    match self.ticket.take() {
+      Some(ticket) => {
+        let Ok(()) = self.mailbox.abandon(&ticket);
+      }
+      None => {}
+    }
   }
 }
 
-struct Owner<'a> {
-  mailbox: &'a Mailbox,
-}
-
-impl Drop for Owner<'_> {
-  fn drop(&mut self) {
-    let Ok(()) = self.mailbox.close();
-  }
-}
-
-#[doc = "Service required by async compute effects. Install one layer for the lifetime of the consumers."]
+#[doc = "Either endpoint can exit first. On unexpected termination, release pending replies and wake the other side, including on panic."]
 #[cfg_attr(
   dylint_lib = "explicit081_no_shared_ownership",
   expect(
     explicit081_no_shared_ownership,
-    reason = "the worker owns the device. The layer and async requests share its bounded mailbox"
+    reason = "the service and worker each own one end of the compute mailbox"
   )
 )]
-pub struct Compute {
+struct Owner {
   mailbox: Arc<Mailbox>,
+}
+
+enum Shutdown {
+  Required,
+  Finished,
+}
+
+impl From<bool> for Shutdown {
+  fn from(closed: bool) -> Self {
+    match closed {
+      true => Self::Finished,
+      false => Self::Required,
+    }
+  }
+}
+
+impl Drop for Owner {
+  fn drop(&mut self) {
+    let Ok(()) = console_core_state_machine::portable::run_on_drop(
+      |owner: &mut Self| owner.mailbox.close(),
+      self,
+      "unexpected exit of either endpoint must close the queue before abandoning outstanding replies or the sleeping worker",
+    );
+  }
+}
+
+#[doc = "Service required by async compute effects. Install one layer for the lifetime of the consumers."]
+pub struct Compute {
+  owner: Owner,
   stopped: Mutex<Option<Deferred<()>>>,
 }
 
@@ -393,6 +438,7 @@ impl Compute {
     drive: Arc<impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static>,
   ) -> io::Result<Self> {
     let mailbox = Arc::new(Mailbox {
+      closed: AtomicBool::new(false),
       jobs: Mutex::new(State::Open(VecDeque::new())),
       ready: Condvar::new(),
     });
@@ -400,24 +446,22 @@ impl Compute {
     let (done, stopped) = deferred();
     let builder = thread::Builder::new().name(String::from("console-compute"));
     let thread = console_program_lifetime::threads::spawn(builder, move || {
-      let owner = Owner {
-        mailbox: &receiving,
-      };
-      let Ok(()) = drive(&receiving);
-      drop(owner);
+      let owner = Owner { mailbox: receiving };
+      let Ok(()) = drive(&owner.mailbox);
+      let Ok(()) = owner.mailbox.close();
       done.complete(());
     });
     let worker = console_program_lifetime::threads::LocalThreads::run(thread)?;
     let Ok(()) = console_program_lifetime::threads::let_go(worker);
 
     Ok(Self {
-      mailbox,
+      owner: Owner { mailbox },
       stopped: Mutex::new(Some(stopped)),
     })
   }
 
   async fn close(&self) -> Result<(), ComputeError> {
-    let Ok(()) = self.mailbox.close();
+    let Ok(()) = self.owner.mailbox.close();
     let stopped = self.stopped.lock().take();
 
     match stopped {
@@ -487,7 +531,7 @@ impl Compute {
   {
     let (send, reply) = deferred();
     let ticket = Arc::new(Ticket::default());
-    let job = Job {
+    let job = Task {
       ticket: Arc::clone(&ticket),
       execute: Box::new(move |backend, current_ticket| {
         let result = backend
@@ -500,21 +544,15 @@ impl Compute {
         send.complete(answer);
       }),
     };
-    self.mailbox.submit(job)?;
+    self.owner.mailbox.submit(job)?;
     let mut request = Request {
-      mailbox: &self.mailbox,
-      ticket,
-      reply,
+      mailbox: &self.owner.mailbox,
+      ticket: Some(ticket),
     };
-    let answer = (&mut request.reply).await.ok_or(ComputeError::Closed)?;
+    let answer = reply.await;
+    drop(request.ticket.take());
 
-    answer
-  }
-}
-
-impl Drop for Compute {
-  fn drop(&mut self) {
-    let Ok(()) = self.mailbox.close();
+    answer.ok_or(ComputeError::Closed)?
   }
 }
 
@@ -533,7 +571,10 @@ fn serve(mailbox: &Mailbox, mut placement: Placement<'_>) -> Result<(), Never> {
   });
 
   for job in pending {
-    (job.execute)(&mut placement, &job.ticket);
+    match job.ticket.check() {
+      Ok(()) => (job.execute)(&mut placement, &job.ticket),
+      Err(_cancelled) => drop(job),
+    }
   }
 
   Ok(())
@@ -625,4 +666,54 @@ pub fn map_reduce(
       },
     )
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "the test needs the same cancellation ticket in the queue and the dropping request"
+    )
+  )]
+  fn cancellation_while_the_queue_is_locked_still_frees_capacity() -> Result<(), ComputeError> {
+    let mailbox = Mailbox {
+      closed: AtomicBool::new(false),
+      jobs: Mutex::new(State::Open(VecDeque::new())),
+      ready: Condvar::new(),
+    };
+    let job = || Task {
+      ticket: Arc::new(Ticket::default()),
+      execute: Box::new(|_, _| {}),
+    };
+    let first = job();
+    let request = Request {
+      mailbox: &mailbox,
+      ticket: Some(Arc::clone(&first.ticket)),
+    };
+    mailbox.submit(first)?;
+
+    for _ in 1..MAX_PENDING {
+      mailbox.submit(job())?;
+    }
+
+    assert!(matches!(
+      mailbox.submit(job()),
+      Err(ComputeError::QueueFull)
+    ));
+    let held = mailbox.jobs.lock();
+    drop(request);
+    drop(held);
+    mailbox.submit(job())?;
+    assert!(matches!(
+      mailbox.submit(job()),
+      Err(ComputeError::QueueFull)
+    ));
+
+    Ok(())
+  }
 }

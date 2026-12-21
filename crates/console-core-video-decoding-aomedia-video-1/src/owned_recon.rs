@@ -876,21 +876,28 @@ enum ReconstructionPolicy {
   UsePicture,
 }
 
-const RECONSTRUCTION_POLICY: ReconstructionPolicy = {
-  #[cfg(not(feature = "c-ffi"))]
-  let policy = ReconstructionPolicy::AllowOwned;
-  #[cfg(feature = "c-ffi")]
-  let policy = ReconstructionPolicy::UsePicture;
-  policy
-};
+impl From<bool> for ReconstructionPolicy {
+  fn from(c_ffi: bool) -> Self {
+    match c_ffi {
+      true => Self::UsePicture,
+      false => Self::AllowOwned,
+    }
+  }
+}
 
 #[cfg(test)]
 #[test]
 fn owned_reconstruction_is_enabled_for_rust_builds() {
   #[cfg(not(feature = "c-ffi"))]
-  assert_eq!(RECONSTRUCTION_POLICY, ReconstructionPolicy::AllowOwned);
+  assert_eq!(
+    ReconstructionPolicy::from(cfg!(feature = "c-ffi")),
+    ReconstructionPolicy::AllowOwned
+  );
   #[cfg(feature = "c-ffi")]
-  assert_eq!(RECONSTRUCTION_POLICY, ReconstructionPolicy::UsePicture);
+  assert_eq!(
+    ReconstructionPolicy::from(cfg!(feature = "c-ffi")),
+    ReconstructionPolicy::UsePicture
+  );
 }
 
 #[derive(Clone, Copy, Default)]
@@ -915,7 +922,7 @@ pub(crate) fn frame_setup(
 ) -> Result<(), console_core_never::Never> {
   f.reconstruction_storage = ReconstructionStorage::Picture;
 
-  match RECONSTRUCTION_POLICY {
+  match ReconstructionPolicy::from(cfg!(feature = "c-ffi")) {
     ReconstructionPolicy::UsePicture => return Ok(()),
     ReconstructionPolicy::AllowOwned => {}
   }

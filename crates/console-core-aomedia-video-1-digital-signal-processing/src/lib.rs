@@ -1,18 +1,16 @@
-//! Shared AV1 digital signal processing interfaces and scalar kernels.
-//!
-//! Motion compensation works on borrowed sample views. Picture guards and
-//! allocation belong to the decoder. All strides and positions are in samples.
+//! AV1 filters and motion compensation for the target processor.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod cdef;
-mod motion;
-mod taps;
+pub use console_core_aomedia_video_1_digital_signal_processing_scalar::*;
 
-pub use motion::{
-  EightTap, FilterFootprint, MotionCompensation, MotionScratch, PlaneMut, PlaneRef, Prediction,
-  RowFilters, SCRATCH_COLUMNS, VerticalInput, WordTapDirection, apply, copy_pixels,
-  copy_predictors, filter_word_tap_row, horizontal_windows, read_extent, scalar_vertical_put,
-};
-pub use taps::{TapTable, taps};
+#[cfg(target_arch = "x86_64")]
+pub mod x86 {
+  pub use console_core_aomedia_video_1_digital_signal_processing_x86::*;
+}
+
+#[cfg(target_arch = "aarch64")]
+pub mod aarch64 {
+  pub use console_core_aomedia_video_1_digital_signal_processing_aarch64::*;
+}

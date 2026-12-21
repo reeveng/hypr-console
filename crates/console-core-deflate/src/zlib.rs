@@ -53,7 +53,7 @@ pub fn decode(bytes: &[u8], limit: u32) -> Result<Vec<u8>, DeflateError> {
 
   (consumed.saturating_add(4) == framed_length)
     .then_some(())
-    .ok_or_else(|| DeflateError::Corrupt)?;
+    .ok_or(DeflateError::Corrupt)?;
 
   let Ok(actual) = adler32::of(&output);
 

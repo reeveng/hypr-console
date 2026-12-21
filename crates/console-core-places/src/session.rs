@@ -113,7 +113,7 @@ impl Sessions for LocalSessions {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish<SessionService: Sessions>(
   application: &str,
   arguments: &[&str],
@@ -180,7 +180,7 @@ impl From<bool> for ArgumentEncoding {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn arguments<SessionService: Sessions>(
   pid: u32,
   application: &str,
@@ -208,7 +208,7 @@ fn read_launch(pid: u32, application: &str) -> Result<Option<Vec<String>>, Never
   Ok((actual == expected).then(|| said.map(str::to_owned).collect()))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forget<SessionService: Sessions>() -> impl Effect<(), Never, SessionService> {
   SessionService::forget
 }

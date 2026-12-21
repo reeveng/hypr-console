@@ -33,7 +33,6 @@ struct ArchitectureEdgeRuleObservation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// Direct Architecture edge-path stroke owned by the family renderer.
 #[derive(Debug)]
 pub(super) struct ArchitectureEdgeStrokePlan {
     stroke: Option<ArchitectureEdgeStroke>,

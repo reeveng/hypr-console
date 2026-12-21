@@ -18,7 +18,7 @@ impl Reader for LocalFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<FileReader: Reader>(at: &Path) -> impl Effect<Stored, Never, FileReader> {
   move |files: &mut FileReader| {
     Ok(match read_text(at).run(files) {
@@ -33,12 +33,12 @@ pub fn read<FileReader: Reader>(at: &Path) -> impl Effect<Stored, Never, FileRea
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_text<FileReader: Reader>(at: &Path) -> impl Effect<String, io::Error, FileReader> {
   read_bounded_text(at, MAX_TEXT_BYTES)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_bounded_text<FileReader: Reader>(
   at: &Path,
   limit: u32,
@@ -50,12 +50,12 @@ pub fn read_bounded_text<FileReader: Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_bytes<FileReader: Reader>(at: &Path) -> impl Effect<Vec<u8>, io::Error, FileReader> {
   read_bounded_bytes(at, MAX_TEXT_BYTES)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_bounded_bytes<FileReader: Reader>(
   at: &Path,
   limit: u32,
@@ -72,7 +72,7 @@ pub fn read_bounded_bytes<FileReader: Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read_prefix<FileReader: Reader>(
   at: &Path,
   limit: u32,
@@ -80,7 +80,7 @@ pub fn read_prefix<FileReader: Reader>(
   move |files: &mut FileReader| files.bytes_up_to(at, u64::from(limit))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn text_or_empty<FileReader: Reader>(at: &Path) -> impl Effect<String, Unread, FileReader> {
   move |files: &mut FileReader| {
     let Ok(stored) = read(at).run(files);
@@ -93,7 +93,7 @@ pub fn text_or_empty<FileReader: Reader>(at: &Path) -> impl Effect<String, Unrea
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn number<Number: FromStr, FileReader: Reader>(
   at: &Path,
 ) -> impl Effect<Option<Number>, Never, FileReader> {

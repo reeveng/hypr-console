@@ -10,11 +10,11 @@ use crate::{
   },
 };
 use alloc::vec::Vec;
+use console_core_font_types::{Fixed, Tag};
 use core::{
   str::FromStr,
   sync::atomic::{self, AtomicU32},
 };
-use console_core_font_types::{Fixed, Tag};
 
 pub struct FontInstance {
   font: Font,
@@ -238,24 +238,22 @@ impl FontInstanceBuilder {
     &mut self,
     coords: impl IntoIterator<Item = NormalizedCoord>,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      match self.instance.font.tables().fvar() {
-        Ok(fvar) => {
-          let Ok(axis_count) = fvar.axis_count();
-          let Ok(()) = self.instance.coords.resize(axis_count);
+    match self.instance.font.tables().fvar() {
+      Ok(fvar) => {
+        let Ok(axis_count) = fvar.axis_count();
+        let Ok(()) = self.instance.coords.resize(axis_count);
 
-          let Ok(mut_slice) = self.instance.coords.as_mut_slice();
-          let padding = core::iter::repeat_n(NormalizedCoord::ZERO, mut_slice.len());
+        let Ok(mut_slice) = self.instance.coords.as_mut_slice();
+        let padding = core::iter::repeat_n(NormalizedCoord::ZERO, mut_slice.len());
 
-          for (dst, src) in mut_slice.iter_mut().zip(coords.into_iter().chain(padding)) {
-            *dst = src;
-          }
-
-          let Ok(()) = self.instance.coords.clear_if_all_zeroes();
+        for (dst, src) in mut_slice.iter_mut().zip(coords.into_iter().chain(padding)) {
+          *dst = src;
         }
-        Err(_unavailable_variation_axes) => {
-          let Ok(()) = self.instance.coords.resize(0);
-        }
+
+        let Ok(()) = self.instance.coords.clear_if_all_zeroes();
+      }
+      Err(_unavailable_variation_axes) => {
+        let Ok(()) = self.instance.coords.resize(0);
       }
     };
 
@@ -331,7 +329,7 @@ impl FontInstanceBuilder {
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn named_instance_variations<'a>(
   fvar: &'a Fvar,
   index: u64,
@@ -1039,19 +1037,19 @@ mod tests {
     let Ok(input_count) = console_core_number_conversion::fixed_index(values.len());
     let Ok(copied) = console_core_number_conversion::index(input_count.min(axis_count));
     assert_eq!(
-      &*match <[_]>::get(&*coords, ..copied) {
+      match <[_]>::get(coords, ..copied) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None =>
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
       },
-      &*match <[_]>::get(&values, ..copied) {
+      match <[_]>::get(&values, ..copied) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None =>
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),
       }
     );
     assert!(
-      (*match <[_]>::get(&*coords, copied..) {
+      (*match <[_]>::get(coords, copied..) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None =>
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds),

@@ -90,7 +90,6 @@ fn parse_swimlane_layout_default_respects_user_config_precedence() {
         .parse_metadata_sync("swimlane-beta LR\nA-->B\n")
         .unwrap();
     assert_eq!(default.effective_config.get_str("layout"), Some("swimlane"));
-    // Mermaid 12 gives an explicit initialized layout precedence over the family default.
     let engine =
         MermaidEngine::new().with_site_config(SourcePresentationConfig::from_value(json!({
             "layout": "dagre"

@@ -11,10 +11,10 @@ use console_core_audio_decoding_interfaces::errors::{Error, Result};
 use console_core_audio_decoding_interfaces::io::{
   MediaSource, MediaSourceStream, ReadBytes, SeekBuffered,
 };
-use console_core_iteration::{Endless, Step, iterate};
-use console_core_moving_picture_experts_group_audio_frames::header::{
+use console_core_audio_decoding_moving_picture_experts_group_audio_frames::header::{
   MPEG_HEADER_LEN, parse_candidate, parse_frame_header, synced,
 };
+use console_core_iteration::{Endless, Step, iterate};
 use console_core_number_conversion::{Float, index, toward_zero_u64};
 use core::cmp::Ordering;
 

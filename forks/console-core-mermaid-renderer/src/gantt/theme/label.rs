@@ -8,8 +8,6 @@ use crate::resources::OperationWorkMeter;
 
 use super::super::task_bar::GanttTaskBarState;
 
-/// Prepared paint candidates for the real inside/outside Gantt label terminals.
-/// Explicit Mermaid variables own their corresponding final CSS role independently.
 #[derive(Debug, Clone, Default)]
 pub(super) struct GanttTaskLabelPlan {
     inside: Option<DirectStaticPaint>,

@@ -16,6 +16,7 @@
 //! what a person meets is meant not to be.
 
 use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use std::error::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -34,7 +35,7 @@ const AGAIN: (&str, &str) = ("wallpaper-choice", "The wallpaper was not changed"
 type Failure = Box<dyn Error>;
 
 struct Subscriber {
-  here: PathBuf,
+  here: TemporaryPath,
 }
 
 struct FixturePath<'a>(&'a Path);
@@ -47,9 +48,12 @@ impl AsRef<Path> for FixturePath<'_> {
 
 impl Subscriber {
   fn new(named: &str) -> Result<Self, Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(&format!("legion-saying-{named}")),
     )?;
+    let Ok(here) = TemporaryPath::directory(location, |_, fault| {
+      eprintln!("removing test directory: {fault}")
+    });
 
     LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
       here.join("bin"),
@@ -157,14 +161,6 @@ impl Subscriber {
     let Ok(lines) = console_core_number_conversion::fitted::<_, u32>(said.lines().count());
 
     Ok(lines)
-  }
-}
-
-impl Drop for Subscriber {
-  fn drop(&mut self) {
-    let _cleanup_cannot_fail_the_notification_test = LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.here),
-    );
   }
 }
 

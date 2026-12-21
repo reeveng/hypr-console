@@ -76,7 +76,7 @@ impl Commands for LocalCommands {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<'arguments, Dependency: Commands>(
   arguments: &'arguments [&'arguments str],
 ) -> impl Effect<Output, Never, Dependency> + 'arguments {
@@ -131,7 +131,7 @@ pub struct CommandOutput {
   pub ran: Ran,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_captured<'arguments, Dependency: Commands>(
   arguments: &'arguments [&'arguments str],
 ) -> impl Effect<CommandOutput, Never, Dependency> + 'arguments {
@@ -163,7 +163,7 @@ fn capture_arguments(
   .run(commands)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture<Dependency: Commands>(
   command: &mut Command,
 ) -> impl Effect<CommandOutput, Never, Dependency> {
@@ -208,7 +208,7 @@ fn output_text(bytes: &[u8]) -> Result<String, std::str::Utf8Error> {
   Ok(text.trim().to_owned())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run_seen<'arguments, Dependency: Commands>(
   arguments: &'arguments [&'arguments str],
 ) -> impl Effect<Ran, Never, Dependency> + 'arguments {
@@ -229,7 +229,7 @@ pub fn run_seen<'arguments, Dependency: Commands>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn see<Dependency: Commands>(command: &mut Command) -> impl Effect<Ran, Never, Dependency> {
   move |commands: &mut Dependency| see_command(command, commands)
 }

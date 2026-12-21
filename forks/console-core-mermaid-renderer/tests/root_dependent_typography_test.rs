@@ -135,8 +135,6 @@ fn assert_source_sizes(family: &str) {
                 ThemePortabilityRequirement::RequirePortable,
                 None,
             );
-            // A px winner still needs its existing terminal writer receipt. Replacing
-            // its shadowed history must not add a new root-dependency residual.
             match (strict, px_only) {
                 (Ok(_), Ok(_)) => {}
                 (

@@ -85,7 +85,7 @@ pub fn books_folder(home: &Path) -> Result<PathBuf, Never> {
   console_core_places::books_under(home)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn names<Files: filesystem::FileSystem>(
   folder: &Path,
 ) -> impl Effect<Vec<String>, Never, Files> {
@@ -107,7 +107,7 @@ pub fn names<Files: filesystem::FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn catalog<Files: Reader>(
   at: &Path,
 ) -> impl Effect<BTreeMap<String, CatalogEntry>, Never, Files> {

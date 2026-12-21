@@ -40,13 +40,13 @@ where
         ::core::option::Option::None => {},
     }
 
-    let mut layers: Vec<Vec<String>> = vec![Vec::new(); (max_rank + 1).max(0) as usize];
+    let mut layers: Vec<Vec<String>> = vec![Vec::new(); ::core::primitive::i32::wrapping_add(max_rank, 1).max(0) as usize];
 
     let mut ordered_vs = simple_nodes;
 
-    // `simple_nodes` already follows pinned Graphlib's JavaScript object-key enumeration.
-    // Rust's stable `sort_by_key` therefore preserves the official relative order within a rank
-    // without a second ID vector or an auxiliary String-keyed position map.
+
+
+
     ordered_vs.sort_by_key(|v| match g.node(v).and_then(|n| n.rank()) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => i32::MAX,
@@ -55,9 +55,9 @@ where
     for v in ordered_vs {
         let mut stack = vec![v];
 
-        'inner_while_2: while let Some(v) = stack.pop() {
+        'inner_while_2: while let Some(v_2) = stack.pop() {
             match {
-                ::core::primitive::bool::then_some(!visited.insert(v.clone()), ())
+                ::core::primitive::bool::then_some(!visited.insert(v_2.clone()), ())
             } {
                 ::core::option::Option::Some(()) => {
                     continue 'inner_while_2;
@@ -66,7 +66,7 @@ where
             }
 
             let rank = {
-                let optional_rank_2 = g.node(&v).and_then(|n| n.rank());
+                let optional_rank_2 = g.node(&v_2).and_then(|n| n.rank());
 
                 match optional_rank_2 {
                     Some(matched_rank_2) => matched_rank_2,
@@ -77,12 +77,12 @@ where
 
             match layers.get_mut(idx) {
                 Some(layer) => {
-                    layer.push(v.clone());
+                    layer.push(v_2.clone());
                 },
                 ::core::option::Option::None => {},
             }
 
-            let successors = g.successors(&v);
+            let successors = g.successors(&v_2);
 
             for w in successors.into_iter().rev() {
                 stack.push(w.to_string());

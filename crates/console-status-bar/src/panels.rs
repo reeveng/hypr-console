@@ -8,17 +8,16 @@
 //! first slot out under the thumb that had pressed it, and lit it again a
 //! moment later when the surface arrived.
 //!
-//! Here every panel has a phase of its own. A press moves it to `Opening` or
-//! `Closing` and asks for its program; what the compositor says moves it on
-//! when it agrees. An opening waits until
-//! the program it started ends, because a panel's program lives exactly as
-//! long as its surface: ended, it either drew and went or never drew, and the
-//! compositor's next word is taken as it stands. The old picker stays dark
+//! Each panel has its own phase. A press moves it to `Opening` or `Closing`.
+//! Each press asks the resident service first. Only a failed send starts
+//! the standalone program. The compositor can confirm a change immediately.
+//! Once the host finishes the request or the program ends, the next
+//! compositor observation settles even a failed attempt. The old picker stays dark
 //! while a close or replacement is pending. A later observation restores the
 //! indicator when the attempt ended and the old picker is still visible.
-//! The keyboard is the one whose program does not: it asks the keyboard that is
-//! always running and leaves, so its ending says nothing and only the
-//! compositor does. Most slots give immediate feedback from their phase.
+//! The keyboard toggle exits as soon as it sends its request, so only
+//! the compositor can confirm that change. Most slots give immediate
+//! feedback from their phase.
 //! The clock indicates when the calendar is visible, so it follows the
 //! latest compositor observation through both opening and dismissal.
 //!
@@ -74,19 +73,23 @@ pub enum Closing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelEvent {
   Pressed(Panel),
+  Dispatched,
+  ResidentUnavailable(Panel),
   Shown(Vec<Panel>),
   Ended(Panel),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelEffect {
+  RequestResident(Panel),
   Start(Panel),
 }
 
 impl EffectDependencies for PanelEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Start(_) => &[Service::Panels],
+      Self::RequestResident(_) => &[Service::Panels],
+      Self::Start(_) => &[Service::Process, Service::Panels],
     })
   }
 }
@@ -121,15 +124,19 @@ impl Panel {
     })
   }
 
-  pub fn action(self) -> Result<BarAction, Never> {
+  pub fn invocation(self) -> Result<(InternalProgram, Vec<String>), Never> {
     Ok(match self {
-      Panel::Launcher => BarAction::Launcher,
-      Panel::Keyboard => BarAction::Keyboard,
-      Panel::Clipboard => BarAction::Clipboard,
-      Panel::Music => BarAction::Music,
-      Panel::Notifications => BarAction::Notifications,
-      Panel::Calendar => BarAction::Calendar,
-      Panel::Settings(item) => BarAction::Settings(item),
+      Panel::Launcher => (InternalProgram::Launcher, Vec::new()),
+      Panel::Keyboard => (InternalProgram::KeyboardToggle, Vec::new()),
+      Panel::Clipboard => (InternalProgram::Clipboard, Vec::new()),
+      Panel::Music => (InternalProgram::MusicPanel, Vec::new()),
+      Panel::Notifications => (InternalProgram::NotificationsPanel, Vec::new()),
+      Panel::Calendar => (InternalProgram::CalendarPanel, Vec::new()),
+      Panel::Settings(item) => {
+        let Ok(title) = item.title();
+
+        (InternalProgram::SettingsPanel, vec![title])
+      }
     })
   }
 
@@ -201,7 +208,7 @@ impl Panels {
 
     let Ok(()) = self.set_phase(panel, next);
 
-    Ok(PanelEffect::Start(panel))
+    Ok(PanelEffect::RequestResident(panel))
   }
 
   fn displaced_by(&mut self, coming: Panel) -> Result<(), Never> {
@@ -334,6 +341,8 @@ impl SingleEffectMachine for Panels {
 
         Some(effect)
       }
+      PanelEvent::Dispatched => None,
+      PanelEvent::ResidentUnavailable(panel) => Some(PanelEffect::Start(panel)),
       PanelEvent::Ended(panel) => {
         let Ok(phase) = panels.phase(panel);
         let Ok(drawn) = panel.drawn();
@@ -368,7 +377,7 @@ pub fn on_screen(layers: &[Layer], tab: Option<&str>) -> Result<Vec<Panel>, Neve
     up
   };
   let Ok(launcher) = InternalProgram::Launcher.name();
-  let Ok(clipboard) = InternalProgram::Clipboard.name();
+  let clipboard = console_panel_user_interface::handoff::CLIPBOARD;
   let Ok(music) = InternalProgram::MusicPanel.name();
   let Ok(notifications) = InternalProgram::NotificationsPanel.name();
   let Ok(calendar) = InternalProgram::CalendarPanel.name();
@@ -405,6 +414,20 @@ pub fn on_screen(layers: &[Layer], tab: Option<&str>) -> Result<Vec<Panel>, Neve
   )
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -418,6 +441,63 @@ mod tests {
     }
 
     Ok(panels)
+  }
+
+  #[test]
+  fn launcher_toggles_ask_the_host_and_keep_feedback_until_the_request_ends() {
+    let press = PanelEvent::Pressed(Panel::Launcher);
+    let Ok(opening) = Panels::handle(Panels::default(), press.clone());
+    assert_eq!(
+      opening.effect,
+      Some(PanelEffect::RequestResident(Panel::Launcher))
+    );
+    assert_eq!(opening.state.lit(Panel::Launcher), Ok(Lit::Yes));
+
+    let Ok(sent) = Panels::handle(opening.state, PanelEvent::Dispatched);
+    assert_eq!(sent.effect, None);
+    let Ok(waiting) = Panels::handle(sent.state, PanelEvent::Shown(vec![]));
+    assert_eq!(waiting.state.lit(Panel::Launcher), Ok(Lit::Yes));
+
+    let Ok(closing) = Panels::handle(waiting.state, press);
+    assert_eq!(
+      closing.effect,
+      Some(PanelEffect::RequestResident(Panel::Launcher))
+    );
+    assert_eq!(closing.state.lit(Panel::Launcher), Ok(Lit::No));
+    let Ok(ended) = Panels::handle(closing.state, PanelEvent::Ended(Panel::Launcher));
+    let Ok(closed) = Panels::handle(ended.state, PanelEvent::Shown(vec![]));
+    assert_eq!(closed.state.phase(Panel::Launcher), Ok(Phase::Closed));
+  }
+
+  #[test]
+  fn an_unavailable_host_starts_the_launcher_once_for_the_same_press() -> Result<(), &'static str>
+  {
+    let Ok(first) = Panels::handle(Panels::default(), PanelEvent::Pressed(Panel::Launcher));
+    let mut attempts = Vec::new();
+    let settled = Panels::run_portable_effects(first, 2, &mut attempts, |effect| {
+      move |performed: &mut Vec<PanelEffect>| {
+        performed.push(effect);
+        Ok(match effect {
+          PanelEffect::RequestResident(panel) => PanelEvent::ResidentUnavailable(panel),
+          PanelEffect::Start(panel) => PanelEvent::Ended(panel),
+        })
+      }
+    })
+    .map_err(|_| "the launcher requested a third attempt")?;
+    assert_eq!(
+      attempts,
+      [
+        PanelEffect::RequestResident(Panel::Launcher),
+        PanelEffect::Start(Panel::Launcher)
+      ]
+    );
+    assert_eq!(
+      settled.phase(Panel::Launcher),
+      Ok(Phase::Opening(Requested::Ended))
+    );
+    let Ok(observed) = Panels::handle(settled, PanelEvent::Shown(vec![]));
+    assert_eq!(observed.state.lit(Panel::Launcher), Ok(Lit::No));
+    Ok(())
   }
 
   #[test]
@@ -444,9 +524,9 @@ mod tests {
     let Ok(closing) = Panels::handle(waiting.state, PanelEvent::Pressed(calendar));
     let Ok(ended) = Panels::handle(closing.state, PanelEvent::Ended(calendar));
 
-    assert_eq!(opening.effect, Some(PanelEffect::Start(calendar)));
+    assert_eq!(opening.effect, Some(PanelEffect::RequestResident(calendar)));
     assert_eq!(waiting.effect, None);
-    assert_eq!(closing.effect, Some(PanelEffect::Start(calendar)));
+    assert_eq!(closing.effect, Some(PanelEffect::RequestResident(calendar)));
     assert_eq!(ended.effect, None);
     assert_eq!(
       ended.state.lit(calendar),
@@ -628,19 +708,5 @@ mod tests {
 
     assert_eq!(on_screen(&layers, None), Ok(vec![]));
     assert_eq!(on_screen(&[], Some("Display")), Ok(vec![]));
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

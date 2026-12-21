@@ -21,11 +21,11 @@ pub fn normalized_path_with_control(
 
     for segment in PathParser::from(path) {
         control.charge(1)?;
-        segments.push(segment.map_err(|_| WorkError::InvalidGeometry)?);
+        segments.push({ let checked_value = segment.map_err(|_| WorkError::InvalidGeometry)?; checked_value });
     }
 
     let absolute = crate::svg_path::absolutize_with_control(segments.iter(), control)?;
-    Ok(crate::svg_path::normalize_with_control(absolute, control)?.collect())
+    Ok({ let checked_value_2 = crate::svg_path::normalize_with_control(absolute, control)?; checked_value_2 }.collect())
 }
 
 #[must_use]
@@ -53,11 +53,11 @@ pub fn points_on_segments<F>(
 where
     F: FromPrimitive + Trig + Float + MulAssign + Display,
 {
-    let path_segments: Vec<PathSegment> = path_segments
+    let path_segments_2: Vec<PathSegment> = path_segments
         .into_iter()
         .map(SvgPathSegment::into_current)
         .collect();
-    let normalized_segments = normalize(absolutize(path_segments.iter()));
+    let normalized_segments = normalize(absolutize(path_segments_2.iter()));
     generate_points(tolerance, distance, normalized_segments)
 }
 
@@ -66,12 +66,12 @@ pub fn normalized_segments<S>(path_segments: &[S]) -> Vec<S>
 where
     S: SvgPathSegment,
 {
-    let path_segments: Vec<PathSegment> = path_segments
+    let path_segments_2: Vec<PathSegment> = path_segments
         .iter()
         .copied()
         .map(SvgPathSegment::into_current)
         .collect();
-    normalize(absolutize(path_segments.iter()))
+    normalize(absolutize(path_segments_2.iter()))
         .map(S::from_current)
         .collect()
 }
@@ -143,44 +143,44 @@ where
     let mut start = Point2D::new(_c::<F>(0.0), _c::<F>(0.0));
     let mut pending_curve: Vec<Point2D<F>> = vec![];
 
-    let append_pending_curve = |current_points: &mut Vec<Point2D<F>>,
-                                pending_curve: &mut Vec<Point2D<F>>,
-                                control: &mut Control|
+    let append_pending_curve = |current_points_2: &mut Vec<Point2D<F>>,
+                                pending_curve_2: &mut Vec<Point2D<F>>,
+                                control_2: &mut Control|
      -> Result<(), WorkError> {
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(pending_curve.len() >= 4, ());
+            let _explicit_decision = ::core::primitive::bool::then_some(pending_curve_2.len() >= 4, ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                current_points.append(&mut points_on_bezier_curves_with_control(
-                    &pending_curve[..],
+                current_points_2.append(&mut points_on_bezier_curves_with_control(
+                    ::core::convert::AsRef::<[_]>::as_ref(&*pending_curve_2),
                     tolerance.unwrap_or(_c(0.0)),
                     None,
-                    control,
+                    control_2,
                 )?);
             },
             ::core::option::Option::None => {},
         }
 
-        pending_curve.clear();
+        pending_curve_2.clear();
         Ok(())
     };
 
-    let mut append_pending_points = |current_points: &mut Vec<Point2D<F>>,
-                                     pending_curve: &mut Vec<Point2D<F>>,
-                                     control: &mut Control|
+    let mut append_pending_points = |current_points_3: &mut Vec<Point2D<F>>,
+                                     pending_curve_3: &mut Vec<Point2D<F>>,
+                                     control_3: &mut Control|
      -> Result<(), WorkError> {
         {
-            append_pending_curve(current_points, pending_curve, control)?;
+            append_pending_curve(current_points_3, pending_curve_3, control_3)?;
         }
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(!current_points.is_empty(), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(!current_points_3.is_empty(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                control.charge(1)?;
-                sets.push(std::mem::take(current_points));
+                control_3.charge(1)?;
+                sets.push(std::mem::take(current_points_3));
             },
             ::core::option::Option::None => {},
         }

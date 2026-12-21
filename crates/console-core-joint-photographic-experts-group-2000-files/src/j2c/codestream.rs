@@ -688,11 +688,10 @@ fn size_marker(reader: &mut BitReader<'_>) -> Result<SizeData> {
     .ok_or(crate::TileError::InvalidOffsets)?;
 
   (!(checked_value <= size_data.image_area_x_offset || {
-    let checked_value_2 = size_data
+    size_data
       .tile_y_offset
       .checked_add(size_data.tile_height)
-      .ok_or(crate::TileError::InvalidOffsets)?;
-    checked_value_2
+      .ok_or(crate::TileError::InvalidOffsets)?
   } <= size_data.image_area_y_offset))
     .then_some(())
     .ok_or_else(|| {

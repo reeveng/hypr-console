@@ -183,7 +183,7 @@ fn offer_folder(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn configure<Dependency: SyncthingServices>(
   shared: &Path,
 ) -> impl Effect<(), Failure, Dependency> {

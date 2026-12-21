@@ -21,24 +21,32 @@ where
     P: BorrowMut<Vec<Vec<Point2D<F>>>>,
 {
     fn fill_polygons(&self, mut polygon_list: P, o: &mut Options) -> crate::core::OpSet<F> {
-        let mut gap = o.hachure_gap.map(_c::<F>).unwrap_or_else(|| _c::<F>(-1.0));
+        let mut gap = match o.hachure_gap.map(_c::<F>) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c::<F>(-1.0),
+        };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(gap < F::zero(), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                gap = o.stroke_width.map(_c::<F>).unwrap_or_else(|| _c::<F>(1.0)) * _c::<F>(4.0);
+                gap = (match o.stroke_width.map(_c::<F>) {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => _c::<F>(1.0),
+                }) * _c::<F>(4.0);
             },
             ::core::option::Option::None => {},
         }
 
         gap = gap.max(_c::<F>(0.1));
 
-        let mut zig_zag_offset = o
+        let mut zig_zag_offset = match o
             .zigzag_offset
-            .map(_c::<F>)
-            .unwrap_or_else(|| _c::<F>(-1.0));
+            .map(_c::<F>) {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => _c::<F>(-1.0),
+        };
 
         match {
             let _explicit_decision = ::core::primitive::bool::then_some(zig_zag_offset < F::zero(), ());
@@ -93,7 +101,7 @@ impl<F: Float + Trig + FromPrimitive> ZigZagLineFiller<F> {
 
             for i in 0..(count.to_isize().unwrap()) {
                 let lstart = _c::<F>(i as f32) * _c::<F>(2.0) * zig_zag_offset;
-                let lend = _c::<F>((i + 1) as f32) * _c::<F>(2.0) * zig_zag_offset;
+                let lend = _c::<F>(::core::primitive::isize::wrapping_add(i, 1) as f32) * _c::<F>(2.0) * zig_zag_offset;
                 let dz = (zig_zag_offset.powi(2) * _c::<F>(2.0)).sqrt();
                 let start: Point2D<F> = point2(
                     p1.x + lstart * num_traits::Float::cos(alpha),

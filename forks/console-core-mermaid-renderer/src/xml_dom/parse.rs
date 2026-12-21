@@ -1,5 +1,5 @@
-// Modified for Merman: renderer-private module paths and fixed std + positions.
-// See the xml_dom module for the upstream revision.
+
+
 
 use super::alloc::string::{String, ToString};
 use super::alloc::{vec, vec::Vec};
@@ -19,144 +19,72 @@ use super::tokenizer::{self, Reference, StrSpan, Stream};
 
 type Result<T> = core::result::Result<T, Error>;
 
-/// A list of all possible errors.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Error {
-    /// The `xmlns:xml` attribute must have an <http://www.w3.org/XML/1998/namespace> URI.
     InvalidXmlPrefixUri(TextPos),
 
-    /// Only the `xmlns:xml` attribute can have the <http://www.w3.org/XML/1998/namespace> URI.
     UnexpectedXmlUri(TextPos),
 
-    /// The <http://www.w3.org/2000/xmlns/> URI must not be declared.
     UnexpectedXmlnsUri(TextPos),
 
-    /// `xmlns` can't be used as an element prefix.
     InvalidElementNamePrefix(TextPos),
 
-    /// A namespace was already defined on this element.
     DuplicatedNamespace(String, TextPos),
 
-    /// An unknown namespace.
-    ///
-    /// Indicates that an element or an attribute has an unknown qualified name prefix.
-    ///
-    /// The first value is a prefix.
     UnknownNamespace(String, TextPos),
 
-    /// Incorrect tree structure.
-    ///
-    /// expected, actual, position
     UnexpectedCloseTag(String, String, TextPos),
 
-    /// Entity value starts with a close tag.
-    ///
-    /// Example:
-    /// ```xml
-    /// <!DOCTYPE test [ <!ENTITY p '</p>'> ]>
-    /// <root>&p;</root>
-    /// ```
     UnexpectedEntityCloseTag(TextPos),
 
-    /// A reference to an entity that was not defined in the DTD.
     UnknownEntityReference(String, TextPos),
 
-    /// A malformed entity reference.
-    ///
-    /// A `&` character inside an attribute value or text indicates an entity reference.
-    /// Otherwise, the document is not well-formed.
     MalformedEntityReference(TextPos),
 
-    /// A possible entity reference loop.
-    ///
-    /// The current depth limit is 10. The max number of references per reference is 255.
     EntityReferenceLoop(TextPos),
 
-    /// Attribute value cannot have a `<` character.
     InvalidAttributeValue(TextPos),
 
-    /// An element has a duplicated attributes.
-    ///
-    /// This also includes namespaces resolving.
-    /// So an element like this will lead to an error.
-    /// ```xml
-    /// <e xmlns:n1='http://www.w3.org' xmlns:n2='http://www.w3.org' n1:a='b1' n2:a='b2'/>
-    /// ```
     DuplicatedAttribute(String, TextPos),
 
-    /// The XML document must have at least one element.
     NoRootNode,
 
-    /// The root node was opened but never closed.
     UnclosedRootNode,
 
-    /// An XML document can have only one XML declaration
-    /// and it must be at the start of the document.
     UnexpectedDeclaration(TextPos),
 
-    /// An XML with DTD detected.
-    ///
-    /// This error will be emitted only when `ParsingOptions::allow_dtd` is set to `false`.
     DtdDetected,
 
-    /// Indicates that the [`ParsingOptions::nodes_limit`] was reached,
-    /// or that elements are nested deeper than `u32::MAX` levels.
     NodesLimitReached,
 
-    /// Indicates that too many attributes were parsed.
     AttributesLimitReached,
 
-    /// Indicates that too many namespaces were parsed.
     NamespacesLimitReached,
 
-    /// An invalid name.
     InvalidName(TextPos),
 
-    /// A non-XML character has occurred.
-    ///
-    /// Valid characters are: <https://www.w3.org/TR/xml/#char32>
     NonXmlChar(char, TextPos),
 
-    /// An invalid/unexpected character.
-    ///
-    /// expected, actual, position
     InvalidChar(u8, u8, TextPos),
 
-    /// An invalid/unexpected character.
-    ///
-    /// expected, actual, position
     InvalidChar2(&'static str, u8, TextPos),
 
-    /// An unexpected string.
-    ///
-    /// Contains what string was expected.
     InvalidString(&'static str, TextPos),
 
-    /// An invalid ExternalID in the DTD.
     InvalidExternalID(TextPos),
 
-    /// Resolving the given entity yielded an error.
     EntityResolver(TextPos, String),
 
-    /// A comment cannot contain `--` or end with `-`.
     InvalidComment(TextPos),
 
-    /// A Character Data node contains an invalid data.
-    ///
-    /// Currently, only `]]>` is not allowed.
     InvalidCharacterData(TextPos),
 
-    /// An unknown token.
     UnknownToken(TextPos),
 
-    /// The steam ended earlier than we expected.
-    ///
-    /// Should only appear on invalid input data.
     UnexpectedEndOfStream,
 }
 
 impl Error {
-    /// Returns the error position.
     #[must_use]
     pub fn pos(&self) -> TextPos {
         match *self {
@@ -325,50 +253,14 @@ impl std::error::Error for Error {
     }
 }
 
-/// Parsing options.
 pub struct ParsingOptions<'input> {
-    /// Allow DTD parsing.
-    ///
-    /// When set to `false`, XML with DTD will cause an error.
-    /// Empty DTD block is not an error.
-    ///
-    /// Currently, there is no option to simply skip DTD.
-    /// Mainly because you will get `UnknownEntityReference` error later anyway.
-    ///
-    /// This flag is set to `false` by default for security reasons,
-    /// but `roxmltree` still has checks for billion laughs attack,
-    /// so this is just an extra security measure.
-    ///
-    /// Default: false
     pub allow_dtd: bool,
 
-    /// Sets the maximum number of nodes to parse.
-    ///
-    /// Useful when dealing with random input to limit memory usage.
-    ///
-    /// Default: u32::MAX (no limit)
     pub nodes_limit: u32,
 
-    /// Function to resolve external entities
-    ///
-    /// See [`EntityResolver`] for the signature
-    /// and the expected behaviour.
     pub entity_resolver: Option<&'input EntityResolver<'input>>,
 }
 
-/// Function to resolve external entities
-///
-/// This function is passed the optional public ID
-/// and the mandatory URI of the external entity.
-///
-/// It is expected to yield the content defining
-/// the URI, possibly preceeded by a text declaration.
-///
-/// If it yields [`None`], the entity is discarded
-/// and will yield errors if referenced during parsing.
-///
-/// Errors must be stringified so they can be propagated
-/// via [`Error::EntityResolver`].
 pub type EntityResolver<'input> =
     dyn Fn(Option<&str>, &str) -> core::result::Result<Option<&'input str>, String> + 'input;
 
@@ -408,36 +300,11 @@ struct TempAttributeData<'input> {
 }
 
 impl<'input> Document<'input> {
-    /// Parses the input XML string.
-    ///
-    /// We do not support `&[u8]` or `Reader` because the input must be an already allocated
-    /// UTF-8 string.
-    ///
-    /// This is a shorthand for `Document::parse_with_options(data, ParsingOptions::default())`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let doc = roxmltree::Document::parse("<e/>").unwrap();
-    /// assert_eq!(doc.descendants().count(), 2); // root node + `e` element node
-    /// ```
     #[inline]
     pub fn parse(text: &'input str) -> Result<Self> {
         Self::parse_with_options(text, ParsingOptions::default())
     }
 
-    /// Parses the input XML string using to selected options.
-    ///
-    /// We do not support `&[u8]` or `Reader` because the input must be an already allocated
-    /// UTF-8 string.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// let opt = roxmltree::ParsingOptions::default();
-    /// let doc = roxmltree::Document::parse_with_options("<e/>", opt).unwrap();
-    /// assert_eq!(doc.descendants().count(), 2); // root node + `e` element node
-    /// ```
     #[inline]
     pub fn parse_with_options(text: &'input str, opt: ParsingOptions<'input>) -> Result<Self> {
         parse(text, opt)
@@ -470,40 +337,9 @@ impl<'input> TagNameSpan<'input> {
     }
 }
 
-/// An entity loop detector.
-///
-/// Limits:
-/// - Entities depth is 10.
-/// - Maximum number of entity references per entity reference is 255.
-///
-/// Basically, if a text or an attribute has an entity reference and this reference
-/// has more than 10 nested references - this is an error.
-///
-/// This is useful for simple loops like:
-///
-/// ```text
-/// <!ENTITY a '&b;'>
-/// <!ENTITY b '&a;'>
-/// ```
-///
-/// And, if a text or an attribute has an entity reference and it references more
-/// than 255 references - this is an error.
-///
-/// This is useful for cases like billion laughs attack, where depth can be pretty small,
-/// but the number of references is exponentially increasing:
-///
-/// ```text
-/// <!ENTITY lol "lol">
-/// <!ENTITY lol1 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
-/// <!ENTITY lol2 "&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;&lol1;">
-/// <!ENTITY lol3 "&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;&lol2;">
-/// <!ENTITY lol4 "&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;&lol3;">
-/// ```
 #[derive(Default)]
 struct LoopDetector {
-    /// References depth.
     depth: u8,
-    /// Number of references resolved by the root reference.
     references: u8,
 }
 
@@ -512,7 +348,8 @@ impl LoopDetector {
     fn inc_depth(&mut self, stream: &Stream) -> Result<()> {
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(self.depth), &::core::convert::identity(10)); _explicit_ordering } {
             ::core::cmp::Ordering::Less => {
-                self.depth += 1;
+                match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Ok(())
             },
             ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
@@ -525,7 +362,7 @@ impl LoopDetector {
     fn dec_depth(&mut self) {
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(self.depth), &::core::convert::identity(0)); _explicit_ordering } {
             ::core::cmp::Ordering::Greater => {
-                self.depth -= 1;
+                match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u8::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
         }
@@ -551,7 +388,8 @@ impl LoopDetector {
                     return Err(Error::EntityReferenceLoop(stream.gen_text_pos()));
                 }
 
-                self.references += 1;
+                match (1, &mut self.references) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Ok(())
             },
         }
@@ -602,7 +440,7 @@ impl<'input> Context<'input> {
 
         if !appending_element {
             self.awaiting_subtree
-                .push(NodeId::from(self.doc.nodes.len() - 1));
+                .push(NodeId::from(self.doc.nodes.len().wrapping_sub(1)));
         }
 
         Ok(new_child_id)
@@ -737,7 +575,7 @@ impl<'input> tokenizer::XmlEvents<'input> for Context<'input> {
                 self.reset_after_text();
 
                 if prefix == XMLNS {
-                    let pos = self.doc.text_pos_at(start + 1);
+                    let pos = self.doc.text_pos_at(::core::primitive::usize::wrapping_add(start, 1));
                     return Err(Error::InvalidElementNamePrefix(pos));
                 }
 
@@ -745,7 +583,7 @@ impl<'input> tokenizer::XmlEvents<'input> for Context<'input> {
                     prefix,
                     name: local,
                     pos: start,
-                    prefix_pos: start + 1,
+                    prefix_pos: ::core::primitive::usize::wrapping_add(start, 1),
                 };
             }
             tokenizer::Token::Attribute(range, qname_len, eq_len, prefix, local, value) => {
@@ -948,7 +786,7 @@ fn process_element<'input>(
                 ctx.tag_name.prefix,
                 &ctx.doc,
             )?;
-            ctx.parent_id = ctx.append_node(
+            let append_node = ctx.append_node(
                 NodeKind::Element {
                     tag_name: ExpandedNameIndexed {
                         namespace_idx: tag_ns_idx,
@@ -959,6 +797,7 @@ fn process_element<'input>(
                 },
                 ctx.tag_name.pos..token_range.end,
             )?;
+            ctx.parent_id = append_node;
             ctx.parent_prefixes.push(ctx.tag_name.prefix);
         }
     }
@@ -999,7 +838,7 @@ fn resolve_attributes(namespaces: ShortRange, ctx: &mut Context) -> Result<Short
         return Ok(ShortRange::new(0, 0));
     }
 
-    if ctx.doc.attributes.len() + ctx.current_attributes.len() >= u32::MAX as usize {
+    if ctx.doc.attributes.len().wrapping_add(ctx.current_attributes.len()) >= u32::MAX as usize {
         return Err(Error::AttributesLimitReached);
     }
 
@@ -1060,7 +899,9 @@ fn process_text<'input>(
     let mut stream = Stream::from_substr(ctx.doc.text, range.clone());
 
     while !stream.at_end() {
-        match parse_next_chunk(&mut stream, &ctx.entities)? {
+        let next_chunk = parse_next_chunk(&mut stream, &ctx.entities)?;
+
+        match next_chunk {
             NextChunk::Byte(c) => {
                 if is_as_is {
                     text_buffer.push_raw(c);
@@ -1336,7 +1177,6 @@ fn gen_qname_string(prefix: &str, local: &str) -> String {
     }
 }
 
-/// Iterate over `char` by `u8`.
 struct CharToBytes {
     buf: [u8; 4],
     idx: u8,
@@ -1367,7 +1207,8 @@ impl Iterator for CharToBytes {
                         self.idx = 4;
                     },
                     _ => {
-                        self.idx += 1;
+                        match (1, &mut self.idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u8::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         return Some(b);
                     },
                 }
@@ -1417,7 +1258,7 @@ impl TextBuffer {
 
     fn push_from_text(&mut self, c: u8, at_end: bool) {
         if self.buffer.last() == Some(&b'\r') {
-            let idx = self.buffer.len() - 1;
+            let idx = self.buffer.len().wrapping_sub(1);
             self.buffer[idx] = b'\n';
 
             if at_end && c == b'\r' {

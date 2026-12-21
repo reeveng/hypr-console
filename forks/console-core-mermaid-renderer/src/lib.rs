@@ -292,9 +292,6 @@ pub mod zenuml;
 
 pub use merman_model::family::DiagramFamilyId;
 
-/// Workspace-internal implementation seams with no compatibility promise.
-///
-/// Bounded facade and actual-output projections may evolve independently of the public renderer API.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::diagram_theme::EffectComposition;
@@ -316,7 +313,6 @@ pub mod __private {
         ArchitectureTextReceipt, ArchitectureTextRole, ArchitectureTextTerminal,
     };
 
-    /// Returns the renderer-owned Architecture Text terminal facts sealed by the final writer.
     #[cfg(all(merman_internal_theme_acceptance, feature = "layout-cytoscape"))]
     pub fn architecture_text_receipt(
         report: &FamilyRenderReport,
@@ -324,11 +320,6 @@ pub mod __private {
         report.architecture_text_receipt()
     }
 
-    /// Coarse family-evidence state used by the workspace facade.
-    ///
-    /// This type is intentionally isolated from the stable renderer surface. It carries only the
-    /// terminal projection needed to build document admission and must not grow family mechanism
-    /// keys, selectors, contribution identifiers, or per-element evidence.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum FamilyEvidenceStatus {
         NotApplicable,
@@ -351,7 +342,6 @@ pub mod __private {
         }
     }
 
-    /// Bounded terminal family evidence projected for the workspace facade.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct FamilyEvidenceSummary {
         status: FamilyEvidenceStatus,
@@ -438,15 +428,11 @@ pub mod __private {
         }
     }
 
-    /// Projects renderer-private family evidence into the bounded workspace facade summary.
     #[must_use]
     pub fn family_evidence(report: &FamilyRenderReport) -> FamilyEvidenceSummary {
         report.evidence_summary()
     }
 
-    /// Bounded root-evidence projection used by the workspace facade.
-    ///
-    /// Mechanism keys, per-capability ledgers, and residual identities remain renderer-private.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct RootEvidenceSummary {
         status: crate::diagram_theme::RootThemeVerification,
@@ -504,7 +490,6 @@ pub mod __private {
         }
     }
 
-    /// Moves the completed session and explanations to their consuming facade.
     #[must_use]
     pub fn into_session_and_theme_diagnostics(
         report: FamilyRenderReport,
@@ -515,13 +500,11 @@ pub mod __private {
         report.into_session_and_theme_diagnostics()
     }
 
-    /// Projects renderer-private root evidence without exporting the mechanism ledger.
     #[must_use]
     pub fn root_evidence(report: &FamilyRenderReport) -> RootEvidenceSummary {
         RootEvidenceSummary::from_root(report.root_theme_report())
     }
 
-    /// Borrows only the actual facts needed for standalone SVG admission, without freezing reports.
     #[must_use]
     pub fn standalone_admission_summary(
         rendered: &crate::family::RenderedStandaloneSvg,
@@ -529,7 +512,6 @@ pub mod __private {
         rendered.admission_summary()
     }
 
-    /// Returns the bounded set of root capabilities proved by the terminal SVG consumer.
     #[must_use]
     pub fn root_applied_capabilities(
         report: &FamilyRenderReport,
@@ -541,7 +523,6 @@ pub mod __private {
             .into_boxed_slice()
     }
 
-    /// Returns the exact State hard-shadow receipt frozen after SVG emission.
     #[must_use]
     pub fn family_native_filter_receipt(
         report: &FamilyRenderReport,
@@ -549,7 +530,6 @@ pub mod __private {
         report.native_filter_receipt()
     }
 
-    /// Returns the exact host/theme resource-policy intersection captured by the session.
     #[must_use]
     pub fn effective_theme_resource_policy(
         report: &crate::environment::RenderSessionReport,
@@ -557,7 +537,6 @@ pub mod __private {
         report.effective_theme_resource_policy()
     }
 
-    /// Bounded prepared-math projection used by document and target admission.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct PreparedMathEvidenceSummary {
         evidence_valid: bool,
@@ -605,7 +584,6 @@ pub mod __private {
         }
     }
 
-    /// Projects renderer-owned prepared-math evidence from the sealed native SVG.
     #[must_use]
     pub fn prepared_math_evidence(
         svg: &crate::svg::ResvgCompatibleSvg,
@@ -619,8 +597,6 @@ pub mod __private {
         }
     }
 
-    /// Finalizes a standalone SVG while deferring the caller's portability requirement to the
-    /// workspace facade's target-owned admission receipt.
     pub fn finalize_standalone_for_target_admission(
         rendered: crate::family::RenderedFamilySvg,
         pipeline: Option<&crate::svg::SvgPipeline>,
@@ -628,8 +604,6 @@ pub mod __private {
         rendered.finalize_standalone_for_target_admission(pipeline)
     }
 
-    /// Finalizes native SVG while retaining evidence for the workspace facade's target-owned
-    /// portability admission. Resource, cancellation and prepared-math checks remain enforced.
     pub fn finalize_resvg_for_target_admission(
         rendered: crate::family::RenderedFamilySvg,
         pipeline: &crate::svg::SvgPipeline,
@@ -637,7 +611,6 @@ pub mod __private {
         rendered.finalize_resvg_for_target_admission(pipeline)
     }
 
-    /// Reports whether terminal SVG text is fully resolved by a renderer-owned font seal.
     #[must_use]
     pub const fn svg_text_fonts_are_self_contained(
         report: &crate::svg::SvgFinalizationReport,
@@ -646,25 +619,21 @@ pub mod __private {
     }
 }
 
-/// Reports whether the Cytoscape-derived layout backend is present in this compiled renderer.
 #[must_use]
 pub const fn layout_cytoscape_available() -> bool {
     cfg!(feature = "layout-cytoscape")
 }
 
-/// Reports whether the ELK layout backend is present in this compiled renderer.
 #[must_use]
 pub const fn layout_elk_available() -> bool {
     cfg!(feature = "layout-elk")
 }
 
-/// Reports whether the built-in math renderer is present in this compiled renderer.
 #[must_use]
 pub const fn math_available() -> bool {
     cfg!(feature = "math")
 }
 
-/// Optional renderer capabilities that a typed diagram operation may require.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RenderCapability {
@@ -697,19 +666,12 @@ const ALL_RENDER_CAPABILITY_BITS: u8 = RenderCapability::LayoutCytoscape.bit()
     | RenderCapability::LayoutElk.bit()
     | RenderCapability::Math.bit();
 
-/// Operation-level permission for optional renderer capabilities.
-///
-/// The policy does not claim that a backend is compiled or that a service is installed. Effective
-/// availability requires both this permission and the concrete backend/service. The unrestricted
-/// default preserves the direct Rust renderer API, while artifact facades can project their exact
-/// owner-selected capability contract without depending on binding-specific types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderCapabilityPolicy {
     allowed_bits: u8,
 }
 
 impl RenderCapabilityPolicy {
-    /// Allows every optional renderer capability that is otherwise available.
     #[must_use]
     pub const fn unrestricted() -> Self {
         Self {
@@ -717,20 +679,17 @@ impl RenderCapabilityPolicy {
         }
     }
 
-    /// Denies every optional renderer capability until explicitly allowed.
     #[must_use]
     pub const fn deny_all() -> Self {
         Self { allowed_bits: 0 }
     }
 
-    /// Allows one optional renderer capability.
     #[must_use]
     pub const fn with_allowed(mut self, capability: RenderCapability) -> Self {
         self.allowed_bits |= capability.bit();
         self
     }
 
-    /// Reports whether this policy permits the capability.
     #[must_use]
     pub const fn allows(self, capability: RenderCapability) -> bool {
         self.allowed_bits & capability.bit() != 0
@@ -1018,7 +977,6 @@ impl Error {
     }
 }
 
-/// Explicit placement adaptation requested by the host.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LayoutAdaptation {
@@ -1037,7 +995,6 @@ impl LayoutAdaptation {
     }
 }
 
-/// Actual layout width observed after explicit adaptation, before SVG viewport scaling.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct LayoutAdaptationObservation {
     mode: LayoutAdaptation,
@@ -1084,25 +1041,12 @@ impl LayoutAdaptationObservation {
     }
 }
 
-/// Host-provided geometry available to family layout algorithms.
-///
-/// This models the element that owns diagram layout, not a browser page viewport and not the
-/// final SVG viewport emitted after layout.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LayoutOptions {
-    /// Opt-in family placement behavior. Defaults retain Mermaid-compatible layout.
     pub adaptation: LayoutAdaptation,
-    /// Width of the host layout container in CSS pixels.
-    ///
-    /// Families whose Mermaid renderer reads DOM-available width use this value.
     pub container_width: f64,
-    /// Height of the host layout container in CSS pixels.
     pub container_height: f64,
-    /// Browser `screen.availWidth` in CSS pixels when the host has a screen environment.
-    ///
-    /// Mermaid's C4 renderer uses the available screen width rather than its container width.
-    /// `None` keeps headless rendering deterministic by falling back to `container_width`.
     pub screen_available_width: Option<f64>,
 }
 
@@ -1118,20 +1062,17 @@ impl Default for LayoutOptions {
 }
 
 impl LayoutOptions {
-    /// Returns geometry defaults suitable for headless SVG rendering.
     #[must_use]
     pub fn headless_svg_defaults() -> Self {
         Self::default()
     }
 
-    /// Selects explicit family placement adaptation.
     #[must_use]
     pub fn with_adaptation(mut self, adaptation: LayoutAdaptation) -> Self {
         self.adaptation = adaptation;
         self
     }
 
-    /// Sets the host layout container dimensions in CSS pixels.
     #[must_use]
     pub fn with_container_size(mut self, width: f64, height: f64) -> Self {
         self.container_width = width;
@@ -1139,7 +1080,6 @@ impl LayoutOptions {
         self
     }
 
-    /// Supplies the browser `screen.availWidth` observed by the host.
     #[must_use]
     pub fn with_screen_available_width(mut self, width: f64) -> Self {
         self.screen_available_width = Some(width);

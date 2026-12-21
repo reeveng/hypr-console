@@ -15,7 +15,6 @@ use crate::family::{
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 use crate::text::VisibleTextStyleFacts;
 
-/// The four existing stylesheet color channels have independent role and config ownership.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FlowchartTextPaintChannel {
     Node,
@@ -53,7 +52,6 @@ impl FlowchartTextPaintChannel {
     }
 }
 
-/// A bounded summary of the already emitted label, carried with its existing terminal receipt.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FlowchartTextPaintFacts {
     visible: bool,
@@ -69,7 +67,7 @@ impl FlowchartTextPaintFacts {
             visible: facts.has_visible_runs() || !facts.parse_valid(),
             inherited: facts.inherited_color_run_count() != 0,
             unknown: !facts.parse_valid() || facts.unverified_portable_color_run_count() != 0,
-            work: 1 + facts.visible_run_count(),
+            work: facts.visible_run_count().wrapping_add(1),
         }
     }
 
@@ -243,7 +241,9 @@ impl FlowchartTextPaintPlan {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let paint = &self.channels[channel as usize];
-        terminal.ordinals[channel as usize] += 1;
+
+        match (1, &mut terminal.ordinals[channel as usize]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let ordinal = terminal.ordinals[channel as usize];
         let ordinal_style;
         let style = if paint.ordinal_rules {

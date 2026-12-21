@@ -102,7 +102,7 @@ pub enum TaskTrap {
   Timer,
   Spurious,
   InvalidOpcode,
-  Fault(Vector),
+  Exception(Vector),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +148,7 @@ pub fn classify(vector: Vector) -> Result<TaskTrap, Never> {
     TIMER => TaskTrap::Timer,
     SPURIOUS => TaskTrap::Spurious,
     INVALID_OPCODE => TaskTrap::InvalidOpcode,
-    fault => TaskTrap::Fault(fault),
+    fault => TaskTrap::Exception(fault),
   })
 }
 
@@ -165,7 +165,7 @@ mod proofs {
     assert!((trap == TaskTrap::Timer) == (vector == TIMER));
     assert!((trap == TaskTrap::Spurious) == (vector == SPURIOUS));
     assert!((trap == TaskTrap::InvalidOpcode) == (vector == INVALID_OPCODE));
-    if let TaskTrap::Fault(found) = trap {
+    if let TaskTrap::Exception(found) = trap {
       assert!(found == vector);
     }
   }

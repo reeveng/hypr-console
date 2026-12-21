@@ -21,6 +21,12 @@
 //! layers are a painter this does not have yet.
 
 use console_core_computer_concepts::Equality;
+use console_core_font_metrics::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
+use console_core_font_metrics::outline::{
+  DrawSettings, HintingInstance, HintingMode, LcdLayout, LinearMetrics, OutlinePen,
+};
+use console_core_font_metrics::prelude::{FontRef, GlyphId, LocationRef, Size};
+use console_core_font_metrics::{MetadataProvider, Tag};
 use console_core_geometry::{Point, Rectangle};
 use console_core_never::Never;
 use console_core_number_conversion::{narrow_f32, toward_zero_i32, toward_zero_u32};
@@ -28,12 +34,6 @@ use console_core_path_rasterizer::{FillRule, Mask, Path, PathBuilder, Transform}
 use console_core_picture_scaling::Source;
 use core::cmp::Ordering;
 use core::fmt;
-use console_core_font_metrics::bitmap::{BitmapData, BitmapGlyph, BitmapStrikes, Origin};
-use console_core_font_metrics::outline::{
-  DrawSettings, HintingInstance, HintingMode, LcdLayout, LinearMetrics, OutlinePen,
-};
-use console_core_font_metrics::prelude::{FontRef, GlyphId, LocationRef, Size};
-use console_core_font_metrics::{MetadataProvider, Tag};
 
 use crate::{CacheKey, CacheKeyFlags, Color, FontSystem, HashMap};
 
@@ -76,7 +76,11 @@ pub struct GlyphImage {
   pub data: Vec<u8>,
 }
 
-type Hinted = (console_core_font_database::ID, console_core_font_database::Weight, u32);
+type Hinted = (
+  console_core_font_database::ID,
+  console_core_font_database::Weight,
+  u32,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphStretch(u32);
@@ -181,22 +185,44 @@ fn path(
 ) -> Result<Option<Path>, Never> {
   let outlines = face.outline_glyphs();
   let Ok(glyph_id) = GlyphId::new(u32::from(key.glyph_id));
-  let glyph = match outlines.get(glyph_id) {
-    Some(glyph) => glyph,
-    None => return Ok(None),
+  let glyph = {
+    let Ok(explicit_value) = outlines.get(glyph_id);
+
+    match explicit_value {
+      Some(glyph) => glyph,
+      None => return Ok(None),
+    }
   };
-  let location = face
-    .axes()
-    .location([(WEIGHT, f32::from(key.font_weight.0))]);
-  let size = Size::new(f32::from_bits(key.font_size_bits));
+  let location = {
+    let Ok(explicit_value) = face
+      .axes()
+      .location([(WEIGHT, f32::from(key.font_weight.0))]);
+    explicit_value
+  };
+  let size = {
+    let Ok(explicit_value) = Size::new(f32::from_bits(key.font_size_bits));
+    explicit_value
+  };
   let Ok(slant) = slant(key);
   let Ok(path) = PathBuilder::new();
   let mut pen = Rendered { path, slant };
 
   let drawn = match hinting {
-    Some(instance) => glyph.draw(DrawSettings::hinted(instance, false), &mut pen),
+    Some(instance) => glyph.draw(
+      {
+        let Ok(explicit_value) = DrawSettings::hinted(
+          instance,
+          console_core_font_metrics::explicit_answers::HintValidation::Lenient,
+        );
+        explicit_value
+      },
+      &mut pen,
+    ),
     None => glyph.draw(
-      DrawSettings::unhinted(size, LocationRef::from(&location)),
+      {
+        let Ok(explicit_value) = DrawSettings::unhinted(size, LocationRef::from(&location));
+        explicit_value
+      },
       &mut pen,
     ),
   };
@@ -213,10 +239,16 @@ fn path(
 
 fn hinting(face: &FontRef<'_>, key: CacheKey) -> Result<Option<HintingInstance>, Never> {
   let outlines = face.outline_glyphs();
-  let location = face
-    .axes()
-    .location([(WEIGHT, f32::from(key.font_weight.0))]);
-  let size = Size::new(f32::from_bits(key.font_size_bits));
+  let location = {
+    let Ok(explicit_value) = face
+      .axes()
+      .location([(WEIGHT, f32::from(key.font_weight.0))]);
+    explicit_value
+  };
+  let size = {
+    let Ok(explicit_value) = Size::new(f32::from_bits(key.font_size_bits));
+    explicit_value
+  };
 
   Ok(
     match HintingInstance::new(&outlines, size, LocationRef::from(&location), HINTING) {
@@ -255,12 +287,13 @@ fn filled(
     (Err(_inside_out), _) | (_, Err(_inside_out)) => return Ok(None),
   };
 
-  let mut mask = match {
+  let mut mask = {
     let Ok(explicit_value) = Mask::new(width, height);
-    explicit_value
-  } {
-    Some(mask) => mask,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(mask) => mask,
+      None => return Ok(None),
+    }
   };
   let Ok(shift_across) = narrow_f32(f64::from(across) - f64::from(left));
   let Ok(shift_down) = narrow_f32(f64::from(down) - f64::from(top));
@@ -300,12 +333,26 @@ fn struck(
   stretch: GlyphStretch,
 ) -> Result<Option<GlyphImage>, Never> {
   let size = f32::from_bits(key.font_size_bits);
-  let strike = match BitmapStrikes::new(face).glyph_for_size(Size::new(size), {
-    let Ok(converted_glyph) = GlyphId::new(u32::from(key.glyph_id));
-    converted_glyph
-  }) {
-    Some(strike) => strike,
-    None => return Ok(None),
+  let strike = {
+    let Ok(explicit_value) = ({
+      let Ok(explicit_value) = BitmapStrikes::new(face);
+      explicit_value
+    })
+    .glyph_for_size(
+      {
+        let Ok(explicit_value) = Size::new(size);
+        explicit_value
+      },
+      {
+        let Ok(converted_glyph) = GlyphId::new(u32::from(key.glyph_id));
+        converted_glyph
+      },
+    );
+
+    match explicit_value {
+      Some(strike) => strike,
+      None => return Ok(None),
+    }
   };
 
   let encoded = match strike.data {
@@ -329,12 +376,12 @@ fn sized(
   let (face, key, stretch) = drawn;
   let size = f32::from_bits(key.font_size_bits);
 
-  match (strike.ppem_y.partial_cmp(&0.0), size.partial_cmp(&0.0)) {
+  match (strike.ppem_y.0.partial_cmp(&0.0), size.partial_cmp(&0.0)) {
     (Some(Ordering::Greater), Some(Ordering::Greater)) => {}
     _ => return Ok(None),
   }
 
-  let scale = size / strike.ppem_y;
+  let scale = size / strike.ppem_y.0;
   let across_scale = f32::from_bits(stretch.0);
   let Ok(source_width) = narrow_f32(f64::from(picture.size.width));
   let Ok(source_height) = narrow_f32(f64::from(picture.size.height));
@@ -357,17 +404,23 @@ fn sized(
 
   let units = f32::from(
     face
-      .metrics(Size::unscaled(), LocationRef::default())
+      .metrics(
+        {
+          let Ok(explicit_value) = Size::unscaled();
+          explicit_value
+        },
+        LocationRef::default(),
+      )
       .units_per_em,
   )
   .max(1.0);
   let Ok((across, down)) = offset(key);
-  let bearing_x = strike.bearing_x * size / units + strike.inner_bearing_x * scale;
+  let bearing_x = strike.bearing_x.0 * size / units + strike.inner_bearing_x.0 * scale;
   let Ok(left) = whole(crate::SubpixelPosition(
     (bearing_x.mul_add(across_scale, across) + 0.5).floor(),
   ));
   let Ok(above) = whole(crate::SubpixelPosition(
-    (strike.bearing_y * size / units + strike.inner_bearing_y * scale - down).round(),
+    (strike.bearing_y.0 * size / units + strike.inner_bearing_y.0 * scale - down).round(),
   ));
   let Ok(tall) = i32::try_from(height).map_or(Ok::<i32, Never>(i32::MAX), Ok);
 

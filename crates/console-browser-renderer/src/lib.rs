@@ -26,6 +26,19 @@ const SEALED: SealFlags = SealFlags::WRITE
   .union(SealFlags::SHRINK);
 pub const RELEASED: &str = "frame-released";
 
+pub fn worker_exit(
+  engine: &str,
+  result: io::Result<()>,
+) -> Result<std::process::ExitCode, console_core_never::Never> {
+  Ok(match result {
+    Ok(()) => std::process::ExitCode::SUCCESS,
+    Err(error) => {
+      console_core_logging::error!("{engine} renderer: {error}");
+      std::process::ExitCode::FAILURE
+    }
+  })
+}
+
 pub struct Packet {
   pub line: String,
   pub frame: Option<OwnedFd>,
@@ -83,7 +96,7 @@ impl FrameStorage for LocalRenderer {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send<Channel: RendererChannel>(
   socket: BorrowedFd<'_>,
   line: &str,
@@ -92,19 +105,19 @@ pub fn send<Channel: RendererChannel>(
   move |channel: &mut Channel| channel.send(socket, line, frame)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn receive<Channel: RendererChannel>(
   socket: BorrowedFd<'_>,
 ) -> impl Effect<Packet, io::Error, Channel> {
   move |channel: &mut Channel| channel.receive(socket)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sealed<Storage: FrameStorage>(pixels: &[u8]) -> impl Effect<OwnedFd, io::Error, Storage> {
   move |storage: &mut Storage| storage.seal(pixels)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn validate<Storage: FrameStorage>(
   frame: &OwnedFd,
   layout: FrameLayout,

@@ -30,6 +30,11 @@ pub(crate) enum Step {
 impl From<Operation<'_>> for Step {
   fn from(operation: Operation<'_>) -> Self {
     match operation {
+      Operation::PlaceBeside {
+        address,
+        anchor,
+        side,
+      } => Self::Beside(address.to_owned(), anchor.to_owned(), side),
       Operation::Window { address, action } => Self::Window(address.to_owned(), action),
       Operation::FocusWorkspace(workspace) => Self::Focus(workspace.to_owned()),
       Operation::FocusMonitor(output) => Self::Output(output.to_owned()),
@@ -57,31 +62,33 @@ impl From<Operation<'_>> for Step {
   }
 }
 
-pub(crate) fn steps<'a>(operations: impl Iterator<Item = Operation<'a>>) -> Result<Vec<Step>, Never> {
-    let mut steps = Vec::new();
+pub(crate) fn steps<'a>(
+  operations: impl Iterator<Item = Operation<'a>>,
+) -> Result<Vec<Step>, Never> {
+  let mut steps = Vec::new();
 
-    for operation in operations {
-      match (steps.as_slice(), operation) {
-        (
-          [
-            ..,
-            Step::Window(anchor, WindowAction::Focus),
-            Step::Preselect(side),
-          ],
-          Operation::ChangeWindow {
-            address,
-            change: WindowChange::MoveToWorkspace(_),
-          },
-        ) => {
-          let drop = Step::Beside(address.to_owned(), anchor.clone(), *side);
-          steps.truncate(steps.len().saturating_sub(2));
-          steps.push(drop);
-        }
-        _ => steps.push(Step::from(operation)),
+  for operation in operations {
+    match (steps.as_slice(), operation) {
+      (
+        [
+          ..,
+          Step::Window(anchor, WindowAction::Focus),
+          Step::Preselect(side),
+        ],
+        Operation::ChangeWindow {
+          address,
+          change: WindowChange::MoveToWorkspace(_),
+        },
+      ) => {
+        let drop = Step::Beside(address.to_owned(), anchor.clone(), *side);
+        steps.truncate(steps.len().saturating_sub(2));
+        steps.push(drop);
       }
+      _ => steps.push(Step::from(operation)),
     }
+  }
 
-    Ok(steps)
+  Ok(steps)
 }
 
 pub(crate) fn result(outcome: Result<(), Error>) -> Result<DispatchResult, Never> {
@@ -91,7 +98,28 @@ pub(crate) fn result(outcome: Result<(), Error>) -> Result<DispatchResult, Never
   })
 }
 
+#[doc = "Resolve a stack before moving its first tile. Reinsertion changes geometry and focus while window identifiers stay stable."]
 pub(crate) fn run_steps(at: &Path, steps: &[Step]) -> Result<(), Error> {
+  let placements = steps.iter().all(|step| matches!(step, Step::Beside(..)));
+
+  match (steps, placements) {
+    ([_, _, ..], true) => {
+      let (shell, _) = snapshot(at)?;
+      let requests = steps
+        .iter()
+        .map(|step| shell.command(step))
+        .collect::<Result<Vec<_>, _>>()?;
+
+      for request in requests {
+        let (answer, _) = exchange(&mut super::LocalDatagrams, at, request)?;
+        applied(answer)?;
+      }
+
+      return Ok(());
+    }
+    ([], _) | ([_], _) | ([_, _, ..], false) => {}
+  }
+
   for step in steps {
     let request = match step {
       Step::Layouts(names) => Command::SetLayouts {
@@ -109,24 +137,24 @@ pub(crate) fn run_steps(at: &Path, steps: &[Step]) -> Result<(), Error> {
         Command::Preselect { side: Some(side) }
       }
       Step::Layout(message) => layout(message)?,
-      Step::Paste(_)
+      Step::Beside(..)
+      | Step::Move(..)
+      | Step::Resize(..)
+      | Step::Paste(_)
       | Step::Window(..)
       | Step::Application(_)
       | Step::Focus(_)
       | Step::Output(_)
       | Step::ToOutput(..)
-      | Step::Beside(..)
-      | Step::Move(..)
       | Step::Pin(_)
       | Step::Float(_)
       | Step::Fullscreen(_)
-      | Step::Position(..)
-      | Step::Resize(..) => {
+      | Step::Position(..) => {
         let (shell, _) = snapshot(at)?;
         shell.command(step)?
       }
     };
-    let (answer, _) = exchange(at, request)?;
+    let (answer, _) = exchange(&mut super::LocalDatagrams, at, request)?;
     applied(answer)?;
   }
 
@@ -247,7 +275,9 @@ impl Shell {
       }
       Step::Pin(address) => {
         let target = self.window(address)?;
-        Command::TogglePinned { id: Some(target.id) }
+        Command::TogglePinned {
+          id: Some(target.id),
+        }
       }
       Step::Float(address) => {
         let target = self.window(address)?;

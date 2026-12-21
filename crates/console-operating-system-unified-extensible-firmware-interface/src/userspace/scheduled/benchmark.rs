@@ -182,7 +182,7 @@ enum Turn {
   BeforeReady,
   Client,
   Server(RequestIdentifier),
-  Done,
+  Finished,
 }
 
 enum Timing {
@@ -421,7 +421,7 @@ impl Batch {
           status: programs::PEER_EXITED,
           value: 0,
         });
-        self.turn = Turn::Done;
+        self.turn = Turn::Finished;
       }
       (Mode::Ipc(_), _, _) => {}
       (Mode::Handoff(_) | Mode::Ring(_) | Mode::StalledRing, _, _) => {

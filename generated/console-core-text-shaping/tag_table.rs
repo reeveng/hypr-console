@@ -1,3 +1,5 @@
+use crate::explicit_answers::TagMatch;
+use super::tag::{lang_matches, subtag_matches};
 use alloc::vec::Vec;
 use console_core_font_reading::types::Tag;
 
@@ -6,3455 +8,1905 @@ pub(crate) struct LangTag {
   pub tag: Tag,
 }
 
-const fn lang(language: &[u8]) -> [u8; 4] {
-  let mut bytes = [0; 4];
-  let mut i = 0;
-
-  while i < language.len() {
-    bytes[i] = language[i];
-    i += 1;
-  }
-
-  bytes
-}
-
-use super::tag::{lang_matches, strncmp, subtag_matches};
-
 #[rustfmt::skip]
 pub(crate) static OPEN_TYPE_LANGUAGES: &[LangTag] = &[
-    LangTag { language: lang(b"aa"), 	tag: ({ let Ok(value) = Tag::new(b"AFR "); value }) },
-    LangTag { language: lang(b"aae"), 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
-    LangTag { language: lang(b"aao"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-
-    LangTag { language: lang(b"aat"), 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
-    LangTag { language: lang(b"ab"), 	tag: ({ let Ok(value) = Tag::new(b"ABK "); value }) },
-    LangTag { language: lang(b"aba"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"abh"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"abq"), 	tag: ({ let Ok(value) = Tag::new(b"ABA "); value }) },
-    LangTag { language: lang(b"abs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"abv"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"acf"), 	tag: ({ let Ok(value) = Tag::new(b"FAN "); value }) },
-    LangTag { language: lang(b"acf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"acm"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"acq"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"acr"), 	tag: ({ let Ok(value) = Tag::new(b"ACR "); value }) },
-    LangTag { language: lang(b"acr"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"acw"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"acx"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"acy"), 	tag: ({ let Ok(value) = Tag::new(b"ACY "); value }) },
-    LangTag { language: lang(b"acy"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ada"), 	tag: ({ let Ok(value) = Tag::new(b"DNG "); value }) },
-    LangTag { language: lang(b"adf"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"adp"), 	tag: ({ let Ok(value) = Tag::new(b"DZN "); value }) },
-
-    LangTag { language: lang(b"aeb"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"aec"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"af"), 	tag: ({ let Ok(value) = Tag::new(b"AFK "); value }) },
-    LangTag { language: lang(b"afb"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"afk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"afs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"agu"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"agw"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ahg"), 	tag: ({ let Ok(value) = Tag::new(b"AGW "); value }) },
-    LangTag { language: lang(b"aht"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"aig"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"aii"), 	tag: ({ let Ok(value) = Tag::new(b"SWA "); value }) },
-    LangTag { language: lang(b"aii"), 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
-
-    LangTag { language: lang(b"aiw"), 	tag: ({ let Ok(value) = Tag::new(b"ARI "); value }) },
-    LangTag { language: lang(b"ajp"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ajt"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ak"), 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
-    LangTag { language: lang(b"akb"), 	tag: ({ let Ok(value) = Tag::new(b"AKB "); value }) },
-    LangTag { language: lang(b"akb"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"aln"), 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
-    LangTag { language: lang(b"als"), 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
-
-    LangTag { language: lang(b"am"), 	tag: ({ let Ok(value) = Tag::new(b"AMH "); value }) },
-    LangTag { language: lang(b"amf"), 	tag: ({ let Ok(value) = Tag::new(b"HBN "); value }) },
-    LangTag { language: lang(b"amw"), 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
-    LangTag { language: lang(b"an"), 	tag: ({ let Ok(value) = Tag::new(b"ARG "); value }) },
-
-    LangTag { language: lang(b"aoa"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"apa"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"apc"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"apd"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"apj"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"apk"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"apl"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"apm"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"apw"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"ar"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"arb"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ari"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ark"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"arn"), 	tag: ({ let Ok(value) = Tag::new(b"MAP "); value }) },
-    LangTag { language: lang(b"arq"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ars"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ary"), 	tag: ({ let Ok(value) = Tag::new(b"MOR "); value }) },
-    LangTag { language: lang(b"ary"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"arz"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"as"), 	tag: ({ let Ok(value) = Tag::new(b"ASM "); value }) },
-
-
-    LangTag { language: lang(b"atj"), 	tag: ({ let Ok(value) = Tag::new(b"RCR "); value }) },
-
-    LangTag { language: lang(b"atv"), 	tag: ({ let Ok(value) = Tag::new(b"ALT "); value }) },
-    LangTag { language: lang(b"auj"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"auz"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"av"), 	tag: ({ let Ok(value) = Tag::new(b"AVR "); value }) },
-    LangTag { language: lang(b"avl"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-
-
-    LangTag { language: lang(b"ay"), 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
-    LangTag { language: lang(b"ayc"), 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
-    LangTag { language: lang(b"ayh"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ayl"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ayn"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ayp"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ayr"), 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
-    LangTag { language: lang(b"az"), 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
-    LangTag { language: lang(b"azb"), 	tag: ({ let Ok(value) = Tag::new(b"AZB "); value }) },
-    LangTag { language: lang(b"azb"), 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
-    LangTag { language: lang(b"azd"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"azj"), 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
-    LangTag { language: lang(b"azn"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"azz"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"ba"), 	tag: ({ let Ok(value) = Tag::new(b"BSH "); value }) },
-    LangTag { language: lang(b"bad"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"bag"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bah"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bai"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"bal"), 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
-
-
-    LangTag { language: lang(b"bau"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bbc"), 	tag: ({ let Ok(value) = Tag::new(b"BBC "); value }) },
-    LangTag { language: lang(b"bbc"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"bbj"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"bbp"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"bbr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bbz"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"bcc"), 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
-    LangTag { language: lang(b"bch"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bci"), 	tag: ({ let Ok(value) = Tag::new(b"BAU "); value }) },
-    LangTag { language: lang(b"bcl"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"bcq"), 	tag: ({ let Ok(value) = Tag::new(b"BCH "); value }) },
-    LangTag { language: lang(b"bcr"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-
-
-    LangTag { language: lang(b"be"), 	tag: ({ let Ok(value) = Tag::new(b"BEL "); value }) },
-    LangTag { language: lang(b"bea"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"beb"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-
-    LangTag { language: lang(b"ber"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"bew"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bfl"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"bfq"), 	tag: ({ let Ok(value) = Tag::new(b"BAD "); value }) },
-    LangTag { language: lang(b"bft"), 	tag: ({ let Ok(value) = Tag::new(b"BLT "); value }) },
-    LangTag { language: lang(b"bfu"), 	tag: ({ let Ok(value) = Tag::new(b"LAH "); value }) },
-    LangTag { language: lang(b"bfy"), 	tag: ({ let Ok(value) = Tag::new(b"BAG "); value }) },
-    LangTag { language: lang(b"bg"), 	tag: ({ let Ok(value) = Tag::new(b"BGR "); value }) },
-
-    LangTag { language: lang(b"bgn"), 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
-    LangTag { language: lang(b"bgp"), 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
-    LangTag { language: lang(b"bgq"), 	tag: ({ let Ok(value) = Tag::new(b"BGQ "); value }) },
-    LangTag { language: lang(b"bgq"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-    LangTag { language: lang(b"bgr"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"bhb"), 	tag: ({ let Ok(value) = Tag::new(b"BHI "); value }) },
-
-    LangTag { language: lang(b"bhk"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-
-    LangTag { language: lang(b"bhr"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"bi"), 	tag: ({ let Ok(value) = Tag::new(b"BIS "); value }) },
-    LangTag { language: lang(b"bi"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"bil"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bin"), 	tag: ({ let Ok(value) = Tag::new(b"EDO "); value }) },
-    LangTag { language: lang(b"biu"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"bjn"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"bjo"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"bjq"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"bjs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bjt"), 	tag: ({ let Ok(value) = Tag::new(b"BLN "); value }) },
-    LangTag { language: lang(b"bkf"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bko"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"bla"), 	tag: ({ let Ok(value) = Tag::new(b"BKF "); value }) },
-    LangTag { language: lang(b"ble"), 	tag: ({ let Ok(value) = Tag::new(b"BLN "); value }) },
-    LangTag { language: lang(b"blg"), 	tag: ({ let Ok(value) = Tag::new(b"IBA "); value }) },
-    LangTag { language: lang(b"bli"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"blk"), 	tag: ({ let Ok(value) = Tag::new(b"BLK "); value }) },
-    LangTag { language: lang(b"blk"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"bln"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"blt"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bm"), 	tag: ({ let Ok(value) = Tag::new(b"BMB "); value }) },
-    LangTag { language: lang(b"bmb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bml"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"bmm"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"bn"), 	tag: ({ let Ok(value) = Tag::new(b"BEN "); value }) },
-    LangTag { language: lang(b"bo"), 	tag: ({ let Ok(value) = Tag::new(b"TIB "); value }) },
-    LangTag { language: lang(b"bpd"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"bpl"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bpq"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"bqi"), 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
-    LangTag { language: lang(b"bqk"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"br"), 	tag: ({ let Ok(value) = Tag::new(b"BRE "); value }) },
-    LangTag { language: lang(b"bra"), 	tag: ({ let Ok(value) = Tag::new(b"BRI "); value }) },
-    LangTag { language: lang(b"brc"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"bri"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"brm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"bs"), 	tag: ({ let Ok(value) = Tag::new(b"BOS "); value }) },
-    LangTag { language: lang(b"bsh"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"btb"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"btd"), 	tag: ({ let Ok(value) = Tag::new(b"BTD "); value }) },
-    LangTag { language: lang(b"btd"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"bti"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"btj"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-
-    LangTag { language: lang(b"btm"), 	tag: ({ let Ok(value) = Tag::new(b"BTM "); value }) },
-    LangTag { language: lang(b"btm"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"bto"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"bts"), 	tag: ({ let Ok(value) = Tag::new(b"BTS "); value }) },
-    LangTag { language: lang(b"bts"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"btx"), 	tag: ({ let Ok(value) = Tag::new(b"BTX "); value }) },
-    LangTag { language: lang(b"btx"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-    LangTag { language: lang(b"btz"), 	tag: ({ let Ok(value) = Tag::new(b"BTZ "); value }) },
-    LangTag { language: lang(b"btz"), 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
-
-    LangTag { language: lang(b"bum"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"bve"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"bvu"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"bwe"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"bxk"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"bxo"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bxp"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"bxr"), 	tag: ({ let Ok(value) = Tag::new(b"RBU "); value }) },
-    LangTag { language: lang(b"byn"), 	tag: ({ let Ok(value) = Tag::new(b"BIL "); value }) },
-    LangTag { language: lang(b"byv"), 	tag: ({ let Ok(value) = Tag::new(b"BYV "); value }) },
-    LangTag { language: lang(b"byv"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"bzc"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"bzj"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"bzk"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ca"), 	tag: ({ let Ok(value) = Tag::new(b"CAT "); value }) },
-    LangTag { language: lang(b"caa"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"cac"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"caf"), 	tag: ({ let Ok(value) = Tag::new(b"CRR "); value }) },
-    LangTag { language: lang(b"caf"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"cak"), 	tag: ({ let Ok(value) = Tag::new(b"CAK "); value }) },
-    LangTag { language: lang(b"cak"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-
-
-    LangTag { language: lang(b"cbk"), 	tag: ({ let Ok(value) = Tag::new(b"CBK "); value }) },
-    LangTag { language: lang(b"cbk"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"cbl"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"ccl"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ccm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"cco"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"ccq"), 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
-    LangTag { language: lang(b"cdo"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"ce"), 	tag: ({ let Ok(value) = Tag::new(b"CHE "); value }) },
-
-    LangTag { language: lang(b"cek"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cey"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cfm"), 	tag: ({ let Ok(value) = Tag::new(b"HAL "); value }) },
-    LangTag { language: lang(b"cfm"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"ch"), 	tag: ({ let Ok(value) = Tag::new(b"CHA "); value }) },
-    LangTag { language: lang(b"chf"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"chg"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"chh"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"chj"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"chk"), 	tag: ({ let Ok(value) = Tag::new(b"CHK0"); value }) },
-    LangTag { language: lang(b"chm"), 	tag: ({ let Ok(value) = Tag::new(b"HMA "); value }) },
-    LangTag { language: lang(b"chm"), 	tag: ({ let Ok(value) = Tag::new(b"LMA "); value }) },
-    LangTag { language: lang(b"chn"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"chp"), 	tag: ({ let Ok(value) = Tag::new(b"CHP "); value }) },
-    LangTag { language: lang(b"chp"), 	tag: ({ let Ok(value) = Tag::new(b"SAY "); value }) },
-    LangTag { language: lang(b"chp"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"chq"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-
-
-    LangTag { language: lang(b"chz"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"ciw"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-
-
-    LangTag { language: lang(b"cjy"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"cka"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"ckb"), 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
-    LangTag { language: lang(b"ckn"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cks"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ckt"), 	tag: ({ let Ok(value) = Tag::new(b"CHK "); value }) },
-    LangTag { language: lang(b"ckz"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"clc"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"cld"), 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
-    LangTag { language: lang(b"cle"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"clj"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cls"), 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
-    LangTag { language: lang(b"clt"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"cmn"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"cmr"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cnb"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cnh"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cnk"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cnl"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"cnp"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"cnr"), 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
-    LangTag { language: lang(b"cnt"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"cnu"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"cnw"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"co"), 	tag: ({ let Ok(value) = Tag::new(b"COS "); value }) },
-    LangTag { language: lang(b"coa"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"cob"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-
-
-    LangTag { language: lang(b"coq"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"cpa"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"cpe"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"cpf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"cpi"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"cpx"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"cqd"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"cqu"), 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
-    LangTag { language: lang(b"cqu"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"cr"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"crh"), 	tag: ({ let Ok(value) = Tag::new(b"CRT "); value }) },
-    LangTag { language: lang(b"cri"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"crj"), 	tag: ({ let Ok(value) = Tag::new(b"ECR "); value }) },
-    LangTag { language: lang(b"crj"), 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
-    LangTag { language: lang(b"crj"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"crk"), 	tag: ({ let Ok(value) = Tag::new(b"WCR "); value }) },
-    LangTag { language: lang(b"crk"), 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
-    LangTag { language: lang(b"crk"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"crl"), 	tag: ({ let Ok(value) = Tag::new(b"ECR "); value }) },
-    LangTag { language: lang(b"crl"), 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
-    LangTag { language: lang(b"crl"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"crm"), 	tag: ({ let Ok(value) = Tag::new(b"MCR "); value }) },
-    LangTag { language: lang(b"crm"), 	tag: ({ let Ok(value) = Tag::new(b"LCR "); value }) },
-    LangTag { language: lang(b"crm"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"crp"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"crr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"crs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"crt"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"crx"), 	tag: ({ let Ok(value) = Tag::new(b"CRR "); value }) },
-    LangTag { language: lang(b"crx"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"cs"), 	tag: ({ let Ok(value) = Tag::new(b"CSY "); value }) },
-    LangTag { language: lang(b"csa"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-
-    LangTag { language: lang(b"csh"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"csj"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"csl"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"cso"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"csp"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"csv"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"csw"), 	tag: ({ let Ok(value) = Tag::new(b"NCR "); value }) },
-    LangTag { language: lang(b"csw"), 	tag: ({ let Ok(value) = Tag::new(b"NHC "); value }) },
-    LangTag { language: lang(b"csw"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"csy"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"ctc"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"ctd"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"cte"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-
-    LangTag { language: lang(b"cth"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"ctl"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-
-    LangTag { language: lang(b"cts"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-
-    LangTag { language: lang(b"ctu"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"cu"), 	tag: ({ let Ok(value) = Tag::new(b"CSL "); value }) },
-    LangTag { language: lang(b"cuc"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-
-    LangTag { language: lang(b"cv"), 	tag: ({ let Ok(value) = Tag::new(b"CHU "); value }) },
-    LangTag { language: lang(b"cvn"), 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
-    LangTag { language: lang(b"cwd"), 	tag: ({ let Ok(value) = Tag::new(b"DCR "); value }) },
-    LangTag { language: lang(b"cwd"), 	tag: ({ let Ok(value) = Tag::new(b"TCR "); value }) },
-    LangTag { language: lang(b"cwd"), 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
-    LangTag { language: lang(b"cy"), 	tag: ({ let Ok(value) = Tag::new(b"WEL "); value }) },
-    LangTag { language: lang(b"czh"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"czo"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"czt"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"da"), 	tag: ({ let Ok(value) = Tag::new(b"DAN "); value }) },
-
-    LangTag { language: lang(b"dao"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"dap"), 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
-
-
-    LangTag { language: lang(b"dcr"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"de"), 	tag: ({ let Ok(value) = Tag::new(b"DEU "); value }) },
-    LangTag { language: lang(b"den"), 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
-    LangTag { language: lang(b"den"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"dep"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"dgo"), 	tag: ({ let Ok(value) = Tag::new(b"DGO "); value }) },
-    LangTag { language: lang(b"dgo"), 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
-    LangTag { language: lang(b"dgr"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"dhd"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-
-    LangTag { language: lang(b"dhv"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"dib"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"dik"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"din"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"dip"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"diq"), 	tag: ({ let Ok(value) = Tag::new(b"DIQ "); value }) },
-    LangTag { language: lang(b"diq"), 	tag: ({ let Ok(value) = Tag::new(b"ZZA "); value }) },
-    LangTag { language: lang(b"diw"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"dje"), 	tag: ({ let Ok(value) = Tag::new(b"DJR "); value }) },
-    LangTag { language: lang(b"djk"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"djr"), 	tag: ({ let Ok(value) = Tag::new(b"DJR0"); value }) },
-    LangTag { language: lang(b"dks"), 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
-    LangTag { language: lang(b"dng"), 	tag: ({ let Ok(value) = Tag::new(b"DUN "); value }) },
-
-    LangTag { language: lang(b"dnk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"doi"), 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
-    LangTag { language: lang(b"drh"), 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
-    LangTag { language: lang(b"dri"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"drw"), 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
-    LangTag { language: lang(b"drw"), 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
-    LangTag { language: lang(b"dsb"), 	tag: ({ let Ok(value) = Tag::new(b"LSB "); value }) },
-    LangTag { language: lang(b"dty"), 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
-
-    LangTag { language: lang(b"dun"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"dup"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"dv"), 	tag: ({ let Ok(value) = Tag::new(b"DIV "); value }) },
-    LangTag { language: lang(b"dv"), 	tag: ({ let Ok(value) = Tag::new(b"DHV "); value }) },
-    LangTag { language: lang(b"dwk"), 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
-    LangTag { language: lang(b"dwu"), 	tag: ({ let Ok(value) = Tag::new(b"DUJ "); value }) },
-    LangTag { language: lang(b"dwy"), 	tag: ({ let Ok(value) = Tag::new(b"DUJ "); value }) },
-    LangTag { language: lang(b"dyu"), 	tag: ({ let Ok(value) = Tag::new(b"JUL "); value }) },
-    LangTag { language: lang(b"dz"), 	tag: ({ let Ok(value) = Tag::new(b"DZN "); value }) },
-    LangTag { language: lang(b"dzn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ecr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ee"), 	tag: ({ let Ok(value) = Tag::new(b"EWE "); value }) },
-
-    LangTag { language: lang(b"ekk"), 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
-    LangTag { language: lang(b"eky"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"el"), 	tag: ({ let Ok(value) = Tag::new(b"ELL "); value }) },
-    LangTag { language: lang(b"emk"), 	tag: ({ let Ok(value) = Tag::new(b"EMK "); value }) },
-    LangTag { language: lang(b"emk"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-
-    LangTag { language: lang(b"emy"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"en"), 	tag: ({ let Ok(value) = Tag::new(b"ENG "); value }) },
-    LangTag { language: lang(b"enb"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"enf"), 	tag: ({ let Ok(value) = Tag::new(b"FNE "); value }) },
-    LangTag { language: lang(b"enh"), 	tag: ({ let Ok(value) = Tag::new(b"TNE "); value }) },
-    LangTag { language: lang(b"eo"), 	tag: ({ let Ok(value) = Tag::new(b"NTO "); value }) },
-    LangTag { language: lang(b"es"), 	tag: ({ let Ok(value) = Tag::new(b"ESP "); value }) },
-    LangTag { language: lang(b"esg"), 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
-    LangTag { language: lang(b"esi"), 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
-    LangTag { language: lang(b"esk"), 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
-
-    LangTag { language: lang(b"et"), 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
-    LangTag { language: lang(b"eto"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"eu"), 	tag: ({ let Ok(value) = Tag::new(b"EUQ "); value }) },
-    LangTag { language: lang(b"euq"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"eve"), 	tag: ({ let Ok(value) = Tag::new(b"EVN "); value }) },
-    LangTag { language: lang(b"evn"), 	tag: ({ let Ok(value) = Tag::new(b"EVK "); value }) },
-    LangTag { language: lang(b"ewo"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"eyo"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"fa"), 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
-    LangTag { language: lang(b"fab"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"fan"), 	tag: ({ let Ok(value) = Tag::new(b"FAN0"); value }) },
-    LangTag { language: lang(b"fan"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"far"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"fat"), 	tag: ({ let Ok(value) = Tag::new(b"FAT "); value }) },
-    LangTag { language: lang(b"fat"), 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
-    LangTag { language: lang(b"fbl"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"ff"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"ffm"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fi"), 	tag: ({ let Ok(value) = Tag::new(b"FIN "); value }) },
-    LangTag { language: lang(b"fil"), 	tag: ({ let Ok(value) = Tag::new(b"PIL "); value }) },
-    LangTag { language: lang(b"fj"), 	tag: ({ let Ok(value) = Tag::new(b"FJI "); value }) },
-    LangTag { language: lang(b"flm"), 	tag: ({ let Ok(value) = Tag::new(b"HAL "); value }) },
-    LangTag { language: lang(b"flm"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"fmp"), 	tag: ({ let Ok(value) = Tag::new(b"FMP "); value }) },
-    LangTag { language: lang(b"fmp"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"fng"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"fo"), 	tag: ({ let Ok(value) = Tag::new(b"FOS "); value }) },
-
-    LangTag { language: lang(b"fos"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"fpe"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"fr"), 	tag: ({ let Ok(value) = Tag::new(b"FRA "); value }) },
-
-
-    LangTag { language: lang(b"fub"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fuc"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fue"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fuf"), 	tag: ({ let Ok(value) = Tag::new(b"FTA "); value }) },
-    LangTag { language: lang(b"fuf"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fuh"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fui"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fuq"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fur"), 	tag: ({ let Ok(value) = Tag::new(b"FRL "); value }) },
-    LangTag { language: lang(b"fuv"), 	tag: ({ let Ok(value) = Tag::new(b"FUV "); value }) },
-    LangTag { language: lang(b"fuv"), 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
-    LangTag { language: lang(b"fy"), 	tag: ({ let Ok(value) = Tag::new(b"FRI "); value }) },
-    LangTag { language: lang(b"ga"), 	tag: ({ let Ok(value) = Tag::new(b"IRI "); value }) },
-    LangTag { language: lang(b"ga"), 	tag: ({ let Ok(value) = Tag::new(b"IRT "); value }) },
-    LangTag { language: lang(b"gaa"), 	tag: ({ let Ok(value) = Tag::new(b"GAD "); value }) },
-    LangTag { language: lang(b"gac"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gad"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"gae"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"gal"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"gan"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"gar"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"gaw"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"gax"), 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
-    LangTag { language: lang(b"gaz"), 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
-    LangTag { language: lang(b"gbm"), 	tag: ({ let Ok(value) = Tag::new(b"GAW "); value }) },
-    LangTag { language: lang(b"gce"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"gcf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gcl"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gcr"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gd"), 	tag: ({ let Ok(value) = Tag::new(b"GAE "); value }) },
-    LangTag { language: lang(b"gda"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-
-    LangTag { language: lang(b"ggo"), 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
-    LangTag { language: lang(b"gha"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"ghc"), 	tag: ({ let Ok(value) = Tag::new(b"IRT "); value }) },
-    LangTag { language: lang(b"ghk"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"gho"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"gib"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"gil"), 	tag: ({ let Ok(value) = Tag::new(b"GIL0"); value }) },
-    LangTag { language: lang(b"gju"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-    LangTag { language: lang(b"gkp"), 	tag: ({ let Ok(value) = Tag::new(b"GKP "); value }) },
-    LangTag { language: lang(b"gkp"), 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
-    LangTag { language: lang(b"gl"), 	tag: ({ let Ok(value) = Tag::new(b"GAL "); value }) },
-    LangTag { language: lang(b"gld"), 	tag: ({ let Ok(value) = Tag::new(b"NAN "); value }) },
-
-    LangTag { language: lang(b"gmz"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"gn"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-    LangTag { language: lang(b"gnb"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"gno"), 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
-    LangTag { language: lang(b"gnw"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-
-    LangTag { language: lang(b"gom"), 	tag: ({ let Ok(value) = Tag::new(b"KOK "); value }) },
-
-    LangTag { language: lang(b"goq"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gox"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"gpe"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gro"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"grr"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"grt"), 	tag: ({ let Ok(value) = Tag::new(b"GRO "); value }) },
-    LangTag { language: lang(b"gru"), 	tag: ({ let Ok(value) = Tag::new(b"SOG "); value }) },
-    LangTag { language: lang(b"gsw"), 	tag: ({ let Ok(value) = Tag::new(b"ALS "); value }) },
-    LangTag { language: lang(b"gu"), 	tag: ({ let Ok(value) = Tag::new(b"GUJ "); value }) },
-    LangTag { language: lang(b"gua"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-
-    LangTag { language: lang(b"gug"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-    LangTag { language: lang(b"gui"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-    LangTag { language: lang(b"guk"), 	tag: ({ let Ok(value) = Tag::new(b"GMZ "); value }) },
-    LangTag { language: lang(b"gul"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"gun"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-
-    LangTag { language: lang(b"gv"), 	tag: ({ let Ok(value) = Tag::new(b"MNX "); value }) },
-    LangTag { language: lang(b"gwi"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"gyn"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ha"), 	tag: ({ let Ok(value) = Tag::new(b"HAU "); value }) },
-    LangTag { language: lang(b"haa"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"hae"), 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
-    LangTag { language: lang(b"hai"), 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
-    LangTag { language: lang(b"hak"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"hal"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"har"), 	tag: ({ let Ok(value) = Tag::new(b"HRI "); value }) },
-
-    LangTag { language: lang(b"hax"), 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
-
-
-    LangTag { language: lang(b"hbn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"hca"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"hdn"), 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
-    LangTag { language: lang(b"he"), 	tag: ({ let Ok(value) = Tag::new(b"IWR "); value }) },
-    LangTag { language: lang(b"hea"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-
-    LangTag { language: lang(b"hi"), 	tag: ({ let Ok(value) = Tag::new(b"HIN "); value }) },
-
-    LangTag { language: lang(b"hji"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"hlt"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"hma"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmc"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmd"), 	tag: ({ let Ok(value) = Tag::new(b"HMD "); value }) },
-    LangTag { language: lang(b"hmd"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hme"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmg"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmh"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmi"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmj"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hml"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmm"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-
-    LangTag { language: lang(b"hmp"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmq"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmr"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"hms"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmw"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmy"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hmz"), 	tag: ({ let Ok(value) = Tag::new(b"HMZ "); value }) },
-    LangTag { language: lang(b"hmz"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-
-    LangTag { language: lang(b"hne"), 	tag: ({ let Ok(value) = Tag::new(b"CHH "); value }) },
-    LangTag { language: lang(b"hnj"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hnm"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"hno"), 	tag: ({ let Ok(value) = Tag::new(b"HND "); value }) },
-    LangTag { language: lang(b"ho"), 	tag: ({ let Ok(value) = Tag::new(b"HMO "); value }) },
-    LangTag { language: lang(b"ho"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"hoc"), 	tag: ({ let Ok(value) = Tag::new(b"HO  "); value }) },
-    LangTag { language: lang(b"hoi"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"hoj"), 	tag: ({ let Ok(value) = Tag::new(b"HAR "); value }) },
-    LangTag { language: lang(b"hoj"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-    LangTag { language: lang(b"hr"), 	tag: ({ let Ok(value) = Tag::new(b"HRV "); value }) },
-    LangTag { language: lang(b"hra"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"hrm"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hsb"), 	tag: ({ let Ok(value) = Tag::new(b"USB "); value }) },
-    LangTag { language: lang(b"hsn"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"ht"), 	tag: ({ let Ok(value) = Tag::new(b"HAI "); value }) },
-    LangTag { language: lang(b"ht"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"hu"), 	tag: ({ let Ok(value) = Tag::new(b"HUN "); value }) },
-    LangTag { language: lang(b"huj"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"hup"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-
-    LangTag { language: lang(b"hus"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"hwc"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"hy"), 	tag: ({ let Ok(value) = Tag::new(b"HYE0"); value }) },
-    LangTag { language: lang(b"hy"), 	tag: ({ let Ok(value) = Tag::new(b"HYE "); value }) },
-    LangTag { language: lang(b"hyw"), 	tag: ({ let Ok(value) = Tag::new(b"HYE "); value }) },
-    LangTag { language: lang(b"hz"), 	tag: ({ let Ok(value) = Tag::new(b"HER "); value }) },
-    LangTag { language: lang(b"ia"), 	tag: ({ let Ok(value) = Tag::new(b"INA "); value }) },
-
-
-    LangTag { language: lang(b"iby"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"icr"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"id"), 	tag: ({ let Ok(value) = Tag::new(b"IND "); value }) },
-    LangTag { language: lang(b"id"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"ida"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"idb"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ie"), 	tag: ({ let Ok(value) = Tag::new(b"ILE "); value }) },
-    LangTag { language: lang(b"ig"), 	tag: ({ let Ok(value) = Tag::new(b"IBO "); value }) },
-    LangTag { language: lang(b"igb"), 	tag: ({ let Ok(value) = Tag::new(b"EBI "); value }) },
-    LangTag { language: lang(b"ihb"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ii"), 	tag: ({ let Ok(value) = Tag::new(b"YIM "); value }) },
-    LangTag { language: lang(b"ijc"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"ije"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"ijn"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-
-    LangTag { language: lang(b"ijs"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"ik"), 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
-    LangTag { language: lang(b"ike"), 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
-    LangTag { language: lang(b"ike"), 	tag: ({ let Ok(value) = Tag::new(b"INUK"); value }) },
-    LangTag { language: lang(b"ikt"), 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
-
-    LangTag { language: lang(b"in"), 	tag: ({ let Ok(value) = Tag::new(b"IND "); value }) },
-    LangTag { language: lang(b"in"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"ing"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"inh"), 	tag: ({ let Ok(value) = Tag::new(b"ING "); value }) },
-    LangTag { language: lang(b"io"), 	tag: ({ let Ok(value) = Tag::new(b"IDO "); value }) },
-    LangTag { language: lang(b"iri"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"is"), 	tag: ({ let Ok(value) = Tag::new(b"ISL "); value }) },
-    LangTag { language: lang(b"ism"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"it"), 	tag: ({ let Ok(value) = Tag::new(b"ITA "); value }) },
-    LangTag { language: lang(b"itz"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"iu"), 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
-    LangTag { language: lang(b"iu"), 	tag: ({ let Ok(value) = Tag::new(b"INUK"); value }) },
-    LangTag { language: lang(b"iw"), 	tag: ({ let Ok(value) = Tag::new(b"IWR "); value }) },
-    LangTag { language: lang(b"ixl"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"ja"), 	tag: ({ let Ok(value) = Tag::new(b"JAN "); value }) },
-    LangTag { language: lang(b"jac"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"jak"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"jam"), 	tag: ({ let Ok(value) = Tag::new(b"JAM "); value }) },
-    LangTag { language: lang(b"jam"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"jan"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"jax"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"jbe"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"jbn"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-
-
-
-    LangTag { language: lang(b"jgo"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"ji"), 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
-    LangTag { language: lang(b"jii"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"jkm"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"jkp"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"jud"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"jul"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"jv"), 	tag: ({ let Ok(value) = Tag::new(b"JAV "); value }) },
-    LangTag { language: lang(b"jvd"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"jw"), 	tag: ({ let Ok(value) = Tag::new(b"JAV "); value }) },
-    LangTag { language: lang(b"ka"), 	tag: ({ let Ok(value) = Tag::new(b"KAT "); value }) },
-    LangTag { language: lang(b"kaa"), 	tag: ({ let Ok(value) = Tag::new(b"KRK "); value }) },
-    LangTag { language: lang(b"kab"), 	tag: ({ let Ok(value) = Tag::new(b"KAB0"); value }) },
-    LangTag { language: lang(b"kab"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"kac"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kam"), 	tag: ({ let Ok(value) = Tag::new(b"KMB "); value }) },
-    LangTag { language: lang(b"kar"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-
-
-    LangTag { language: lang(b"kbd"), 	tag: ({ let Ok(value) = Tag::new(b"KAB "); value }) },
-    LangTag { language: lang(b"kby"), 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
-    LangTag { language: lang(b"kca"), 	tag: ({ let Ok(value) = Tag::new(b"KHK "); value }) },
-    LangTag { language: lang(b"kca"), 	tag: ({ let Ok(value) = Tag::new(b"KHS "); value }) },
-    LangTag { language: lang(b"kca"), 	tag: ({ let Ok(value) = Tag::new(b"KHV "); value }) },
-    LangTag { language: lang(b"kcn"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"kdr"), 	tag: ({ let Ok(value) = Tag::new(b"KRM "); value }) },
-    LangTag { language: lang(b"kdt"), 	tag: ({ let Ok(value) = Tag::new(b"KUY "); value }) },
-    LangTag { language: lang(b"kea"), 	tag: ({ let Ok(value) = Tag::new(b"KEA "); value }) },
-    LangTag { language: lang(b"kea"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"keb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kek"), 	tag: ({ let Ok(value) = Tag::new(b"KEK "); value }) },
-    LangTag { language: lang(b"kek"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"kex"), 	tag: ({ let Ok(value) = Tag::new(b"KKN "); value }) },
-    LangTag { language: lang(b"kfa"), 	tag: ({ let Ok(value) = Tag::new(b"KOD "); value }) },
-    LangTag { language: lang(b"kfr"), 	tag: ({ let Ok(value) = Tag::new(b"KAC "); value }) },
-    LangTag { language: lang(b"kfx"), 	tag: ({ let Ok(value) = Tag::new(b"KUL "); value }) },
-    LangTag { language: lang(b"kfy"), 	tag: ({ let Ok(value) = Tag::new(b"KMN "); value }) },
-    LangTag { language: lang(b"kg"), 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
-    LangTag { language: lang(b"kge"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"kha"), 	tag: ({ let Ok(value) = Tag::new(b"KSI "); value }) },
-    LangTag { language: lang(b"khb"), 	tag: ({ let Ok(value) = Tag::new(b"XBD "); value }) },
-    LangTag { language: lang(b"khk"), 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
-    LangTag { language: lang(b"khn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"khs"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kht"), 	tag: ({ let Ok(value) = Tag::new(b"KHT "); value }) },
-    LangTag { language: lang(b"kht"), 	tag: ({ let Ok(value) = Tag::new(b"KHN "); value }) },
-    LangTag { language: lang(b"khv"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"ki"), 	tag: ({ let Ok(value) = Tag::new(b"KIK "); value }) },
-    LangTag { language: lang(b"kis"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kiu"), 	tag: ({ let Ok(value) = Tag::new(b"KIU "); value }) },
-    LangTag { language: lang(b"kiu"), 	tag: ({ let Ok(value) = Tag::new(b"ZZA "); value }) },
-    LangTag { language: lang(b"kj"), 	tag: ({ let Ok(value) = Tag::new(b"KUA "); value }) },
-    LangTag { language: lang(b"kjb"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-
-    LangTag { language: lang(b"kjh"), 	tag: ({ let Ok(value) = Tag::new(b"KHA "); value }) },
-
-    LangTag { language: lang(b"kjp"), 	tag: ({ let Ok(value) = Tag::new(b"KJP "); value }) },
-    LangTag { language: lang(b"kjp"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kjt"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-
-    LangTag { language: lang(b"kk"), 	tag: ({ let Ok(value) = Tag::new(b"KAZ "); value }) },
-    LangTag { language: lang(b"kkn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kkz"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"kl"), 	tag: ({ let Ok(value) = Tag::new(b"GRN "); value }) },
-    LangTag { language: lang(b"klm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kln"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"km"), 	tag: ({ let Ok(value) = Tag::new(b"KHM "); value }) },
-    LangTag { language: lang(b"kmb"), 	tag: ({ let Ok(value) = Tag::new(b"MBN "); value }) },
-
-    LangTag { language: lang(b"kmn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kmo"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kmr"), 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
-    LangTag { language: lang(b"kms"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kmv"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"kmw"), 	tag: ({ let Ok(value) = Tag::new(b"KMO "); value }) },
-
-    LangTag { language: lang(b"kn"), 	tag: ({ let Ok(value) = Tag::new(b"KAN "); value }) },
-    LangTag { language: lang(b"knc"), 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
-    LangTag { language: lang(b"kng"), 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
-    LangTag { language: lang(b"knj"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"knn"), 	tag: ({ let Ok(value) = Tag::new(b"KOK "); value }) },
-    LangTag { language: lang(b"knr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ko"), 	tag: ({ let Ok(value) = Tag::new(b"KOR "); value }) },
-    LangTag { language: lang(b"ko"), 	tag: ({ let Ok(value) = Tag::new(b"KOH "); value }) },
-    LangTag { language: lang(b"kod"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"koh"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"koi"), 	tag: ({ let Ok(value) = Tag::new(b"KOP "); value }) },
-    LangTag { language: lang(b"koi"), 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
-
-    LangTag { language: lang(b"kop"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"koy"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"koz"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kpe"), 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
-    LangTag { language: lang(b"kpl"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kpp"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kpv"), 	tag: ({ let Ok(value) = Tag::new(b"KOZ "); value }) },
-    LangTag { language: lang(b"kpv"), 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
-    LangTag { language: lang(b"kpy"), 	tag: ({ let Ok(value) = Tag::new(b"KYK "); value }) },
-    LangTag { language: lang(b"kqs"), 	tag: ({ let Ok(value) = Tag::new(b"KIS "); value }) },
-    LangTag { language: lang(b"kqy"), 	tag: ({ let Ok(value) = Tag::new(b"KRT "); value }) },
-    LangTag { language: lang(b"kr"), 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
-    LangTag { language: lang(b"krc"), 	tag: ({ let Ok(value) = Tag::new(b"KAR "); value }) },
-    LangTag { language: lang(b"krc"), 	tag: ({ let Ok(value) = Tag::new(b"BAL "); value }) },
-    LangTag { language: lang(b"kri"), 	tag: ({ let Ok(value) = Tag::new(b"KRI "); value }) },
-    LangTag { language: lang(b"kri"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"krk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"krm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"krn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"krt"), 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
-    LangTag { language: lang(b"kru"), 	tag: ({ let Ok(value) = Tag::new(b"KUU "); value }) },
-    LangTag { language: lang(b"ks"), 	tag: ({ let Ok(value) = Tag::new(b"KSH "); value }) },
-    LangTag { language: lang(b"ksh"), 	tag: ({ let Ok(value) = Tag::new(b"KSH0"); value }) },
-    LangTag { language: lang(b"ksi"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ksm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kss"), 	tag: ({ let Ok(value) = Tag::new(b"KIS "); value }) },
-
-    LangTag { language: lang(b"ksw"), 	tag: ({ let Ok(value) = Tag::new(b"KSW "); value }) },
-    LangTag { language: lang(b"ksw"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"ktb"), 	tag: ({ let Ok(value) = Tag::new(b"KEB "); value }) },
-    LangTag { language: lang(b"ktu"), 	tag: ({ let Ok(value) = Tag::new(b"KON "); value }) },
-    LangTag { language: lang(b"ktw"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"ku"), 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
-    LangTag { language: lang(b"kui"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kul"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"kuu"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"kuw"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"kuy"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kv"), 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
-    LangTag { language: lang(b"kvb"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"kvl"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kvq"), 	tag: ({ let Ok(value) = Tag::new(b"KVQ "); value }) },
-    LangTag { language: lang(b"kvq"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kvr"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"kvt"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kvu"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kvy"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kw"), 	tag: ({ let Ok(value) = Tag::new(b"COR "); value }) },
-
-    LangTag { language: lang(b"kww"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"kwy"), 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
-    LangTag { language: lang(b"kxc"), 	tag: ({ let Ok(value) = Tag::new(b"KMS "); value }) },
-    LangTag { language: lang(b"kxd"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"kxf"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kxk"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"kxl"), 	tag: ({ let Ok(value) = Tag::new(b"KUU "); value }) },
-    LangTag { language: lang(b"kxu"), 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
-    LangTag { language: lang(b"ky"), 	tag: ({ let Ok(value) = Tag::new(b"KIR "); value }) },
-    LangTag { language: lang(b"kyk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"kyu"), 	tag: ({ let Ok(value) = Tag::new(b"KYU "); value }) },
-    LangTag { language: lang(b"kyu"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"la"), 	tag: ({ let Ok(value) = Tag::new(b"LAT "); value }) },
-    LangTag { language: lang(b"lac"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"lad"), 	tag: ({ let Ok(value) = Tag::new(b"JUD "); value }) },
-    LangTag { language: lang(b"lah"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lak"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lam"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"laz"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lb"), 	tag: ({ let Ok(value) = Tag::new(b"LTZ "); value }) },
-    LangTag { language: lang(b"lbe"), 	tag: ({ let Ok(value) = Tag::new(b"LAK "); value }) },
-    LangTag { language: lang(b"lbj"), 	tag: ({ let Ok(value) = Tag::new(b"LDK "); value }) },
-    LangTag { language: lang(b"lbl"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"lce"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"lcf"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"ldi"), 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
-    LangTag { language: lang(b"ldk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-
-    LangTag { language: lang(b"lg"), 	tag: ({ let Ok(value) = Tag::new(b"LUG "); value }) },
-    LangTag { language: lang(b"li"), 	tag: ({ let Ok(value) = Tag::new(b"LIM "); value }) },
-    LangTag { language: lang(b"lif"), 	tag: ({ let Ok(value) = Tag::new(b"LMB "); value }) },
-
-    LangTag { language: lang(b"lir"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-
-    LangTag { language: lang(b"liw"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"liy"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-
-    LangTag { language: lang(b"lkb"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-
-    LangTag { language: lang(b"lko"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lks"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lld"), 	tag: ({ let Ok(value) = Tag::new(b"LAD "); value }) },
-    LangTag { language: lang(b"lma"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lmb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lmn"), 	tag: ({ let Ok(value) = Tag::new(b"LAM "); value }) },
-
-    LangTag { language: lang(b"lmw"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ln"), 	tag: ({ let Ok(value) = Tag::new(b"LIN "); value }) },
-    LangTag { language: lang(b"lna"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"lnl"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"lo"), 	tag: ({ let Ok(value) = Tag::new(b"LAO "); value }) },
-
-    LangTag { language: lang(b"lou"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-
-    LangTag { language: lang(b"lri"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lrm"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lrt"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"lsb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lsm"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lt"), 	tag: ({ let Ok(value) = Tag::new(b"LTH "); value }) },
-    LangTag { language: lang(b"ltg"), 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
-    LangTag { language: lang(b"lth"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lto"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lts"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lu"), 	tag: ({ let Ok(value) = Tag::new(b"LUB "); value }) },
-
-    LangTag { language: lang(b"luh"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-
-    LangTag { language: lang(b"lus"), 	tag: ({ let Ok(value) = Tag::new(b"MIZ "); value }) },
-    LangTag { language: lang(b"lus"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"luy"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"luz"), 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
-    LangTag { language: lang(b"lv"), 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
-    LangTag { language: lang(b"lvi"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"lvs"), 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
-    LangTag { language: lang(b"lwg"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"lzh"), 	tag: ({ let Ok(value) = Tag::new(b"ZHT "); value }) },
-    LangTag { language: lang(b"lzz"), 	tag: ({ let Ok(value) = Tag::new(b"LAZ "); value }) },
-
-
-    LangTag { language: lang(b"mai"), 	tag: ({ let Ok(value) = Tag::new(b"MTH "); value }) },
-    LangTag { language: lang(b"maj"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mak"), 	tag: ({ let Ok(value) = Tag::new(b"MKR "); value }) },
-    LangTag { language: lang(b"mam"), 	tag: ({ let Ok(value) = Tag::new(b"MAM "); value }) },
-    LangTag { language: lang(b"mam"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"man"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-    LangTag { language: lang(b"map"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"maw"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"max"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"max"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mbf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mbn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"mch"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mcm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mcr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mct"), 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
-    LangTag { language: lang(b"mde"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mdf"), 	tag: ({ let Ok(value) = Tag::new(b"MOK "); value }) },
-
-    LangTag { language: lang(b"mdy"), 	tag: ({ let Ok(value) = Tag::new(b"MLE "); value }) },
-    LangTag { language: lang(b"men"), 	tag: ({ let Ok(value) = Tag::new(b"MDE "); value }) },
-    LangTag { language: lang(b"meo"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-
-
-    LangTag { language: lang(b"mfa"), 	tag: ({ let Ok(value) = Tag::new(b"MFA "); value }) },
-    LangTag { language: lang(b"mfa"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"mfb"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"mfe"), 	tag: ({ let Ok(value) = Tag::new(b"MFE "); value }) },
-    LangTag { language: lang(b"mfe"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mfp"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mg"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"mga"), 	tag: ({ let Ok(value) = Tag::new(b"SGA "); value }) },
-    LangTag { language: lang(b"mh"), 	tag: ({ let Ok(value) = Tag::new(b"MAH "); value }) },
-    LangTag { language: lang(b"mhc"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"mhr"), 	tag: ({ let Ok(value) = Tag::new(b"LMA "); value }) },
-    LangTag { language: lang(b"mhv"), 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
-    LangTag { language: lang(b"mi"), 	tag: ({ let Ok(value) = Tag::new(b"MRI "); value }) },
-    LangTag { language: lang(b"min"), 	tag: ({ let Ok(value) = Tag::new(b"MIN "); value }) },
-    LangTag { language: lang(b"min"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"miz"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mk"), 	tag: ({ let Ok(value) = Tag::new(b"MKD "); value }) },
-    LangTag { language: lang(b"mkn"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mkr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mku"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-
-    LangTag { language: lang(b"ml"), 	tag: ({ let Ok(value) = Tag::new(b"MAL "); value }) },
-    LangTag { language: lang(b"ml"), 	tag: ({ let Ok(value) = Tag::new(b"MLR "); value }) },
-    LangTag { language: lang(b"mle"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mln"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mlq"), 	tag: ({ let Ok(value) = Tag::new(b"MLN "); value }) },
-    LangTag { language: lang(b"mlq"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-    LangTag { language: lang(b"mlr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mmr"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"mn"), 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
-    LangTag { language: lang(b"mnc"), 	tag: ({ let Ok(value) = Tag::new(b"MCH "); value }) },
-    LangTag { language: lang(b"mnd"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mng"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mnh"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-
-    LangTag { language: lang(b"mnk"), 	tag: ({ let Ok(value) = Tag::new(b"MND "); value }) },
-    LangTag { language: lang(b"mnk"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-    LangTag { language: lang(b"mnp"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"mns"), 	tag: ({ let Ok(value) = Tag::new(b"MAN "); value }) },
-    LangTag { language: lang(b"mnw"), 	tag: ({ let Ok(value) = Tag::new(b"MON "); value }) },
-    LangTag { language: lang(b"mnw"), 	tag: ({ let Ok(value) = Tag::new(b"MONT"); value }) },
-    LangTag { language: lang(b"mnx"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mo"), 	tag: ({ let Ok(value) = Tag::new(b"MOL "); value }) },
-    LangTag { language: lang(b"mo"), 	tag: ({ let Ok(value) = Tag::new(b"ROM "); value }) },
-    LangTag { language: lang(b"mod"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"mok"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mop"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"mor"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"mpe"), 	tag: ({ let Ok(value) = Tag::new(b"MAJ "); value }) },
-    LangTag { language: lang(b"mqg"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"mr"), 	tag: ({ let Ok(value) = Tag::new(b"MAR "); value }) },
-    LangTag { language: lang(b"mrh"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"mrj"), 	tag: ({ let Ok(value) = Tag::new(b"HMA "); value }) },
-    LangTag { language: lang(b"ms"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"msc"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-    LangTag { language: lang(b"msh"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"msi"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"msi"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mt"), 	tag: ({ let Ok(value) = Tag::new(b"MTS "); value }) },
-    LangTag { language: lang(b"mth"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mtr"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-    LangTag { language: lang(b"mts"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mud"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"mui"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"mun"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"mup"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-    LangTag { language: lang(b"muq"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-
-    LangTag { language: lang(b"mvb"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"mve"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-    LangTag { language: lang(b"mvf"), 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
-    LangTag { language: lang(b"mwk"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-
-    LangTag { language: lang(b"mwq"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"mwr"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-    LangTag { language: lang(b"mww"), 	tag: ({ let Ok(value) = Tag::new(b"MWW "); value }) },
-    LangTag { language: lang(b"mww"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"my"), 	tag: ({ let Ok(value) = Tag::new(b"BRM "); value }) },
-    LangTag { language: lang(b"mym"), 	tag: ({ let Ok(value) = Tag::new(b"MEN "); value }) },
-
-    LangTag { language: lang(b"myq"), 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
-    LangTag { language: lang(b"myv"), 	tag: ({ let Ok(value) = Tag::new(b"ERZ "); value }) },
-    LangTag { language: lang(b"mzb"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-
-    LangTag { language: lang(b"mzs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"na"), 	tag: ({ let Ok(value) = Tag::new(b"NAU "); value }) },
-    LangTag { language: lang(b"nag"), 	tag: ({ let Ok(value) = Tag::new(b"NAG "); value }) },
-    LangTag { language: lang(b"nag"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"nan"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-
-    LangTag { language: lang(b"nas"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"naz"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nb"), 	tag: ({ let Ok(value) = Tag::new(b"NOR "); value }) },
-    LangTag { language: lang(b"nch"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nci"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"ncj"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"ncl"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"ncr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ncx"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nd"), 	tag: ({ let Ok(value) = Tag::new(b"NDB "); value }) },
-    LangTag { language: lang(b"ndb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"ndg"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"ne"), 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
-    LangTag { language: lang(b"nef"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"ng"), 	tag: ({ let Ok(value) = Tag::new(b"NDG "); value }) },
-
-    LangTag { language: lang(b"ngl"), 	tag: ({ let Ok(value) = Tag::new(b"LMW "); value }) },
-    LangTag { language: lang(b"ngm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ngo"), 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
-    LangTag { language: lang(b"ngr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ngu"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhc"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhd"), 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
-    LangTag { language: lang(b"nhe"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhg"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhi"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhk"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhm"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhn"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhp"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhq"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nht"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhv"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhw"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhx"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhy"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nhz"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"niq"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"nis"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"niv"), 	tag: ({ let Ok(value) = Tag::new(b"GIL "); value }) },
-    LangTag { language: lang(b"njt"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"njz"), 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
-    LangTag { language: lang(b"nko"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"nkx"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"nl"), 	tag: ({ let Ok(value) = Tag::new(b"NLD "); value }) },
-    LangTag { language: lang(b"nla"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"nle"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-    LangTag { language: lang(b"nln"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nlv"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nn"), 	tag: ({ let Ok(value) = Tag::new(b"NYN "); value }) },
-    LangTag { language: lang(b"nnh"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"nnz"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"no"), 	tag: ({ let Ok(value) = Tag::new(b"NOR "); value }) },
-    LangTag { language: lang(b"nod"), 	tag: ({ let Ok(value) = Tag::new(b"NTA "); value }) },
-
-
-
-
-    LangTag { language: lang(b"npi"), 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
-    LangTag { language: lang(b"npl"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nqo"), 	tag: ({ let Ok(value) = Tag::new(b"NKO "); value }) },
-    LangTag { language: lang(b"nr"), 	tag: ({ let Ok(value) = Tag::new(b"NDB "); value }) },
-    LangTag { language: lang(b"nsk"), 	tag: ({ let Ok(value) = Tag::new(b"NAS "); value }) },
-    LangTag { language: lang(b"nsm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"nsu"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nto"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"nue"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-
-    LangTag { language: lang(b"nuu"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"nuz"), 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
-    LangTag { language: lang(b"nv"), 	tag: ({ let Ok(value) = Tag::new(b"NAV "); value }) },
-    LangTag { language: lang(b"nv"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"nwe"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"ny"), 	tag: ({ let Ok(value) = Tag::new(b"CHI "); value }) },
-    LangTag { language: lang(b"nyd"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-
-    LangTag { language: lang(b"nyn"), 	tag: ({ let Ok(value) = Tag::new(b"NKL "); value }) },
-
-    LangTag { language: lang(b"oc"), 	tag: ({ let Ok(value) = Tag::new(b"OCI "); value }) },
-    LangTag { language: lang(b"oj"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-
-    LangTag { language: lang(b"ojc"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-    LangTag { language: lang(b"ojg"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-    LangTag { language: lang(b"ojs"), 	tag: ({ let Ok(value) = Tag::new(b"OCR "); value }) },
-    LangTag { language: lang(b"ojs"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-    LangTag { language: lang(b"ojw"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-    LangTag { language: lang(b"okd"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"oki"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"okm"), 	tag: ({ let Ok(value) = Tag::new(b"KOH "); value }) },
-    LangTag { language: lang(b"okr"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"om"), 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
-
-
-    LangTag { language: lang(b"onx"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"oor"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"or"), 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
-    LangTag { language: lang(b"orc"), 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
-    LangTag { language: lang(b"orn"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"oro"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"orr"), 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
-    LangTag { language: lang(b"ors"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"ory"), 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
-    LangTag { language: lang(b"os"), 	tag: ({ let Ok(value) = Tag::new(b"OSS "); value }) },
-    LangTag { language: lang(b"otw"), 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
-    LangTag { language: lang(b"oua"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"pa"), 	tag: ({ let Ok(value) = Tag::new(b"PAN "); value }) },
-    LangTag { language: lang(b"paa"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"pal"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"pap"), 	tag: ({ let Ok(value) = Tag::new(b"PAP0"); value }) },
-    LangTag { language: lang(b"pap"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"pas"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"pbt"), 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
-    LangTag { language: lang(b"pbu"), 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
-
-
-    LangTag { language: lang(b"pce"), 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
-    LangTag { language: lang(b"pck"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"pcm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"pdu"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"pea"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"pel"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"pes"), 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
-    LangTag { language: lang(b"pey"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"pga"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"pga"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"pi"), 	tag: ({ let Ok(value) = Tag::new(b"PAL "); value }) },
-    LangTag { language: lang(b"pih"), 	tag: ({ let Ok(value) = Tag::new(b"PIH "); value }) },
-    LangTag { language: lang(b"pih"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"pil"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"pis"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"pkh"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"pko"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"pl"), 	tag: ({ let Ok(value) = Tag::new(b"PLK "); value }) },
-    LangTag { language: lang(b"plg"), 	tag: ({ let Ok(value) = Tag::new(b"PLG0"); value }) },
-    LangTag { language: lang(b"plk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"pll"), 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
-    LangTag { language: lang(b"pln"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"plp"), 	tag: ({ let Ok(value) = Tag::new(b"PAP "); value }) },
-    LangTag { language: lang(b"plt"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"pml"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"pmy"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"poc"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"poh"), 	tag: ({ let Ok(value) = Tag::new(b"POH "); value }) },
-    LangTag { language: lang(b"poh"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-
-    LangTag { language: lang(b"pov"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ppa"), 	tag: ({ let Ok(value) = Tag::new(b"BAG "); value }) },
-    LangTag { language: lang(b"pre"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"prp"), 	tag: ({ let Ok(value) = Tag::new(b"GUJ "); value }) },
-    LangTag { language: lang(b"prs"), 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
-    LangTag { language: lang(b"prs"), 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
-    LangTag { language: lang(b"ps"), 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
-    LangTag { language: lang(b"pse"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"pst"), 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
-    LangTag { language: lang(b"pt"), 	tag: ({ let Ok(value) = Tag::new(b"PTG "); value }) },
-    LangTag { language: lang(b"pub"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"puz"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"pwo"), 	tag: ({ let Ok(value) = Tag::new(b"PWO "); value }) },
-    LangTag { language: lang(b"pwo"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"pww"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"qu"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qub"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qub"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quc"), 	tag: ({ let Ok(value) = Tag::new(b"QUC "); value }) },
-    LangTag { language: lang(b"quc"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"qud"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qud"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quf"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qug"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qug"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quh"), 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
-    LangTag { language: lang(b"quh"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quk"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qul"), 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
-    LangTag { language: lang(b"qul"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qum"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"qup"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qup"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qur"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qur"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qus"), 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
-    LangTag { language: lang(b"qus"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quv"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"quw"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"quw"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qux"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qux"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"quy"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-
-    LangTag { language: lang(b"qva"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qva"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvc"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qve"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvh"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvh"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvi"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qvi"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvj"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qvj"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvl"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvl"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvm"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvm"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvn"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvn"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvo"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qvo"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvp"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvp"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvs"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvw"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qvw"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qvz"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qvz"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qwa"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qwa"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qwc"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qwh"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qwh"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qws"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qws"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qwt"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"qxa"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxa"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxc"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxc"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxh"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxh"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxl"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qxl"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxn"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxn"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxo"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxo"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxp"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxr"), 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
-    LangTag { language: lang(b"qxr"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxt"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxt"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxu"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"qxw"), 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
-    LangTag { language: lang(b"qxw"), 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
-    LangTag { language: lang(b"rag"), 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
-
-    LangTag { language: lang(b"ral"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"rbb"), 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
-    LangTag { language: lang(b"rbl"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-    LangTag { language: lang(b"rcf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-
-
-    LangTag { language: lang(b"rif"), 	tag: ({ let Ok(value) = Tag::new(b"RIF "); value }) },
-    LangTag { language: lang(b"rif"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-
-    LangTag { language: lang(b"rki"), 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
-
-    LangTag { language: lang(b"rm"), 	tag: ({ let Ok(value) = Tag::new(b"RMS "); value }) },
-    LangTag { language: lang(b"rmc"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rmf"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rml"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rmn"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rmo"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rms"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"rmw"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rmy"), 	tag: ({ let Ok(value) = Tag::new(b"RMY "); value }) },
-    LangTag { language: lang(b"rmy"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rmz"), 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
-    LangTag { language: lang(b"rn"), 	tag: ({ let Ok(value) = Tag::new(b"RUN "); value }) },
-    LangTag { language: lang(b"ro"), 	tag: ({ let Ok(value) = Tag::new(b"ROM "); value }) },
-    LangTag { language: lang(b"rom"), 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
-    LangTag { language: lang(b"rop"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"rtc"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"ru"), 	tag: ({ let Ok(value) = Tag::new(b"RUS "); value }) },
-    LangTag { language: lang(b"rue"), 	tag: ({ let Ok(value) = Tag::new(b"RSY "); value }) },
-
-    LangTag { language: lang(b"rw"), 	tag: ({ let Ok(value) = Tag::new(b"RUA "); value }) },
-    LangTag { language: lang(b"rwr"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-    LangTag { language: lang(b"sa"), 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
-    LangTag { language: lang(b"sad"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sah"), 	tag: ({ let Ok(value) = Tag::new(b"YAK "); value }) },
-    LangTag { language: lang(b"sam"), 	tag: ({ let Ok(value) = Tag::new(b"PAA "); value }) },
-
-
-    LangTag { language: lang(b"say"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sc"), 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
-    LangTag { language: lang(b"scf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"sch"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"sci"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"sck"), 	tag: ({ let Ok(value) = Tag::new(b"SAD "); value }) },
-
-
-    LangTag { language: lang(b"scs"), 	tag: ({ let Ok(value) = Tag::new(b"SCS "); value }) },
-    LangTag { language: lang(b"scs"), 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
-    LangTag { language: lang(b"scs"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"sd"), 	tag: ({ let Ok(value) = Tag::new(b"SND "); value }) },
-    LangTag { language: lang(b"sdc"), 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
-    LangTag { language: lang(b"sdh"), 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
-    LangTag { language: lang(b"sdn"), 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
-    LangTag { language: lang(b"sds"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"se"), 	tag: ({ let Ok(value) = Tag::new(b"NSM "); value }) },
-
-    LangTag { language: lang(b"seh"), 	tag: ({ let Ok(value) = Tag::new(b"SNA "); value }) },
-    LangTag { language: lang(b"sek"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-
-    LangTag { language: lang(b"sez"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"sfm"), 	tag: ({ let Ok(value) = Tag::new(b"SFM "); value }) },
-    LangTag { language: lang(b"sfm"), 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
-    LangTag { language: lang(b"sg"), 	tag: ({ let Ok(value) = Tag::new(b"SGO "); value }) },
-
-    LangTag { language: lang(b"sgc"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"sgo"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"sgw"), 	tag: ({ let Ok(value) = Tag::new(b"CHG "); value }) },
-    LangTag { language: lang(b"sh"), 	tag: ({ let Ok(value) = Tag::new(b"BOS "); value }) },
-    LangTag { language: lang(b"sh"), 	tag: ({ let Ok(value) = Tag::new(b"HRV "); value }) },
-    LangTag { language: lang(b"sh"), 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
-    LangTag { language: lang(b"shi"), 	tag: ({ let Ok(value) = Tag::new(b"SHI "); value }) },
-    LangTag { language: lang(b"shi"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"shl"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"shu"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"shy"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"si"), 	tag: ({ let Ok(value) = Tag::new(b"SNH "); value }) },
-    LangTag { language: lang(b"sib"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"sig"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"siz"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-
-    LangTag { language: lang(b"sjc"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"sjd"), 	tag: ({ let Ok(value) = Tag::new(b"KSM "); value }) },
-
-    LangTag { language: lang(b"sjo"), 	tag: ({ let Ok(value) = Tag::new(b"SIB "); value }) },
-    LangTag { language: lang(b"sjs"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-
-    LangTag { language: lang(b"sk"), 	tag: ({ let Ok(value) = Tag::new(b"SKY "); value }) },
-    LangTag { language: lang(b"skg"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"skr"), 	tag: ({ let Ok(value) = Tag::new(b"SRK "); value }) },
-    LangTag { language: lang(b"sks"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"skw"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"sky"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sl"), 	tag: ({ let Ok(value) = Tag::new(b"SLV "); value }) },
-    LangTag { language: lang(b"sla"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sm"), 	tag: ({ let Ok(value) = Tag::new(b"SMO "); value }) },
-    LangTag { language: lang(b"sma"), 	tag: ({ let Ok(value) = Tag::new(b"SSM "); value }) },
-    LangTag { language: lang(b"smd"), 	tag: ({ let Ok(value) = Tag::new(b"MBN "); value }) },
-    LangTag { language: lang(b"smj"), 	tag: ({ let Ok(value) = Tag::new(b"LSM "); value }) },
-    LangTag { language: lang(b"sml"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"smn"), 	tag: ({ let Ok(value) = Tag::new(b"ISM "); value }) },
-    LangTag { language: lang(b"sms"), 	tag: ({ let Ok(value) = Tag::new(b"SKS "); value }) },
-    LangTag { language: lang(b"smt"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"sn"), 	tag: ({ let Ok(value) = Tag::new(b"SNA0"); value }) },
-    LangTag { language: lang(b"snb"), 	tag: ({ let Ok(value) = Tag::new(b"IBA "); value }) },
-    LangTag { language: lang(b"snh"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"so"), 	tag: ({ let Ok(value) = Tag::new(b"SML "); value }) },
-    LangTag { language: lang(b"sog"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"spv"), 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
-    LangTag { language: lang(b"spy"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"sq"), 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
-    LangTag { language: lang(b"sr"), 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
-    LangTag { language: lang(b"srb"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"src"), 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
-    LangTag { language: lang(b"srk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"srm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"srn"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"sro"), 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
-
-    LangTag { language: lang(b"srs"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"ss"), 	tag: ({ let Ok(value) = Tag::new(b"SWZ "); value }) },
-    LangTag { language: lang(b"ssh"), 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
-    LangTag { language: lang(b"ssl"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ssm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"st"), 	tag: ({ let Ok(value) = Tag::new(b"SOT "); value }) },
-    LangTag { language: lang(b"sta"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-
-    LangTag { language: lang(b"stv"), 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
-    LangTag { language: lang(b"su"), 	tag: ({ let Ok(value) = Tag::new(b"SUN "); value }) },
-
-    LangTag { language: lang(b"suq"), 	tag: ({ let Ok(value) = Tag::new(b"SUR "); value }) },
-    LangTag { language: lang(b"sur"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sv"), 	tag: ({ let Ok(value) = Tag::new(b"SVE "); value }) },
-
-    LangTag { language: lang(b"svc"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"sve"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"sw"), 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
-    LangTag { language: lang(b"swb"), 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
-    LangTag { language: lang(b"swc"), 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
-    LangTag { language: lang(b"swh"), 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
-    LangTag { language: lang(b"swk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"swn"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"swv"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-
-    LangTag { language: lang(b"syc"), 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
-
-
-
-    LangTag { language: lang(b"ta"), 	tag: ({ let Ok(value) = Tag::new(b"TAM "); value }) },
-    LangTag { language: lang(b"taa"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-
-    LangTag { language: lang(b"taj"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"taq"), 	tag: ({ let Ok(value) = Tag::new(b"TAQ "); value }) },
-    LangTag { language: lang(b"taq"), 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
-    LangTag { language: lang(b"taq"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tas"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tau"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-
-    LangTag { language: lang(b"tcb"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tce"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tch"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tcp"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"tcs"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tcy"), 	tag: ({ let Ok(value) = Tag::new(b"TUL "); value }) },
-    LangTag { language: lang(b"tcz"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-
-    LangTag { language: lang(b"tdx"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"te"), 	tag: ({ let Ok(value) = Tag::new(b"TEL "); value }) },
-    LangTag { language: lang(b"tec"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-    LangTag { language: lang(b"tem"), 	tag: ({ let Ok(value) = Tag::new(b"TMN "); value }) },
-
-    LangTag { language: lang(b"tez"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tfn"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tg"), 	tag: ({ let Ok(value) = Tag::new(b"TAJ "); value }) },
-    LangTag { language: lang(b"tgh"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tgj"), 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
-    LangTag { language: lang(b"tgn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tgr"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tgx"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tgy"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"th"), 	tag: ({ let Ok(value) = Tag::new(b"THA "); value }) },
-
-    LangTag { language: lang(b"tht"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"thv"), 	tag: ({ let Ok(value) = Tag::new(b"THV "); value }) },
-    LangTag { language: lang(b"thv"), 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
-    LangTag { language: lang(b"thv"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"thz"), 	tag: ({ let Ok(value) = Tag::new(b"THZ "); value }) },
-    LangTag { language: lang(b"thz"), 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
-    LangTag { language: lang(b"thz"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"ti"), 	tag: ({ let Ok(value) = Tag::new(b"TGY "); value }) },
-    LangTag { language: lang(b"tia"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tig"), 	tag: ({ let Ok(value) = Tag::new(b"TGR "); value }) },
-
-
-    LangTag { language: lang(b"tjo"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tk"), 	tag: ({ let Ok(value) = Tag::new(b"TKM "); value }) },
-    LangTag { language: lang(b"tkg"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"tkm"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tl"), 	tag: ({ let Ok(value) = Tag::new(b"TGL "); value }) },
-
-
-    LangTag { language: lang(b"tmg"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tmh"), 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
-    LangTag { language: lang(b"tmh"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tmn"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tmw"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"tn"), 	tag: ({ let Ok(value) = Tag::new(b"TNA "); value }) },
-    LangTag { language: lang(b"tna"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tne"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tnf"), 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
-    LangTag { language: lang(b"tnf"), 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
-    LangTag { language: lang(b"tng"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"to"), 	tag: ({ let Ok(value) = Tag::new(b"TGN "); value }) },
-    LangTag { language: lang(b"tod"), 	tag: ({ let Ok(value) = Tag::new(b"TOD0"); value }) },
-    LangTag { language: lang(b"toi"), 	tag: ({ let Ok(value) = Tag::new(b"TNG "); value }) },
-    LangTag { language: lang(b"toj"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"tol"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tor"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"tpi"), 	tag: ({ let Ok(value) = Tag::new(b"TPI "); value }) },
-    LangTag { language: lang(b"tpi"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tr"), 	tag: ({ let Ok(value) = Tag::new(b"TRK "); value }) },
-    LangTag { language: lang(b"trf"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"trk"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tru"), 	tag: ({ let Ok(value) = Tag::new(b"TUA "); value }) },
-    LangTag { language: lang(b"tru"), 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
-    LangTag { language: lang(b"ts"), 	tag: ({ let Ok(value) = Tag::new(b"TSG "); value }) },
-    LangTag { language: lang(b"tsg"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"tt"), 	tag: ({ let Ok(value) = Tag::new(b"TAT "); value }) },
-    LangTag { language: lang(b"ttc"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"ttm"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"ttq"), 	tag: ({ let Ok(value) = Tag::new(b"TTQ "); value }) },
-    LangTag { language: lang(b"ttq"), 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
-    LangTag { language: lang(b"ttq"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tua"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tul"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-
-    LangTag { language: lang(b"tuu"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"tuv"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"tuy"), 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
-
-    LangTag { language: lang(b"tvy"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"tw"), 	tag: ({ let Ok(value) = Tag::new(b"TWI "); value }) },
-    LangTag { language: lang(b"tw"), 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
-    LangTag { language: lang(b"txc"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"txy"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"ty"), 	tag: ({ let Ok(value) = Tag::new(b"THT "); value }) },
-    LangTag { language: lang(b"tyv"), 	tag: ({ let Ok(value) = Tag::new(b"TUV "); value }) },
-
-    LangTag { language: lang(b"tzh"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"tzj"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"tzm"), 	tag: ({ let Ok(value) = Tag::new(b"TZM "); value }) },
-    LangTag { language: lang(b"tzm"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"tzo"), 	tag: ({ let Ok(value) = Tag::new(b"TZO "); value }) },
-    LangTag { language: lang(b"tzo"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"ubl"), 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
-
-
-    LangTag { language: lang(b"ug"), 	tag: ({ let Ok(value) = Tag::new(b"UYG "); value }) },
-    LangTag { language: lang(b"uk"), 	tag: ({ let Ok(value) = Tag::new(b"UKR "); value }) },
-    LangTag { language: lang(b"uki"), 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
-    LangTag { language: lang(b"uln"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-
-    LangTag { language: lang(b"unr"), 	tag: ({ let Ok(value) = Tag::new(b"MUN "); value }) },
-    LangTag { language: lang(b"ur"), 	tag: ({ let Ok(value) = Tag::new(b"URD "); value }) },
-    LangTag { language: lang(b"urk"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"usp"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"uz"), 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
-    LangTag { language: lang(b"uzn"), 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
-    LangTag { language: lang(b"uzs"), 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
-    LangTag { language: lang(b"vap"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"ve"), 	tag: ({ let Ok(value) = Tag::new(b"VEN "); value }) },
-
-    LangTag { language: lang(b"vi"), 	tag: ({ let Ok(value) = Tag::new(b"VIT "); value }) },
-    LangTag { language: lang(b"vic"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"vit"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"vkk"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"vkp"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"vkt"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"vls"), 	tag: ({ let Ok(value) = Tag::new(b"FLE "); value }) },
-    LangTag { language: lang(b"vmw"), 	tag: ({ let Ok(value) = Tag::new(b"MAK "); value }) },
-    LangTag { language: lang(b"vo"), 	tag: ({ let Ok(value) = Tag::new(b"VOL "); value }) },
-    LangTag { language: lang(b"vro"), 	tag: ({ let Ok(value) = Tag::new(b"VRO "); value }) },
-    LangTag { language: lang(b"vro"), 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
-    LangTag { language: lang(b"vsn"), 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
-    LangTag { language: lang(b"wa"), 	tag: ({ let Ok(value) = Tag::new(b"WLN "); value }) },
-    LangTag { language: lang(b"wag"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-
-    LangTag { language: lang(b"wbm"), 	tag: ({ let Ok(value) = Tag::new(b"WA  "); value }) },
-    LangTag { language: lang(b"wbr"), 	tag: ({ let Ok(value) = Tag::new(b"WAG "); value }) },
-    LangTag { language: lang(b"wbr"), 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
-
-
-    LangTag { language: lang(b"wea"), 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
-    LangTag { language: lang(b"wes"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"weu"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"wlc"), 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
-    LangTag { language: lang(b"wle"), 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
-    LangTag { language: lang(b"wlk"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"wni"), 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
-    LangTag { language: lang(b"wo"), 	tag: ({ let Ok(value) = Tag::new(b"WLF "); value }) },
-    LangTag { language: lang(b"wry"), 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
-    LangTag { language: lang(b"wsg"), 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
-
-    LangTag { language: lang(b"wuu"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"wya"), 	tag: ({ let Ok(value) = Tag::new(b"WDT "); value }) },
-    LangTag { language: lang(b"wya"), 	tag: ({ let Ok(value) = Tag::new(b"WYN "); value }) },
-
-    LangTag { language: lang(b"xal"), 	tag: ({ let Ok(value) = Tag::new(b"KLM "); value }) },
-    LangTag { language: lang(b"xal"), 	tag: ({ let Ok(value) = Tag::new(b"TOD "); value }) },
-    LangTag { language: lang(b"xan"), 	tag: ({ let Ok(value) = Tag::new(b"SEK "); value }) },
-    LangTag { language: lang(b"xbd"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"xh"), 	tag: ({ let Ok(value) = Tag::new(b"XHS "); value }) },
-
-
-    LangTag { language: lang(b"xmg"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"xmm"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"xmm"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"xmv"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"xmw"), 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
-    LangTag { language: lang(b"xnj"), 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
-    LangTag { language: lang(b"xnq"), 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
-    LangTag { language: lang(b"xnr"), 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
-
-    LangTag { language: lang(b"xpe"), 	tag: ({ let Ok(value) = Tag::new(b"XPE "); value }) },
-    LangTag { language: lang(b"xpe"), 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
-    LangTag { language: lang(b"xsl"), 	tag: ({ let Ok(value) = Tag::new(b"SSL "); value }) },
-    LangTag { language: lang(b"xsl"), 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
-    LangTag { language: lang(b"xsl"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"xst"), 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
-
-
-    LangTag { language: lang(b"xup"), 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
-    LangTag { language: lang(b"xwo"), 	tag: ({ let Ok(value) = Tag::new(b"TOD "); value }) },
-    LangTag { language: lang(b"yaj"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"yak"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-
-    LangTag { language: lang(b"yba"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"ybb"), 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
-    LangTag { language: lang(b"ybd"), 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
-    LangTag { language: lang(b"ycr"), 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
-    LangTag { language: lang(b"ydd"), 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
-
-    LangTag { language: lang(b"yi"), 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
-    LangTag { language: lang(b"yih"), 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
-    LangTag { language: lang(b"yim"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-
-    LangTag { language: lang(b"yo"), 	tag: ({ let Ok(value) = Tag::new(b"YBA "); value }) },
-    LangTag { language: lang(b"yos"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"yua"), 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
-    LangTag { language: lang(b"yue"), 	tag: ({ let Ok(value) = Tag::new(b"ZHH "); value }) },
-
-
-    LangTag { language: lang(b"za"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zch"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zdj"), 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
-
-    LangTag { language: lang(b"zeh"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zen"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"zgb"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zgh"), 	tag: ({ let Ok(value) = Tag::new(b"ZGH "); value }) },
-    LangTag { language: lang(b"zgh"), 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
-    LangTag { language: lang(b"zgm"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zgn"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zh"), 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
-    LangTag { language: lang(b"zhd"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zhn"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zkb"), 	tag: ({ let Ok(value) = Tag::new(b"KHA "); value }) },
-    LangTag { language: lang(b"zlj"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zlm"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"zln"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zlq"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zmi"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"zmz"), 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
-    LangTag { language: lang(b"znd"), 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
-    LangTag { language: lang(b"zne"), 	tag: ({ let Ok(value) = Tag::new(b"ZND "); value }) },
-    LangTag { language: lang(b"zom"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-    LangTag { language: lang(b"zqe"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zsm"), 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
-    LangTag { language: lang(b"zu"), 	tag: ({ let Ok(value) = Tag::new(b"ZUL "); value }) },
-    LangTag { language: lang(b"zum"), 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
-    LangTag { language: lang(b"zyb"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zyg"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zyj"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zyn"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
-    LangTag { language: lang(b"zyp"), 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
-
-    LangTag { language: lang(b"zzj"), 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"aa\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AFR "); value }) },
+    LangTag { language: *b"aae\0", 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
+    LangTag { language: *b"aao\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+
+    LangTag { language: *b"aat\0", 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
+    LangTag { language: *b"ab\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ABK "); value }) },
+    LangTag { language: *b"aba\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"abh\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"abq\0", 	tag: ({ let Ok(value) = Tag::new(b"ABA "); value }) },
+    LangTag { language: *b"abs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"abv\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"acf\0", 	tag: ({ let Ok(value) = Tag::new(b"FAN "); value }) },
+    LangTag { language: *b"acf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"acm\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"acq\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"acr\0", 	tag: ({ let Ok(value) = Tag::new(b"ACR "); value }) },
+    LangTag { language: *b"acr\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"acw\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"acx\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"acy\0", 	tag: ({ let Ok(value) = Tag::new(b"ACY "); value }) },
+    LangTag { language: *b"acy\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ada\0", 	tag: ({ let Ok(value) = Tag::new(b"DNG "); value }) },
+    LangTag { language: *b"adf\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"adp\0", 	tag: ({ let Ok(value) = Tag::new(b"DZN "); value }) },
+
+    LangTag { language: *b"aeb\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"aec\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"af\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AFK "); value }) },
+    LangTag { language: *b"afb\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"afk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"afs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"agu\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"agw\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ahg\0", 	tag: ({ let Ok(value) = Tag::new(b"AGW "); value }) },
+    LangTag { language: *b"aht\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"aig\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"aii\0", 	tag: ({ let Ok(value) = Tag::new(b"SWA "); value }) },
+    LangTag { language: *b"aii\0", 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
+
+    LangTag { language: *b"aiw\0", 	tag: ({ let Ok(value) = Tag::new(b"ARI "); value }) },
+    LangTag { language: *b"ajp\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ajt\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ak\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
+    LangTag { language: *b"akb\0", 	tag: ({ let Ok(value) = Tag::new(b"AKB "); value }) },
+    LangTag { language: *b"akb\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"aln\0", 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
+    LangTag { language: *b"als\0", 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
+
+    LangTag { language: *b"am\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AMH "); value }) },
+    LangTag { language: *b"amf\0", 	tag: ({ let Ok(value) = Tag::new(b"HBN "); value }) },
+    LangTag { language: *b"amw\0", 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
+    LangTag { language: *b"an\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ARG "); value }) },
+
+    LangTag { language: *b"aoa\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"apa\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"apc\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"apd\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"apj\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"apk\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"apl\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"apm\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"apw\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"ar\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"arb\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ari\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ark\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"arn\0", 	tag: ({ let Ok(value) = Tag::new(b"MAP "); value }) },
+    LangTag { language: *b"arq\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ars\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ary\0", 	tag: ({ let Ok(value) = Tag::new(b"MOR "); value }) },
+    LangTag { language: *b"ary\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"arz\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"as\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ASM "); value }) },
+
+
+    LangTag { language: *b"atj\0", 	tag: ({ let Ok(value) = Tag::new(b"RCR "); value }) },
+
+    LangTag { language: *b"atv\0", 	tag: ({ let Ok(value) = Tag::new(b"ALT "); value }) },
+    LangTag { language: *b"auj\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"auz\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"av\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AVR "); value }) },
+    LangTag { language: *b"avl\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+
+
+    LangTag { language: *b"ay\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
+    LangTag { language: *b"ayc\0", 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
+    LangTag { language: *b"ayh\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ayl\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ayn\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ayp\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ayr\0", 	tag: ({ let Ok(value) = Tag::new(b"AYM "); value }) },
+    LangTag { language: *b"az\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
+    LangTag { language: *b"azb\0", 	tag: ({ let Ok(value) = Tag::new(b"AZB "); value }) },
+    LangTag { language: *b"azb\0", 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
+    LangTag { language: *b"azd\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"azj\0", 	tag: ({ let Ok(value) = Tag::new(b"AZE "); value }) },
+    LangTag { language: *b"azn\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"azz\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"ba\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BSH "); value }) },
+    LangTag { language: *b"bad\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"bag\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bah\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bai\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"bal\0", 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
+
+
+    LangTag { language: *b"bau\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bbc\0", 	tag: ({ let Ok(value) = Tag::new(b"BBC "); value }) },
+    LangTag { language: *b"bbc\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"bbj\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"bbp\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"bbr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bbz\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"bcc\0", 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
+    LangTag { language: *b"bch\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bci\0", 	tag: ({ let Ok(value) = Tag::new(b"BAU "); value }) },
+    LangTag { language: *b"bcl\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"bcq\0", 	tag: ({ let Ok(value) = Tag::new(b"BCH "); value }) },
+    LangTag { language: *b"bcr\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+
+
+    LangTag { language: *b"be\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BEL "); value }) },
+    LangTag { language: *b"bea\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"beb\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+
+    LangTag { language: *b"ber\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"bew\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bfl\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"bfq\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD "); value }) },
+    LangTag { language: *b"bft\0", 	tag: ({ let Ok(value) = Tag::new(b"BLT "); value }) },
+    LangTag { language: *b"bfu\0", 	tag: ({ let Ok(value) = Tag::new(b"LAH "); value }) },
+    LangTag { language: *b"bfy\0", 	tag: ({ let Ok(value) = Tag::new(b"BAG "); value }) },
+    LangTag { language: *b"bg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BGR "); value }) },
+
+    LangTag { language: *b"bgn\0", 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
+    LangTag { language: *b"bgp\0", 	tag: ({ let Ok(value) = Tag::new(b"BLI "); value }) },
+    LangTag { language: *b"bgq\0", 	tag: ({ let Ok(value) = Tag::new(b"BGQ "); value }) },
+    LangTag { language: *b"bgq\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+    LangTag { language: *b"bgr\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"bhb\0", 	tag: ({ let Ok(value) = Tag::new(b"BHI "); value }) },
+
+    LangTag { language: *b"bhk\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+
+    LangTag { language: *b"bhr\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"bi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BIS "); value }) },
+    LangTag { language: *b"bi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"bil\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bin\0", 	tag: ({ let Ok(value) = Tag::new(b"EDO "); value }) },
+    LangTag { language: *b"biu\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"bjn\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"bjo\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"bjq\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"bjs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bjt\0", 	tag: ({ let Ok(value) = Tag::new(b"BLN "); value }) },
+    LangTag { language: *b"bkf\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bko\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"bla\0", 	tag: ({ let Ok(value) = Tag::new(b"BKF "); value }) },
+    LangTag { language: *b"ble\0", 	tag: ({ let Ok(value) = Tag::new(b"BLN "); value }) },
+    LangTag { language: *b"blg\0", 	tag: ({ let Ok(value) = Tag::new(b"IBA "); value }) },
+    LangTag { language: *b"bli\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"blk\0", 	tag: ({ let Ok(value) = Tag::new(b"BLK "); value }) },
+    LangTag { language: *b"blk\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"bln\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"blt\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bm\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BMB "); value }) },
+    LangTag { language: *b"bmb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bml\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"bmm\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"bn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BEN "); value }) },
+    LangTag { language: *b"bo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TIB "); value }) },
+    LangTag { language: *b"bpd\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"bpl\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bpq\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"bqi\0", 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
+    LangTag { language: *b"bqk\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"br\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BRE "); value }) },
+    LangTag { language: *b"bra\0", 	tag: ({ let Ok(value) = Tag::new(b"BRI "); value }) },
+    LangTag { language: *b"brc\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"bri\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"brm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"bs\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BOS "); value }) },
+    LangTag { language: *b"bsh\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"btb\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"btd\0", 	tag: ({ let Ok(value) = Tag::new(b"BTD "); value }) },
+    LangTag { language: *b"btd\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"bti\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"btj\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+
+    LangTag { language: *b"btm\0", 	tag: ({ let Ok(value) = Tag::new(b"BTM "); value }) },
+    LangTag { language: *b"btm\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"bto\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"bts\0", 	tag: ({ let Ok(value) = Tag::new(b"BTS "); value }) },
+    LangTag { language: *b"bts\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"btx\0", 	tag: ({ let Ok(value) = Tag::new(b"BTX "); value }) },
+    LangTag { language: *b"btx\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+    LangTag { language: *b"btz\0", 	tag: ({ let Ok(value) = Tag::new(b"BTZ "); value }) },
+    LangTag { language: *b"btz\0", 	tag: ({ let Ok(value) = Tag::new(b"BTK "); value }) },
+
+    LangTag { language: *b"bum\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"bve\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"bvu\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"bwe\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"bxk\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"bxo\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bxp\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"bxr\0", 	tag: ({ let Ok(value) = Tag::new(b"RBU "); value }) },
+    LangTag { language: *b"byn\0", 	tag: ({ let Ok(value) = Tag::new(b"BIL "); value }) },
+    LangTag { language: *b"byv\0", 	tag: ({ let Ok(value) = Tag::new(b"BYV "); value }) },
+    LangTag { language: *b"byv\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"bzc\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"bzj\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"bzk\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ca\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CAT "); value }) },
+    LangTag { language: *b"caa\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"cac\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"caf\0", 	tag: ({ let Ok(value) = Tag::new(b"CRR "); value }) },
+    LangTag { language: *b"caf\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"cak\0", 	tag: ({ let Ok(value) = Tag::new(b"CAK "); value }) },
+    LangTag { language: *b"cak\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+
+
+    LangTag { language: *b"cbk\0", 	tag: ({ let Ok(value) = Tag::new(b"CBK "); value }) },
+    LangTag { language: *b"cbk\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"cbl\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"ccl\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ccm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"cco\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"ccq\0", 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
+    LangTag { language: *b"cdo\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"ce\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CHE "); value }) },
+
+    LangTag { language: *b"cek\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cey\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cfm\0", 	tag: ({ let Ok(value) = Tag::new(b"HAL "); value }) },
+    LangTag { language: *b"cfm\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"ch\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CHA "); value }) },
+    LangTag { language: *b"chf\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"chg\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"chh\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"chj\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"chk\0", 	tag: ({ let Ok(value) = Tag::new(b"CHK0"); value }) },
+    LangTag { language: *b"chm\0", 	tag: ({ let Ok(value) = Tag::new(b"HMA "); value }) },
+    LangTag { language: *b"chm\0", 	tag: ({ let Ok(value) = Tag::new(b"LMA "); value }) },
+    LangTag { language: *b"chn\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"chp\0", 	tag: ({ let Ok(value) = Tag::new(b"CHP "); value }) },
+    LangTag { language: *b"chp\0", 	tag: ({ let Ok(value) = Tag::new(b"SAY "); value }) },
+    LangTag { language: *b"chp\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"chq\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+
+
+    LangTag { language: *b"chz\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"ciw\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+
+
+    LangTag { language: *b"cjy\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"cka\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"ckb\0", 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
+    LangTag { language: *b"ckn\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cks\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ckt\0", 	tag: ({ let Ok(value) = Tag::new(b"CHK "); value }) },
+    LangTag { language: *b"ckz\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"clc\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"cld\0", 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
+    LangTag { language: *b"cle\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"clj\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cls\0", 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
+    LangTag { language: *b"clt\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"cmn\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"cmr\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cnb\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cnh\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cnk\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cnl\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"cnp\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"cnr\0", 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
+    LangTag { language: *b"cnt\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"cnu\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"cnw\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"co\0\0", 	tag: ({ let Ok(value) = Tag::new(b"COS "); value }) },
+    LangTag { language: *b"coa\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"cob\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+
+
+    LangTag { language: *b"coq\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"cpa\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"cpe\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"cpf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"cpi\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"cpx\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"cqd\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"cqu\0", 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
+    LangTag { language: *b"cqu\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"cr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"crh\0", 	tag: ({ let Ok(value) = Tag::new(b"CRT "); value }) },
+    LangTag { language: *b"cri\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"crj\0", 	tag: ({ let Ok(value) = Tag::new(b"ECR "); value }) },
+    LangTag { language: *b"crj\0", 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
+    LangTag { language: *b"crj\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"crk\0", 	tag: ({ let Ok(value) = Tag::new(b"WCR "); value }) },
+    LangTag { language: *b"crk\0", 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
+    LangTag { language: *b"crk\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"crl\0", 	tag: ({ let Ok(value) = Tag::new(b"ECR "); value }) },
+    LangTag { language: *b"crl\0", 	tag: ({ let Ok(value) = Tag::new(b"YCR "); value }) },
+    LangTag { language: *b"crl\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"crm\0", 	tag: ({ let Ok(value) = Tag::new(b"MCR "); value }) },
+    LangTag { language: *b"crm\0", 	tag: ({ let Ok(value) = Tag::new(b"LCR "); value }) },
+    LangTag { language: *b"crm\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"crp\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"crr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"crs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"crt\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"crx\0", 	tag: ({ let Ok(value) = Tag::new(b"CRR "); value }) },
+    LangTag { language: *b"crx\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"cs\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CSY "); value }) },
+    LangTag { language: *b"csa\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+
+    LangTag { language: *b"csh\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"csj\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"csl\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"cso\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"csp\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"csv\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"csw\0", 	tag: ({ let Ok(value) = Tag::new(b"NCR "); value }) },
+    LangTag { language: *b"csw\0", 	tag: ({ let Ok(value) = Tag::new(b"NHC "); value }) },
+    LangTag { language: *b"csw\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"csy\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"ctc\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"ctd\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"cte\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+
+    LangTag { language: *b"cth\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"ctl\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+
+    LangTag { language: *b"cts\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+
+    LangTag { language: *b"ctu\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"cu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CSL "); value }) },
+    LangTag { language: *b"cuc\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+
+    LangTag { language: *b"cv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CHU "); value }) },
+    LangTag { language: *b"cvn\0", 	tag: ({ let Ok(value) = Tag::new(b"CCHN"); value }) },
+    LangTag { language: *b"cwd\0", 	tag: ({ let Ok(value) = Tag::new(b"DCR "); value }) },
+    LangTag { language: *b"cwd\0", 	tag: ({ let Ok(value) = Tag::new(b"TCR "); value }) },
+    LangTag { language: *b"cwd\0", 	tag: ({ let Ok(value) = Tag::new(b"CRE "); value }) },
+    LangTag { language: *b"cy\0\0", 	tag: ({ let Ok(value) = Tag::new(b"WEL "); value }) },
+    LangTag { language: *b"czh\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"czo\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"czt\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"da\0\0", 	tag: ({ let Ok(value) = Tag::new(b"DAN "); value }) },
+
+    LangTag { language: *b"dao\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"dap\0", 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
+
+
+    LangTag { language: *b"dcr\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"de\0\0", 	tag: ({ let Ok(value) = Tag::new(b"DEU "); value }) },
+    LangTag { language: *b"den\0", 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
+    LangTag { language: *b"den\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"dep\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"dgo\0", 	tag: ({ let Ok(value) = Tag::new(b"DGO "); value }) },
+    LangTag { language: *b"dgo\0", 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
+    LangTag { language: *b"dgr\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"dhd\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+
+    LangTag { language: *b"dhv\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"dib\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"dik\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"din\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"dip\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"diq\0", 	tag: ({ let Ok(value) = Tag::new(b"DIQ "); value }) },
+    LangTag { language: *b"diq\0", 	tag: ({ let Ok(value) = Tag::new(b"ZZA "); value }) },
+    LangTag { language: *b"diw\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"dje\0", 	tag: ({ let Ok(value) = Tag::new(b"DJR "); value }) },
+    LangTag { language: *b"djk\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"djr\0", 	tag: ({ let Ok(value) = Tag::new(b"DJR0"); value }) },
+    LangTag { language: *b"dks\0", 	tag: ({ let Ok(value) = Tag::new(b"DNK "); value }) },
+    LangTag { language: *b"dng\0", 	tag: ({ let Ok(value) = Tag::new(b"DUN "); value }) },
+
+    LangTag { language: *b"dnk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"doi\0", 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
+    LangTag { language: *b"drh\0", 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
+    LangTag { language: *b"dri\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"drw\0", 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
+    LangTag { language: *b"drw\0", 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
+    LangTag { language: *b"dsb\0", 	tag: ({ let Ok(value) = Tag::new(b"LSB "); value }) },
+    LangTag { language: *b"dty\0", 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
+
+    LangTag { language: *b"dun\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"dup\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"dv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"DIV "); value }) },
+    LangTag { language: *b"dv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"DHV "); value }) },
+    LangTag { language: *b"dwk\0", 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
+    LangTag { language: *b"dwu\0", 	tag: ({ let Ok(value) = Tag::new(b"DUJ "); value }) },
+    LangTag { language: *b"dwy\0", 	tag: ({ let Ok(value) = Tag::new(b"DUJ "); value }) },
+    LangTag { language: *b"dyu\0", 	tag: ({ let Ok(value) = Tag::new(b"JUL "); value }) },
+    LangTag { language: *b"dz\0\0", 	tag: ({ let Ok(value) = Tag::new(b"DZN "); value }) },
+    LangTag { language: *b"dzn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ecr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ee\0\0", 	tag: ({ let Ok(value) = Tag::new(b"EWE "); value }) },
+
+    LangTag { language: *b"ekk\0", 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
+    LangTag { language: *b"eky\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"el\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ELL "); value }) },
+    LangTag { language: *b"emk\0", 	tag: ({ let Ok(value) = Tag::new(b"EMK "); value }) },
+    LangTag { language: *b"emk\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+
+    LangTag { language: *b"emy\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"en\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ENG "); value }) },
+    LangTag { language: *b"enb\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"enf\0", 	tag: ({ let Ok(value) = Tag::new(b"FNE "); value }) },
+    LangTag { language: *b"enh\0", 	tag: ({ let Ok(value) = Tag::new(b"TNE "); value }) },
+    LangTag { language: *b"eo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NTO "); value }) },
+    LangTag { language: *b"es\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ESP "); value }) },
+    LangTag { language: *b"esg\0", 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
+    LangTag { language: *b"esi\0", 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
+    LangTag { language: *b"esk\0", 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
+
+    LangTag { language: *b"et\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
+    LangTag { language: *b"eto\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"eu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"EUQ "); value }) },
+    LangTag { language: *b"euq\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"eve\0", 	tag: ({ let Ok(value) = Tag::new(b"EVN "); value }) },
+    LangTag { language: *b"evn\0", 	tag: ({ let Ok(value) = Tag::new(b"EVK "); value }) },
+    LangTag { language: *b"ewo\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"eyo\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"fa\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
+    LangTag { language: *b"fab\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"fan\0", 	tag: ({ let Ok(value) = Tag::new(b"FAN0"); value }) },
+    LangTag { language: *b"fan\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"far\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"fat\0", 	tag: ({ let Ok(value) = Tag::new(b"FAT "); value }) },
+    LangTag { language: *b"fat\0", 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
+    LangTag { language: *b"fbl\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"ff\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"ffm\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FIN "); value }) },
+    LangTag { language: *b"fil\0", 	tag: ({ let Ok(value) = Tag::new(b"PIL "); value }) },
+    LangTag { language: *b"fj\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FJI "); value }) },
+    LangTag { language: *b"flm\0", 	tag: ({ let Ok(value) = Tag::new(b"HAL "); value }) },
+    LangTag { language: *b"flm\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"fmp\0", 	tag: ({ let Ok(value) = Tag::new(b"FMP "); value }) },
+    LangTag { language: *b"fmp\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"fng\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"fo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FOS "); value }) },
+
+    LangTag { language: *b"fos\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"fpe\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"fr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FRA "); value }) },
+
+
+    LangTag { language: *b"fub\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fuc\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fue\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fuf\0", 	tag: ({ let Ok(value) = Tag::new(b"FTA "); value }) },
+    LangTag { language: *b"fuf\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fuh\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fui\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fuq\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fur\0", 	tag: ({ let Ok(value) = Tag::new(b"FRL "); value }) },
+    LangTag { language: *b"fuv\0", 	tag: ({ let Ok(value) = Tag::new(b"FUV "); value }) },
+    LangTag { language: *b"fuv\0", 	tag: ({ let Ok(value) = Tag::new(b"FUL "); value }) },
+    LangTag { language: *b"fy\0\0", 	tag: ({ let Ok(value) = Tag::new(b"FRI "); value }) },
+    LangTag { language: *b"ga\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IRI "); value }) },
+    LangTag { language: *b"ga\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IRT "); value }) },
+    LangTag { language: *b"gaa\0", 	tag: ({ let Ok(value) = Tag::new(b"GAD "); value }) },
+    LangTag { language: *b"gac\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gad\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"gae\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"gal\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"gan\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"gar\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"gaw\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"gax\0", 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
+    LangTag { language: *b"gaz\0", 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
+    LangTag { language: *b"gbm\0", 	tag: ({ let Ok(value) = Tag::new(b"GAW "); value }) },
+    LangTag { language: *b"gce\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"gcf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gcl\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gcr\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gd\0\0", 	tag: ({ let Ok(value) = Tag::new(b"GAE "); value }) },
+    LangTag { language: *b"gda\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+
+    LangTag { language: *b"ggo\0", 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
+    LangTag { language: *b"gha\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"ghc\0", 	tag: ({ let Ok(value) = Tag::new(b"IRT "); value }) },
+    LangTag { language: *b"ghk\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"gho\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"gib\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"gil\0", 	tag: ({ let Ok(value) = Tag::new(b"GIL0"); value }) },
+    LangTag { language: *b"gju\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+    LangTag { language: *b"gkp\0", 	tag: ({ let Ok(value) = Tag::new(b"GKP "); value }) },
+    LangTag { language: *b"gkp\0", 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
+    LangTag { language: *b"gl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"GAL "); value }) },
+    LangTag { language: *b"gld\0", 	tag: ({ let Ok(value) = Tag::new(b"NAN "); value }) },
+
+    LangTag { language: *b"gmz\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"gn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+    LangTag { language: *b"gnb\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"gno\0", 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
+    LangTag { language: *b"gnw\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+
+    LangTag { language: *b"gom\0", 	tag: ({ let Ok(value) = Tag::new(b"KOK "); value }) },
+
+    LangTag { language: *b"goq\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gox\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"gpe\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gro\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"grr\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"grt\0", 	tag: ({ let Ok(value) = Tag::new(b"GRO "); value }) },
+    LangTag { language: *b"gru\0", 	tag: ({ let Ok(value) = Tag::new(b"SOG "); value }) },
+    LangTag { language: *b"gsw\0", 	tag: ({ let Ok(value) = Tag::new(b"ALS "); value }) },
+    LangTag { language: *b"gu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"GUJ "); value }) },
+    LangTag { language: *b"gua\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+
+    LangTag { language: *b"gug\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+    LangTag { language: *b"gui\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+    LangTag { language: *b"guk\0", 	tag: ({ let Ok(value) = Tag::new(b"GMZ "); value }) },
+    LangTag { language: *b"gul\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"gun\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+
+    LangTag { language: *b"gv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MNX "); value }) },
+    LangTag { language: *b"gwi\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"gyn\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ha\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HAU "); value }) },
+    LangTag { language: *b"haa\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"hae\0", 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
+    LangTag { language: *b"hai\0", 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
+    LangTag { language: *b"hak\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"hal\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"har\0", 	tag: ({ let Ok(value) = Tag::new(b"HRI "); value }) },
+
+    LangTag { language: *b"hax\0", 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
+
+
+    LangTag { language: *b"hbn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"hca\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"hdn\0", 	tag: ({ let Ok(value) = Tag::new(b"HAI0"); value }) },
+    LangTag { language: *b"he\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IWR "); value }) },
+    LangTag { language: *b"hea\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+
+    LangTag { language: *b"hi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HIN "); value }) },
+
+    LangTag { language: *b"hji\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"hlt\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"hma\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmc\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmd\0", 	tag: ({ let Ok(value) = Tag::new(b"HMD "); value }) },
+    LangTag { language: *b"hmd\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hme\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmg\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmh\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmi\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmj\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hml\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmm\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+
+    LangTag { language: *b"hmp\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmq\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmr\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"hms\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmw\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmy\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hmz\0", 	tag: ({ let Ok(value) = Tag::new(b"HMZ "); value }) },
+    LangTag { language: *b"hmz\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+
+    LangTag { language: *b"hne\0", 	tag: ({ let Ok(value) = Tag::new(b"CHH "); value }) },
+    LangTag { language: *b"hnj\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hnm\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"hno\0", 	tag: ({ let Ok(value) = Tag::new(b"HND "); value }) },
+    LangTag { language: *b"ho\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HMO "); value }) },
+    LangTag { language: *b"ho\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"hoc\0", 	tag: ({ let Ok(value) = Tag::new(b"HO  "); value }) },
+    LangTag { language: *b"hoi\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"hoj\0", 	tag: ({ let Ok(value) = Tag::new(b"HAR "); value }) },
+    LangTag { language: *b"hoj\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+    LangTag { language: *b"hr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HRV "); value }) },
+    LangTag { language: *b"hra\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"hrm\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hsb\0", 	tag: ({ let Ok(value) = Tag::new(b"USB "); value }) },
+    LangTag { language: *b"hsn\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"ht\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HAI "); value }) },
+    LangTag { language: *b"ht\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"hu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HUN "); value }) },
+    LangTag { language: *b"huj\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"hup\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+
+    LangTag { language: *b"hus\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"hwc\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"hy\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HYE0"); value }) },
+    LangTag { language: *b"hy\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HYE "); value }) },
+    LangTag { language: *b"hyw\0", 	tag: ({ let Ok(value) = Tag::new(b"HYE "); value }) },
+    LangTag { language: *b"hz\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HER "); value }) },
+    LangTag { language: *b"ia\0\0", 	tag: ({ let Ok(value) = Tag::new(b"INA "); value }) },
+
+
+    LangTag { language: *b"iby\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"icr\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"id\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IND "); value }) },
+    LangTag { language: *b"id\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"ida\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"idb\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ie\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ILE "); value }) },
+    LangTag { language: *b"ig\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IBO "); value }) },
+    LangTag { language: *b"igb\0", 	tag: ({ let Ok(value) = Tag::new(b"EBI "); value }) },
+    LangTag { language: *b"ihb\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ii\0\0", 	tag: ({ let Ok(value) = Tag::new(b"YIM "); value }) },
+    LangTag { language: *b"ijc\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"ije\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"ijn\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+
+    LangTag { language: *b"ijs\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"ik\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IPK "); value }) },
+    LangTag { language: *b"ike\0", 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
+    LangTag { language: *b"ike\0", 	tag: ({ let Ok(value) = Tag::new(b"INUK"); value }) },
+    LangTag { language: *b"ikt\0", 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
+
+    LangTag { language: *b"in\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IND "); value }) },
+    LangTag { language: *b"in\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"ing\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"inh\0", 	tag: ({ let Ok(value) = Tag::new(b"ING "); value }) },
+    LangTag { language: *b"io\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IDO "); value }) },
+    LangTag { language: *b"iri\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"is\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ISL "); value }) },
+    LangTag { language: *b"ism\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"it\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ITA "); value }) },
+    LangTag { language: *b"itz\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"iu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"INU "); value }) },
+    LangTag { language: *b"iu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"INUK"); value }) },
+    LangTag { language: *b"iw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"IWR "); value }) },
+    LangTag { language: *b"ixl\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"ja\0\0", 	tag: ({ let Ok(value) = Tag::new(b"JAN "); value }) },
+    LangTag { language: *b"jac\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"jak\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"jam\0", 	tag: ({ let Ok(value) = Tag::new(b"JAM "); value }) },
+    LangTag { language: *b"jam\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"jan\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"jax\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"jbe\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"jbn\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+
+
+
+    LangTag { language: *b"jgo\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"ji\0\0", 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
+    LangTag { language: *b"jii\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"jkm\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"jkp\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"jud\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"jul\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"jv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"JAV "); value }) },
+    LangTag { language: *b"jvd\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"jw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"JAV "); value }) },
+    LangTag { language: *b"ka\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KAT "); value }) },
+    LangTag { language: *b"kaa\0", 	tag: ({ let Ok(value) = Tag::new(b"KRK "); value }) },
+    LangTag { language: *b"kab\0", 	tag: ({ let Ok(value) = Tag::new(b"KAB0"); value }) },
+    LangTag { language: *b"kab\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"kac\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kam\0", 	tag: ({ let Ok(value) = Tag::new(b"KMB "); value }) },
+    LangTag { language: *b"kar\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+
+
+    LangTag { language: *b"kbd\0", 	tag: ({ let Ok(value) = Tag::new(b"KAB "); value }) },
+    LangTag { language: *b"kby\0", 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
+    LangTag { language: *b"kca\0", 	tag: ({ let Ok(value) = Tag::new(b"KHK "); value }) },
+    LangTag { language: *b"kca\0", 	tag: ({ let Ok(value) = Tag::new(b"KHS "); value }) },
+    LangTag { language: *b"kca\0", 	tag: ({ let Ok(value) = Tag::new(b"KHV "); value }) },
+    LangTag { language: *b"kcn\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"kdr\0", 	tag: ({ let Ok(value) = Tag::new(b"KRM "); value }) },
+    LangTag { language: *b"kdt\0", 	tag: ({ let Ok(value) = Tag::new(b"KUY "); value }) },
+    LangTag { language: *b"kea\0", 	tag: ({ let Ok(value) = Tag::new(b"KEA "); value }) },
+    LangTag { language: *b"kea\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"keb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kek\0", 	tag: ({ let Ok(value) = Tag::new(b"KEK "); value }) },
+    LangTag { language: *b"kek\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"kex\0", 	tag: ({ let Ok(value) = Tag::new(b"KKN "); value }) },
+    LangTag { language: *b"kfa\0", 	tag: ({ let Ok(value) = Tag::new(b"KOD "); value }) },
+    LangTag { language: *b"kfr\0", 	tag: ({ let Ok(value) = Tag::new(b"KAC "); value }) },
+    LangTag { language: *b"kfx\0", 	tag: ({ let Ok(value) = Tag::new(b"KUL "); value }) },
+    LangTag { language: *b"kfy\0", 	tag: ({ let Ok(value) = Tag::new(b"KMN "); value }) },
+    LangTag { language: *b"kg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
+    LangTag { language: *b"kge\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"kha\0", 	tag: ({ let Ok(value) = Tag::new(b"KSI "); value }) },
+    LangTag { language: *b"khb\0", 	tag: ({ let Ok(value) = Tag::new(b"XBD "); value }) },
+    LangTag { language: *b"khk\0", 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
+    LangTag { language: *b"khn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"khs\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kht\0", 	tag: ({ let Ok(value) = Tag::new(b"KHT "); value }) },
+    LangTag { language: *b"kht\0", 	tag: ({ let Ok(value) = Tag::new(b"KHN "); value }) },
+    LangTag { language: *b"khv\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"ki\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KIK "); value }) },
+    LangTag { language: *b"kis\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kiu\0", 	tag: ({ let Ok(value) = Tag::new(b"KIU "); value }) },
+    LangTag { language: *b"kiu\0", 	tag: ({ let Ok(value) = Tag::new(b"ZZA "); value }) },
+    LangTag { language: *b"kj\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KUA "); value }) },
+    LangTag { language: *b"kjb\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+
+    LangTag { language: *b"kjh\0", 	tag: ({ let Ok(value) = Tag::new(b"KHA "); value }) },
+
+    LangTag { language: *b"kjp\0", 	tag: ({ let Ok(value) = Tag::new(b"KJP "); value }) },
+    LangTag { language: *b"kjp\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kjt\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+
+    LangTag { language: *b"kk\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KAZ "); value }) },
+    LangTag { language: *b"kkn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kkz\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"kl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"GRN "); value }) },
+    LangTag { language: *b"klm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kln\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"km\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KHM "); value }) },
+    LangTag { language: *b"kmb\0", 	tag: ({ let Ok(value) = Tag::new(b"MBN "); value }) },
+
+    LangTag { language: *b"kmn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kmo\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kmr\0", 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
+    LangTag { language: *b"kms\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kmv\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"kmw\0", 	tag: ({ let Ok(value) = Tag::new(b"KMO "); value }) },
+
+    LangTag { language: *b"kn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KAN "); value }) },
+    LangTag { language: *b"knc\0", 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
+    LangTag { language: *b"kng\0", 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
+    LangTag { language: *b"knj\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"knn\0", 	tag: ({ let Ok(value) = Tag::new(b"KOK "); value }) },
+    LangTag { language: *b"knr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ko\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KOR "); value }) },
+    LangTag { language: *b"ko\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KOH "); value }) },
+    LangTag { language: *b"kod\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"koh\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"koi\0", 	tag: ({ let Ok(value) = Tag::new(b"KOP "); value }) },
+    LangTag { language: *b"koi\0", 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
+
+    LangTag { language: *b"kop\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"koy\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"koz\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kpe\0", 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
+    LangTag { language: *b"kpl\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kpp\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kpv\0", 	tag: ({ let Ok(value) = Tag::new(b"KOZ "); value }) },
+    LangTag { language: *b"kpv\0", 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
+    LangTag { language: *b"kpy\0", 	tag: ({ let Ok(value) = Tag::new(b"KYK "); value }) },
+    LangTag { language: *b"kqs\0", 	tag: ({ let Ok(value) = Tag::new(b"KIS "); value }) },
+    LangTag { language: *b"kqy\0", 	tag: ({ let Ok(value) = Tag::new(b"KRT "); value }) },
+    LangTag { language: *b"kr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
+    LangTag { language: *b"krc\0", 	tag: ({ let Ok(value) = Tag::new(b"KAR "); value }) },
+    LangTag { language: *b"krc\0", 	tag: ({ let Ok(value) = Tag::new(b"BAL "); value }) },
+    LangTag { language: *b"kri\0", 	tag: ({ let Ok(value) = Tag::new(b"KRI "); value }) },
+    LangTag { language: *b"kri\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"krk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"krm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"krn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"krt\0", 	tag: ({ let Ok(value) = Tag::new(b"KNR "); value }) },
+    LangTag { language: *b"kru\0", 	tag: ({ let Ok(value) = Tag::new(b"KUU "); value }) },
+    LangTag { language: *b"ks\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KSH "); value }) },
+    LangTag { language: *b"ksh\0", 	tag: ({ let Ok(value) = Tag::new(b"KSH0"); value }) },
+    LangTag { language: *b"ksi\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ksm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kss\0", 	tag: ({ let Ok(value) = Tag::new(b"KIS "); value }) },
+
+    LangTag { language: *b"ksw\0", 	tag: ({ let Ok(value) = Tag::new(b"KSW "); value }) },
+    LangTag { language: *b"ksw\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"ktb\0", 	tag: ({ let Ok(value) = Tag::new(b"KEB "); value }) },
+    LangTag { language: *b"ktu\0", 	tag: ({ let Ok(value) = Tag::new(b"KON "); value }) },
+    LangTag { language: *b"ktw\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"ku\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
+    LangTag { language: *b"kui\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kul\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"kuu\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"kuw\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"kuy\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KOM "); value }) },
+    LangTag { language: *b"kvb\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"kvl\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kvq\0", 	tag: ({ let Ok(value) = Tag::new(b"KVQ "); value }) },
+    LangTag { language: *b"kvq\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kvr\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"kvt\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kvu\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kvy\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"COR "); value }) },
+
+    LangTag { language: *b"kww\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"kwy\0", 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
+    LangTag { language: *b"kxc\0", 	tag: ({ let Ok(value) = Tag::new(b"KMS "); value }) },
+    LangTag { language: *b"kxd\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"kxf\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kxk\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"kxl\0", 	tag: ({ let Ok(value) = Tag::new(b"KUU "); value }) },
+    LangTag { language: *b"kxu\0", 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
+    LangTag { language: *b"ky\0\0", 	tag: ({ let Ok(value) = Tag::new(b"KIR "); value }) },
+    LangTag { language: *b"kyk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"kyu\0", 	tag: ({ let Ok(value) = Tag::new(b"KYU "); value }) },
+    LangTag { language: *b"kyu\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"la\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LAT "); value }) },
+    LangTag { language: *b"lac\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"lad\0", 	tag: ({ let Ok(value) = Tag::new(b"JUD "); value }) },
+    LangTag { language: *b"lah\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lak\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lam\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"laz\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lb\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LTZ "); value }) },
+    LangTag { language: *b"lbe\0", 	tag: ({ let Ok(value) = Tag::new(b"LAK "); value }) },
+    LangTag { language: *b"lbj\0", 	tag: ({ let Ok(value) = Tag::new(b"LDK "); value }) },
+    LangTag { language: *b"lbl\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"lce\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"lcf\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"ldi\0", 	tag: ({ let Ok(value) = Tag::new(b"KON0"); value }) },
+    LangTag { language: *b"ldk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+
+    LangTag { language: *b"lg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LUG "); value }) },
+    LangTag { language: *b"li\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LIM "); value }) },
+    LangTag { language: *b"lif\0", 	tag: ({ let Ok(value) = Tag::new(b"LMB "); value }) },
+
+    LangTag { language: *b"lir\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+
+    LangTag { language: *b"liw\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"liy\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+
+    LangTag { language: *b"lkb\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+
+    LangTag { language: *b"lko\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lks\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lld\0", 	tag: ({ let Ok(value) = Tag::new(b"LAD "); value }) },
+    LangTag { language: *b"lma\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lmb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lmn\0", 	tag: ({ let Ok(value) = Tag::new(b"LAM "); value }) },
+
+    LangTag { language: *b"lmw\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ln\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LIN "); value }) },
+    LangTag { language: *b"lna\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"lnl\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"lo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LAO "); value }) },
+
+    LangTag { language: *b"lou\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+
+    LangTag { language: *b"lri\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lrm\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lrt\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"lsb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lsm\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lt\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LTH "); value }) },
+    LangTag { language: *b"ltg\0", 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
+    LangTag { language: *b"lth\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lto\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lts\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LUB "); value }) },
+
+    LangTag { language: *b"luh\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+
+    LangTag { language: *b"lus\0", 	tag: ({ let Ok(value) = Tag::new(b"MIZ "); value }) },
+    LangTag { language: *b"lus\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"luy\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"luz\0", 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
+    LangTag { language: *b"lv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
+    LangTag { language: *b"lvi\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"lvs\0", 	tag: ({ let Ok(value) = Tag::new(b"LVI "); value }) },
+    LangTag { language: *b"lwg\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"lzh\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHT "); value }) },
+    LangTag { language: *b"lzz\0", 	tag: ({ let Ok(value) = Tag::new(b"LAZ "); value }) },
+
+
+    LangTag { language: *b"mai\0", 	tag: ({ let Ok(value) = Tag::new(b"MTH "); value }) },
+    LangTag { language: *b"maj\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mak\0", 	tag: ({ let Ok(value) = Tag::new(b"MKR "); value }) },
+    LangTag { language: *b"mam\0", 	tag: ({ let Ok(value) = Tag::new(b"MAM "); value }) },
+    LangTag { language: *b"mam\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"man\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+    LangTag { language: *b"map\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"maw\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"max\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"max\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mbf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mbn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"mch\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mcm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mcr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mct\0", 	tag: ({ let Ok(value) = Tag::new(b"BTI "); value }) },
+    LangTag { language: *b"mde\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mdf\0", 	tag: ({ let Ok(value) = Tag::new(b"MOK "); value }) },
+
+    LangTag { language: *b"mdy\0", 	tag: ({ let Ok(value) = Tag::new(b"MLE "); value }) },
+    LangTag { language: *b"men\0", 	tag: ({ let Ok(value) = Tag::new(b"MDE "); value }) },
+    LangTag { language: *b"meo\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+
+
+    LangTag { language: *b"mfa\0", 	tag: ({ let Ok(value) = Tag::new(b"MFA "); value }) },
+    LangTag { language: *b"mfa\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"mfb\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"mfe\0", 	tag: ({ let Ok(value) = Tag::new(b"MFE "); value }) },
+    LangTag { language: *b"mfe\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mfp\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"mga\0", 	tag: ({ let Ok(value) = Tag::new(b"SGA "); value }) },
+    LangTag { language: *b"mh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MAH "); value }) },
+    LangTag { language: *b"mhc\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"mhr\0", 	tag: ({ let Ok(value) = Tag::new(b"LMA "); value }) },
+    LangTag { language: *b"mhv\0", 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
+    LangTag { language: *b"mi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MRI "); value }) },
+    LangTag { language: *b"min\0", 	tag: ({ let Ok(value) = Tag::new(b"MIN "); value }) },
+    LangTag { language: *b"min\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"miz\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mk\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MKD "); value }) },
+    LangTag { language: *b"mkn\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mkr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mku\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+
+    LangTag { language: *b"ml\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MAL "); value }) },
+    LangTag { language: *b"ml\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MLR "); value }) },
+    LangTag { language: *b"mle\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mln\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mlq\0", 	tag: ({ let Ok(value) = Tag::new(b"MLN "); value }) },
+    LangTag { language: *b"mlq\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+    LangTag { language: *b"mlr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mmr\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"mn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
+    LangTag { language: *b"mnc\0", 	tag: ({ let Ok(value) = Tag::new(b"MCH "); value }) },
+    LangTag { language: *b"mnd\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mng\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mnh\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+
+    LangTag { language: *b"mnk\0", 	tag: ({ let Ok(value) = Tag::new(b"MND "); value }) },
+    LangTag { language: *b"mnk\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+    LangTag { language: *b"mnp\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"mns\0", 	tag: ({ let Ok(value) = Tag::new(b"MAN "); value }) },
+    LangTag { language: *b"mnw\0", 	tag: ({ let Ok(value) = Tag::new(b"MON "); value }) },
+    LangTag { language: *b"mnw\0", 	tag: ({ let Ok(value) = Tag::new(b"MONT"); value }) },
+    LangTag { language: *b"mnx\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MOL "); value }) },
+    LangTag { language: *b"mo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ROM "); value }) },
+    LangTag { language: *b"mod\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"mok\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mop\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"mor\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"mpe\0", 	tag: ({ let Ok(value) = Tag::new(b"MAJ "); value }) },
+    LangTag { language: *b"mqg\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"mr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MAR "); value }) },
+    LangTag { language: *b"mrh\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"mrj\0", 	tag: ({ let Ok(value) = Tag::new(b"HMA "); value }) },
+    LangTag { language: *b"ms\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"msc\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+    LangTag { language: *b"msh\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"msi\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"msi\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mt\0\0", 	tag: ({ let Ok(value) = Tag::new(b"MTS "); value }) },
+    LangTag { language: *b"mth\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mtr\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+    LangTag { language: *b"mts\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mud\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"mui\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"mun\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"mup\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+    LangTag { language: *b"muq\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+
+    LangTag { language: *b"mvb\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"mve\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+    LangTag { language: *b"mvf\0", 	tag: ({ let Ok(value) = Tag::new(b"MNG "); value }) },
+    LangTag { language: *b"mwk\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+
+    LangTag { language: *b"mwq\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"mwr\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+    LangTag { language: *b"mww\0", 	tag: ({ let Ok(value) = Tag::new(b"MWW "); value }) },
+    LangTag { language: *b"mww\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"my\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BRM "); value }) },
+    LangTag { language: *b"mym\0", 	tag: ({ let Ok(value) = Tag::new(b"MEN "); value }) },
+
+    LangTag { language: *b"myq\0", 	tag: ({ let Ok(value) = Tag::new(b"MNK "); value }) },
+    LangTag { language: *b"myv\0", 	tag: ({ let Ok(value) = Tag::new(b"ERZ "); value }) },
+    LangTag { language: *b"mzb\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+
+    LangTag { language: *b"mzs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"na\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NAU "); value }) },
+    LangTag { language: *b"nag\0", 	tag: ({ let Ok(value) = Tag::new(b"NAG "); value }) },
+    LangTag { language: *b"nag\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"nan\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+
+    LangTag { language: *b"nas\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"naz\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nb\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NOR "); value }) },
+    LangTag { language: *b"nch\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nci\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"ncj\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"ncl\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"ncr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ncx\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nd\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NDB "); value }) },
+    LangTag { language: *b"ndb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"ndg\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"ne\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
+    LangTag { language: *b"nef\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"ng\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NDG "); value }) },
+
+    LangTag { language: *b"ngl\0", 	tag: ({ let Ok(value) = Tag::new(b"LMW "); value }) },
+    LangTag { language: *b"ngm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ngo\0", 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
+    LangTag { language: *b"ngr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ngu\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhc\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhd\0", 	tag: ({ let Ok(value) = Tag::new(b"GUA "); value }) },
+    LangTag { language: *b"nhe\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhg\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhi\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhk\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhm\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhn\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhp\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhq\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nht\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhv\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhw\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhx\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhy\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nhz\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"niq\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"nis\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"niv\0", 	tag: ({ let Ok(value) = Tag::new(b"GIL "); value }) },
+    LangTag { language: *b"njt\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"njz\0", 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
+    LangTag { language: *b"nko\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"nkx\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"nl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NLD "); value }) },
+    LangTag { language: *b"nla\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"nle\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+    LangTag { language: *b"nln\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nlv\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NYN "); value }) },
+    LangTag { language: *b"nnh\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"nnz\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"no\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NOR "); value }) },
+    LangTag { language: *b"nod\0", 	tag: ({ let Ok(value) = Tag::new(b"NTA "); value }) },
+
+
+
+
+    LangTag { language: *b"npi\0", 	tag: ({ let Ok(value) = Tag::new(b"NEP "); value }) },
+    LangTag { language: *b"npl\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nqo\0", 	tag: ({ let Ok(value) = Tag::new(b"NKO "); value }) },
+    LangTag { language: *b"nr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NDB "); value }) },
+    LangTag { language: *b"nsk\0", 	tag: ({ let Ok(value) = Tag::new(b"NAS "); value }) },
+    LangTag { language: *b"nsm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"nsu\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nto\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"nue\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+
+    LangTag { language: *b"nuu\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"nuz\0", 	tag: ({ let Ok(value) = Tag::new(b"NAH "); value }) },
+    LangTag { language: *b"nv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NAV "); value }) },
+    LangTag { language: *b"nv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"nwe\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"ny\0\0", 	tag: ({ let Ok(value) = Tag::new(b"CHI "); value }) },
+    LangTag { language: *b"nyd\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+
+    LangTag { language: *b"nyn\0", 	tag: ({ let Ok(value) = Tag::new(b"NKL "); value }) },
+
+    LangTag { language: *b"oc\0\0", 	tag: ({ let Ok(value) = Tag::new(b"OCI "); value }) },
+    LangTag { language: *b"oj\0\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+
+    LangTag { language: *b"ojc\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+    LangTag { language: *b"ojg\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+    LangTag { language: *b"ojs\0", 	tag: ({ let Ok(value) = Tag::new(b"OCR "); value }) },
+    LangTag { language: *b"ojs\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+    LangTag { language: *b"ojw\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+    LangTag { language: *b"okd\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"oki\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"okm\0", 	tag: ({ let Ok(value) = Tag::new(b"KOH "); value }) },
+    LangTag { language: *b"okr\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"om\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
+
+
+    LangTag { language: *b"onx\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"oor\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"or\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
+    LangTag { language: *b"orc\0", 	tag: ({ let Ok(value) = Tag::new(b"ORO "); value }) },
+    LangTag { language: *b"orn\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"oro\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"orr\0", 	tag: ({ let Ok(value) = Tag::new(b"IJO "); value }) },
+    LangTag { language: *b"ors\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"ory\0", 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
+    LangTag { language: *b"os\0\0", 	tag: ({ let Ok(value) = Tag::new(b"OSS "); value }) },
+    LangTag { language: *b"otw\0", 	tag: ({ let Ok(value) = Tag::new(b"OJB "); value }) },
+    LangTag { language: *b"oua\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"pa\0\0", 	tag: ({ let Ok(value) = Tag::new(b"PAN "); value }) },
+    LangTag { language: *b"paa\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"pal\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"pap\0", 	tag: ({ let Ok(value) = Tag::new(b"PAP0"); value }) },
+    LangTag { language: *b"pap\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"pas\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"pbt\0", 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
+    LangTag { language: *b"pbu\0", 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
+
+
+    LangTag { language: *b"pce\0", 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
+    LangTag { language: *b"pck\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"pcm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"pdu\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"pea\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"pel\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"pes\0", 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
+    LangTag { language: *b"pey\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"pga\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"pga\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"pi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"PAL "); value }) },
+    LangTag { language: *b"pih\0", 	tag: ({ let Ok(value) = Tag::new(b"PIH "); value }) },
+    LangTag { language: *b"pih\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"pil\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"pis\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"pkh\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"pko\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"pl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"PLK "); value }) },
+    LangTag { language: *b"plg\0", 	tag: ({ let Ok(value) = Tag::new(b"PLG0"); value }) },
+    LangTag { language: *b"plk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"pll\0", 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
+    LangTag { language: *b"pln\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"plp\0", 	tag: ({ let Ok(value) = Tag::new(b"PAP "); value }) },
+    LangTag { language: *b"plt\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"pml\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"pmy\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"poc\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"poh\0", 	tag: ({ let Ok(value) = Tag::new(b"POH "); value }) },
+    LangTag { language: *b"poh\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+
+    LangTag { language: *b"pov\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ppa\0", 	tag: ({ let Ok(value) = Tag::new(b"BAG "); value }) },
+    LangTag { language: *b"pre\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"prp\0", 	tag: ({ let Ok(value) = Tag::new(b"GUJ "); value }) },
+    LangTag { language: *b"prs\0", 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
+    LangTag { language: *b"prs\0", 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
+    LangTag { language: *b"ps\0\0", 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
+    LangTag { language: *b"pse\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"pst\0", 	tag: ({ let Ok(value) = Tag::new(b"PAS "); value }) },
+    LangTag { language: *b"pt\0\0", 	tag: ({ let Ok(value) = Tag::new(b"PTG "); value }) },
+    LangTag { language: *b"pub\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"puz\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"pwo\0", 	tag: ({ let Ok(value) = Tag::new(b"PWO "); value }) },
+    LangTag { language: *b"pwo\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"pww\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"qu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qub\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qub\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quc\0", 	tag: ({ let Ok(value) = Tag::new(b"QUC "); value }) },
+    LangTag { language: *b"quc\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"qud\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qud\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quf\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qug\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qug\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quh\0", 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
+    LangTag { language: *b"quh\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quk\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qul\0", 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
+    LangTag { language: *b"qul\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qum\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"qup\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qup\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qur\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qur\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qus\0", 	tag: ({ let Ok(value) = Tag::new(b"QUH "); value }) },
+    LangTag { language: *b"qus\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quv\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"quw\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"quw\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qux\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qux\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"quy\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+
+    LangTag { language: *b"qva\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qva\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvc\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qve\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvh\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvh\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvi\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qvi\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvj\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qvj\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvl\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvl\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvm\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvm\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvn\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvn\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvo\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qvo\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvp\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvp\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvs\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvw\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qvw\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qvz\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qvz\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qwa\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qwa\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qwc\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qwh\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qwh\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qws\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qws\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qwt\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"qxa\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxa\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxc\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxc\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxh\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxh\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxl\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qxl\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxn\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxn\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxo\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxo\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxp\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxr\0", 	tag: ({ let Ok(value) = Tag::new(b"QVI "); value }) },
+    LangTag { language: *b"qxr\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxt\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxt\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxu\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"qxw\0", 	tag: ({ let Ok(value) = Tag::new(b"QWH "); value }) },
+    LangTag { language: *b"qxw\0", 	tag: ({ let Ok(value) = Tag::new(b"QUZ "); value }) },
+    LangTag { language: *b"rag\0", 	tag: ({ let Ok(value) = Tag::new(b"LUH "); value }) },
+
+    LangTag { language: *b"ral\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"rbb\0", 	tag: ({ let Ok(value) = Tag::new(b"PLG "); value }) },
+    LangTag { language: *b"rbl\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+    LangTag { language: *b"rcf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+
+
+    LangTag { language: *b"rif\0", 	tag: ({ let Ok(value) = Tag::new(b"RIF "); value }) },
+    LangTag { language: *b"rif\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+
+    LangTag { language: *b"rki\0", 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
+
+    LangTag { language: *b"rm\0\0", 	tag: ({ let Ok(value) = Tag::new(b"RMS "); value }) },
+    LangTag { language: *b"rmc\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rmf\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rml\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rmn\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rmo\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rms\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"rmw\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rmy\0", 	tag: ({ let Ok(value) = Tag::new(b"RMY "); value }) },
+    LangTag { language: *b"rmy\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rmz\0", 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
+    LangTag { language: *b"rn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"RUN "); value }) },
+    LangTag { language: *b"ro\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ROM "); value }) },
+    LangTag { language: *b"rom\0", 	tag: ({ let Ok(value) = Tag::new(b"ROY "); value }) },
+    LangTag { language: *b"rop\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"rtc\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"ru\0\0", 	tag: ({ let Ok(value) = Tag::new(b"RUS "); value }) },
+    LangTag { language: *b"rue\0", 	tag: ({ let Ok(value) = Tag::new(b"RSY "); value }) },
+
+    LangTag { language: *b"rw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"RUA "); value }) },
+    LangTag { language: *b"rwr\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+    LangTag { language: *b"sa\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
+    LangTag { language: *b"sad\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sah\0", 	tag: ({ let Ok(value) = Tag::new(b"YAK "); value }) },
+    LangTag { language: *b"sam\0", 	tag: ({ let Ok(value) = Tag::new(b"PAA "); value }) },
+
+
+    LangTag { language: *b"say\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sc\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
+    LangTag { language: *b"scf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"sch\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"sci\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"sck\0", 	tag: ({ let Ok(value) = Tag::new(b"SAD "); value }) },
+
+
+    LangTag { language: *b"scs\0", 	tag: ({ let Ok(value) = Tag::new(b"SCS "); value }) },
+    LangTag { language: *b"scs\0", 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
+    LangTag { language: *b"scs\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"sd\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SND "); value }) },
+    LangTag { language: *b"sdc\0", 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
+    LangTag { language: *b"sdh\0", 	tag: ({ let Ok(value) = Tag::new(b"KUR "); value }) },
+    LangTag { language: *b"sdn\0", 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
+    LangTag { language: *b"sds\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"se\0\0", 	tag: ({ let Ok(value) = Tag::new(b"NSM "); value }) },
+
+    LangTag { language: *b"seh\0", 	tag: ({ let Ok(value) = Tag::new(b"SNA "); value }) },
+    LangTag { language: *b"sek\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+
+    LangTag { language: *b"sez\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"sfm\0", 	tag: ({ let Ok(value) = Tag::new(b"SFM "); value }) },
+    LangTag { language: *b"sfm\0", 	tag: ({ let Ok(value) = Tag::new(b"HMN "); value }) },
+    LangTag { language: *b"sg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SGO "); value }) },
+
+    LangTag { language: *b"sgc\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"sgo\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"sgw\0", 	tag: ({ let Ok(value) = Tag::new(b"CHG "); value }) },
+    LangTag { language: *b"sh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"BOS "); value }) },
+    LangTag { language: *b"sh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"HRV "); value }) },
+    LangTag { language: *b"sh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
+    LangTag { language: *b"shi\0", 	tag: ({ let Ok(value) = Tag::new(b"SHI "); value }) },
+    LangTag { language: *b"shi\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"shl\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"shu\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"shy\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"si\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SNH "); value }) },
+    LangTag { language: *b"sib\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"sig\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"siz\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+
+    LangTag { language: *b"sjc\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"sjd\0", 	tag: ({ let Ok(value) = Tag::new(b"KSM "); value }) },
+
+    LangTag { language: *b"sjo\0", 	tag: ({ let Ok(value) = Tag::new(b"SIB "); value }) },
+    LangTag { language: *b"sjs\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+
+    LangTag { language: *b"sk\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SKY "); value }) },
+    LangTag { language: *b"skg\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"skr\0", 	tag: ({ let Ok(value) = Tag::new(b"SRK "); value }) },
+    LangTag { language: *b"sks\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"skw\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"sky\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SLV "); value }) },
+    LangTag { language: *b"sla\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sm\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SMO "); value }) },
+    LangTag { language: *b"sma\0", 	tag: ({ let Ok(value) = Tag::new(b"SSM "); value }) },
+    LangTag { language: *b"smd\0", 	tag: ({ let Ok(value) = Tag::new(b"MBN "); value }) },
+    LangTag { language: *b"smj\0", 	tag: ({ let Ok(value) = Tag::new(b"LSM "); value }) },
+    LangTag { language: *b"sml\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"smn\0", 	tag: ({ let Ok(value) = Tag::new(b"ISM "); value }) },
+    LangTag { language: *b"sms\0", 	tag: ({ let Ok(value) = Tag::new(b"SKS "); value }) },
+    LangTag { language: *b"smt\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"sn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SNA0"); value }) },
+    LangTag { language: *b"snb\0", 	tag: ({ let Ok(value) = Tag::new(b"IBA "); value }) },
+    LangTag { language: *b"snh\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"so\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SML "); value }) },
+    LangTag { language: *b"sog\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"spv\0", 	tag: ({ let Ok(value) = Tag::new(b"ORI "); value }) },
+    LangTag { language: *b"spy\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"sq\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SQI "); value }) },
+    LangTag { language: *b"sr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SRB "); value }) },
+    LangTag { language: *b"srb\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"src\0", 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
+    LangTag { language: *b"srk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"srm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"srn\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"sro\0", 	tag: ({ let Ok(value) = Tag::new(b"SRD "); value }) },
+
+    LangTag { language: *b"srs\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"ss\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SWZ "); value }) },
+    LangTag { language: *b"ssh\0", 	tag: ({ let Ok(value) = Tag::new(b"ARA "); value }) },
+    LangTag { language: *b"ssl\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ssm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"st\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SOT "); value }) },
+    LangTag { language: *b"sta\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+
+    LangTag { language: *b"stv\0", 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
+    LangTag { language: *b"su\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SUN "); value }) },
+
+    LangTag { language: *b"suq\0", 	tag: ({ let Ok(value) = Tag::new(b"SUR "); value }) },
+    LangTag { language: *b"sur\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sv\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SVE "); value }) },
+
+    LangTag { language: *b"svc\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"sve\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"sw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
+    LangTag { language: *b"swb\0", 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
+    LangTag { language: *b"swc\0", 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
+    LangTag { language: *b"swh\0", 	tag: ({ let Ok(value) = Tag::new(b"SWK "); value }) },
+    LangTag { language: *b"swk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"swn\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"swv\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+
+    LangTag { language: *b"syc\0", 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
+
+
+
+    LangTag { language: *b"ta\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TAM "); value }) },
+    LangTag { language: *b"taa\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+
+    LangTag { language: *b"taj\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"taq\0", 	tag: ({ let Ok(value) = Tag::new(b"TAQ "); value }) },
+    LangTag { language: *b"taq\0", 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
+    LangTag { language: *b"taq\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tas\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tau\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+
+    LangTag { language: *b"tcb\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tce\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tch\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tcp\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"tcs\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tcy\0", 	tag: ({ let Ok(value) = Tag::new(b"TUL "); value }) },
+    LangTag { language: *b"tcz\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+
+    LangTag { language: *b"tdx\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"te\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TEL "); value }) },
+    LangTag { language: *b"tec\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+    LangTag { language: *b"tem\0", 	tag: ({ let Ok(value) = Tag::new(b"TMN "); value }) },
+
+    LangTag { language: *b"tez\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tfn\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tg\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TAJ "); value }) },
+    LangTag { language: *b"tgh\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tgj\0", 	tag: ({ let Ok(value) = Tag::new(b"NIS "); value }) },
+    LangTag { language: *b"tgn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tgr\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tgx\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tgy\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"th\0\0", 	tag: ({ let Ok(value) = Tag::new(b"THA "); value }) },
+
+    LangTag { language: *b"tht\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"thv\0", 	tag: ({ let Ok(value) = Tag::new(b"THV "); value }) },
+    LangTag { language: *b"thv\0", 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
+    LangTag { language: *b"thv\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"thz\0", 	tag: ({ let Ok(value) = Tag::new(b"THZ "); value }) },
+    LangTag { language: *b"thz\0", 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
+    LangTag { language: *b"thz\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"ti\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TGY "); value }) },
+    LangTag { language: *b"tia\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tig\0", 	tag: ({ let Ok(value) = Tag::new(b"TGR "); value }) },
+
+
+    LangTag { language: *b"tjo\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tk\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TKM "); value }) },
+    LangTag { language: *b"tkg\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"tkm\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tl\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TGL "); value }) },
+
+
+    LangTag { language: *b"tmg\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tmh\0", 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
+    LangTag { language: *b"tmh\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tmn\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tmw\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"tn\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TNA "); value }) },
+    LangTag { language: *b"tna\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tne\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tnf\0", 	tag: ({ let Ok(value) = Tag::new(b"DRI "); value }) },
+    LangTag { language: *b"tnf\0", 	tag: ({ let Ok(value) = Tag::new(b"FAR "); value }) },
+    LangTag { language: *b"tng\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"to\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TGN "); value }) },
+    LangTag { language: *b"tod\0", 	tag: ({ let Ok(value) = Tag::new(b"TOD0"); value }) },
+    LangTag { language: *b"toi\0", 	tag: ({ let Ok(value) = Tag::new(b"TNG "); value }) },
+    LangTag { language: *b"toj\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"tol\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tor\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"tpi\0", 	tag: ({ let Ok(value) = Tag::new(b"TPI "); value }) },
+    LangTag { language: *b"tpi\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tr\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TRK "); value }) },
+    LangTag { language: *b"trf\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"trk\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tru\0", 	tag: ({ let Ok(value) = Tag::new(b"TUA "); value }) },
+    LangTag { language: *b"tru\0", 	tag: ({ let Ok(value) = Tag::new(b"SYR "); value }) },
+    LangTag { language: *b"ts\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TSG "); value }) },
+    LangTag { language: *b"tsg\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"tt\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TAT "); value }) },
+    LangTag { language: *b"ttc\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"ttm\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"ttq\0", 	tag: ({ let Ok(value) = Tag::new(b"TTQ "); value }) },
+    LangTag { language: *b"ttq\0", 	tag: ({ let Ok(value) = Tag::new(b"TMH "); value }) },
+    LangTag { language: *b"ttq\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tua\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tul\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+
+    LangTag { language: *b"tuu\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"tuv\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"tuy\0", 	tag: ({ let Ok(value) = Tag::new(b"KAL "); value }) },
+
+    LangTag { language: *b"tvy\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"tw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"TWI "); value }) },
+    LangTag { language: *b"tw\0\0", 	tag: ({ let Ok(value) = Tag::new(b"AKA "); value }) },
+    LangTag { language: *b"txc\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"txy\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"ty\0\0", 	tag: ({ let Ok(value) = Tag::new(b"THT "); value }) },
+    LangTag { language: *b"tyv\0", 	tag: ({ let Ok(value) = Tag::new(b"TUV "); value }) },
+
+    LangTag { language: *b"tzh\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"tzj\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"tzm\0", 	tag: ({ let Ok(value) = Tag::new(b"TZM "); value }) },
+    LangTag { language: *b"tzm\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"tzo\0", 	tag: ({ let Ok(value) = Tag::new(b"TZO "); value }) },
+    LangTag { language: *b"tzo\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"ubl\0", 	tag: ({ let Ok(value) = Tag::new(b"BIK "); value }) },
+
+
+    LangTag { language: *b"ug\0\0", 	tag: ({ let Ok(value) = Tag::new(b"UYG "); value }) },
+    LangTag { language: *b"uk\0\0", 	tag: ({ let Ok(value) = Tag::new(b"UKR "); value }) },
+    LangTag { language: *b"uki\0", 	tag: ({ let Ok(value) = Tag::new(b"KUI "); value }) },
+    LangTag { language: *b"uln\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+
+    LangTag { language: *b"unr\0", 	tag: ({ let Ok(value) = Tag::new(b"MUN "); value }) },
+    LangTag { language: *b"ur\0\0", 	tag: ({ let Ok(value) = Tag::new(b"URD "); value }) },
+    LangTag { language: *b"urk\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"usp\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"uz\0\0", 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
+    LangTag { language: *b"uzn\0", 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
+    LangTag { language: *b"uzs\0", 	tag: ({ let Ok(value) = Tag::new(b"UZB "); value }) },
+    LangTag { language: *b"vap\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"ve\0\0", 	tag: ({ let Ok(value) = Tag::new(b"VEN "); value }) },
+
+    LangTag { language: *b"vi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"VIT "); value }) },
+    LangTag { language: *b"vic\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"vit\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"vkk\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"vkp\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"vkt\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"vls\0", 	tag: ({ let Ok(value) = Tag::new(b"FLE "); value }) },
+    LangTag { language: *b"vmw\0", 	tag: ({ let Ok(value) = Tag::new(b"MAK "); value }) },
+    LangTag { language: *b"vo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"VOL "); value }) },
+    LangTag { language: *b"vro\0", 	tag: ({ let Ok(value) = Tag::new(b"VRO "); value }) },
+    LangTag { language: *b"vro\0", 	tag: ({ let Ok(value) = Tag::new(b"ETI "); value }) },
+    LangTag { language: *b"vsn\0", 	tag: ({ let Ok(value) = Tag::new(b"SAN "); value }) },
+    LangTag { language: *b"wa\0\0", 	tag: ({ let Ok(value) = Tag::new(b"WLN "); value }) },
+    LangTag { language: *b"wag\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+
+    LangTag { language: *b"wbm\0", 	tag: ({ let Ok(value) = Tag::new(b"WA  "); value }) },
+    LangTag { language: *b"wbr\0", 	tag: ({ let Ok(value) = Tag::new(b"WAG "); value }) },
+    LangTag { language: *b"wbr\0", 	tag: ({ let Ok(value) = Tag::new(b"RAJ "); value }) },
+
+
+    LangTag { language: *b"wea\0", 	tag: ({ let Ok(value) = Tag::new(b"KRN "); value }) },
+    LangTag { language: *b"wes\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"weu\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"wlc\0", 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
+    LangTag { language: *b"wle\0", 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
+    LangTag { language: *b"wlk\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"wni\0", 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
+    LangTag { language: *b"wo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"WLF "); value }) },
+    LangTag { language: *b"wry\0", 	tag: ({ let Ok(value) = Tag::new(b"MAW "); value }) },
+    LangTag { language: *b"wsg\0", 	tag: ({ let Ok(value) = Tag::new(b"GON "); value }) },
+
+    LangTag { language: *b"wuu\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"wya\0", 	tag: ({ let Ok(value) = Tag::new(b"WDT "); value }) },
+    LangTag { language: *b"wya\0", 	tag: ({ let Ok(value) = Tag::new(b"WYN "); value }) },
+
+    LangTag { language: *b"xal\0", 	tag: ({ let Ok(value) = Tag::new(b"KLM "); value }) },
+    LangTag { language: *b"xal\0", 	tag: ({ let Ok(value) = Tag::new(b"TOD "); value }) },
+    LangTag { language: *b"xan\0", 	tag: ({ let Ok(value) = Tag::new(b"SEK "); value }) },
+    LangTag { language: *b"xbd\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"xh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"XHS "); value }) },
+
+
+    LangTag { language: *b"xmg\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"xmm\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"xmm\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"xmv\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"xmw\0", 	tag: ({ let Ok(value) = Tag::new(b"MLG "); value }) },
+    LangTag { language: *b"xnj\0", 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
+    LangTag { language: *b"xnq\0", 	tag: ({ let Ok(value) = Tag::new(b"SXT "); value }) },
+    LangTag { language: *b"xnr\0", 	tag: ({ let Ok(value) = Tag::new(b"DGR "); value }) },
+
+    LangTag { language: *b"xpe\0", 	tag: ({ let Ok(value) = Tag::new(b"XPE "); value }) },
+    LangTag { language: *b"xpe\0", 	tag: ({ let Ok(value) = Tag::new(b"KPL "); value }) },
+    LangTag { language: *b"xsl\0", 	tag: ({ let Ok(value) = Tag::new(b"SSL "); value }) },
+    LangTag { language: *b"xsl\0", 	tag: ({ let Ok(value) = Tag::new(b"SLA "); value }) },
+    LangTag { language: *b"xsl\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"xst\0", 	tag: ({ let Ok(value) = Tag::new(b"SIG "); value }) },
+
+
+    LangTag { language: *b"xup\0", 	tag: ({ let Ok(value) = Tag::new(b"ATH "); value }) },
+    LangTag { language: *b"xwo\0", 	tag: ({ let Ok(value) = Tag::new(b"TOD "); value }) },
+    LangTag { language: *b"yaj\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"yak\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+
+    LangTag { language: *b"yba\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"ybb\0", 	tag: ({ let Ok(value) = Tag::new(b"BML "); value }) },
+    LangTag { language: *b"ybd\0", 	tag: ({ let Ok(value) = Tag::new(b"ARK "); value }) },
+    LangTag { language: *b"ycr\0", 	tag: ({ let Ok(value) = Tag::new(b"CPP "); value }) },
+    LangTag { language: *b"ydd\0", 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
+
+    LangTag { language: *b"yi\0\0", 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
+    LangTag { language: *b"yih\0", 	tag: ({ let Ok(value) = Tag::new(b"JII "); value }) },
+    LangTag { language: *b"yim\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+
+    LangTag { language: *b"yo\0\0", 	tag: ({ let Ok(value) = Tag::new(b"YBA "); value }) },
+    LangTag { language: *b"yos\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"yua\0", 	tag: ({ let Ok(value) = Tag::new(b"MYN "); value }) },
+    LangTag { language: *b"yue\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHH "); value }) },
+
+
+    LangTag { language: *b"za\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zch\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zdj\0", 	tag: ({ let Ok(value) = Tag::new(b"CMR "); value }) },
+
+    LangTag { language: *b"zeh\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zen\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"zgb\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zgh\0", 	tag: ({ let Ok(value) = Tag::new(b"ZGH "); value }) },
+    LangTag { language: *b"zgh\0", 	tag: ({ let Ok(value) = Tag::new(b"BBR "); value }) },
+    LangTag { language: *b"zgm\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zgn\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zh\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHS "); value }) },
+    LangTag { language: *b"zhd\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zhn\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zkb\0", 	tag: ({ let Ok(value) = Tag::new(b"KHA "); value }) },
+    LangTag { language: *b"zlj\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zlm\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"zln\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zlq\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zmi\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"zmz\0", 	tag: ({ let Ok(value) = Tag::new(b"BAD0"); value }) },
+    LangTag { language: *b"znd\0", 	tag: ({ let Ok(value) = Tag::new(&[0; 4]); value }) },
+    LangTag { language: *b"zne\0", 	tag: ({ let Ok(value) = Tag::new(b"ZND "); value }) },
+    LangTag { language: *b"zom\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+    LangTag { language: *b"zqe\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zsm\0", 	tag: ({ let Ok(value) = Tag::new(b"MLY "); value }) },
+    LangTag { language: *b"zu\0\0", 	tag: ({ let Ok(value) = Tag::new(b"ZUL "); value }) },
+    LangTag { language: *b"zum\0", 	tag: ({ let Ok(value) = Tag::new(b"LRC "); value }) },
+    LangTag { language: *b"zyb\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zyg\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zyj\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zyn\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
+    LangTag { language: *b"zyp\0", 	tag: ({ let Ok(value) = Tag::new(b"QIN "); value }) },
+
+    LangTag { language: *b"zzj\0", 	tag: ({ let Ok(value) = Tag::new(b"ZHA "); value }) },
 ];
 
-/// Converts a multi-subtag BCP 47 language tag to language tags.
-pub fn tags_from_complex_language(language: &str, tags: &mut Vec<Tag>) -> bool {
-  match subtag_matches(language, "-fonnapa") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"APPH");
-        value
-      });
-      return true;
+
+enum LanguageRule {
+  Subtag(&'static [u8]),
+  Language(&'static [u8]),
+  Exact(&'static [u8]),
+  Qualified(&'static [u8], &'static [u8]),
+}
+
+type LanguageTags = (LanguageRule, &'static [&'static [u8; 4]]);
+
+impl LanguageRule {
+  fn matches(&self, language: &[u8]) -> Result<TagMatch, console_core_never::Never> {
+    match self {
+      Self::Subtag(subtag) => subtag_matches(language, subtag),
+      Self::Language(spec) => lang_matches(language, spec),
+      Self::Exact(spec) => Ok(TagMatch::from(language == *spec)),
+      Self::Qualified(prefix, subtag) => match TagMatch::from(language.starts_with(prefix)) {
+        TagMatch::Matched => subtag_matches(language, subtag),
+        TagMatch::Mismatched => Ok(TagMatch::Mismatched),
+      },
     }
-    false => {}
   }
-  match subtag_matches(language, "-polyton") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"PGR ");
-        value
-      });
-      return true;
+}
+
+use LanguageRule::{Exact, Language, Qualified, Subtag};
+
+#[rustfmt::skip]
+const SUBTAGS: &[LanguageTags] = &[
+  (Subtag(b"-fonnapa"), &[b"APPH"]),
+  (Subtag(b"-polyton"), &[b"PGR "]),
+  (Subtag(b"-arevmda"), &[b"HYE "]),
+  (Subtag(b"-provenc"), &[b"PRO "]),
+  (Subtag(b"-fonipa"), &[b"IPPH"]),
+  (Subtag(b"-geok"), &[b"KGE "]),
+  (Subtag(b"-syre"), &[b"SYRE"]),
+  (Subtag(b"-syrj"), &[b"SYRJ"]),
+  (Subtag(b"-syrn"), &[b"SYRN"]),
+];
+
+#[rustfmt::skip]
+#[must_use]
+fn language_rules(language: &[u8]) -> Result<&'static [LanguageTags], console_core_never::Never> {
+  Ok(match language {
+    [b'a', ..] => &[
+      (Exact(b"art-lojban"), &[b"JBO "]),
+    ],
+    [b'c', ..] => &[
+      (Language(b"cdo-hant-hk"), &[b"ZHH "]),
+      (Language(b"cdo-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"cjy-hant-hk"), &[b"ZHH "]),
+      (Language(b"cjy-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"cmn-hant-hk"), &[b"ZHH "]),
+      (Language(b"cmn-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"cnp-hant-hk"), &[b"ZHH "]),
+      (Language(b"cnp-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"cpx-hant-hk"), &[b"ZHH "]),
+      (Language(b"cpx-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"csp-hant-hk"), &[b"ZHH "]),
+      (Language(b"csp-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"czh-hant-hk"), &[b"ZHH "]),
+      (Language(b"czh-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"czo-hant-hk"), &[b"ZHH "]),
+      (Language(b"czo-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"cdo-hans"), &[b"ZHS "]),
+      (Language(b"cdo-hant"), &[b"ZHT "]),
+      (Language(b"cjy-hans"), &[b"ZHS "]),
+      (Language(b"cjy-hant"), &[b"ZHT "]),
+      (Language(b"cmn-hans"), &[b"ZHS "]),
+      (Language(b"cmn-hant"), &[b"ZHT "]),
+      (Language(b"cnp-hans"), &[b"ZHS "]),
+      (Language(b"cnp-hant"), &[b"ZHT "]),
+      (Language(b"cpx-hans"), &[b"ZHS "]),
+      (Language(b"cpx-hant"), &[b"ZHT "]),
+      (Language(b"csp-hans"), &[b"ZHS "]),
+      (Language(b"csp-hant"), &[b"ZHT "]),
+      (Language(b"czh-hans"), &[b"ZHS "]),
+      (Language(b"czh-hant"), &[b"ZHT "]),
+      (Language(b"czo-hans"), &[b"ZHS "]),
+      (Language(b"czo-hant"), &[b"ZHT "]),
+      (Qualified(b"cdo-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"cdo-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"cdo-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"cjy-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"cjy-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"cjy-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"cmn-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"cmn-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"cmn-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"cnp-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"cnp-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"cnp-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"cpx-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"cpx-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"cpx-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"csp-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"csp-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"csp-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"czh-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"czh-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"czh-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"czo-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"czo-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"czo-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'g', ..] => &[
+      (Language(b"gan-hant-hk"), &[b"ZHH "]),
+      (Language(b"gan-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"gan-hans"), &[b"ZHS "]),
+      (Language(b"gan-hant"), &[b"ZHT "]),
+      (Language(b"ga-latg"), &[b"IRT "]),
+      (Qualified(b"gan-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"gan-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"gan-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'h', ..] => &[
+      (Language(b"hak-hant-hk"), &[b"ZHH "]),
+      (Language(b"hak-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"hnm-hant-hk"), &[b"ZHH "]),
+      (Language(b"hnm-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"hsn-hant-hk"), &[b"ZHH "]),
+      (Language(b"hsn-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"hak-hans"), &[b"ZHS "]),
+      (Language(b"hak-hant"), &[b"ZHT "]),
+      (Language(b"hnm-hans"), &[b"ZHS "]),
+      (Language(b"hnm-hant"), &[b"ZHT "]),
+      (Language(b"hsn-hans"), &[b"ZHS "]),
+      (Language(b"hsn-hant"), &[b"ZHT "]),
+      (Qualified(b"hak-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"hak-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"hak-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"hnm-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"hnm-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"hnm-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"hsn-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"hsn-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"hsn-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'i', ..] => &[
+      (Exact(b"i-navajo"), &[b"NAV ", b"ATH "]),
+      (Exact(b"i-hak"), &[b"ZHS "]),
+      (Exact(b"i-lux"), &[b"LTZ "]),
+    ],
+    [b'l', ..] => &[
+      (Language(b"luh-hant-hk"), &[b"ZHH "]),
+      (Language(b"luh-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"luh-hans"), &[b"ZHS "]),
+      (Language(b"luh-hant"), &[b"ZHT "]),
+      (Language(b"lzh-hans"), &[b"ZHS "]),
+      (Qualified(b"luh-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"luh-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"luh-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'm', ..] => &[
+      (Language(b"mnp-hant-hk"), &[b"ZHH "]),
+      (Language(b"mnp-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"mnp-hans"), &[b"ZHS "]),
+      (Language(b"mnp-hant"), &[b"ZHT "]),
+      (Qualified(b"mnp-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"mnp-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"mnp-", b"-tw"), &[b"ZHT "]),
+      (Qualified(b"mnw-", b"-th"), &[b"MONT"]),
+    ],
+    [b'n', ..] => &[
+      (Language(b"nan-hant-hk"), &[b"ZHH "]),
+      (Language(b"nan-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"nan-hans"), &[b"ZHS "]),
+      (Language(b"nan-hant"), &[b"ZHT "]),
+      (Qualified(b"nan-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"nan-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"nan-", b"-tw"), &[b"ZHT "]),
+      (Exact(b"no-bok"), &[b"NOR "]),
+      (Exact(b"no-nyn"), &[b"NYN "]),
+    ],
+    [b'r', ..] => &[
+      (Qualified(b"ro-", b"-md"), &[b"MOL ", b"ROM "]),
+    ],
+    [b's', ..] => &[
+      (Language(b"sjc-hant-hk"), &[b"ZHH "]),
+      (Language(b"sjc-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"sjc-hans"), &[b"ZHS "]),
+      (Language(b"sjc-hant"), &[b"ZHT "]),
+      (Qualified(b"sjc-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"sjc-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"sjc-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'w', ..] => &[
+      (Language(b"wuu-hant-hk"), &[b"ZHH "]),
+      (Language(b"wuu-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Language(b"wuu-hans"), &[b"ZHS "]),
+      (Language(b"wuu-hant"), &[b"ZHT "]),
+      (Qualified(b"wuu-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"wuu-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"wuu-", b"-tw"), &[b"ZHT "]),
+    ],
+    [b'y', ..] => &[
+      (Language(b"yue-hans"), &[b"ZHS "]),
+    ],
+    [b'z', ..] => &[
+      (Language(b"zh-hant-hk"), &[b"ZHH "]),
+      (Language(b"zh-hant-mo"), &[b"ZHTM", b"ZHH "]),
+      (Exact(b"zh-min-nan"), &[b"ZHS "]),
+      (Language(b"zh-hans"), &[b"ZHS "]),
+      (Language(b"zh-hant"), &[b"ZHT "]),
+      (Exact(b"zh-min"), &[b"ZHS "]),
+      (Qualified(b"zh-", b"-hk"), &[b"ZHH "]),
+      (Qualified(b"zh-", b"-mo"), &[b"ZHTM", b"ZHH "]),
+      (Qualified(b"zh-", b"-tw"), &[b"ZHT "]),
+    ],
+    _ => &[],
+  })
+}
+
+#[doc = "Appends the OpenType tags for the first matching BCP 47 language rule."]
+pub(super) fn tags_from_complex_language(
+  language: &[u8],
+  tags: &mut Vec<Tag>,
+) -> Result<TagMatch, console_core_never::Never> {
+  let Ok(rules) = language_rules(language);
+
+  for (rule, values) in SUBTAGS.iter().chain(rules) {
+    let Ok(result) = rule.matches(language);
+
+    match result {
+      TagMatch::Matched => {
+        for value in *values {
+          let Ok(tag) = Tag::new(value);
+          tags.push(tag);
+        }
+
+        return Ok(TagMatch::Matched);
+      }
+      TagMatch::Mismatched => {}
     }
-    false => {}
   }
-  match subtag_matches(language, "-arevmda") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"HYE ");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-provenc") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"PRO ");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-fonipa") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"IPPH");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-geok") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"KGE ");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-syre") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"SYRE");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-syrj") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"SYRJ");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match subtag_matches(language, "-syrn") {
-    true => {
-      tags.push({
-        let Ok(value) = Tag::new(b"SYRN");
-        value
-      });
-      return true;
-    }
-    false => {}
-  }
-  match language.as_bytes()[0] {
-    b'a' => match &language[1..] == "rt-lojban" {
-      true => {
-        tags.push({
-          let Ok(value) = Tag::new(b"JBO ");
-          value
-        });
-        return true;
-      }
-      false => {}
-    },
-    b'c' => {
-      match lang_matches(&language[1..], "do-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "do-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jy-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jy-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "mn-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "mn-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "px-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "px-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sp-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sp-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zh-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zh-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zo-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zo-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "do-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "do-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jy-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jy-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "mn-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "mn-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "px-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "px-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sp-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sp-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zh-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zh-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zo-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zo-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "do-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "do-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "do-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jy-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jy-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jy-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "mn-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "mn-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "mn-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "px-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "px-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "px-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sp-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sp-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sp-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zh-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zh-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zh-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zo-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zo-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "zo-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'g' => {
-      match lang_matches(&language[1..], "an-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "a-latg") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"IRT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'h' => {
-      match lang_matches(&language[1..], "ak-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "ak-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "nm-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "nm-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sn-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sn-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "ak-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "ak-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "nm-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "nm-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sn-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "sn-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "ak-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "ak-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "ak-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "nm-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "nm-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "nm-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sn-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sn-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "sn-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'i' => {
-      match &language[1..] == "-navajo" {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"NAV ");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ATH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "-hak" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "-lux" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"LTZ ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'l' => {
-      match lang_matches(&language[1..], "uh-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uh-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uh-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uh-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "zh-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uh-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uh-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uh-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'm' => {
-      match lang_matches(&language[1..], "np-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "np-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "np-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "nw-", 3) && subtag_matches(language, "-th") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"MONT");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'n' => {
-      match lang_matches(&language[1..], "an-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "an-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "an-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "o-bok" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"NOR ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "o-nyn" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"NYN ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'r' => match strncmp(&language[1..], "o-", 2) && subtag_matches(language, "-md") {
-      true => {
-        let possible_tags = &[
-          ({
-            let Ok(value) = Tag::new(b"MOL ");
-            value
-          }),
-          ({
-            let Ok(value) = Tag::new(b"ROM ");
-            value
-          }),
-        ];
-        tags.extend_from_slice(possible_tags);
-        return true;
-      }
-      false => {}
-    },
-    b's' => {
-      match lang_matches(&language[1..], "jc-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jc-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jc-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "jc-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jc-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jc-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "jc-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'w' => {
-      match lang_matches(&language[1..], "uu-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uu-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uu-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "uu-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uu-", 3) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uu-", 3) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "uu-", 3) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    b'y' => match lang_matches(&language[1..], "ue-hans") {
-      true => {
-        tags.push({
-          let Ok(value) = Tag::new(b"ZHS ");
-          value
-        });
-        return true;
-      }
-      false => {}
-    },
-    b'z' => {
-      match lang_matches(&language[1..], "h-hant-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "h-hant-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "h-min-nan" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "h-hans") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match lang_matches(&language[1..], "h-hant") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match &language[1..] == "h-min" {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHS ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "h-", 2) && subtag_matches(language, "-hk") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHH ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "h-", 2) && subtag_matches(language, "-mo") {
-        true => {
-          let possible_tags = &[
-            ({
-              let Ok(value) = Tag::new(b"ZHTM");
-              value
-            }),
-            ({
-              let Ok(value) = Tag::new(b"ZHH ");
-              value
-            }),
-          ];
-          tags.extend_from_slice(possible_tags);
-          return true;
-        }
-        false => {}
-      }
-      match strncmp(&language[1..], "h-", 2) && subtag_matches(language, "-tw") {
-        true => {
-          tags.push({
-            let Ok(value) = Tag::new(b"ZHT ");
-            value
-          });
-          return true;
-        }
-        false => {}
-      }
-    }
-    _ => {}
-  }
-  false
+
+  Ok(TagMatch::Mismatched)
 }

@@ -70,7 +70,7 @@ fn marker_clearance_rect_for(points: &[LayoutPoint], at_start: bool) -> Option<R
     let (tip, inner) = if at_start {
         (&points[0], &points[1])
     } else {
-        (&points[points.len() - 1], &points[points.len() - 2])
+        (&points[points.len().wrapping_sub(1)], &points[points.len().wrapping_sub(2)])
     };
     let dx = inner.x - tip.x;
     let dy = inner.y - tip.y;
@@ -229,7 +229,7 @@ impl AnchorSearch<'_> {
     #[must_use]
     fn anchor_at_parameter(&self, segment: SegmentCandidate, parameter: f64) -> Anchor {
         let start = &self.points[segment.index];
-        let end = &self.points[segment.index + 1];
+        let end = &self.points[segment.index.wrapping_add(1)];
         Anchor {
             x: start.x + (end.x - start.x) * parameter,
             y: start.y + (end.y - start.y) * parameter,
@@ -256,7 +256,9 @@ impl AnchorSearch<'_> {
         let centered_rect =
             RectBounds::from_center(anchor.x, anchor.y, self.label_width, self.label_height);
 
-        match self.find_containing_lane(centered_rect, work_budget)? {
+        let find_containing_lane = self.find_containing_lane(centered_rect, work_budget)?;
+
+        match find_containing_lane {
             Some(lane) => {
                 return Ok(Some(Placement {
                     lane_id: lane.id.clone(),
@@ -326,7 +328,7 @@ impl AnchorSearch<'_> {
         };
         let required_distance = half_extent + LABEL_ENDPOINT_CLEARANCE;
         let first_visible_segment = self.segments[0];
-        let last_visible_segment = self.segments[self.segments.len() - 1];
+        let last_visible_segment = self.segments[self.segments.len().wrapping_sub(1)];
 
         if segment.index == first_visible_segment.index {
             let start = &self.points[segment.index];
@@ -337,7 +339,7 @@ impl AnchorSearch<'_> {
         }
 
         if segment.index == last_visible_segment.index {
-            let end = &self.points[segment.index + 1];
+            let end = &self.points[segment.index.wrapping_add(1)];
 
             if self.distance_along_segment(segment, anchor, end) + EPSILON < required_distance {
                 return false;
@@ -655,7 +657,7 @@ pub(super) fn anchor_labels_to_polyline(
             segments
                 .iter()
                 .copied()
-                .filter(|segment| segment.index > 0 && segment.index < segments.len() - 1)
+                .filter(|segment| segment.index > 0 && segment.index < segments.len().wrapping_sub(1))
                 .collect::<Vec<_>>()
         } else {
             segments.clone()

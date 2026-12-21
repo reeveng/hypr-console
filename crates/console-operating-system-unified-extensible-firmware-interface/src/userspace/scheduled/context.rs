@@ -168,7 +168,7 @@ impl Context {
     })
   }
 
-  pub(super) fn resume(
+  pub(super) fn restore(
     &mut self,
     root: u64,
     trap_stack: Address,

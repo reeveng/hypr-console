@@ -101,6 +101,10 @@ password can use an authorized fingerprint or pattern.
 Console Updates shows separate notices while downloading, verifying, and
 installing. The command line reports the same steps.
 
+If an installation was interrupted, choose **Finish interrupted update** and
+approve the displayed release. Check for newer releases after it finishes.
+Restoring an interrupted rollback still requires an administrator.
+
 The updater checks the archive against GitHub's asset digest and compares its
 source commit with the fetched tag. `console apply` takes Snapper snapshots
 where configured before activating the checkout, then applies the bundled
@@ -120,3 +124,32 @@ them as a new generation. **Undo last update** becomes available once there is
 a previous managed checkout. Background checks hold the rolled-back tag until
 a newer stable tag appears. Where the boot menu supports snapshots, the
 previous snapshots are available there.
+
+## Allow full system upgrades with a pattern
+
+On Arch and CachyOS, an administrator can opt in to a separate **System Updates**
+launcher entry for the desktop account (UID 1000). It uses the pattern enrolled
+for Console updates. Drawing it approves a full `pacman -Syu --noconfirm` with
+the system repositories and default answers. It excludes AUR builds and Flatpaks.
+The helper accepts no package names or additional options. Other administrator
+prompts keep their existing authentication methods.
+
+From a trusted checkout containing the system upgrade helper, build on the
+target machine and install the two programs together. Enroll the login pattern
+first if needed. The separate copies stay in place across Console releases.
+Repeat these steps to update them.
+
+```sh
+cargo build --locked --release --bin console-update --bin console-update-pattern
+sudo install -d -m755 /usr/local/lib/console-system-upgrade
+sudo install -m755 target/release/console-update /usr/local/lib/console-system-upgrade/
+sudo install -m755 target/release/console-update-pattern /usr/local/bin/console-system-upgrade-pattern
+sudo visudo -cf tools/system-upgrade/console-system-upgrade.sudoers
+sudo install -m440 tools/system-upgrade/console-system-upgrade.sudoers /etc/sudoers.d/console-system-upgrade
+sudo install -Dm644 tools/system-upgrade/console-system-upgrade.desktop /usr/local/share/applications/console-system-upgrade.desktop
+```
+
+Keep the handheld connected to power during an upgrade. To check progress,
+run `journalctl -u console-system-upgrade.service -b`. Removing
+`/etc/sudoers.d/console-system-upgrade` revokes the grant. Remove the launcher
+entry as well to hide it.

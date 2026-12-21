@@ -28,7 +28,6 @@ pub(crate) use surfaces::{
 };
 pub(crate) use typography::{ArchitectureTypographyEmission, ArchitectureTypographyThemePlan};
 
-/// Final Architecture group paint shared by terminal emission and family evidence.
 #[derive(Debug)]
 pub(crate) struct ArchitectureGroupThemePlan {
     inline_style: Option<String>,
@@ -301,7 +300,6 @@ impl ArchitectureGroupThemePlan {
     }
 }
 
-/// Theme evidence returned with the completed Architecture SVG.
 pub(crate) struct ArchitectureThemeOutcome {
     pub(crate) evidence: FamilyThemeOutcomes,
     #[cfg(merman_internal_theme_acceptance)]

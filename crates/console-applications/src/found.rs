@@ -94,7 +94,7 @@ impl DiscoveryServices for LocalDiscovery {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn counts_at<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(ours) = Base::State.ours().run(places);
@@ -347,7 +347,7 @@ pub struct Found {
   pub icon: BTreeMap<String, String>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn machine<Dependency: DiscoveryServices>() -> impl Effect<Found, Never, Dependency> {
   |services: &mut Dependency| discover_machine(services)
 }
@@ -400,7 +400,7 @@ fn discover_machine(services: &mut impl DiscoveryServices) -> Result<Found, Neve
   Ok(Found { applications, icon })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn quickly<Dependency: DiscoveryServices>() -> impl Effect<Found, Never, Dependency> {
   |services: &mut Dependency| discover_quickly(services)
 }
@@ -454,7 +454,7 @@ fn said_at(at: Option<PathBuf>, files: &mut impl Reader) -> Result<String, Never
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_cached<Dependency: DiscoveryServices>() -> impl Effect<Found, Never, Dependency> {
   |services: &mut Dependency| cached(services)
 }
@@ -517,7 +517,7 @@ fn remember(at: &Path, said: &str, files: &mut impl Writer) -> Result<(), Never>
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load_counts<Dependency: DiscoveryServices>()
 -> impl Effect<BTreeMap<String, u64>, Never, Dependency> {
   |services: &mut Dependency| {
@@ -528,19 +528,7 @@ pub fn load_counts<Dependency: DiscoveryServices>()
   }
 }
 
-#[must_use]
-pub fn command<Dependency: DiscoveryServices>(
-  application: &Application,
-) -> impl Effect<Option<Vec<String>>, Never, Dependency> {
-  move |services: &mut Dependency| command_with(application, services)
-}
-
-fn command_with(
-  application: &Application,
-  services: &mut impl DiscoveryServices,
-) -> Result<Option<Vec<String>>, Never> {
-  let Ok(()) = bump(&application.name).run(services);
-
+pub fn arguments(application: &Application) -> Result<Option<Vec<String>>, Never> {
   let words = words::split(&application.command)?;
 
   let arguments = match words {
@@ -570,7 +558,7 @@ fn command_with(
   Ok(Some(launched))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn bump<Dependency: DiscoveryServices>(name: &str) -> impl Effect<(), Never, Dependency> {
   move |services: &mut Dependency| bump_with(name, services)
 }

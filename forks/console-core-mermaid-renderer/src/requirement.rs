@@ -420,7 +420,7 @@ fn measure_requirement_svg_word_lines(
 
 
     let first_y = rows_y(first_row_measurer, first);
-    let tail_y = (first_tail_row + 1) as f64 * style.font_size * 1.1 + rows_y(measurer, remaining_2);
+    let tail_y = first_tail_row.wrapping_add(1) as f64 * style.font_size * 1.1 + rows_y(measurer, remaining_2);
     metrics.height = match metrics.line_count {
         0 => {
             tail.height
@@ -459,8 +459,7 @@ fn measure_requirement_label_metrics(
     };
     let wrap_mode = styles.node_wrap_mode;
     let max_width_px =
-        (calculate_text_width_like_mermaid_px(measurer, &styles.calculation, calculation_text)
-            + 50)
+        ::core::primitive::i64::wrapping_add(calculate_text_width_like_mermaid_px(measurer, &styles.calculation, calculation_text), 50)
             .max(0);
     let max_width = (max_width_px > 0).then_some(max_width_px as f64);
     let measured = if wrap_mode == WrapMode::HtmlLike {
@@ -840,7 +839,6 @@ fn requirement_measurement_styles(
     }
 }
 
-/// Lays out a Requirement model under the resource policy owned by the render operation.
 #[cfg(test)]
 pub(crate) fn layout_requirement_diagram_typed_with_resource_policy(
     model: &RequirementDiagramModel,
@@ -861,7 +859,6 @@ pub(crate) fn layout_requirement_diagram_typed_with_resource_policy(
     )
 }
 
-/// Lays out a Requirement model with renderer-owned inherited typography.
 pub(crate) fn layout_requirement_diagram_typed_with_work_meter_and_typography(
     model: &RequirementDiagramModel,
     effective_config: &Value,

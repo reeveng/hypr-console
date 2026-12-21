@@ -135,9 +135,7 @@ impl<'a> Tile<'a> {
         size_data.reference_grid_height,
       );
 
-      let int_rect = IntRect { x0, y0, x1, y1 };
-
-      int_rect
+      IntRect { x0, y0, x1, y1 }
     };
 
     Ok(Tile {
@@ -198,10 +196,8 @@ pub(crate) fn parse<'a>(
     }
   }
 
-  (!(main_header.validation == crate::ValidationMode::Strict && {
-    let checked_value = reader.read_marker()?;
-    checked_value
-  } != markers::EOC))
+  (!(main_header.validation == crate::ValidationMode::Strict && { reader.read_marker()? }
+    != markers::EOC))
     .then_some(())
     .ok_or_else(|| {
       <crate::error::DecodeError as ::core::convert::From<crate::error::MarkerError>>::from(
@@ -499,14 +495,12 @@ impl<'a> ComponentTile<'a> {
           );
         let t_y1 = tile_rect.y1.div_ceil(component_info_vertical_resolution);
 
-        let int_rect = IntRect {
+        IntRect {
           x0: t_x0,
           y0: t_y0,
           x1: t_x1,
           y1: t_y1,
-        };
-
-        int_rect
+        }
       }
     };
 
@@ -615,14 +609,12 @@ impl<'a> ResolutionTile<'a> {
         ),
       )));
 
-      let int_rect = IntRect {
+      IntRect {
         x0: tx0,
         y0: ty0,
         x1: tx1,
         y1: ty1,
-      };
-
-      int_rect
+      }
     };
 
     let decomposition_level = {

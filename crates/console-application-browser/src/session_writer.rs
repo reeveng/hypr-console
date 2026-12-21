@@ -3,10 +3,10 @@
 use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
-use console_concurrency::{HostWorkers, LatestValue, WorkerStopped};
+use console_concurrency::{LatestValue, WorkerStopped, Workers};
 use console_core_atomic_writes::{Effect, Unwritten};
 use console_core_never::Never;
-use console_core_places::session::{LocalSessions, Sessions, publish};
+use console_core_places::session::{Sessions, publish};
 
 use crate::renderer::Renderer;
 use crate::session;
@@ -80,109 +80,161 @@ fn tabs(window: &Browser) -> Result<impl Iterator<Item = (u32, Renderer, &str)>,
 
 enum Change {
   Same,
-  Changed,
+  Different,
 }
 
 impl From<bool> for Change {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Different,
       false => Self::Same,
     }
   }
 }
 
+struct Write {
+  checkpoint: Checkpoint,
+  completion: std::sync::mpsc::SyncSender<Outcome>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+  Published,
+  Failed,
+}
+
+struct Offered {
+  checkpoint: Checkpoint,
+  pending: Option<Receiver<Outcome>>,
+}
+
+impl Offered {
+  fn change(&mut self, window: &Browser) -> Result<Change, WorkerStopped> {
+    match self.pending.as_ref().map(Receiver::try_recv) {
+      Some(Ok(Outcome::Failed)) => return Ok(Change::Different),
+      Some(Err(TryRecvError::Disconnected)) => return Err(WorkerStopped),
+      Some(Ok(Outcome::Published)) => self.pending = None,
+      Some(Err(TryRecvError::Empty)) | None => {}
+    }
+
+    let Ok(difference) = self.checkpoint.matches(window);
+
+    Ok(difference)
+  }
+}
+
 pub(super) struct SessionWriter {
-  offered: Option<Checkpoint>,
-  worker: LatestValue<Checkpoint>,
-  failed: Receiver<()>,
+  offered: Option<Offered>,
+  worker: LatestValue<Write>,
 }
 
 impl SessionWriter {
-  pub(super) fn start(programs: &RendererPrograms) -> io::Result<Self> {
-    let overrides = [
-      (CHROMIUM_WORKER, &programs.chromium),
-      (SERVO_WORKER, &programs.servo),
-      (WEBKIT_WORKER, &programs.webkit),
-    ]
-    .into_iter()
-    .filter_map(|(flag, path)| {
-      let file = path.as_deref()?;
+  #[must_use = "this effect does nothing until it is run"]
+  pub(super) fn start<Pool: Workers<StartError = io::Error>>(
+    programs: &RendererPrograms,
+    sessions: impl Sessions + Send + 'static,
+  ) -> impl Effect<Self, io::Error, Pool> {
+    move |workers: &mut Pool| {
+      let overrides = [
+        (CHROMIUM_WORKER, &programs.chromium),
+        (SERVO_WORKER, &programs.servo),
+        (WEBKIT_WORKER, &programs.webkit),
+      ]
+      .into_iter()
+      .filter_map(|(flag, path)| {
+        let file = path.as_deref()?;
 
-      file
-        .to_str()
-        .map(|text| [flag.spelling.to_owned(), text.to_owned()])
-    })
-    .flatten()
-    .collect();
+        file
+          .to_str()
+          .map(|text| [flag.spelling.to_owned(), text.to_owned()])
+      })
+      .flatten()
+      .collect();
 
-    Self::with_sessions(overrides, LocalSessions)
+      Self::with_sessions(overrides, sessions, workers)
+    }
   }
 
   fn with_sessions(
     overrides: Vec<String>,
     mut sessions: impl Sessions + Send + 'static,
+    workers: &mut impl Workers<StartError = io::Error>,
   ) -> io::Result<Self> {
-    let (retry, failed) = sync_channel(1);
     let mut writer = Saved {
       encoded: None,
       overrides,
     };
-    let worker = HostWorkers::run(LatestValue::start(
+    let worker = LatestValue::start(
       "browser session writer".to_owned(),
-      move |checkpoint| {
-        match writer.publish(&checkpoint, &mut sessions) {
-          Ok(()) => {}
+      move |Write {
+              checkpoint,
+              completion,
+            }| {
+        let outcome = match writer.publish(&checkpoint, &mut sessions) {
+          Ok(()) => Outcome::Published,
           Err(fault) => {
             console_core_logging::warn!(
               "console-application-browser: saving the open tabs: {fault}"
             );
-            let _retry_already_requested_or_window_closed = retry.try_send(());
+            Outcome::Failed
           }
-        }
+        };
+        let _superseded_or_closed = completion.try_send(outcome);
 
         Ok(())
       },
-    ))?;
+    )
+    .run(workers)?;
 
     Ok(Self {
       offered: None,
       worker,
-      failed,
     })
   }
 
-  pub(super) fn remember(&mut self, window: &Browser) -> Result<(), WorkerStopped> {
-    let prior = match self.failed.try_recv() {
-      Ok(()) => None,
-      Err(TryRecvError::Empty) => self.offered.as_ref(),
-      Err(TryRecvError::Disconnected) => return Err(WorkerStopped),
-    };
+  #[must_use = "this effect does nothing until it is run"]
+  pub(super) fn remember(window: &Browser) -> impl Effect<(), WorkerStopped, Self> {
+    move |writer: &mut Self| {
+      let change = match &mut writer.offered {
+        Some(prior) => prior.change(window)?,
+        None => Change::Different,
+      };
 
-    match prior {
-      Some(offered) => match offered.matches(window) {
-        Ok(Change::Same) => return Ok(()),
-        Ok(Change::Changed) => {}
-      },
-      None => {}
+      match change {
+        Change::Same => Ok(()),
+        Change::Different => {
+          let Ok(newest) = Checkpoint::from_window(window);
+          writer.offer(newest)
+        }
+      }
     }
+  }
 
-    let Ok(checkpoint) = Checkpoint::from_window(window);
-    self.worker.submit(checkpoint.clone())?;
-    self.offered = Some(checkpoint);
-
+  fn offer(&mut self, checkpoint: Checkpoint) -> Result<(), WorkerStopped> {
+    let (completion, pending) = sync_channel(1);
+    self.worker.submit(Write {
+      checkpoint: checkpoint.clone(),
+      completion,
+    })?;
+    self.offered = Some(Offered {
+      checkpoint,
+      pending: Some(pending),
+    });
     Ok(())
   }
 
-  pub(super) fn close(self) -> Result<(), Never> {
-    match self.worker.close() {
-      Ok(()) => {}
-      Err(_defect) => {
-        console_core_logging::warn!("console-application-browser: session writer failed")
+  #[must_use = "this effect does nothing until it is run"]
+  pub(super) fn close<Executor: Workers>(self) -> impl Effect<(), Never, Executor> {
+    move |workers: &mut Executor| {
+      match self.worker.drain().run(workers) {
+        Ok(()) => {}
+        Err(_defect) => {
+          console_core_logging::warn!("console-application-browser: session writer failed")
+        }
       }
-    }
 
-    Ok(())
+      Ok(())
+    }
   }
 }
 
@@ -206,7 +258,7 @@ impl Saved {
     match self.encoded.as_deref() {
       Some(prior) => match Change::from(prior != encoded) {
         Change::Same => return Ok(()),
-        Change::Changed => {}
+        Change::Different => {}
       },
       None => {}
     }
@@ -279,6 +331,7 @@ mod tests {
         next: NextWrite::Fail,
         written,
       },
+      &mut console_concurrency::HostWorkers,
     )?;
     let checkpoint = Checkpoint {
       default_engine: Renderer::Chromium,
@@ -295,10 +348,16 @@ mod tests {
     let bound = Duration::from_secs(2);
     let stopped = |WorkerStopped| io::Error::other("session writer stopped");
 
-    writer.worker.submit(checkpoint.clone()).map_err(stopped)?;
-    writer.failed.recv_timeout(bound)?;
-    writer.worker.submit(checkpoint).map_err(stopped)?;
-    let Ok(()) = writer.close();
+    writer.offer(checkpoint.clone()).map_err(stopped)?;
+    let receiver = writer
+      .offered
+      .as_ref()
+      .and_then(|offer| offer.pending.as_ref())
+      .ok_or("missing checkpoint")?;
+    let outcome = receiver.recv_timeout(bound)?;
+    assert_eq!(outcome, Outcome::Failed);
+    writer.offer(checkpoint).map_err(stopped)?;
+    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
 
     let arguments = records.recv_timeout(bound)?;
     let (flag, encoded, worker, path) = match arguments.as_slice() {

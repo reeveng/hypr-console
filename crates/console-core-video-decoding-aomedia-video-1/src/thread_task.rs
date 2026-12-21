@@ -38,7 +38,7 @@ use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::TaskType;
 use crate::src::internal::{DecoderFlush, DecoderStopState, WorkerHealth};
 use crate::src::internal::{Rav1dTaskContextTaskThread, Rav1dTileState};
-use crate::src::internal::{TaskThreadData, TaskThreadDataDelayedFg};
+use crate::src::internal::{Scheduler, TaskThreadData, TaskThreadDataDelayedFg};
 use crate::src::iter::wrapping_iter;
 use crate::src::relaxed_atomic::RelaxedAtomic;
 use atomig::Atom;
@@ -104,13 +104,13 @@ pub(crate) fn advance_completed_frame(
 pub(crate) struct FrameReservation<'a> {
   pub(crate) frame: &'a Rav1dFrameContext,
   pub(crate) index: u32,
-  pub(crate) scheduler: MutexGuard<'a, ()>,
+  pub(crate) scheduler: MutexGuard<'a, Scheduler>,
 }
 
 pub(crate) fn wait_for_frame_slot<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
-) -> Rav1dResult<MutexGuard<'a, ()>> {
+) -> Rav1dResult<MutexGuard<'a, Scheduler>> {
   let control = &decoder.task_thread;
   let owned = control.lock.lock();
   let scheduler = wait_while(&frame.task_thread.cond, owned, |_schedule| {
@@ -374,9 +374,16 @@ fn reset_task_cur_async(
 }
 
 #[derive(Default)]
+#[doc = "Lock rank 5."]
+struct PendingTasks {
+  items: Vec<Rav1dTask>,
+}
+
+#[derive(Default)]
 pub struct Rav1dTasks {
+  #[doc = "Lock rank 6."]
   tasks: RwLock<Vec<Rav1dTask>>,
-  pending_tasks: Mutex<Vec<Rav1dTask>>,
+  pending_tasks: Mutex<PendingTasks>,
   merge_request: Atomic<MergeRequest>,
 
   pub head: Atomic<Rav1dTaskIndex>,
@@ -606,7 +613,7 @@ impl Rav1dTasks {
   pub fn clear(&self) -> core::result::Result<(), console_core_never::Never> {
     {
       self.tasks.write().clear();
-      self.pending_tasks.lock().clear();
+      self.pending_tasks.lock().items.clear();
       self
         .merge_request
         .store(MergeRequest::Idle, Ordering::SeqCst);
@@ -658,7 +665,7 @@ impl Rav1dTasks {
   #[inline]
   fn add_pending(&self, task: Rav1dTask) -> core::result::Result<(), console_core_never::Never> {
     {
-      self.pending_tasks.lock().push(task);
+      self.pending_tasks.lock().items.push(task);
       self
         .merge_request
         .store(MergeRequest::Requested, Ordering::SeqCst);
@@ -688,12 +695,13 @@ impl Rav1dTasks {
       }
     };
     let head = self.head.load(Ordering::Relaxed);
-    let ready =
-      stage_pending_tasks(&mut tasks, &mut pending, head).inspect_err(|_failed_to_stage| {
+    let ready = stage_pending_tasks(&mut tasks, &mut pending.items, head).inspect_err(
+      |_failed_to_stage| {
         self
           .merge_request
           .store(MergeRequest::Requested, Ordering::SeqCst);
-      })?;
+      },
+    )?;
     drop(tasks);
 
     for position in ready {
@@ -824,6 +832,7 @@ fn first_row_task(
         .try_resize_with(length, Default::default)
         .map_err(|_allocation| ENOMEM)?;
 
+      drop(picture_rows);
       let mut copied_rows = frame.frame_thread_progress.copy_lpf.write();
       copied_rows.clear();
       copied_rows
@@ -876,15 +885,16 @@ pub(crate) fn rav1d_task_create_tile_sbrow(
   {
     let mut pending = tasks.pending_tasks.lock();
     pending
+      .items
       .try_reserve(tiles.len().saturating_add(1))
       .map_err(|_allocation| ENOMEM)?;
     let Ok(stage_progress) = stage.state_slot(&frame.task_thread.stage_completion);
     stage_progress.store(FrameStageProgress::Pending, Ordering::SeqCst);
     let row_task = first_row_task(frame, data, stage)?;
-    pending.push(row_task);
+    pending.items.push(row_task);
 
     for (tile_idx, tile) in (0..count).zip(tiles) {
-      pending.push(Rav1dTask {
+      pending.items.push(Rav1dTask {
         type_0: task_type,
         sby: tile.tiling.row_start.wrapping_shr(sb_shift),
         frame_idx: frame.index,
@@ -1072,12 +1082,10 @@ fn reference_tile_progress(
         };
         let progress = producer.load(Ordering::SeqCst);
 
-        match {
-          ::core::cmp::Ord::cmp(
-            &::core::convert::identity(progress),
-            &::core::convert::identity(required),
-          )
-        } {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(progress),
+          &::core::convert::identity(required),
+        ) {
           ::core::cmp::Ordering::Less => {
             return Ok(TileReadiness::Waiting);
           }
@@ -1394,7 +1402,7 @@ fn apply_worker_grain_row(state: &TaskThreadDataDelayedFg, row: i32) -> Rav1dRes
 #[inline]
 fn delayed_fg_task<'ttd>(
   control: &'ttd TaskThreadData,
-  scheduler: &mut Option<MutexGuard<'ttd, ()>>,
+  scheduler: &mut Option<MutexGuard<'ttd, Scheduler>>,
 ) -> Rav1dResult {
   let start = prepare_worker_grain(control)?;
 
@@ -1462,59 +1470,30 @@ fn delayed_fg_task<'ttd>(
   Ok(())
 }
 
-struct WorkerPanicGuard<'a> {
-  c: &'a Rav1dContext,
-  thread_data: &'a Rav1dTaskContextTaskThread,
-}
+fn notify_worker_failure(
+  context: &Rav1dContext,
+  worker: &Rav1dTaskContextTaskThread,
+) -> Result<(), console_core_never::Never> {
+  let ttd = &context.task_thread;
 
-enum WorkerExit {
-  Returned,
-  Panicking,
-}
+  let _task_thread_lock = ttd.lock.lock();
+  ttd
+    .worker_health
+    .store(WorkerHealth::Panicked, Ordering::SeqCst);
 
-impl From<bool> for WorkerExit {
-  fn from(panicking: bool) -> Self {
-    match panicking {
-      true => Self::Panicking,
-      false => Self::Returned,
-    }
+  let Ok(()) = worker.flushed.set(true);
+
+  for fc in context.fc.iter() {
+    fc.task_thread.cond.notify_one();
   }
-}
 
-impl WorkerPanicGuard<'_> {
-  fn notify_failure(&self) -> Result<(), console_core_never::Never> {
-    let ttd = &self.c.task_thread;
-
-    let _task_thread_lock = ttd.lock.lock();
-    ttd
-      .worker_health
-      .store(WorkerHealth::Panicked, Ordering::SeqCst);
-
-    let Ok(()) = self.thread_data.flushed.set(true);
-
-    for fc in self.c.fc.iter() {
-      fc.task_thread.cond.notify_one();
-    }
-
-    for tc in self.c.tc.iter() {
-      tc.thread_data.cond.notify_one();
-    }
-
-    ttd.cond.notify_all();
-    ttd.delayed_fg_cond.notify_all();
-    Ok(())
+  for tc in context.tc.iter() {
+    tc.thread_data.cond.notify_one();
   }
-}
 
-impl Drop for WorkerPanicGuard<'_> {
-  fn drop(&mut self) {
-    match WorkerExit::from(std::thread::panicking()) {
-      WorkerExit::Panicking => {
-        let Ok(()) = self.notify_failure();
-      }
-      WorkerExit::Returned => {}
-    }
-  }
+  ttd.cond.notify_all();
+  ttd.delayed_fg_cond.notify_all();
+  Ok(())
 }
 
 pub(crate) fn rav1d_worker_task(
@@ -1530,16 +1509,19 @@ pub(crate) fn rav1d_worker_task(
         return Ok(());
       }
     };
-    let failure_guard = WorkerPanicGuard {
-      c,
-      thread_data: worker,
-    };
+    let outcome =
+      std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_worker(c, worker)));
 
-    match run_worker(c, worker) {
-      Ok(()) => {}
-      Err(error) => {
+    match outcome {
+      Ok(Ok(())) => {}
+      Ok(Err(error)) => {
+        let Ok(()) = notify_worker_failure(c, worker);
         console_core_logging::error!("AV1 worker {position} failed: {error:?}");
-        let Ok(()) = failure_guard.notify_failure();
+      }
+      Err(payload) => {
+        let Ok(()) = notify_worker_failure(c, worker);
+
+        std::panic::resume_unwind(payload)
       }
     }
   }
@@ -2050,7 +2032,7 @@ fn complete_worker_row<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
   task: &Rav1dTask,
-) -> Rav1dResult<MutexGuard<'a, ()>> {
+) -> Rav1dResult<MutexGuard<'a, Scheduler>> {
   let stage = match task.type_0 {
     TaskType::EntropyProgress => TileQueueStage::Entropy,
     TaskType::Initial
@@ -2207,7 +2189,7 @@ fn record_failed_frame_queue(
 fn queue_frame_rows<'a>(
   decoder: &'a Rav1dContext,
   frame: &Rav1dFrameContext,
-) -> Rav1dResult<MutexGuard<'a, ()>> {
+) -> Rav1dResult<MutexGuard<'a, Scheduler>> {
   let control = &decoder.task_thread;
 
   for stage in [TileQueueStage::Entropy, TileQueueStage::Reconstruction] {
@@ -2218,13 +2200,15 @@ fn queue_frame_rows<'a>(
       Ok(()) => {}
       Err(error) => {
         console_core_logging::debug!("AV1 tile queue could not start: {error:?}");
+        drop(data);
         let scheduler = control.lock.lock();
-        let recovery = record_failed_frame_queue(frame, &data, stage)?;
+        let failed = frame.data.try_read().ok_or(EINVAL)?;
+        let recovery = record_failed_frame_queue(frame, &failed, stage)?;
+        drop(failed);
 
         match recovery {
           QueueFailure::OtherStagePending => drop(scheduler),
           QueueFailure::RejectFrame => {
-            drop(data);
             let Ok(()) = publish_frame_completion(decoder, frame, Err(ENOMEM));
             return Ok(scheduler);
           }
@@ -2238,7 +2222,7 @@ fn queue_frame_rows<'a>(
 
 enum WorkerTaskTransition<'a> {
   Continue(Rav1dTask),
-  Scheduled(MutexGuard<'a, ()>),
+  Scheduled(MutexGuard<'a, Scheduler>),
 }
 
 fn wake_idle_worker(control: &TaskThreadData) -> Result<(), console_core_never::Never> {
@@ -2389,10 +2373,15 @@ fn decode_worker_tile_row<'a>(
       }
     }
     cmp::Ordering::Equal | cmp::Ordering::Greater => {
+      drop(data);
       let scheduler = control.lock.lock();
-      tile_progress.store(progress, Ordering::SeqCst);
+      let finishing = frame.data.try_read().ok_or(EINVAL)?;
+      let finished_tile = finishing.tile(task.tile_idx)?;
+      let Ok(completed) = stage.state_slot(&finished_tile.progress);
+      completed.store(progress, Ordering::SeqCst);
       let Ok(_reset) = reset_task_cur(decoder, control, Some(task.frame_idx));
-      publish_completed_tile_cdf(frame, &data, task.tile_idx, worker.frame_thread.pass)?;
+      publish_completed_tile_cdf(frame, &finishing, task.tile_idx, worker.frame_thread.pass)?;
+      drop(finishing);
       let left = frame
         .task_thread
         .task_counter
@@ -2411,7 +2400,6 @@ fn decode_worker_tile_row<'a>(
         FrameStageProgress::Complete => {
           let Ok(frame_status) = frame.task_thread.decode_health.load(Ordering::SeqCst);
           let completed_frame = frame_status.outcome();
-          drop(data);
           let Ok(()) = publish_frame_completion(decoder, frame, completed_frame);
         }
       }
@@ -2577,6 +2565,7 @@ fn complete_deblock_rows<'a>(
         .ok_or(EINVAL)?;
 
       let published = publish_deblock_copy(&completed, row)?;
+      drop(completed);
 
       match published {
         RowCompletion::Pending => {
@@ -2674,8 +2663,8 @@ fn park_worker<'scheduler>(
   decoder: &Rav1dContext,
   worker: &Rav1dTaskContextTaskThread,
   control: &TaskThreadData,
-  held: MutexGuard<'scheduler, ()>,
-) -> Result<MutexGuard<'scheduler, ()>, console_core_never::Never> {
+  held: MutexGuard<'scheduler, Scheduler>,
+) -> Result<MutexGuard<'scheduler, Scheduler>, console_core_never::Never> {
   let Ok(()) = worker.flushed.set(true);
   worker.cond.notify_one();
   control.cond_signaled.store(0, Ordering::SeqCst);
@@ -2696,7 +2685,7 @@ enum WorkerCycle<'a> {
 fn prepare_worker_cycle<'a>(
   decoder: &'a Rav1dContext,
   worker: &Rav1dTaskContextTaskThread,
-  scheduler: &mut Option<MutexGuard<'a, ()>>,
+  scheduler: &mut Option<MutexGuard<'a, Scheduler>>,
 ) -> Rav1dResult<WorkerCycle<'a>> {
   let control = &decoder.task_thread;
 
@@ -2776,7 +2765,7 @@ fn prepare_worker_cycle<'a>(
 enum WorkerRow<'scheduler> {
   Next(Rav1dTask),
   Complete(Rav1dTask),
-  Scheduled(MutexGuard<'scheduler, ()>),
+  Scheduled(MutexGuard<'scheduler, Scheduler>),
 }
 
 enum WorkerStage<'scheduler> {
@@ -3028,7 +3017,7 @@ fn process_worker_rows<'scheduler>(
   frame: &Rav1dFrameContext,
   worker: &mut Rav1dTaskContext,
   mut task: Rav1dTask,
-) -> Rav1dResult<MutexGuard<'scheduler, ()>> {
+) -> Rav1dResult<MutexGuard<'scheduler, Scheduler>> {
   for _row in 0..=MAX_SUPERBLOCK_ROWS_PER_FRAME {
     let advanced = process_worker_stages(decoder, frame, worker, task)?;
 
@@ -3144,7 +3133,9 @@ mod grain_panic_tests {
 
   const TEST_WAIT: Duration = Duration::from_secs(5);
 
-  fn wait_for_grain_test_work(control: &TaskThreadData) -> Rav1dResult<MutexGuard<'_, ()>> {
+  fn wait_for_grain_test_work(
+    control: &TaskThreadData,
+  ) -> Rav1dResult<MutexGuard<'_, Scheduler>> {
     let held = control.lock.lock();
     let (ready, timeout) = unpoison(control.cond.wait_timeout_while(held, TEST_WAIT, |_lock| {
       let Ok(active) = control.delayed_fg_exec.get();
@@ -3159,7 +3150,7 @@ mod grain_panic_tests {
         control.delayed_fg_cond.notify_one();
         Err(EGeneric)
       }
-      WaitStatus::Woken => Ok(ready),
+      WaitStatus::Notified => Ok(ready),
     }
   }
 
@@ -3260,14 +3251,14 @@ mod grain_panic_tests {
 
   enum WaitStatus {
     TimedOut,
-    Woken,
+    Notified,
   }
 
   impl ::core::convert::From<bool> for WaitStatus {
     fn from(timed_out: bool) -> Self {
       match timed_out {
         true => Self::TimedOut,
-        false => Self::Woken,
+        false => Self::Notified,
       }
     }
   }

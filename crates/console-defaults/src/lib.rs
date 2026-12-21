@@ -85,7 +85,7 @@ impl Store for LocalDefaults {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_<SettingsStore: Store>() -> impl Effect<Option<PathBuf>, Never, SettingsStore> {
   SettingsStore::path
 }
@@ -130,7 +130,7 @@ pub struct Choice<T: 'static> {
   pub known: fn(&str) -> Result<Option<&'static T>, Never>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_value<Item, SettingsStore: Store>(
   choice: Choice<Item>,
 ) -> impl Effect<String, Never, SettingsStore> {
@@ -147,7 +147,7 @@ pub fn current_value<Item, SettingsStore: Store>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn setting<SettingsStore: Store>(
   key: &str,
 ) -> impl Effect<Option<String>, Never, SettingsStore> {
@@ -180,7 +180,7 @@ fn read_setting<S: Store>(store: &mut S, key: &str) -> Result<Option<String>, Ne
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set<SettingsStore: Store>(setting: Setting<'_>) -> impl Effect<(), Never, SettingsStore> {
   move |store: &mut SettingsStore| {
     let Ok(keeping) = store.path();
@@ -199,7 +199,7 @@ pub fn set<SettingsStore: Store>(setting: Setting<'_>) -> impl Effect<(), Never,
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_in<SettingsStore: Store>(
   at: &Path,
   setting: Setting<'_>,

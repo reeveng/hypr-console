@@ -36,7 +36,7 @@ pub struct ProcessGroups {
 }
 
 impl ProcessId {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn command_line<Dependency: FileSystem>(
     self,
   ) -> impl Effect<CommandLine, io::Error, Dependency> {
@@ -48,19 +48,19 @@ impl ProcessId {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn working_directory<Dependency: FileSystem>(
     self,
   ) -> impl Effect<PathBuf, io::Error, Dependency> {
     filesystem::read_link(format!("/proc/{}/cwd", self.0))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn executable<Dependency: FileSystem>(self) -> impl Effect<PathBuf, io::Error, Dependency> {
     filesystem::read_link(format!("/proc/{}/exe", self.0))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn groups<Dependency: FileSystem>(
     self,
   ) -> impl Effect<Option<ProcessGroups>, io::Error, Dependency> {
@@ -72,7 +72,7 @@ impl ProcessId {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn children<Dependency: FileSystem>(self) -> impl Effect<Vec<i32>, io::Error, Dependency> {
     move |files: &mut Dependency| {
       let tasks = filesystem::read_directory(format!("/proc/{}/task", self.0)).run(files)?;

@@ -89,7 +89,7 @@ impl<'a> LiveFile<'a> {
     (path
       .split('/')
       .all(|name| !matches!(name, "" | "." | "..") && !name.contains('\0')))
-    .then(|| Self(path))
+    .then_some(Self(path))
     .ok_or_else(|| Unapplied::InvalidFilePath(live.to_string()))
   }
 }
@@ -106,7 +106,7 @@ pub struct BuildName<'a>(&'a str);
 impl<'a> BuildName<'a> {
   pub fn parse(name: &'a str) -> Result<Self, Unapplied> {
     (!matches!(name, "" | "." | "..") && !name.starts_with('-') && !name.contains(['/', '\0']))
-      .then(|| Self(name))
+      .then_some(Self(name))
       .ok_or_else(|| Unapplied::InvalidBuildName(name.to_string()))
   }
 

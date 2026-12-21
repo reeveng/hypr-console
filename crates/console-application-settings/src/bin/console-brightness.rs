@@ -163,7 +163,7 @@ struct Services<Places, Files, Time, Compositor, Notices, Restart> {
   restart: Restart,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<
   Places: Locations,
   Files: FileSystem + Reader + Writer + BacklightControl,
@@ -462,12 +462,18 @@ fn dimmed(places: &mut impl Locations, files: &mut impl FileSystem) -> Result<Di
   })
 }
 
+#[path = "console-brightness/following.rs"]
+#[doc = "Uses no services."]
+mod following;
+use console_core_state_machine::{SingleEffectMachine, SingleTransition};
+use following::{FollowingLight, Request, State, Work};
+
 fn moved_to(
   sensor: &light::Sensor,
-  acted: Option<Band>,
+  state: State,
   places: &mut impl Locations,
   files: &mut impl FileSystem,
-) -> Result<Option<Band>, Never> {
+) -> Result<Option<SingleTransition<State, Work>>, Never> {
   let Ok(dimmed) = dimmed(places, files);
 
   match dimmed {
@@ -484,10 +490,8 @@ fn moved_to(
 
   let Ok(band) = learned::band(now_3);
 
-  Ok(match acted.cmp(&Some(band)) {
-    Ordering::Equal => None,
-    Ordering::Less | Ordering::Greater => Some(band),
-  })
+  let Ok(turn) = FollowingLight::handle(state, Request::Observed(band));
+  Ok(turn.effect.is_some().then_some(turn))
 }
 
 fn wear(
@@ -495,21 +499,17 @@ fn wear(
   home: &Path,
   band: Band,
   files: &mut (impl Reader + BacklightControl),
-) -> Result<(), Never> {
+) -> Result<Option<Moved>, Never> {
   let Ok(found) = levels(home, files);
-
   let held = match found {
-    Some(held) => held,
-    None => return Ok(()),
+    Some(levels) => levels,
+    None => return Ok(None),
   };
-
   let Ok(wanting) = held.level_for(band);
-
   let asked = match wanting {
-    Some(asked) => asked,
-    None => return Ok(()),
+    Some(level) => level,
+    None => return Ok(None),
   };
-
   let Ok(want) = panel.part(asked);
   let Ok(ceiling) = panel.ceiling();
   let Ok(floor) = panel.floor();
@@ -520,7 +520,7 @@ fn wear(
     Moved::No => eprintln!("console-brightness: the screen would not take it"),
   }
 
-  Ok(())
+  Ok(Some(moved))
 }
 
 fn follow(
@@ -589,21 +589,38 @@ impl Follower<'_> {
     files: &mut (impl FileSystem + Reader + BacklightControl),
     clock: &mut impl Clock,
   ) -> Result<Option<Band>, Never> {
+    let Ok(initial) = FollowingLight::initialize(&acted, None);
     let Ok(found) = console_waiting::until_some_handed(
       self.patience,
       &mut (places, &mut *files),
-      |(locations, sensor_files)| moved_to(&self.sensor, acted, *locations, *sensor_files),
+      |(locations, sensor_files)| {
+        moved_to(&self.sensor, initial.state, *locations, *sensor_files)
+      },
     )
     .run(clock);
+    let (state, band) = match found {
+      Some(SingleTransition {
+        state,
+        effect: Some(Work::Apply(band)),
+      }) => (state, band),
+      None
+      | Some(SingleTransition {
+        effect: None | Some(Work::RetryAfter(_)),
+        ..
+      }) => return Ok(acted),
+    };
+    let Ok(result) = wear(self.panel, self.home, band, files);
+    let Ok(turn) = FollowingLight::handle(state, Request::Applied(result));
 
-    match found {
-      Some(band) => {
-        let Ok(()) = wear(self.panel, self.home, band, files);
-
-        Ok(Some(band))
-      }
-      None => Ok(acted),
+    match turn.effect {
+      Some(Work::RetryAfter(gap)) => clock.pause(gap)?,
+      None | Some(Work::Apply(_)) => {}
     }
+
+    Ok(match turn.state {
+      State::Watching(level) => level,
+      State::Applying { previous, .. } => previous,
+    })
   }
 }
 
@@ -818,7 +835,16 @@ mod tests {
     assert_eq!(clock.elapsed(), Ok(ROUND.saturating_add(ROUND)));
 
     console_core_atomic_writes::whole(&reading, b"3\n").run(&mut files)?;
-    let Ok(changed) = follower.round(steady, &mut places, &mut files, &mut clock);
+    filesystem::remove_file(&brightness).run(&mut files)?;
+    let Ok(rejected) = follower.round(steady, &mut places, &mut files, &mut clock);
+    assert_eq!(rejected, steady);
+    assert_eq!(
+      clock.elapsed(),
+      Ok(ROUND.saturating_add(ROUND).saturating_add(ASKING))
+    );
+
+    console_core_atomic_writes::whole(&brightness, b"360\n").run(&mut files)?;
+    let Ok(changed) = follower.round(rejected, &mut places, &mut files, &mut clock);
     assert_eq!(changed, Some(Band(2)));
     assert_eq!(panel.now().run(&mut files), Ok(Some(430)));
 

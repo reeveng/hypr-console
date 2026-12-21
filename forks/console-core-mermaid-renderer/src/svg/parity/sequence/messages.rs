@@ -22,7 +22,6 @@ use std::collections::BTreeMap;
 
 const CENTRAL_CONNECTION_CIRCLE_OFFSET: f64 = 16.5;
 
-/// Family-owned message geometry includes the line and its endpoint markers.
 #[derive(Default)]
 pub(super) struct SequenceMessagePaintPlan {
     effect: Option<SvgShadowEffect>,
@@ -134,14 +133,16 @@ impl SequenceMessagePaintPlan {
                     .work_meter()
                     .charge(effect_2.stages().len().saturating_mul(3))?;
 
-                if let Some(shadow) = effect_2.materialize_user_space(
+                let materialize_user_space = effect_2.materialize_user_space(
                     &options.theme_resource_policy(),
                     bounds.min_x,
                     bounds.min_y,
                     bounds.max_x,
                     bounds.max_y,
                     EffectOutsets::default(),
-                )? {
+                )?;
+
+                if let Some(shadow) = materialize_user_space {
                     let region = shadow.region();
                     let [x, y, w, h] = region.as_array().map(f64::from);
                     bounds = Bounds {
@@ -211,7 +212,6 @@ impl SequenceMessagePaintPlan {
     }
 }
 
-/// Shared control points keep self-message output and its paint bounds in agreement.
 #[must_use]
 fn self_message_points(
     edge: &crate::model::LayoutEdge,

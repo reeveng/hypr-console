@@ -12,25 +12,20 @@ const MAX_TOKENS: usize = 256;
 const MAX_REFERENCE_DEPTH: usize = 32;
 const MAX_REFERENCE_USES: usize = 4096;
 
-/// A failure while resolving authored values or compiling the concrete result.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ThemeDesignCompileError {
-    /// The editable document failed admission or typed resolution.
     #[error("theme design materialization failed: {0}")]
     Materialization(#[from] ThemeMaterializationErrorV1),
 
-    /// The materialized concrete specification failed compiler admission.
     #[error("theme design compilation failed: {0}")]
     Compilation(#[from] super::ThemeCompileError),
 }
 
-/// Materializes an editable design using the interactive resource policy.
 pub fn materialize_theme_design(design: &ThemeDesignV1) -> Result<DiagramThemeSpecWireV1> {
     materialize_theme_design_with_resource_policy(design, &ThemeResourcePolicy::interactive())
 }
 
-/// Materializes an editable design under caller-owned resource admission.
 pub fn materialize_theme_design_with_resource_policy(
     design: &ThemeDesignV1,
     resources: &ThemeResourcePolicy,
@@ -38,7 +33,6 @@ pub fn materialize_theme_design_with_resource_policy(
     materialize(design, resources, false).map(|(spec, _)| spec)
 }
 
-/// Admits raw design JSON before normalization can discard duplicate fields.
 pub fn check_design_json_input(resources: &ThemeResourcePolicy, bytes: &[u8]) -> Result<()> {
     resources
         .check_theme_encoded_bytes(bytes.len())
@@ -50,7 +44,6 @@ pub fn check_design_json_input(resources: &ThemeResourcePolicy, bytes: &[u8]) ->
     super::definition_admission::preflight_json(bytes)
 }
 
-/// Decodes and materializes the current editable design under caller-owned admission.
 pub fn materialize_theme_design_json_with_resource_policy(
     bytes: &[u8],
     resources: &ThemeResourcePolicy,
@@ -60,7 +53,6 @@ pub fn materialize_theme_design_json_with_resource_policy(
     materialize_theme_design_with_resource_policy(&design, resources)
 }
 
-/// Materializes and inspects raw authored JSON in one resolver traversal for design tools.
 pub fn materialize_theme_design_json_with_bindings(
     bytes: &[u8],
     resources: &ThemeResourcePolicy,
@@ -99,7 +91,6 @@ fn encoding_error(
     }
 }
 
-/// Inspects authored references through the same typed resolver used for materialization.
 pub fn inspect_theme_design(design: &ThemeDesignV1) -> Result<ThemeDesignInspection> {
     materialize(design, &ThemeResourcePolicy::interactive(), true)
         .map(|(_, references)| ThemeDesignInspection { references })
@@ -112,7 +103,7 @@ fn failure(path: &str, domain: &str, message: impl Into<String>) -> ThemeMateria
         let mut end = value.len().min(max);
 
         while !value.is_char_boundary(end) {
-            end -= 1;
+            end = ::core::primitive::usize::wrapping_sub(end, 1);
         }
 
         &value[..end]
@@ -183,7 +174,7 @@ fn materialize(
         }
     }
 
-    if design.styles.len() + design.rules.len() + design.palettes.len()
+    if design.styles.len().wrapping_add(design.rules.len()).wrapping_add(design.palettes.len())
         > super::semantic::MAX_THEME_RULES
     {
         return Err(failure(
@@ -493,7 +484,7 @@ impl Resolver<'_> {
             ));
         }
 
-        self.reference_uses += 1;
+        match (1, &mut self.reference_uses) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if self.reference_uses > MAX_REFERENCE_USES {
             return Err(failure(
@@ -570,18 +561,66 @@ impl Resolver<'_> {
         }
 
         let value = match &token.value {
-            T::Color(value) => Value::Color(self.color(value, &location)?),
-            T::Number(value) => Value::Number(self.number(value, &location)?),
-            T::String(value) => Value::String(self.string(value, &location)?),
-            T::Length(value) => Value::Length(self.length(value, &location)?),
-            T::FontStack(value) => Value::FontStack(self.font_stack(value, &location)?),
-            T::Palette(value) => Value::Palette(self.palette(value, &location)?),
-            T::Paint(value) => Value::Paint(self.paint(value, &location)?),
-            T::Stroke(value) => Value::Stroke(self.stroke(value, &location)?),
-            T::TextStyle(value) => Value::TextStyle(self.text_style(value, &location)?),
-            T::Effect(value) => Value::Effect(self.effect(value, &location)?),
-            T::LineHeight(value) => Value::LineHeight(self.line_height(value, &location)?),
-            T::Insets(value) => Value::Insets(self.insets(value, &location)?),
+            T::Color(value) => {
+                let color = self.color(value, &location)?;
+
+                Value::Color(color)
+            }
+            T::Number(value) => {
+                let number = self.number(value, &location)?;
+
+                Value::Number(number)
+            }
+            T::String(value) => {
+                let string = self.string(value, &location)?;
+
+                Value::String(string)
+            }
+            T::Length(value) => {
+                let length = self.length(value, &location)?;
+
+                Value::Length(length)
+            }
+            T::FontStack(value) => {
+                let font_stack = self.font_stack(value, &location)?;
+
+                Value::FontStack(font_stack)
+            }
+            T::Palette(value) => {
+                let palette = self.palette(value, &location)?;
+
+                Value::Palette(palette)
+            }
+            T::Paint(value) => {
+                let paint = self.paint(value, &location)?;
+
+                Value::Paint(paint)
+            }
+            T::Stroke(value) => {
+                let stroke = self.stroke(value, &location)?;
+
+                Value::Stroke(stroke)
+            }
+            T::TextStyle(value) => {
+                let text_style = self.text_style(value, &location)?;
+
+                Value::TextStyle(text_style)
+            }
+            T::Effect(value) => {
+                let effect = self.effect(value, &location)?;
+
+                Value::Effect(effect)
+            }
+            T::LineHeight(value) => {
+                let line_height = self.line_height(value, &location)?;
+
+                Value::LineHeight(line_height)
+            }
+            T::Insets(value) => {
+                let insets = self.insets(value, &location)?;
+
+                Value::Insets(insets)
+            }
         };
         self.visiting.remove(id);
         charge_encoded(self.resources, &mut self.cache_bytes, &value)?;
@@ -870,31 +909,40 @@ impl Resolver<'_> {
     }
 
     fn style(&mut self, value: &ThemeDesignStyleV1, path: &str) -> Result<ThemeStylePatchWireV1> {
+        let fill = self.patch(&value.fill, &child(path, "fill"), Self::paint)?;
+        let opacity = self.patch(&value.opacity, &child(path, "opacity"), Self::opacity)?;
+        let fill_opacity = self.patch(
+            &value.fill_opacity,
+            &child(path, "fill_opacity"),
+            Self::opacity,
+        )?;
+        let stroke = value
+            .stroke
+            .as_ref()
+            .map(|value_2| self.stroke(value_2, &child(path, "stroke")))
+            .transpose()?;
+        let radius = self.patch(
+            &value.radius,
+            &child(path, "radius"),
+            Self::nonnegative_pixels,
+        )?;
+        let padding = self.patch(&value.padding, &child(path, "padding"), Self::insets)?;
+        let typography = value
+            .typography
+            .as_ref()
+            .map(|value_3| self.text_style(value_3, &child(path, "typography")))
+            .transpose()?;
+        let effect = self.patch(&value.effect, &child(path, "effect"), Self::effect)?;
+
         Ok(ThemeStylePatchWireV1 {
-            fill: self.patch(&value.fill, &child(path, "fill"), Self::paint)?,
-            opacity: self.patch(&value.opacity, &child(path, "opacity"), Self::opacity)?,
-            fill_opacity: self.patch(
-                &value.fill_opacity,
-                &child(path, "fill_opacity"),
-                Self::opacity,
-            )?,
-            stroke: value
-                .stroke
-                .as_ref()
-                .map(|value_2| self.stroke(value_2, &child(path, "stroke")))
-                .transpose()?,
-            radius: self.patch(
-                &value.radius,
-                &child(path, "radius"),
-                Self::nonnegative_pixels,
-            )?,
-            padding: self.patch(&value.padding, &child(path, "padding"), Self::insets)?,
-            typography: value
-                .typography
-                .as_ref()
-                .map(|value_3| self.text_style(value_3, &child(path, "typography")))
-                .transpose()?,
-            effect: self.patch(&value.effect, &child(path, "effect"), Self::effect)?,
+            fill,
+            opacity,
+            fill_opacity,
+            stroke,
+            radius,
+            padding,
+            typography,
+            effect,
         })
     }
 
@@ -968,17 +1016,23 @@ impl Resolver<'_> {
             SpecifiedWireV1::Clear => SpecifiedWireV1::Clear,
             SpecifiedWireV1::Unspecified => SpecifiedWireV1::Unspecified,
         };
+        let paint = self.patch(&value.paint, &child(path, "paint"), Self::paint)?;
+        let width = self.patch(
+            &value.width,
+            &child(path, "width"),
+            Self::nonnegative_pixels,
+        )?;
+        let linecap = self.patch(&value.linecap, &child(path, "linecap"), Self::cap)?;
+        let linejoin = self.patch(&value.linejoin, &child(path, "linejoin"), Self::join)?;
+        let opacity = self.patch(&value.opacity, &child(path, "opacity"), Self::opacity)?;
+
         Ok(ThemeStrokePatchWireV1 {
-            paint: self.patch(&value.paint, &child(path, "paint"), Self::paint)?,
-            width: self.patch(
-                &value.width,
-                &child(path, "width"),
-                Self::nonnegative_pixels,
-            )?,
+            paint,
+            width,
             dasharray,
-            linecap: self.patch(&value.linecap, &child(path, "linecap"), Self::cap)?,
-            linejoin: self.patch(&value.linejoin, &child(path, "linejoin"), Self::join)?,
-            opacity: self.patch(&value.opacity, &child(path, "opacity"), Self::opacity)?,
+            linecap,
+            linejoin,
+            opacity,
         })
     }
 
@@ -987,59 +1041,72 @@ impl Resolver<'_> {
         value: &ThemeDesignTextStyleV1,
         path: &str,
     ) -> Result<ThemeTextStylePatchWireV1> {
+        let font_stack = self.patch(
+            &value.font_stack,
+            &child(path, "font_stack"),
+            Self::font_stack,
+        )?;
+        let font_size_px = self.patch(
+            &value.font_size_px,
+            &child(path, "font_size_px"),
+            Self::positive_pixels,
+        )?;
+        let font_weight = self.patch(
+            &value.font_weight,
+            &child(path, "font_weight"),
+            Self::font_weight,
+        )?;
+        let font_style = self.patch(
+            &value.font_style,
+            &child(path, "font_style"),
+            Self::font_style,
+        )?;
+        let line_height = self.patch(
+            &value.line_height,
+            &child(path, "line_height"),
+            Self::line_height,
+        )?;
+        let letter_spacing_px = self.patch(
+            &value.letter_spacing_px,
+            &child(path, "letter_spacing_px"),
+            Self::signed_pixels,
+        )?;
+        let word_spacing_px = self.patch(
+            &value.word_spacing_px,
+            &child(path, "word_spacing_px"),
+            Self::signed_pixels,
+        )?;
+        let transform = self.patch(&value.transform, &child(path, "transform"), Self::transform)?;
+        let decoration = self.patch(
+            &value.decoration,
+            &child(path, "decoration"),
+            Self::decoration,
+        )?;
+        let text_align = self.patch(
+            &value.text_align,
+            &child(path, "text_align"),
+            Self::text_align,
+        )?;
+        let white_space = self.patch(
+            &value.white_space,
+            &child(path, "white_space"),
+            Self::white_space,
+        )?;
+        let wrap = self.patch(&value.wrap, &child(path, "wrap"), Self::wrap)?;
+
         Ok(ThemeTextStylePatchWireV1 {
-            font_stack: self.patch(
-                &value.font_stack,
-                &child(path, "font_stack"),
-                Self::font_stack,
-            )?,
-            font_size_px: self.patch(
-                &value.font_size_px,
-                &child(path, "font_size_px"),
-                Self::positive_pixels,
-            )?,
-            font_weight: self.patch(
-                &value.font_weight,
-                &child(path, "font_weight"),
-                Self::font_weight,
-            )?,
-            font_style: self.patch(
-                &value.font_style,
-                &child(path, "font_style"),
-                Self::font_style,
-            )?,
-            line_height: self.patch(
-                &value.line_height,
-                &child(path, "line_height"),
-                Self::line_height,
-            )?,
-            letter_spacing_px: self.patch(
-                &value.letter_spacing_px,
-                &child(path, "letter_spacing_px"),
-                Self::signed_pixels,
-            )?,
-            word_spacing_px: self.patch(
-                &value.word_spacing_px,
-                &child(path, "word_spacing_px"),
-                Self::signed_pixels,
-            )?,
-            transform: self.patch(&value.transform, &child(path, "transform"), Self::transform)?,
-            decoration: self.patch(
-                &value.decoration,
-                &child(path, "decoration"),
-                Self::decoration,
-            )?,
-            text_align: self.patch(
-                &value.text_align,
-                &child(path, "text_align"),
-                Self::text_align,
-            )?,
-            white_space: self.patch(
-                &value.white_space,
-                &child(path, "white_space"),
-                Self::white_space,
-            )?,
-            wrap: self.patch(&value.wrap, &child(path, "wrap"), Self::wrap)?,
+            font_stack,
+            font_size_px,
+            font_weight,
+            font_style,
+            line_height,
+            letter_spacing_px,
+            word_spacing_px,
+            transform,
+            decoration,
+            text_align,
+            white_space,
+            wrap,
         })
     }
 
@@ -1142,31 +1209,45 @@ impl Resolver<'_> {
         };
         Ok(ThemeCanvasPaintWireV1::Structured(match paint {
             D::Transparent => W::Transparent,
-            D::Solid { color } => W::Solid {
-                color: self.color(color, &child(path, "color"))?,
-            },
+            D::Solid { color } => {
+                let own_color = self.color(color, &child(path, "color"))?;
+
+                W::Solid {
+                    color: own_color,
+                }
+            }
             D::LinearGradient {
                 angle_degrees,
                 stops,
                 repetition,
-            } => W::LinearGradient {
-                angle_degrees: self.number(angle_degrees, &child(path, "angle_degrees"))?,
-                stops: self.stops(stops, &child(path, "stops"))?,
-                repetition: repetition.clone(),
-            },
+            } => {
+                let number = self.number(angle_degrees, &child(path, "angle_degrees"))?;
+                let own_stops = self.stops(stops, &child(path, "stops"))?;
+
+                W::LinearGradient {
+                    angle_degrees: number,
+                    stops: own_stops,
+                    repetition: repetition.clone(),
+                }
+            }
             D::RadialGradient {
                 center_x,
                 center_y,
                 radius,
                 stops,
                 repetition,
-            } => W::RadialGradient {
-                center_x: self.length(center_x, &child(path, "center_x"))?,
-                center_y: self.length(center_y, &child(path, "center_y"))?,
-                radius: self.length(radius, &child(path, "radius"))?,
-                stops: self.stops(stops, &child(path, "stops"))?,
-                repetition: repetition.clone(),
-            },
+            } => {
+                let length = self.length(center_x, &child(path, "center_x"))?;
+                let own_length = self.length(center_y, &child(path, "center_y"))?;
+
+                W::RadialGradient {
+                    center_x: length,
+                    center_y: own_length,
+                    radius: self.length(radius, &child(path, "radius"))?,
+                    stops: self.stops(stops, &child(path, "stops"))?,
+                    repetition: repetition.clone(),
+                }
+            }
             D::Pattern {
                 pattern,
                 cell_width,
@@ -1223,9 +1304,11 @@ impl Resolver<'_> {
                     Some(1.0),
                 )?;
                 previous = offset;
+                let color = self.color_alpha(&value.color, value.opacity.as_ref(), &path_2)?;
+
                 Ok(ThemeGradientStopWireV1 {
                     offset,
-                    color: self.color_alpha(&value.color, value.opacity.as_ref(), &path_2)?,
+                    color,
                 })
             })
             .collect()
@@ -1298,13 +1381,15 @@ impl Resolver<'_> {
                     return Err(failure(&path_2, "blend-mode", "unknown blend mode"));
                 }
 
+                let paint = self.paint(&layer.paint, &child(&path_2, "paint"))?;
+                let opacity = layer
+                    .opacity
+                    .as_ref()
+                    .map(|value_2| self.opacity(value_2, &child(&path_2, "opacity")))
+                    .transpose()?;
                 let layer_2 = ThemeCanvasLayerWireV1 {
-                    paint: self.paint(&layer.paint, &child(&path_2, "paint"))?,
-                    opacity: layer
-                        .opacity
-                        .as_ref()
-                        .map(|value_2| self.opacity(value_2, &child(&path_2, "opacity")))
-                        .transpose()?,
+                    paint,
+                    opacity,
                     blend_mode: layer.blend_mode.clone(),
                     offset_x: layer
                         .offset_x
@@ -1321,12 +1406,14 @@ impl Resolver<'_> {
                 Ok(layer_2)
             })
             .collect::<Result<Vec<_>>>()?;
+        let base = value
+            .base
+            .as_ref()
+            .map(|value_5| self.paint(value_5, &child(path, "base")))
+            .transpose()?;
+
         Ok(ThemeCanvasSpecWireV1 {
-            base: value
-                .base
-                .as_ref()
-                .map(|value_5| self.paint(value_5, &child(path, "base")))
-                .transpose()?,
+            base,
             layers: (!layers.is_empty()).then_some(layers),
             bleed: value
                 .bleed
@@ -1337,7 +1424,7 @@ impl Resolver<'_> {
     }
 
     fn effect_literal(&mut self, value: &ThemeDesignEffectV1, path: &str) -> Result<String> {
-        if self.effects.len() >= MAX_TOKENS + super::semantic::MAX_THEME_RULES {
+        if self.effects.len() >= MAX_TOKENS.wrapping_add(super::semantic::MAX_THEME_RULES) {
             return Err(failure(
                 path,
                 "bounded-effects",

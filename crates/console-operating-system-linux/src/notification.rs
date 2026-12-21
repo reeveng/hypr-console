@@ -27,7 +27,7 @@ pub enum IdOutput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum History {
   #[default]
-  Keep,
+  Retain,
   Transient,
 }
 
@@ -64,7 +64,7 @@ impl Options<'_> {
       IdOutput::Requested => Some("--print-id".to_string()),
     };
     let history = match self.history {
-      History::Keep => None,
+      History::Retain => None,
       History::Transient => Some("--hint=int:transient:1".to_string()),
     };
 

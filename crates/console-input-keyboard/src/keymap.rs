@@ -81,7 +81,7 @@ pub enum Error {
   UnknownLayout(Layer),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn available<Dependency: FileSystem>(
   rules: &str,
   symbols_root: &Path,

@@ -104,7 +104,7 @@ pub enum Action {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Refresh {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 pub struct VisitedPage {

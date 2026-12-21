@@ -209,7 +209,6 @@ impl Discovery<'_> {
     fn file(&mut self, path: &Path) -> Result<(), NativeFontError> {
         self.files = self.files.saturating_add(1);
         check_limit("system-files", self.files, self.limits.max_system_files)?;
-        // Discovery buffers are temporary; selected snapshots enforce the residency limit.
         let remaining = self.limits.max_system_scan_bytes.saturating_sub(self.bytes);
         let bytes = read_bounded(path, remaining, self.control, OperationPhase::Admission)?;
         self.bytes = self.bytes.saturating_add(bytes.len());
@@ -330,7 +329,6 @@ fn platform_roots() -> Vec<PathBuf> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        // Custom fontconfig search paths are not interpreted; use explicit font directories.
         let mut roots = vec![
             PathBuf::from("/usr/share/fonts"),
             PathBuf::from("/usr/local/share/fonts"),

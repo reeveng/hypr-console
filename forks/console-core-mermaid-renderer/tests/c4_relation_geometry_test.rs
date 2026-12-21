@@ -240,8 +240,6 @@ fn c4_person_relations_follow_the_sampled_silhouette_in_all_octants() {
         let upward = relation_points(lines[1])[0];
         let downward = relation_points(lines[7])[0];
         assert!((upward.1 - from.y).abs() < 1e-8);
-        // Mermaid's even head sample count misses the circle's exact top. Its polygon helper
-        // aligns the sampled minimum to the box, moving the body's bottom up by the same amount.
         assert!(downward.1 < from.y + from.height);
         let leftward = relation_points(lines[3])[0];
         let rightward = relation_points(lines[5])[0];
@@ -252,8 +250,6 @@ fn c4_person_relations_follow_the_sampled_silhouette_in_all_octants() {
 #[test]
 fn c4_database_and_queue_vertical_relations_preserve_the_cap_axis() {
     for shape_override in ["database", "queue"] {
-        // An integral/half-integral label height makes the axis query exact. With the default
-        // 39.95px queue height, Mermaid's floating subtraction can select its cap adjustment.
         let source = format!(
             "%%{{init: {{\"c4\": {{\"systemFontSize\": 20}}}}}}%%\nC4Context\nUpdateLayoutConfig($c4ShapeInRow=\"1\")\nSystem(a, \"Node\", $shape=\"{shape_override}\")\nSystem(b, \"Node\", $shape=\"{shape_override}\")\nRel(a, b, \"Down\")\nRel(b, a, \"Up\")\n"
         );
@@ -369,9 +365,6 @@ Rel(person, boundary, "Member")
     assert_eq!(person_center.0, boundary_center.0);
     assert!(boundary_center.1 < person_center.1);
     let [start, end] = relation_points(relation);
-    // The pinned polygon helper picks the boundary point nearest the target on the full line.
-    // Its sampled person bottom is closer than the head top for this legal nested relationship,
-    // despite the boundary center lying slightly above the person center.
     assert!((start.0 - person_center.0).abs() < 1e-8);
     assert!(start.1 > person_center.1);
     assert!(start.1 < person.y + person.height);

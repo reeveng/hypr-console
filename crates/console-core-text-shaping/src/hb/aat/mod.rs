@@ -1,3 +1,5 @@
+use crate::explicit_answers::BlockList;
+use console_core_never::Never;
 pub mod layout;
 pub mod layout_common;
 pub mod layout_kerx_table;
@@ -24,98 +26,96 @@ pub struct AatCache {
 }
 
 impl AatCache {
-  #[allow(unused)]
-  pub fn new<'a>(font: &impl TableProvider<'a>) -> Self {
-    let mut cache = Self::default();
-    let num_glyphs = font
-      .maxp()
-      .map(|maxp| {
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-            ({
-              let Ok(value) = maxp.num_glyphs();
-              value
-            }),
-          );
-          migrated_value
-        })
-      })
-      .unwrap_or_default();
-    match font.morx() {
+  #[must_use]
+  pub fn new<'a>(font: &impl TableProvider<'a>) -> Result<Self, Never> {
+    let num_glyphs = match font.maxp().map(|maxp| {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+        let Ok(value) = maxp.num_glyphs();
+        value
+      });
+      migrated_value
+    }) {
+      Ok(value) => value,
+      Err(_missing_maxp_table) => Default::default(),
+    };
+
+    let morx = match font.morx() {
       Ok(morx) => {
+        let mut entries = Vec::new();
         let Ok(chains) = morx.chains();
-        for chain in ({
-          let Ok(items) = chains.iter();
-          items
-        }) {
-          let chain = match chain {
-            Ok(chain) => chain,
-            Err(_) => {
-              continue;
-            }
+
+        let Ok(chains_items) = chains.iter();
+
+        for chain in chains_items {
+          let chain_3 = match chain {
+            Ok(chain_2) => chain_2,
+            Err(_invalid_chain) => continue,
           };
-          for subtable in ({
-            let items = ({
-              let Ok(array) = chain.subtables();
-              let Ok(items) = array.iter();
-              items
-            });
-            items
-          }) {
-            let subtable = match subtable {
-              Ok(subtable) => subtable,
-              Err(_) => {
-                continue;
-              }
+
+          let Ok(array) = chain_3.subtables();
+          let Ok(subtables) = array.iter();
+
+          'over_subtable_2: for subtable in subtables {
+            let subtable_3 = match subtable {
+              Ok(subtable_2) => subtable_2,
+              Err(_invalid_subtable) => continue 'over_subtable_2,
             };
-            cache
-              .morx
-              .push(MorxSubtableCache::new(&subtable, num_glyphs));
+            entries.push({
+              let Ok(explicit_value) = MorxSubtableCache::new(&subtable_3, num_glyphs);
+              explicit_value
+            });
           }
         }
+
+        entries
       }
-      Err(_) => {}
-    }
-    match font.kern() {
+      Err(_missing_morph_table) => Vec::new(),
+    };
+
+    let kern = match font.kern() {
       Ok(kern) => {
+        let mut entries = Vec::new();
+
         for subtable in kern.subtables() {
-          let subtable = match subtable {
-            Ok(subtable) => subtable,
-            Err(_) => {
-              continue;
-            }
+          let subtable_5 = match subtable {
+            Ok(subtable_4) => subtable_4,
+            Err(_invalid_subtable) => continue,
           };
-          cache
-            .kern
-            .push(KernSubtableCache::new(&subtable, num_glyphs));
-        }
-      }
-      Err(_) => {}
-    }
-    match font.kerx() {
-      Ok(kerx) => {
-        for subtable in ({
-          let items = ({
-            let Ok(array) = kerx.subtables();
-            let Ok(items) = array.iter();
-            items
+          entries.push({
+            let Ok(explicit_value) = KernSubtableCache::new(&subtable_5, num_glyphs);
+            explicit_value
           });
-          items
-        }) {
-          let subtable = match subtable {
-            Ok(subtable) => subtable,
-            Err(_) => {
-              continue;
-            }
-          };
-          cache
-            .kerx
-            .push(KerxSubtableCache::new(&subtable, num_glyphs));
         }
+
+        entries
       }
-      Err(_) => {}
-    }
-    cache
+      Err(_missing_kerning_table) => Vec::new(),
+    };
+
+    let kerx = match font.kerx() {
+      Ok(kerx) => {
+        let mut entries = Vec::new();
+
+        let Ok(array) = kerx.subtables();
+        let Ok(subtables) = array.iter();
+
+        for subtable in subtables {
+          let subtable_7 = match subtable {
+            Ok(subtable_6) => subtable_6,
+            Err(_invalid_subtable) => continue,
+          };
+          entries.push({
+            let Ok(explicit_value) = KerxSubtableCache::new(&subtable_7, num_glyphs);
+            explicit_value
+          });
+        }
+
+        entries
+      }
+      Err(_missing_kerning_table) => Vec::new(),
+    };
+
+    Ok(Self { morx, kern, kerx })
   }
 }
 
@@ -131,115 +131,166 @@ pub struct AatTables<'a> {
 
 use crate::hb::algs::HB_CODEPOINT_ENCODE3;
 
-/// Blocklist specific broken morx tables identified by the combination of
-/// morx, GSUB, and GDEF table lengths.
-fn is_morx_blocklisted(morx_len: u32, gsub_len: u32, gdef_len: u32) -> bool {
-  const BLOCKLIST: &[u64] = &[HB_CODEPOINT_ENCODE3(19892, 2794, 340)];
-  let key = HB_CODEPOINT_ENCODE3(morx_len, gsub_len, gdef_len);
-  BLOCKLIST.contains(&key)
+#[doc = " Blocklist specific broken morx tables identified by the combination of"]
+#[doc = " morx, GSUB, and GDEF table lengths."]
+#[must_use]
+fn is_morx_blocklisted(
+  crate::arguments::MorphTableSizes {
+    morx_len,
+    gsub_len,
+    gdef_len,
+  }: crate::arguments::MorphTableSizes,
+) -> Result<BlockList, Never> {
+  const BLOCKLIST: &[u64] = &[({
+    let Ok(explicit_value) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
+      high: 19892,
+      middle: 2794,
+      low: 340,
+    });
+    explicit_value
+  })];
+  let Ok(key) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
+    high: morx_len,
+    middle: gsub_len,
+    low: gdef_len,
+  });
+
+  Ok(BlockList::from(BLOCKLIST.contains(&key)))
 }
 
 impl<'a> AatTables<'a> {
-  pub fn new(font: &FontRef<'a>, cache: &'a AatCache, table_ranges: &TableRanges) -> Self {
-    let morx = match is_morx_blocklisted(
-      table_ranges.morx.len(),
-      table_ranges.gsub.len(),
-      table_ranges.gdef.len(),
-    ) {
-      true => None,
-      false => table_ranges
-        .morx
-        .resolve_table(font)
+  #[must_use]
+  pub fn new(
+    font: &FontRef<'a>,
+    cache: &'a AatCache,
+    table_ranges: &TableRanges,
+  ) -> Result<Self, Never> {
+    let morx = {
+      let Ok(explicit_value) = is_morx_blocklisted(crate::arguments::MorphTableSizes {
+        morx_len: {
+          let Ok(explicit_value) = table_ranges.morx.len();
+          explicit_value
+        },
+        gsub_len: {
+          let Ok(explicit_value) = table_ranges.gsub.len();
+          explicit_value
+        },
+        gdef_len: {
+          let Ok(explicit_value) = table_ranges.gdef.len();
+          explicit_value
+        },
+      });
+
+      match explicit_value {
+        BlockList::Blocked => None,
+        BlockList::Permitted => ({
+          let Ok(explicit_value_2) = table_ranges.morx.resolve_table(font);
+          explicit_value_2
+        })
         .map(|table| (table, cache.morx.as_slice())),
+      }
     };
-    let ankr = table_ranges.ankr.resolve_table(font);
-    let kern = table_ranges
-      .kern
-      .resolve_table(font)
-      .map(|table| (table, cache.kern.as_slice()));
-    let kerx = table_ranges
-      .kerx
-      .resolve_table(font)
-      .map(|table| (table, cache.kerx.as_slice()));
-    let trak = table_ranges.trak.resolve_table(font);
-    let feat = table_ranges.feat.resolve_table(font);
-    Self {
+    let Ok(ankr) = table_ranges.ankr.resolve_table(font);
+    let kern = ({
+      let Ok(explicit_value) = table_ranges.kern.resolve_table(font);
+      explicit_value
+    })
+    .map(|table| (table, cache.kern.as_slice()));
+    let kerx = ({
+      let Ok(explicit_value) = table_ranges.kerx.resolve_table(font);
+      explicit_value
+    })
+    .map(|table| (table, cache.kerx.as_slice()));
+    let Ok(trak) = table_ranges.trak.resolve_table(font);
+    let Ok(feat) = table_ranges.feat.resolve_table(font);
+
+    Ok(Self {
       morx,
       ankr,
       kern,
       kerx,
       trak,
       feat,
-    }
+    })
   }
 
+  #[must_use]
   pub fn from_tables(
     font: &impl TableProvider<'a>,
     ot_tables: &OtTables,
     cache: &'a AatCache,
-  ) -> Self {
+  ) -> Result<Self, Never> {
     let morx = match font.morx() {
       Ok(morx) => {
         let gsub_len = ot_tables.gsub.as_ref().map_or(0, |table| {
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-              let Ok(value) = ({
-                let Ok(value) = table.table.offset_data();
-                value
-              })
-              .len();
-              value
-            });
-            migrated_value
-          })
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+            let Ok(table_offset_data) = table.table.offset_data();
+            let Ok(value) = table_offset_data.len();
+            value
+          });
+          migrated_value
         });
         let gdef_len = ot_tables.gdef.table.as_ref().map_or(0, |table| {
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-              let Ok(value) = ({
-                let Ok(value) = table.offset_data();
-                value
-              })
-              .len();
-              value
-            });
-            migrated_value
-          })
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+            let Ok(table_offset_data_2) = table.offset_data();
+            let Ok(value) = table_offset_data_2.len();
+            value
+          });
+          migrated_value
         });
-        if is_morx_blocklisted(
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
-              let Ok(value) = ({
-                let Ok(value) = morx.offset_data();
+
+        {
+          let Ok(explicit_value) = is_morx_blocklisted(crate::arguments::MorphTableSizes {
+            morx_len: {
+              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>({
+                let Ok(morx_offset_data) = morx.offset_data();
+                let Ok(value) = morx_offset_data.len();
                 value
-              })
-              .len();
-              value
-            });
-            migrated_value
-          }),
-          gsub_len,
-          gdef_len,
-        ) {
-          None
-        } else {
-          Some((morx, cache.morx.as_slice()))
+              });
+              migrated_value
+            },
+            gsub_len,
+            gdef_len,
+          });
+
+          match explicit_value {
+            BlockList::Blocked => None,
+            BlockList::Permitted => Some((morx, cache.morx.as_slice())),
+          }
         }
       }
-      Err(_) => None,
+      Err(_missing_morph_table) => None,
     };
-    let ankr = font.ankr().ok();
-    let kern = font.kern().ok().map(|table| (table, cache.kern.as_slice()));
-    let kerx = font.kerx().ok().map(|table| (table, cache.kerx.as_slice()));
-    let trak = font.trak().ok();
-    let feat = font.feat().ok();
-    Self {
+    let ankr = match font.ankr() {
+      Ok(value) => Some(value),
+      Err(_missing_ankr_table) => None,
+    };
+    let kern = match font.kern() {
+      Ok(value) => Some(value),
+      Err(_missing_kern_table) => None,
+    }
+    .map(|table| (table, cache.kern.as_slice()));
+    let kerx = match font.kerx() {
+      Ok(value) => Some(value),
+      Err(_missing_kerx_table) => None,
+    }
+    .map(|table| (table, cache.kerx.as_slice()));
+    let trak = match font.trak() {
+      Ok(value) => Some(value),
+      Err(_missing_trak_table) => None,
+    };
+    let feat = match font.feat() {
+      Ok(value) => Some(value),
+      Err(_missing_feat_table) => None,
+    };
+
+    Ok(Self {
       morx,
       ankr,
       kern,
       kerx,
       trak,
       feat,
-    }
+    })
   }
 }

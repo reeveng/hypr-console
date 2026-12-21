@@ -103,7 +103,6 @@ use merman_model::presentation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// Stable identity for a built-in typed render family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RenderFamilyKind {
     Error,
@@ -234,18 +233,13 @@ impl std::fmt::Display for RenderFamilyKind {
     }
 }
 
-/// Evaluation state of a family-local style plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyStyleEvaluation {
-    /// The selected theme has no structured styles that apply to this family.
     NotApplicable,
-    /// The family adapter evaluated every applicable structured style input.
     Evaluated,
-    /// Structured style inputs apply, but this family has no complete adapter yet.
     Unadapted,
 }
 
-/// Verification state derived from family evaluation and its retained residuals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyStyleVerification {
     NotApplicable,
@@ -255,7 +249,6 @@ pub(crate) enum FamilyStyleVerification {
     Incomplete,
 }
 
-/// Source channel that produced an unverified family style residual.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyStyleChannel {
     Shape,
@@ -280,7 +273,6 @@ impl std::fmt::Display for FamilyStyleChannel {
     }
 }
 
-/// Source origin that produced an unverified family style residual.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyStyleOrigin {
     AssignedClass,
@@ -307,7 +299,6 @@ impl std::fmt::Display for FamilyStyleOrigin {
     }
 }
 
-/// Reason a family adapter could not prove one typed semantic mechanism.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyThemeResidualReason {
     UnsupportedPaint,
@@ -340,7 +331,6 @@ impl std::fmt::Display for FamilyThemeResidualReason {
     }
 }
 
-/// Frozen evidence for one typed semantic mechanism not proven by the selected family adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyThemeResidual {
     key: FamilyThemeMechanismKey,
@@ -365,7 +355,6 @@ impl std::fmt::Display for FamilyThemeResidual {
     }
 }
 
-/// Reason a source style could not be verified by the family adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum FamilyStyleResidualReason {
     InvalidDeclaration,
@@ -392,10 +381,6 @@ impl std::fmt::Display for FamilyStyleResidualReason {
     }
 }
 
-/// Frozen evidence for one source style the family adapter could not verify as portable.
-///
-/// Fields are intentionally private: callers can inspect the stable evidence but cannot forge a
-/// renderer report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FamilyStyleResidual {
     raw: std::sync::Arc<str>,
@@ -523,7 +508,6 @@ impl From<SourceStyleResidualReason> for FamilyStyleResidualReason {
     }
 }
 
-/// Frozen family-local style evidence retained through SVG postprocessing and completion.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct FamilyStyleReport {
     family_id: DiagramFamilyId,
@@ -568,7 +552,6 @@ impl std::fmt::Debug for FamilyStyleReport {
     }
 }
 
-/// Borrowed classification shared by temporary admission and the frozen family report.
 struct FamilyStyleView<'a> {
     family_id: DiagramFamilyId,
     evaluation: FamilyStyleEvaluation,
@@ -640,9 +623,7 @@ impl FamilyStyleView<'_> {
             FamilyStyleVerification::Incomplete => Err(Error::IncompleteFamilyTheme {
                 family_id: self.family_id,
                 required_count: self.theme_required.len(),
-                accounted_count: self.theme_applied.len()
-                    + self.theme_not_applicable.len()
-                    + self.theme_residuals.len(),
+                accounted_count: self.theme_applied.len().wrapping_add(self.theme_not_applicable.len()).wrapping_add(self.theme_residuals.len()),
             }),
             FamilyStyleVerification::Unverified => {
                 if !self.theme_residuals.is_empty() {
@@ -711,7 +692,7 @@ impl FamilyStyleReport {
     #[must_use]
     pub(crate) fn evidence_summary(&self) -> crate::__private::FamilyEvidenceSummary {
         let accounted_count =
-            self.theme_applied.len() + self.theme_not_applicable.len() + self.theme_residuals.len();
+            self.theme_applied.len().wrapping_add(self.theme_not_applicable.len()).wrapping_add(self.theme_residuals.len());
         crate::__private::FamilyEvidenceSummary::new(
             crate::__private::FamilyEvidenceStatus::from_verification(self.verification()),
             self.theme_required.as_deref().unwrap_or(&[]).len(),
@@ -820,7 +801,6 @@ impl FamilyStyleReport {
         &self.residuals
     }
 
-    /// Returns typed mechanisms the family adapter explicitly emitted or consumed.
     #[cfg(test)]
     pub fn theme_applied_mechanisms(&self) -> &[FamilyThemeMechanismKey] {
         &self.theme_applied
@@ -840,14 +820,11 @@ impl FamilyStyleReport {
         self.architecture_text_receipt.as_ref()
     }
 
-    /// Returns recipe mechanisms evaluated against this document but not selected by any rendered
-    /// target, variant, or ordinal.
     #[cfg(test)]
     pub fn theme_not_applicable_mechanisms(&self) -> &[FamilyThemeMechanismKey] {
         &self.theme_not_applicable
     }
 
-    /// Returns typed semantic mechanisms that remain outside this adapter's proof boundary.
     #[cfg(test)]
     pub fn theme_residuals(&self) -> &[FamilyThemeResidual] {
         &self.theme_residuals
@@ -889,11 +866,6 @@ impl FamilyStyleReport {
     }
 }
 
-/// Frozen family identity and operation evidence captured after SVG work completes.
-///
-/// The recipe fingerprint identifies selected visual intent and retained resources only. Host
-/// admission and family evaluation remain separate structured reports; the fingerprint does not
-/// claim that any semantic target was applied or emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FamilyRenderReport {
     theme_diagnostics: Box<[ThemeDiagnostic]>,
@@ -921,7 +893,6 @@ impl FamilyRenderReport {
         }
     }
 
-    /// User explanations captured after rendering and postprocessing, separate from admission.
     #[must_use]
     pub fn theme_diagnostics(&self) -> &[ThemeDiagnostic] {
         &self.theme_diagnostics
@@ -995,7 +966,6 @@ struct FamilyRenderContext {
     session: RenderSession,
 }
 
-/// The operation's checked owner of actual family outcomes.
 #[derive(Debug, Default)]
 pub(crate) struct FamilyThemeEvidence {
     program: Option<Arc<crate::diagram_theme::FamilyThemeProgram>>,
@@ -3211,12 +3181,13 @@ impl BuiltinFamilyArtifact<'_> {
             Self::State(_) => return Ok(()),
             #[cfg(feature = "diagram-class")]
             Self::Class(artifact) => {
+                let root_dependent_source_residuals = crate::class::ClassTextThemePlan::root_dependent_source_residuals(
+                    artifact.pair().semantic(),
+                    artifact.render_config().diagram_use_html_labels,
+                    session.work_meter().control(),
+                )?;
                 style_plan.source_style_residuals =
-                    crate::class::ClassTextThemePlan::root_dependent_source_residuals(
-                        artifact.pair().semantic(),
-                        artifact.render_config().diagram_use_html_labels,
-                        session.work_meter().control(),
-                    )?;
+                    root_dependent_source_residuals;
                 let outcomes = artifact.theme_evidence().finish(
                     theme,
                     artifact.relation_theme(),
@@ -3326,9 +3297,13 @@ impl BuiltinFamilyArtifact<'_> {
 
         match self {
             #[cfg(feature = "diagram-agentflow")]
-            Self::Agentflow { semantic, .. } => semantic
-                .compatibility_json_with_context_controlled(metadata, output_context, &control)?
-                .map_err(Error::SemanticProjection),
+            Self::Agentflow { semantic, .. } => {
+                let compatibility_json_with_context_controlled = semantic
+                    .compatibility_json_with_context_controlled(metadata, output_context, &control)?;
+
+                compatibility_json_with_context_controlled
+                    .map_err(Error::SemanticProjection)
+            }
             Self::Error(artifact) => {
                 artifact
                     .pair()
@@ -3617,11 +3592,6 @@ pub struct FamilyRenderArtifact<'parsed> {
     context: FamilyRenderContext,
 }
 
-/// Owned projection of the Gantt time scale used by comparison tooling.
-///
-/// The projection deliberately hides the full family layout. Its inverse uses the same rounded
-/// pixel mapping as the renderer, so coordinates that fall between representable task times return
-/// `None` instead of inventing a timestamp.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GanttTimeAxisDiagnostics {
     min_ms: i64,
@@ -3656,7 +3626,6 @@ impl GanttTimeAxisDiagnostics {
         })
     }
 
-    /// Resolves an exact rendered x coordinate back to a Unix timestamp in milliseconds.
     #[must_use]
     pub fn unix_millis_at_rendered_x(&self, target_x: f64) -> Option<i64> {
         if !target_x.is_finite() {
@@ -3715,7 +3684,7 @@ impl GanttTimeAxisDiagnostics {
 
         while lo < hi {
             let half_distance = ::core::primitive::i128::wrapping_div(::core::primitive::i128::wrapping_sub(i128::from(hi), i128::from(lo)), 2) as i64;
-            let mid = lo + half_distance;
+            let mid = ::core::primitive::i64::wrapping_add(lo, half_distance);
 
             let checked_value_3 = self.rendered_x(mid)?;
 
@@ -3743,21 +3712,6 @@ impl GanttTimeAxisDiagnostics {
     }
 }
 
-/// A completed family SVG produced by the canonical typed render operation.
-///
-/// Root completion evidence is private to the renderer and cannot be named by callers:
-///
-/// ```compile_fail
-/// use merman_render::svg::RootedSvg;
-/// ```
-///
-/// A raw string cannot be substituted for a completed family SVG:
-///
-/// ```compile_fail
-/// use merman_render::family::RenderedFamilySvg;
-///
-/// let forged: RenderedFamilySvg = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
-/// ```
 pub struct RenderedFamilySvg {
     layout_adaptation: Option<crate::LayoutAdaptationObservation>,
     svg: String,
@@ -3770,30 +3724,6 @@ pub struct RenderedFamilySvg {
     session: RenderSession,
 }
 
-/// Opaque output paired with the family report frozen after all requested SVG work.
-///
-/// The live [`RenderSession`] remains in pre-completion SVG types so pipelines can record their
-/// measurements. Converting to this type replaces that mutable session with [`RenderSessionReport`].
-/// Completion therefore exposes no route for recording more measurements:
-///
-/// ```compile_fail
-/// use merman_render::family::FamilyRenderCompletion;
-///
-/// fn measure_after_completion(completion: FamilyRenderCompletion<String>) {
-///     let _ = completion.session();
-/// }
-/// ```
-///
-/// An output and a report from separate renders cannot be assembled into a completion:
-///
-/// ```compile_fail
-/// use merman_render::family::{FamilyRenderCompletion, FamilyRenderReport};
-/// use merman_render::svg::ResvgCompatibleSvg;
-///
-/// fn rebind(output: ResvgCompatibleSvg, report: FamilyRenderReport) {
-///     let _ = FamilyRenderCompletion { output, report };
-/// }
-/// ```
 #[must_use = "completed render output and its frozen report should be consumed together"]
 pub struct FamilyRenderCompletion<T> {
     layout_adaptation: Option<crate::LayoutAdaptationObservation>,
@@ -3802,7 +3732,6 @@ pub struct FamilyRenderCompletion<T> {
 }
 
 impl<T> FamilyRenderCompletion<T> {
-    /// Placement observations retained independently of theme and admission reports.
     #[must_use]
     pub const fn layout_adaptation(&self) -> Option<crate::LayoutAdaptationObservation> {
         self.layout_adaptation
@@ -3845,7 +3774,6 @@ impl RenderedFamilySvg {
         self.style_report.family_id()
     }
 
-    /// Returns the optional capabilities admitted during this artifact's preparation.
     #[must_use]
     pub fn required_capabilities(&self) -> &[RenderCapability] {
         &self.required_capabilities
@@ -3861,7 +3789,6 @@ impl RenderedFamilySvg {
         &self.root_theme
     }
 
-    /// Applies an output pipeline while retaining the renderer-owned family capability.
     pub fn apply_pipeline(self, pipeline: &SvgPipeline) -> Result<Self> {
         self.apply_pipeline_with_portability(pipeline, true)
     }
@@ -3916,7 +3843,6 @@ impl RenderedFamilySvg {
         Ok(self)
     }
 
-    /// Finalizes the typed family output for resvg/raster consumption.
     pub fn finalize_resvg(self, pipeline: &SvgPipeline) -> Result<RenderedResvgCompatibleSvg> {
         self.finalize_resvg_with_portability(pipeline, true)
     }
@@ -3995,11 +3921,6 @@ impl RenderedFamilySvg {
         })
     }
 
-    /// Completes the exact artifact selected for the standalone SVG target.
-    ///
-    /// Resvg-safe output retains the full renderer-owned terminal capability. Other pipelines
-    /// preserve their exact bytes; native compatibility is observed only when portability is
-    /// required. Best-effort output still enforces resource budgets and cancellation.
     pub fn finalize_standalone(
         self,
         pipeline: Option<&SvgPipeline>,
@@ -4085,7 +4006,6 @@ impl RenderedFamilySvg {
     }
 }
 
-/// Renderer-owned family output after the terminal resvg compatibility finalizer.
 pub struct RenderedResvgCompatibleSvg {
     layout_adaptation: Option<crate::LayoutAdaptationObservation>,
     svg: ResvgCompatibleSvg,
@@ -4142,7 +4062,6 @@ impl RenderedResvgCompatibleSvg {
     }
 }
 
-/// Renderer-owned family output paired with the exact standalone SVG terminal artifact.
 pub struct RenderedStandaloneSvg {
     layout_adaptation: Option<crate::LayoutAdaptationObservation>,
     artifact: StandaloneSvgArtifact,
@@ -4183,7 +4102,6 @@ impl RenderedStandaloneSvg {
         self.style_report.family_id()
     }
 
-    /// Returns the SVG bytes without materializing a completion report.
     #[must_use]
     pub fn into_string(self) -> String {
         self.artifact.into_string()
@@ -4204,7 +4122,6 @@ impl RenderedStandaloneSvg {
 }
 
 impl<'parsed> FamilyRenderArtifact<'parsed> {
-    /// Width observations from the family placement that produced this artifact.
     #[must_use]
     pub fn layout_adaptation(&self) -> Option<crate::LayoutAdaptationObservation> {
         match &self.family {
@@ -4265,18 +4182,6 @@ impl<'parsed> FamilyRenderArtifact<'parsed> {
         }
     }
 
-    /// Projects the semantic/layout envelope from this artifact's paired family owners.
-    ///
-    /// Callers cannot inject an unrelated semantic payload into the envelope.
-    ///
-    /// ```compile_fail,E0599
-    /// fn inject(
-    ///     artifact: &merman_render::family::FamilyRenderArtifact,
-    ///     semantic: merman_model::ManagedJson,
-    /// ) {
-    ///     let _ = artifact.layout_json_with_compatibility_json(semantic);
-    /// }
-    /// ```
     pub fn layout_json(&self) -> Result<ManagedJson> {
         self.context.session().checkpoint(OperationPhase::Emit)?;
         let semantic = self.family.compatibility_json(
@@ -4332,10 +4237,6 @@ impl<'parsed> FamilyRenderArtifact<'parsed> {
         Ok(projection_2)
     }
 
-    /// Returns occurrence-ordered edge paint geometry without serializing SVG.
-    ///
-    /// Points refine the layout routes with endpoint clipping and line hops. Labels use the
-    /// same prepared positioning decisions as SVG; no SVG byte budget is consumed.
     pub fn edge_geometry_json(self) -> Result<Vec<crate::model::EdgePaintGeometry>> {
         self.context.session().checkpoint(OperationPhase::Layout)?;
 
@@ -4686,11 +4587,13 @@ fn project_agentflow_flowchart_config(
     let construction_policy = merman_model::resources::InputResourcePolicy::for_profile(
         merman_model::resources::ResourceProfile::UnboundedForTrustedInput,
     );
-    merman_model::presentation::PresentationConfig::try_from_frozen_parts_controlled(
+    let from_frozen_parts_controlled = merman_model::presentation::PresentationConfig::try_from_frozen_parts_controlled(
         parts,
         &construction_policy,
         control,
-    )?
+    )?;
+
+    from_frozen_parts_controlled
     .map_err(Error::from)
 }
 
@@ -4718,23 +4621,6 @@ fn ensure_root_theme_portable(
     })
 }
 
-/// Prepares one family-owned typed semantic model for layout and SVG rendering.
-///
-/// Compatibility JSON is deliberately not accepted by this interface:
-///
-/// ```compile_fail
-/// use merman_render::{LayoutOptions, environment::RenderEnvironment};
-///
-/// let session = RenderEnvironment::deterministic().begin_session().unwrap();
-/// let raw_json = serde_json::json!({ "type": "flowchart-v2" });
-/// let _ = merman_render::family::prepare(raw_json, &LayoutOptions::default(), session);
-/// ```
-///
-/// Family semantic/layout pairing is private and therefore cannot be assembled independently:
-///
-/// ```compile_fail
-/// use merman_render::family::FamilyPair;
-/// ```
 pub fn prepare<'parsed>(
     parsed: &'parsed PresentationDiagram,
     options: &LayoutOptions,

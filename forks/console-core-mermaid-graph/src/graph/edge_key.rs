@@ -32,8 +32,8 @@ impl EdgeKey {
         name: Option<impl Into<String>>,
     ) -> Self {
         Self {
-            v: v.into(),
-            w: w.into(),
+            v: <_ as ::core::convert::Into<::std::string::String>>::into(v),
+            w: <_ as ::core::convert::Into<::std::string::String>>::into(w),
             name: name.map(Into::into),
         }
     }

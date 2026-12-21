@@ -7,15 +7,18 @@ use console_application_settings_controls::rows::{
 };
 use console_application_settings_controls::words::Word;
 use console_core_controls::Switch;
-use console_core_internal_programs::InternalProgram;
+
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_home_screen::shape::Shape;
 use console_night_light::NightShift;
 use console_panel_user_interface::page::{Aside, Level, Row, YET};
-use console_program_contract::Command;
 
 pub fn following(following: Following) -> Result<Row, Never> {
+  following_with::<console_application_settings_controls::Linux>(following)
+}
+
+pub fn following_with<P: crate::DisplaySettings>(following: Following) -> Result<Row, Never> {
   let Ok(follow_the_room) = LocalLocale::run(text(&Word::AutoBrightness));
 
   let state = match following {
@@ -23,12 +26,16 @@ pub fn following(following: Following) -> Result<Row, Never> {
     Following::No => Switch::Off,
   };
 
-  let Ok(following_2) = Command::internal(InternalProgram::Brightness, &["follow-or-not"]);
+  let Ok(following_2) = P::auto_brightness();
 
   turned_by(&follow_the_room, state, following_2)
 }
 
 pub fn warmth(warm: NightShift) -> Result<Row, Never> {
+  warmth_with::<console_application_settings_controls::Linux>(warm)
+}
+
+pub fn warmth_with<P: crate::DisplaySettings>(warm: NightShift) -> Result<Row, Never> {
   let Ok(night_colors) = LocalLocale::run(text(&Word::NightShift));
 
   let chosen = match warm {
@@ -37,16 +44,20 @@ pub fn warmth(warm: NightShift) -> Result<Row, Never> {
     NightShift::On => 2,
   };
   let Ok(scheduled) = LocalLocale::run(text(&Word::Scheduled));
-  let offered = [(OFF, "off"), (&scheduled, "scheduled"), (ON, "on")]
-    .into_iter()
-    .map(|(said, word)| {
-      let Ok(runs) = Command::internal(InternalProgram::NightShift, &[word]);
-      Offered {
-        said: said.to_owned(),
-        runs,
-      }
-    })
-    .collect();
+  let offered = [
+    (OFF, NightShift::Off),
+    (&scheduled, NightShift::Scheduled),
+    (ON, NightShift::On),
+  ]
+  .into_iter()
+  .map(|(said, word)| {
+    let Ok(runs) = P::night_shift(word);
+    Offered {
+      said: said.to_owned(),
+      runs,
+    }
+  })
+  .collect();
 
   picking_among(
     &night_colors,
@@ -77,6 +88,19 @@ pub fn screen_rows(
   scale: Option<ScreenScale<'_>>,
   home: Vec<Row>,
 ) -> Result<Vec<Row>, Never> {
+  screen_rows_with::<console_application_settings_controls::Linux>(
+    brightness, dim, room, warm, scale, home,
+  )
+}
+
+pub fn screen_rows_with<P: crate::DisplaySettings>(
+  brightness: Option<i32>,
+  dim: Level,
+  room: Option<Following>,
+  warm: NightShift,
+  scale: Option<ScreenScale<'_>>,
+  home: Vec<Row>,
+) -> Result<Vec<Row>, Never> {
   let level = match brightness {
     Some(level) => console_application_settings_controls::level::said(level, Muted::No)?,
     None => YET.to_string(),
@@ -93,12 +117,12 @@ pub fn screen_rows(
     }
     None => Ok(bright_2),
   };
-  let Ok(warmth) = warmth(warm);
+  let Ok(warmth) = warmth_with::<P>(warm);
   let mut rows = vec![bright_3];
 
   match room {
     Some(room_2) => {
-      let Ok(row) = following(room_2);
+      let Ok(row) = following_with::<P>(room_2);
 
       rows.push(row);
     }
@@ -109,7 +133,7 @@ pub fn screen_rows(
 
   match scale {
     Some(scale_2) => {
-      let Ok(controls) = screen_scale_rows(scale_2);
+      let Ok(controls) = screen_scale_rows::<P>(scale_2);
       rows.extend(controls);
     }
     ::core::option::Option::None => {}
@@ -126,11 +150,9 @@ pub struct ScreenScale<'a> {
   pub turn: Option<Turn>,
 }
 
-fn screen_scale_rows(scale: ScreenScale<'_>) -> Result<Vec<Row>, Never> {
-  let command = |written| match scale.connector {
-    Some(output) => Command::internal(InternalProgram::Scale, &["--output", output, written]),
-    None => Command::internal(InternalProgram::Scale, &[written]),
-  };
+fn screen_scale_rows<P: crate::DisplaySettings>(
+  scale: ScreenScale<'_>,
+) -> Result<Vec<Row>, Never> {
   let Ok(zoom) = LocalLocale::run(text(&Word::DisplayZoom));
   let task = crate::display::rows::display_task;
   let Ok(mut rows) = one_of_with(
@@ -139,8 +161,7 @@ fn screen_scale_rows(scale: ScreenScale<'_>) -> Result<Vec<Row>, Never> {
     |size| {
       let Ok(word) = word_of_size(size);
       let Ok(said) = LocalLocale::run(text(&word));
-      let Ok(written) = size.written();
-      let Ok(runs) = command(written);
+      let Ok(runs) = P::zoom(scale.connector, size);
 
       Ok(Offered { said, runs })
     },
@@ -154,8 +175,7 @@ fn screen_scale_rows(scale: ScreenScale<'_>) -> Result<Vec<Row>, Never> {
     |turn| {
       let Ok(word) = word_of_turn(turn);
       let Ok(said) = LocalLocale::run(text(&word));
-      let Ok(written) = turn.written();
-      let Ok(runs) = command(written);
+      let Ok(runs) = P::rotate(scale.connector, turn);
 
       Ok(Offered { said, runs })
     },

@@ -172,7 +172,8 @@ pub enum TaskEffect {
 impl EffectDependencies for TaskEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Run(_) | Self::Interrupt(..) => &[Service::Process],
+      Self::Run(_) => &[Service::Process, Service::Panels],
+      Self::Interrupt(..) => &[Service::Process],
       Self::Notify(_) => &[Service::Notifications],
     })
   }
@@ -364,15 +365,15 @@ struct TrackedRow {
 
 enum RevisionObservation {
   Current,
-  Changed,
-  Missing,
+  Modified,
+  Absent,
 }
 
 impl From<bool> for RevisionObservation {
   fn from(current: bool) -> Self {
     match current {
       true => Self::Current,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }
@@ -438,12 +439,12 @@ impl TaskRows {
 
     let observation = match self.observed {
       Some(observed) => RevisionObservation::from(observed == revision),
-      None => RevisionObservation::Missing,
+      None => RevisionObservation::Absent,
     };
 
     match observation {
       RevisionObservation::Current => return Ok(RowChanges::Unchanged),
-      RevisionObservation::Changed | RevisionObservation::Missing => {}
+      RevisionObservation::Modified | RevisionObservation::Absent => {}
     }
 
     let Ok(running) = running_now(actor);
@@ -652,20 +653,22 @@ fn run(
   let then_2 = then.clone();
   let command = started.command.clone();
 
-  let submitted = crate::background_work::PROCESS_JOBS.tasks.submit(move || {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-      let Ok(ran) = ran(&tasks_2, &started.command, speaks, application);
-      ran
-    }));
-    let Ok(answer) = match result {
-      Ok(answer) => Ok(answer),
-      Err(panic) => failed(
-        &started.command,
-        console_program_lifetime::Defect::Panic(panic),
-      ),
-    };
-    let Ok(()) = completed(&tasks_2, answer, &then_2, application);
-  });
+  let submitted = crate::background_work::Pool::run(
+    crate::background_work::PROCESS_JOBS.tasks.submit(move || {
+      let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(ran) = ran(&tasks_2, &started.command, speaks, application);
+        ran
+      }));
+      let Ok(answer) = match result {
+        Ok(answer) => Ok(answer),
+        Err(panic) => failed(
+          &started.command,
+          console_program_lifetime::Defect::Panic(panic),
+        ),
+      };
+      let Ok(()) = completed(&tasks_2, answer, &then_2, application);
+    }),
+  );
 
   match submitted {
     Ok(()) => progress_changed(),
@@ -941,6 +944,10 @@ mod tests {
       identity: None,
       interruption: Interruption::None,
     };
+    assert_eq!(
+      TaskEffect::Run(started.clone()).services(),
+      Ok([Service::Process, Service::Panels].as_slice())
+    );
     let Ok(said) = console_core_state_machine::run::<Tasks>(
       &(),
       &[
@@ -1032,7 +1039,6 @@ mod tests {
         identity: None,
         interruption: Interruption::None,
       }],
-      ..Running::default()
     };
     let Ok(shown) = shown(rows.clone(), &running);
     let lit = shown.first().ok_or("no first row")?;
@@ -1068,7 +1074,6 @@ mod tests {
         identity: None,
         interruption: Interruption::None,
       }],
-      ..Running::default()
     };
     let row = row_for(&plain)?;
     let Ok(shown) = shown(vec![row], &running);
@@ -1270,11 +1275,9 @@ mod tests {
         interruption: Interruption::Requested,
         ..started.clone()
       }],
-      ..Running::default()
     };
     let unasked = Running {
       started: vec![started],
-      ..Running::default()
     };
     let Ok(cut_short) = answered(&one, ExitStatus::Failure(None));
     let Ok(finished) = answered(&one, ExitStatus::Success);
@@ -1304,7 +1307,6 @@ mod tests {
     let Ok(started) = Started::of(one.clone(), one);
     let running = Running {
       started: vec![started],
-      ..Running::default()
     };
     let Ok(lit) = shown(vec![row.clone()], &running);
     let Ok(unlit) = shown(vec![row], &Running::default());

@@ -14,7 +14,6 @@ use super::{
     ThemeCompatibilityEvidence, ThemeCompatibilityField, ThemeCompatibilityRecipe,
 };
 
-/// Declared authority over materialized palette paints, independent of typography and geometry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum PalettePaintAuthority {
     #[default]
@@ -22,10 +21,6 @@ pub enum PalettePaintAuthority {
     SelectedPalette,
 }
 
-/// Unvalidated frozen declarations, accepted only by the checked config constructor.
-///
-/// This type has no configuration consumer API. Supplying it declares output facts and does not
-/// establish that a source operation, detector, or theme evaluator produced those facts.
 #[derive(Debug, Clone)]
 pub struct FrozenPresentationConfigParts {
     values: MermaidConfig,
@@ -51,11 +46,6 @@ impl FrozenPresentationConfigParts {
         }
     }
 
-    /// Retains exact dotted ownership spellings, including empty segments and the root owner.
-    ///
-    /// Paths describe assignments, so they need not resolve to a present scalar. A parent scalar
-    /// can own a queried descendant, and source assignments can outlive a later value removal.
-    /// Literal dotted or empty keys retain the source contract's dotted-path interpretation.
     #[must_use]
     pub fn with_explicit_config_paths(mut self, paths: Arc<BTreeSet<Arc<str>>>) -> Self {
         self.explicit_config_paths = paths;
@@ -85,7 +75,6 @@ impl FrozenPresentationConfigParts {
         self
     }
 
-    /// Declares the palette identity separately from the public `theme` configuration spelling.
     #[must_use]
     pub fn with_materialized_theme(mut self, theme: Option<MermaidThemeId>) -> Self {
         self.materialized_theme = theme;
@@ -93,10 +82,6 @@ impl FrozenPresentationConfigParts {
     }
 }
 
-/// Immutable resolved configuration with explicit output ownership declarations.
-///
-/// Equality includes all ownership and recipe facts. Values can be equal while their declared
-/// presentation behavior differs. No mutation journal or source initialization state is retained.
 #[derive(Debug, Clone)]
 pub struct PresentationConfig {
     values: MermaidConfig,
@@ -142,11 +127,6 @@ impl PresentationConfig {
         }
     }
 
-    /// Freezes ordinary caller-authored values, owning their provided leaves and containers.
-    ///
-    /// Empty root objects assign nothing. Other empty containers, arrays, and scalars are actual
-    /// supplied values. This route infers neither compatibility residuals nor palette authority.
-    /// Construction work is bounded before deriving the ownership index.
     pub fn from_config_controlled(
         values: MermaidConfig,
         policy: &InputResourcePolicy,
@@ -154,7 +134,9 @@ impl PresentationConfig {
     ) -> OperationControlResult<Result<Self, PresentationConfigError>> {
         let mut budget = ConfigConstructionBudget::new(policy, control);
 
-        match budget.charge_json(values.as_value())? {
+        let charge_json = budget.charge_json(values.as_value())?;
+
+        match charge_json {
             Err(error) => {
                 return Ok(Err(error));
             },
@@ -176,11 +158,6 @@ impl PresentationConfig {
         }))
     }
 
-    /// Checks explicit frozen data without reconstructing or asserting a producer's history.
-    ///
-    /// The budget covers values, the complete recipe, and all ownership declarations before any
-    /// derived validation index is allocated. Explicit path spellings, field/path order, and the
-    /// distinction between an absent and a present empty family mask are preserved.
     pub fn try_from_frozen_parts_controlled(
         parts: FrozenPresentationConfigParts,
         policy: &InputResourcePolicy,
@@ -188,7 +165,9 @@ impl PresentationConfig {
     ) -> OperationControlResult<Result<Self, PresentationConfigError>> {
         let mut budget = ConfigConstructionBudget::new(policy, control);
 
-        match budget.charge_json(parts.values.as_value())? {
+        let charge_json = budget.charge_json(parts.values.as_value())?;
+
+        match charge_json {
             Err(error) => {
                 return Ok(Err(error));
             },
@@ -214,7 +193,9 @@ impl PresentationConfig {
 
         for field in parts.residual_fields.iter() {
             {
-                match field.charge(&mut budget)? {
+                let charge = field.charge(&mut budget)?;
+
+                match charge {
                     Err(error) => {
                         return Ok(Err(error));
                     },
@@ -351,7 +332,6 @@ impl PresentationConfig {
         self.palette_paint_authority
     }
 
-    /// Frozen producer declaration; ordinary authored configuration does not infer this value.
     #[must_use]
     pub const fn materialized_theme(&self) -> Option<MermaidThemeId> {
         self.materialized_theme
@@ -378,7 +358,6 @@ impl PresentationConfig {
         }
     }
 
-    /// Clones only shared handles when exporting the exact frozen declarations for revalidation.
     #[must_use]
     pub fn frozen_parts(&self) -> FrozenPresentationConfigParts {
         FrozenPresentationConfigParts {
@@ -402,7 +381,6 @@ impl PresentationConfig {
                 .any(|candidate| dotted_paths_overlap(candidate, dotted_path))
     }
 
-    /// Palette authority affects present theme paints without claiming typography or geometry.
     #[must_use]
     pub fn config_paint_overrides_typed_default(&self, dotted_path: &str) -> bool {
         self.config_path_overrides_typed_default(dotted_path)
@@ -411,7 +389,6 @@ impl PresentationConfig {
                 && config_value_at(self.as_value(), dotted_path).is_some())
     }
 
-    /// Resolves exact/ancestor/descendant ownership without scanning unrelated declarations.
     #[must_use]
     pub fn explicit_config_owns_path(&self, dotted_path: &str) -> bool {
         match {
@@ -470,7 +447,7 @@ fn authored_paths(
 ) -> OperationControlResult<Result<BTreeSet<Arc<str>>, PresentationConfigError>> {
     let mut paths = BTreeSet::new();
 
-    let Value::Object(root) = root else {
+    let Value::Object(root_2) = root else {
         match { let checked_value = budget.charge(1, 0, 0)?; checked_value } {
             Err(error) => {
                 return Ok(Err(error));
@@ -483,7 +460,7 @@ fn authored_paths(
     };
 
     let mut path = String::new();
-    let mut pending = vec![(root.iter(), 0usize, false)];
+    let mut pending = vec![(root_2.iter(), 0usize, false)];
 
     while let Some((mut values, prefix_len, has_parent)) = pending.pop() {
         budget.checkpoint()?;

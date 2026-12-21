@@ -94,11 +94,6 @@ struct GanttGlobalFillExpectation {
     capability: ThemeCapability,
 }
 
-/// The two independent Mermaid-owned terminal roles reached by Gantt `Text.fill`.
-///
-/// `textColor` owns axis tick labels while `taskTextColor` owns ordinary in-bar task labels.
-/// Source configuration may take ownership of either role independently, so the writer must
-/// retain both final CSS values rather than treating Text.fill as one monolithic terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GanttTextFillExpectation {
     grid_css: Box<str>,
@@ -115,12 +110,6 @@ struct GanttTextFillResolution {
     source_owned: bool,
 }
 
-/// The warning stroke is not an ordinary task-bar stroke in Mermaid.
-///
-/// `todayLineColor` owns the `.today` line while `vertLineColor` owns the
-/// vertical-task bar/text surface.  Keep the two ownership bits separate:
-/// callers may explicitly configure either source value, and a typed route
-/// must not claim the source-owned half as renderer-owned evidence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GanttWarningStrokeExpectation {
     today_css: Box<str>,
@@ -183,7 +172,6 @@ impl GanttTaskTerminalExpectation {
     }
 }
 
-/// Gantt task geometry, paint, and terminal evidence resolved once for semantic occurrences.
 #[derive(Debug)]
 pub(crate) struct GanttTaskTheme {
     task_count: usize,
@@ -238,7 +226,7 @@ impl GanttTaskTheme {
             let style = theme_2.style_with_work_meter(
                 ThemeTarget::Task,
                 expectation.state.theme_variant(),
-                Some(task_index + 1),
+                Some(task_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -287,7 +275,7 @@ impl GanttTaskTheme {
                 theme_2.style_with_work_meter(
                     ThemeTarget::Task,
                     ThemeVariant::Error,
-                    Some(task_index + 1),
+                    Some(task_index.wrapping_add(1)),
                     work_meter,
                 )
             })
@@ -322,7 +310,7 @@ impl GanttTaskTheme {
                 theme_2,
                 effective_config,
                 expectation.state,
-                task_index + 1,
+                task_index.wrapping_add(1),
                 work_meter,
             )?; checked_value_3 };
             winner_properties.extend(expectation.label.winners());
@@ -1409,7 +1397,6 @@ impl GanttTaskPendingEvidence {
     }
 }
 
-/// Writer-owned proof that every real Gantt task rect reached its canonical terminal state.
 #[derive(Debug)]
 pub(crate) struct GanttTaskThemeReceipt {
     expectations: Box<[GanttTaskTerminalExpectation]>,

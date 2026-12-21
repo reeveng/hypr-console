@@ -215,13 +215,13 @@ enum Showing {
 #[derive(Clone, Copy)]
 enum Change {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for Change {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Unchanged,
     }
   }
@@ -581,7 +581,7 @@ impl Screen {
       Some(application_2) => {
         self.hands_over(services)?;
 
-        let command = found::command(&application_2).run(services.discovery())?;
+        let command = found::arguments(&application_2)?;
 
         match command {
           Some(arguments) => {
@@ -589,6 +589,8 @@ impl Screen {
           }
           None => {}
         }
+
+        let Ok(()) = found::bump(&application_2.name).run(services.discovery());
       }
       None => eprintln!(
         "console-home: {name} is not on this machine any more",
@@ -706,7 +708,7 @@ impl Screen {
 
     match Change::from(self.grid != grid) {
       Change::Unchanged => {}
-      Change::Changed => {
+      Change::Modified => {
         self.grid = grid;
         self.labels.clear();
       }
@@ -750,7 +752,7 @@ impl Screen {
 
     match Change::from(self.home != home_2) {
       Change::Unchanged => return Ok(()),
-      Change::Changed => {}
+      Change::Modified => {}
     }
 
     self.home = home_2;
@@ -820,7 +822,7 @@ impl Screen {
 
     match Change::from(self.settled.replace(showing) != Some(showing)) {
       Change::Unchanged => {}
-      Change::Changed => {
+      Change::Modified => {
         let Ok(()) = self.change_surface(showing, surface, drew);
       }
     }
@@ -1457,6 +1459,7 @@ fn stirred(hear: &OwnedFd) -> Result<Stirring, Never> {
   })
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Discovery {
   Quick,
   Complete,
@@ -1464,17 +1467,15 @@ enum Discovery {
 
 const SEARCHES: [Discovery; 2] = [Discovery::Quick, Discovery::Complete];
 
+#[path = "console-home/search.rs"]
+#[doc = "Uses no services."]
+mod search;
+use console_core_state_machine::{Machine, Transition};
+
 struct AppSearch {
   wake: OwnedFd,
   found: Receiver<found::Found>,
   worker: console_concurrency::Worker,
-  refresh: RefreshSearch,
-}
-
-#[derive(Clone, Copy)]
-enum RefreshSearch {
-  Current,
-  Needed,
 }
 
 impl AppSearch {
@@ -1490,7 +1491,7 @@ impl AppSearch {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn searching<Dependency: Services>(
   scans: &'static [Discovery],
 ) -> impl Effect<AppSearch, io::Error, Dependency> {
@@ -1509,9 +1510,34 @@ fn searching<Dependency: Services>(
       wake: waiting,
       found,
       worker,
-      refresh: RefreshSearch::Current,
     })
   }
+}
+
+fn drive_search(
+  turn: Transition<search::State<AppSearch>, search::Work<AppSearch>>,
+  services: &mut impl Services,
+) -> Result<search::State<AppSearch>, Never> {
+  let mut state = turn.state;
+
+  for effect in turn.effects {
+    match effect {
+      search::Work::Join(job) => job.finished(services.workers())?,
+      search::Work::Start(scans) => {
+        let started = match searching(scans).run(services) {
+          Ok(job) => Some(job),
+          Err(fault) => {
+            console_core_logging::warn!("console-home: starting the application search: {fault}");
+            None
+          }
+        };
+        let Ok(next) = search::State::transition(state, search::Request::Started(started));
+        state = next.state;
+      }
+    }
+  }
+
+  Ok(state)
 }
 
 fn discover(
@@ -1557,24 +1583,6 @@ enum Search {
   Failed,
 }
 
-fn apply_search_outcome(
-  searching: &mut Option<AppSearch>,
-  outcome: Search,
-  workers: &impl Workers,
-) -> Result<RefreshSearch, Never> {
-  Ok(match outcome {
-    Search::Finished | Search::Failed => match searching.take() {
-      Some(search_2) => {
-        let refresh = search_2.refresh;
-        let Ok(()) = search_2.finished(workers);
-        refresh
-      }
-      None => RefreshSearch::Current,
-    },
-    Search::Going => RefreshSearch::Current,
-  })
-}
-
 fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
   let mut said = [0u8; SEARCHES.len()];
 
@@ -1592,6 +1600,7 @@ fn read_search(hear: &OwnedFd) -> Result<Search, Never> {
 fn found_more(
   screen: &mut Screen,
   searching: &AppSearch,
+  state: &search::State<AppSearch>,
   services: &mut impl Services,
 ) -> Result<Search, Never> {
   let Ok(search) = read_search(&searching.wake);
@@ -1602,9 +1611,9 @@ fn found_more(
       Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
     };
 
-    match searching.refresh {
-      RefreshSearch::Current => {}
-      RefreshSearch::Needed => continue,
+    match state {
+      search::State::RefreshNeeded(_) | search::State::Idle | search::State::Starting => continue,
+      search::State::Running(_) => {}
     }
 
     let applications = applications_with_icons(found)?;
@@ -1857,7 +1866,7 @@ fn main() {
   let Ok(()) = serve().run(&mut LocalHost::default());
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<Dependency: Services>() -> impl Effect<(), Never, Dependency> {
   |services: &mut Dependency| serve_with(services)
 }
@@ -1902,13 +1911,8 @@ fn serve_with(services: &mut impl Services) -> Result<(), Never> {
       None
     }
   };
-  let searching = match searching(&SEARCHES).run(services) {
-    Ok(started) => Some(started),
-    Err(fault) => {
-      console_core_logging::warn!("console-home: starting the application search: {fault}");
-      None
-    }
-  };
+  let Ok(initial_search) = search::State::initial_transition(&(), None);
+  let Ok(searching) = drive_search(initial_search, services);
 
   match homeward::publish_wake(WakeState::No).run(services.storage()) {
     Ok(()) => {}
@@ -1958,7 +1962,7 @@ struct Turning {
   started: Instant,
   surface: Surface,
   screen: Screen,
-  searching: Option<AppSearch>,
+  searching: search::State<AppSearch>,
   app_changes: Option<Changes>,
   stirring: Option<Changes>,
   drew: Option<Presented>,
@@ -2023,8 +2027,7 @@ fn present(
   drew: &mut Option<Presented>,
   screen: &mut Screen,
   wears: &Wears,
-  size: Size<u32>,
-  room: (i32, i32),
+  (size, room): (Size<u32>, (i32, i32)),
   now: Instant,
   services: &mut impl Services,
 ) -> Result<(), SurfaceError> {
@@ -2044,7 +2047,7 @@ fn present(
     (Some(old), Refresh::Highlight) => old,
     (None, _) | (_, Refresh::Grid) => {
       match resized {
-        Change::Changed => screen.labels.clear(),
+        Change::Modified => screen.labels.clear(),
         Change::Unchanged => {}
       }
 
@@ -2078,7 +2081,7 @@ fn present(
   let Ok(position) = surface.pointer_position();
 
   match (resized, screen.carrying.as_ref(), position) {
-    (Change::Changed, None, Some(at)) => match pointed {
+    (Change::Modified, None, Some(at)) => match pointed {
       Some(tile) => {
         let Ok(()) = screen.pointed(tile.spot, (at.x, at.y));
       }
@@ -2086,8 +2089,9 @@ fn present(
         let Ok(()) = screen.nothing_pointed();
       }
     },
-    (Change::Unchanged, _, _) | (Change::Changed, Some(_), _) | (Change::Changed, None, None) => {
-    }
+    (Change::Unchanged, _, _)
+    | (Change::Modified, Some(_), _)
+    | (Change::Modified, None, None) => {}
   }
 
   let Ok(shows) = screen.shows();
@@ -2103,7 +2107,7 @@ fn present(
   let focused = focus.map(|tile| tile.spot);
 
   match Change::from(refresh == Refresh::Grid || frame.focus != focused) {
-    Change::Changed => {
+    Change::Modified => {
       let Ok(highlight) = focus.map(|tile| highlight(tile, wears)).transpose();
       frame.show(surface, highlight.as_ref(), refresh)?;
       frame.focus = focused;
@@ -2341,8 +2345,7 @@ impl Turning {
           &mut self.drew,
           &mut self.screen,
           wears,
-          logical_2,
-          self.room,
+          (logical_2, self.room),
           now,
           services,
         ) {
@@ -2386,7 +2389,9 @@ impl Turning {
       None => {}
     }
 
-    match self.searching.as_ref() {
+    let Ok(active) = self.searching.current();
+
+    match active {
       Some(search) => watching.push((Watching::Searching, search.wake.as_fd())),
       None => {}
     }
@@ -2435,21 +2440,13 @@ impl Turning {
   }
 
   fn read_search_results(&mut self, services: &mut impl Services) -> Result<(), Never> {
-    let search = match self.searching.as_ref() {
-      Some(job) => {
-        let Ok(search) = found_more(&mut self.screen, job, services);
-
-        search
-      }
-      None => Search::Finished,
+    let Ok(active) = self.searching.current();
+    let job = match active {
+      Some(job) => job,
+      None => return Ok(()),
     };
-
-    let Ok(refresh) = apply_search_outcome(&mut self.searching, search, services.workers());
-
-    match refresh {
-      RefreshSearch::Needed => self.refresh_applications(services),
-      RefreshSearch::Current => Ok(()),
-    }
+    let Ok(result) = found_more(&mut self.screen, job, &self.searching, services);
+    self.change_search(search::Request::Result(result), services)
   }
 
   fn applications_changed(&mut self, services: &mut impl Services) -> Result<(), Never> {
@@ -2460,7 +2457,7 @@ impl Turning {
     let Ok(heard) = stirred(&changes.reading);
 
     match heard {
-      Stirring::Active => self.refresh_applications(services),
+      Stirring::Active => self.change_search(search::Request::Refresh, services),
       Stirring::Gone => {
         self.app_changes = None;
         Ok(())
@@ -2468,17 +2465,14 @@ impl Turning {
     }
   }
 
-  fn refresh_applications(&mut self, services: &mut impl Services) -> Result<(), Never> {
-    match &mut self.searching {
-      Some(search) => search.refresh = RefreshSearch::Needed,
-      None => match searching(&[Discovery::Complete]).run(services) {
-        Ok(started) => self.searching = Some(started),
-        Err(fault) => {
-          console_core_logging::warn!("console-home: refreshing applications: {fault}")
-        }
-      },
-    }
-
+  fn change_search(
+    &mut self,
+    request: search::Request<AppSearch>,
+    services: &mut impl Services,
+  ) -> Result<(), Never> {
+    let Ok(turn) = search::State::transition(std::mem::take(&mut self.searching), request);
+    let Ok(updated) = drive_search(turn, services);
+    self.searching = updated;
     Ok(())
   }
 

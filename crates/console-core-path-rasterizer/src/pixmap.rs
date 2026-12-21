@@ -88,7 +88,7 @@ impl Pixmap {
   }
 
   #[cfg(feature = "png-format")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn load_png<Dependency: filesystem::FileSystem>(
     path: impl AsRef<std::path::Path>,
   ) -> impl Effect<Self, std::io::Error, Dependency> {
@@ -108,7 +108,7 @@ impl Pixmap {
   }
 
   #[cfg(feature = "png-format")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn save_png<Dependency: Writer>(
     &self,
     path: impl AsRef<std::path::Path>,
@@ -443,7 +443,7 @@ impl<'a> PixmapRef<'a> {
   }
 
   #[cfg(feature = "png-format")]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn save_png<Dependency: Writer>(
     &self,
     path: impl AsRef<std::path::Path>,

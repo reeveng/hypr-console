@@ -218,18 +218,18 @@ fn parse_acc_descr_block_spanned(
         }
     };
 
-    let content_start = first_line_start + open + 1;
+    let content_start = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(first_line_start) + ::core::num::Wrapping(open)).0, 1);
 
     let mut buf = String::new();
 
     match rest.find('}') {
         Some(end) => {
             buf.push_str(&rest[..end]);
-            let closing = SourceSpan::new(content_start + end, content_start + end + 1);
+            let closing = SourceSpan::new(content_start.wrapping_add(end), content_start.wrapping_add(end).wrapping_add(1));
             lines.resume_same_line_at(closing.end);
             return Ok(Some(JourneyBlockText {
                 text: buf.trim().to_string(),
-                span: SourceSpan::new(content_start, content_start + end),
+                span: SourceSpan::new(content_start, content_start.wrapping_add(end)),
                 #[cfg(feature = "editor-facts")]
                 opening: SourceSpan::new(content_start - 1, content_start),
                 closing: Some(closing),
@@ -250,9 +250,9 @@ fn parse_acc_descr_block_spanned(
         match line.find('}') {
             Some(end) => {
                 buf.push_str(&line[..end]);
-                content_end = line_start + end;
-                closing = Some(SourceSpan::new(content_end, content_end + 1));
-                lines.resume_same_line_at(content_end + 1);
+                content_end = ::core::primitive::usize::wrapping_add(line_start, end);
+                closing = Some(SourceSpan::new(content_end, content_end.wrapping_add(1)));
+                lines.resume_same_line_at(content_end.wrapping_add(1));
                 break;
             },
             ::core::option::Option::None => {},
@@ -260,7 +260,7 @@ fn parse_acc_descr_block_spanned(
 
         buf.push_str(line);
         buf.push('\n');
-        content_end = line_start + line.len();
+        content_end = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0;
     }
 
     Ok(Some(JourneyBlockText {
@@ -489,22 +489,20 @@ fn parse_journey_semantic_source(
         if !header_seen {
             if starts_with_case_insensitive(t, "journey") {
                 header_seen = true;
-                let header_start = line_start + match line.find(t) {
+                let header_start = ::core::primitive::usize::wrapping_add(line_start, match line.find(t) {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0,
-                };
+                });
                 let after_header = &t["journey".len()..];
                 let rest = after_header.trim_start();
 
                 if !rest.is_empty() {
-                    let start = header_start
-                        + "journey".len()
-                        + after_header.len().saturating_sub(rest.len());
+                    let start = header_start.wrapping_add("journey".len()).wrapping_add(after_header.len().saturating_sub(rest.len()));
                     first_error.get_or_insert_with(|| {
                         Error::diagram_parse_exact(
                             diagram_type.to_string(),
                             "unexpected content after journey header",
-                            SourceSpan::new(start, start + rest.len()),
+                            SourceSpan::new(start, start.wrapping_add(rest.len())),
                         )
                     });
                     continue;
@@ -513,12 +511,12 @@ fn parse_journey_semantic_source(
                 continue;
             }
 
-            let start = line_start + leading_whitespace_len(line);
+            let start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading_whitespace_len(line))).0;
             first_error.get_or_insert_with(|| {
                 Error::diagram_parse_exact(
                     diagram_type.to_string(),
                     "expected journey header",
-                    SourceSpan::new(start, line_start + line.len()),
+                    SourceSpan::new(start, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0),
                 )
             });
             continue;
@@ -593,7 +591,9 @@ fn parse_journey_semantic_source(
             ::core::option::Option::None => {},
         }
 
-        match parse_acc_descr_block_spanned(&mut lines, stripped, line_start, control)? {
+        let acc_descr_block_spanned = parse_acc_descr_block_spanned(&mut lines, stripped, line_start, control)?;
+
+        match acc_descr_block_spanned {
             Some(v) => {
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
@@ -665,15 +665,15 @@ fn parse_journey_semantic_source(
         let task_name = task_name_source.trim();
 
         if task_name.is_empty() {
-            let start = line_start + match line.find(t) {
+            let start = ::core::primitive::usize::wrapping_add(line_start, match line.find(t) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
-            };
+            });
             first_error.get_or_insert_with(|| {
                 Error::diagram_parse_exact(
                     diagram_type.to_string(),
                     "expected journey task name",
-                    SourceSpan::new(start, start + t.len()),
+                    SourceSpan::new(start, start.wrapping_add(t.len())),
                 )
             });
             continue;
@@ -700,7 +700,7 @@ fn parse_journey_semantic_source(
         }
 
         let Some(colon) = colon else {
-            let insertion = line_start + stripped.trim_end().len();
+            let insertion = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(stripped.trim_end().len())).0;
             first_error.get_or_insert_with(|| {
                 Error::diagram_parse_insertion_point(
                     diagram_type.to_string(),
@@ -718,7 +718,7 @@ fn parse_journey_semantic_source(
                 Error::diagram_parse_insertion_point(
                     diagram_type.to_string(),
                     "expected journey task data after ':'",
-                    line_start + colon + ':'.len_utf8(),
+                    (::core::num::Wrapping(line_start) + ::core::num::Wrapping(colon)).0.wrapping_add(':'.len_utf8()),
                 )
             });
             continue;

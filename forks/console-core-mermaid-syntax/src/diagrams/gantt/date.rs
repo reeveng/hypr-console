@@ -4,7 +4,7 @@ pub(super) const JS_MAX_TIME_MILLIS: i64 = 8_640_000_000_000_000;
 
 #[must_use]
 pub(super) fn js_date_from_unix_millis(milliseconds: i64) -> Option<OffsetDateTime> {
-    (-JS_MAX_TIME_MILLIS..=JS_MAX_TIME_MILLIS)
+    (::core::primitive::i64::wrapping_neg(JS_MAX_TIME_MILLIS)..=JS_MAX_TIME_MILLIS)
         .contains(&milliseconds)
         .then(|| OffsetDateTime::from_unix_millis(milliseconds, UtcOffset::UTC))
 }
@@ -47,8 +47,7 @@ enum DayjsToken {
     WeekdayShort,
 }
 
-#[must_use]
-fn tokenize_dayjs_format(fmt: &str) -> Vec<DayjsFormatItem> {
+fn tokenize_dayjs_format(fmt: &str) -> ::core::result::Result<Vec<DayjsFormatItem>, ::core::convert::Infallible> {
     let mut out: Vec<DayjsFormatItem> = Vec::new();
 
     fn push_lit(out: &mut Vec<DayjsFormatItem>, s: &str) {
@@ -98,11 +97,11 @@ fn tokenize_dayjs_format(fmt: &str) -> Vec<DayjsFormatItem> {
 
     while i < bytes.len() {
         if bytes[i] == b'['
-            && let Some(end_rel) = fmt[i + 1..].find(']')
+            && let Some(end_rel) = fmt[i.wrapping_add(1)..].find(']')
         {
-            let inside = &fmt[i + 1..i + 1 + end_rel];
+            let inside = &fmt[i.wrapping_add(1)..i.wrapping_add(1).wrapping_add(end_rel)];
             push_lit(&mut out, inside);
-            i = i + 1 + end_rel + 1;
+            i = i.wrapping_add(1).wrapping_add(end_rel).wrapping_add(1);
             continue;
         }
 
@@ -126,7 +125,8 @@ fn tokenize_dayjs_format(fmt: &str) -> Vec<DayjsFormatItem> {
 
         if let Some((pat, tok)) = matched {
             out.push(DayjsFormatItem::Token(tok));
-            i += pat.len();
+
+            match (pat.len(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
             let ch = {
                 let optional_ch = rest.chars().next();
@@ -138,11 +138,12 @@ fn tokenize_dayjs_format(fmt: &str) -> Vec<DayjsFormatItem> {
             };
 
             push_lit(&mut out, &ch.to_string());
-            i += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
-    out
+    ::core::result::Result::Ok(out)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,7 +169,7 @@ fn split_at_char_boundary(s: &str, byte_idx: usize) -> (&str, &str) {
     let mut idx = byte_idx.min(s.len());
 
     while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
+        idx = ::core::primitive::usize::wrapping_sub(idx, 1);
     }
 
     s.split_at(idx)
@@ -182,7 +183,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
         return None;
     }
 
-    let items = tokenize_dayjs_format(fmt);
+    let ::core::result::Result::Ok(items) = tokenize_dayjs_format(fmt);
 
     #[must_use]
     fn parse_signed_i64_prefix(input: &str) -> Option<(i64, &str)> {
@@ -205,7 +206,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
         let start_digits = i;
 
         while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-            i += 1;
+            i = i.wrapping_add(1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(i), &::core::convert::identity(start_digits)); _explicit_ordering } {
@@ -277,7 +278,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
             return None;
         }
 
-        Some((sign * (hh * 60 + mm), rest))
+        Some((::core::primitive::i32::wrapping_mul(sign, ::core::primitive::i32::wrapping_add(::core::primitive::i32::wrapping_mul(hh, 60), mm)), rest))
     }
 
     #[must_use]
@@ -305,14 +306,14 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
         for (i, name) in MONTHS.iter().enumerate() {
             if lower.starts_with(name) {
                 let tail = &s[name.len()..];
-                return Some(((i as u32) + 1, tail));
+                return Some((::core::primitive::u32::wrapping_add(i as u32 , 1), tail));
             }
         }
 
         for (i, name) in MONTHS_SHORT.iter().enumerate() {
             if lower.starts_with(name) {
                 let tail = &s[name.len()..];
-                return Some(((i as u32) + 1, tail));
+                return Some((::core::primitive::u32::wrapping_add(i as u32 , 1), tail));
             }
         }
 
@@ -410,8 +411,8 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
                     let (y2, rest) = parse_int_exact(input, 2)?;
                     let y2 = ::core::primitive::u32::cast_signed(y2);
                     let year = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(y2), &::core::convert::identity(68)); _explicit_ordering } {
-                        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => { 2000 + y2 },
-                        ::core::cmp::Ordering::Greater => { 1900 + y2 },
+                        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => { ::core::primitive::i32::wrapping_add(2000, y2) },
+                        ::core::cmp::Ordering::Greater => { ::core::primitive::i32::wrapping_add(1900, y2) },
                     };
                     let mut next = parts.clone();
                     next.year = Some(year);
@@ -615,7 +616,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
                     }
 
                     let mut next = parts.clone();
-                    next.millis = Some(ms * 10);
+                    next.millis = Some(::core::primitive::u32::wrapping_mul(ms, 10));
                     parse_items(&items[1..], rest, &next)
                 }
                 DayjsToken::Millis1 => {
@@ -626,7 +627,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
                     }
 
                     let mut next = parts.clone();
-                    next.millis = Some(ms * 100);
+                    next.millis = Some(::core::primitive::u32::wrapping_mul(ms, 100));
                     parse_items(&items[1..], rest, &next)
                 }
                 DayjsToken::OffsetColon => {
@@ -713,7 +714,7 @@ pub(super) fn parse_dayjs_like_strict(date_format: &str, s: &str) -> Option<Offs
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => false,
         } {
-            h += 12;
+            h = ::core::primitive::u32::wrapping_add(h, 12);
         }
 
         hour = h;
@@ -762,7 +763,7 @@ pub(super) fn parse_js_date_fallback(s: &str) -> Result<OffsetDateTime> {
         let n: i32 = s_2.parse().map_err(|_| {
             Error::diagram_parse_fallback("gantt".to_string(), format!("Invalid date:{s}", s = s_2))
         })?;
-        let year = if s_2.len() <= 2 { 2000 + n } else { n };
+        let year = if s_2.len() <= 2 { ::core::primitive::i32::wrapping_add(2000, n) } else { n };
 
         if !(-10000..=10000).contains(&year) {
             return Err(Error::diagram_parse_fallback(
@@ -799,7 +800,7 @@ fn parse_js_like_ymd_datetime(s: &str) -> Option<OffsetDateTime> {
     #[must_use]
     fn split_once(s: &str, ch: char) -> Option<(&str, &str)> {
         let idx = s.find(ch)?;
-        Some((&s[..idx], &s[idx + 1..]))
+        Some((&s[..idx], &s[::core::primitive::usize::wrapping_add(idx, 1)..]))
     }
 
     #[must_use]
@@ -834,7 +835,7 @@ fn parse_js_like_ymd_datetime(s: &str) -> Option<OffsetDateTime> {
             return None;
         }
 
-        Some((sign * (hh * 60 + mm), rest))
+        Some((::core::primitive::i32::wrapping_mul(sign, ::core::primitive::i32::wrapping_add(::core::primitive::i32::wrapping_mul(hh, 60), mm)), rest))
     }
 
     #[must_use]
@@ -947,8 +948,8 @@ fn parse_js_like_ymd_datetime(s: &str) -> Option<OffsetDateTime> {
             }
 
             millis = match ms_digits.len() {
-                1 => parse_u32(&ms_digits)? * 100,
-                2 => parse_u32(&ms_digits)? * 10,
+                1 => ::core::primitive::u32::wrapping_mul(parse_u32(&ms_digits)?, 100),
+                2 => ::core::primitive::u32::wrapping_mul(parse_u32(&ms_digits)?, 10),
                 _ => parse_u32(&ms_digits)?,
             };
             rest4 = &r_2[fraction_len..];
@@ -1019,9 +1020,9 @@ fn parse_js_like_mdy_hm_datetime(s: &str) -> Option<OffsetDateTime> {
     let year_raw: i32 = match year_str.parse() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
     let year = if year_str.len() == 2 {
         if (0..=49).contains(&year_raw) {
-            2000 + year_raw
+            ::core::primitive::i32::wrapping_add(2000, year_raw)
         } else if (50..=99).contains(&year_raw) {
-            1900 + year_raw
+            ::core::primitive::i32::wrapping_add(1900, year_raw)
         } else {
             return None;
         }
@@ -1101,9 +1102,8 @@ fn is_gantt_ref_id_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b' '
 }
 
-#[must_use]
-fn gantt_ref_id_prefix_len(s: &str) -> usize {
-    s.bytes().take_while(|b| is_gantt_ref_id_byte(*b)).count()
+fn gantt_ref_id_prefix_len(s: &str) -> ::core::result::Result<usize, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(s.bytes().take_while(|b| is_gantt_ref_id_byte(*b)).count())
 }
 
 #[must_use]
@@ -1125,11 +1125,11 @@ pub(super) fn relative_ref_ids_range(s: &str, keyword: &str) -> Option<std::ops:
 
     loop {
         let refs = &rest[start..];
-        let id_len = gantt_ref_id_prefix_len(refs);
+        let ::core::result::Result::Ok(id_len) = gantt_ref_id_prefix_len(refs);
 
         if id_len > 0 {
-            let start_2 = rest_start + start;
-            return Some(start_2..start_2 + id_len);
+            let start_2 = rest_start.wrapping_add(start);
+            return Some(start_2..start_2.wrapping_add(id_len));
         }
 
         let (previous_start, _) = rest[..start].char_indices().next_back()?;
@@ -1246,7 +1246,7 @@ pub(super) fn parse_duration(str_: &str) -> (f64, String) {
     let mut end = 0usize;
 
     while match <[_]>::get(&*bytes, end) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-        end += 1;
+        end = end.wrapping_add(1);
     }
 
     match end {
@@ -1257,11 +1257,11 @@ pub(super) fn parse_duration(str_: &str) -> (f64, String) {
     }
 
     if bytes.get(end) == Some(&b'.') {
-        end += 1;
+        end = end.wrapping_add(1);
         let fraction_start = end;
 
         while match <[_]>::get(&*bytes, end) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-            end += 1;
+            end = end.wrapping_add(1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(end), &::core::convert::identity(fraction_start)); _explicit_ordering } {
@@ -1517,7 +1517,7 @@ pub(super) fn format_dayjs_like(dt: OffsetDateTime, fmt: &str) -> String {
         return String::new();
     }
 
-    let items = tokenize_dayjs_format(fmt_2);
+    let ::core::result::Result::Ok(items) = tokenize_dayjs_format(fmt_2);
     let local = crate::runtime::datetime_to_local(dt);
     let civil = local.local_datetime();
 

@@ -1,7 +1,7 @@
-// Copyright 2019 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! An ellipse arc.
+//!
+//! Copyright 2019 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use crate::{Affine, Ellipse, ParamCurve, PathEl, Point, Rect, Shape, Vec2};
 use core::{
@@ -13,27 +13,20 @@ use core::{
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A single elliptical arc segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Arc {
-    /// The arc's centre point.
     pub center: Point,
-    /// The arc's radii, where the vector's x-component is the radius in the
-    /// positive x direction after applying `x_rotation`.
     pub radii: Vec2,
-    /// The start angle in radians.
     pub start_angle: f64,
-    /// The angle between the start and end of the arc, in radians.
     pub sweep_angle: f64,
-    /// How much the arc is rotated, in radians.
     pub x_rotation: f64,
 }
 
 impl Arc {
-    /// Create a new `Arc`.
     #[inline(always)]
+    #[must_use]
     pub fn new(
         center: impl Into<Point>,
         radii: impl Into<Vec2>,
@@ -42,18 +35,14 @@ impl Arc {
         x_rotation: f64,
     ) -> Self {
         Self {
-            center: center.into(),
-            radii: radii.into(),
+            center: <_ as ::core::convert::Into<crate::point::Point>>::into(center),
+            radii: <_ as ::core::convert::Into<crate::vec2::Vec2>>::into(radii),
             start_angle,
             sweep_angle,
             x_rotation,
         }
     }
 
-    /// Returns a copy of this `Arc` in the opposite direction.
-    ///
-    /// The new `Arc` will sweep towards the original `Arc`s
-    /// start angle.
     #[must_use]
     #[inline]
     pub fn reversed(&self) -> Arc {
@@ -67,22 +56,21 @@ impl Arc {
     }
 
     #[inline]
+    #[must_use]
     fn angle_at(&self, t: f64) -> f64 {
         self.start_angle + self.sweep_angle * t
     }
 
-    /// Create an iterator generating Bezier path elements.
-    ///
-    /// The generated elements can be appended to an existing bezier path.
+    #[must_use]
     pub fn append_iter(&self, tolerance: f64) -> ArcAppendIter {
         let sign = self.sweep_angle.signum();
         let scaled_err = self.radii.x.max(self.radii.y) / tolerance;
-        // Number of subdivisions per ellipse based on error tolerance.
-        // Note: this may slightly underestimate the error for quadrants.
+
+
         let n_err = (1.1163 * scaled_err).powf(1.0 / 6.0).max(3.999_999);
         let n = (n_err * self.sweep_angle.abs() * (1.0 / (2.0 * PI))).ceil();
         let angle_step = self.sweep_angle / n;
-        let n = n as usize;
+        let n_2 = n as usize;
         let arm_len = (4.0 / 3.0) * (0.25 * angle_step).abs().tan() * sign;
         let angle0 = self.start_angle;
         let p0 = sample_ellipse(self.radii, self.x_rotation, angle0);
@@ -93,7 +81,7 @@ impl Arc {
             center: self.center,
             radii: self.radii,
             x_rotation: self.x_rotation,
-            n,
+            n: n_2,
             arm_len,
             angle_step,
 
@@ -102,14 +90,12 @@ impl Arc {
         }
     }
 
-    /// Converts an `Arc` into a series of cubic bezier segments.
-    ///
-    /// The closure `p` will be invoked with the control points for each segment.
     pub fn to_cubic_beziers<P>(self, tolerance: f64, mut p: P)
     where
         P: FnMut(Point, Point, Point),
     {
         let mut path = self.append_iter(tolerance);
+
         while let Some(PathEl::CurveTo(p1, p2, p3)) = path.next() {
             p(p1, p2, p3);
         }
@@ -149,7 +135,8 @@ impl Iterator for ArcAppendIter {
 
         self.angle0 = angle1;
         self.p0 = p3;
-        self.idx += 1;
+
+        match (1, &mut self.idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         Some(PathEl::CurveTo(
             self.center + p1,
@@ -159,8 +146,7 @@ impl Iterator for ArcAppendIter {
     }
 }
 
-/// Take the ellipse radii, how the radii are rotated, and the sweep angle, and return a point on
-/// the ellipse.
+#[must_use]
 fn sample_ellipse(radii: Vec2, x_rotation: f64, angle: f64) -> Vec2 {
     let (angle_sin, angle_cos) = angle.sin_cos();
     let u = radii.x * angle_cos;
@@ -168,7 +154,7 @@ fn sample_ellipse(radii: Vec2, x_rotation: f64, angle: f64) -> Vec2 {
     rotate_pt(Vec2::new(u, v), x_rotation)
 }
 
-/// Rotate `pt` about the origin by `angle` radians.
+#[must_use]
 fn rotate_pt(pt: Vec2, angle: f64) -> Vec2 {
     let (angle_sin, angle_cos) = angle.sin_cos();
     Vec2::new(
@@ -200,22 +186,17 @@ impl Shape for Arc {
         iter::once(PathEl::MoveTo(self.start())).chain(self.append_iter(tolerance))
     }
 
-    /// Note: shape isn't closed so area is not well defined.
     #[inline]
     fn area(&self) -> f64 {
         let Vec2 { x, y } = self.radii;
         PI * x * y
     }
 
-    /// The perimeter of the arc.
-    ///
-    /// For now we just approximate by using the bezier curve representation.
     #[inline]
     fn perimeter(&self, accuracy: f64) -> f64 {
         self.path_segments(0.1).perimeter(accuracy)
     }
 
-    /// Note: shape isn't closed, so a point's winding number is not well defined.
     #[inline]
     fn winding(&self, pt: Point) -> i32 {
         self.path_segments(0.1).winding(pt)
@@ -275,15 +256,15 @@ mod tests {
         let a = Arc::new((0., 0.), (1., 0.), 0., PI, 0.);
         let f = a.reversed();
 
-        // Most fields should be unchanged:
+
         assert_eq!(a.center, f.center);
         assert_eq!(a.radii, f.radii);
         assert_eq!(a.x_rotation, f.x_rotation);
 
-        // Sweep angle should be in reverse
+
         assert_eq!(a.sweep_angle, -f.sweep_angle);
 
-        // Reversing it again should result in the original arc
+
         assert_eq!(a, f.reversed());
     }
 

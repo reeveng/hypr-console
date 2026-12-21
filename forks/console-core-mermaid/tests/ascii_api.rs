@@ -280,8 +280,6 @@ fn render_ascii_model_handles_deep_flowchart_subgraph_chain_with_small_stack() {
 
     let handle = std::thread::Builder::new()
         .name("ascii-deep-flowchart-subgraph".to_string())
-        // The debug facade path keeps several fixed-size render frames alive at once. Keep the
-        // constrained-stack signal while leaving enough room for those frames across toolchains.
         .stack_size(256 * 1024)
         .spawn(move || {
             let options = AsciiRenderOptions::ascii();
@@ -474,7 +472,6 @@ fn explicit_ascii_request_is_independent_of_terminal_environment() {
         return;
     }
 
-    // Configure child environments instead of mutating process-global state in parallel tests.
     let environments = [
         vec![],
         vec![

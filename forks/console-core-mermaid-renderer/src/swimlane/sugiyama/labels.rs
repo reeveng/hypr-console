@@ -89,7 +89,7 @@ impl LabelPlacement {
             } else {
                 let lower = source_rank.min(target_rank);
                 let upper = source_rank.max(target_rank);
-                let gap = lower + ::core::primitive::usize::wrapping_div(upper - lower - 1, 2);
+                let gap = (::core::num::Wrapping(lower) + ::core::num::Wrapping(::core::primitive::usize::wrapping_sub(upper, lower).wrapping_sub(1).wrapping_div(2))).0;
                 placement
                     .gaps
                     .entry((gap, lane))

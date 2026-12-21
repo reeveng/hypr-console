@@ -56,7 +56,7 @@ impl Engine<'_> {
   fn do_def(&mut self, kind: DefKind, key: i32) -> OpResult {
     (!(self.program.initial == Program::Glyph))
       .then_some(())
-      .ok_or_else(|| HintErrorKind::DefinitionInGlyphProgram)?;
+      .ok_or(HintErrorKind::DefinitionInGlyphProgram)?;
 
     let defs = match kind {
       DefKind::Function => &mut self.definitions.functions,
@@ -82,7 +82,7 @@ impl Engine<'_> {
 
       (!(ins.opcode == Opcode::FDEF || ins.opcode == Opcode::IDEF))
         .then_some(())
-        .ok_or_else(|| HintErrorKind::NestedDefinition)?;
+        .ok_or(HintErrorKind::NestedDefinition)?;
 
       match Equality::from(ins.opcode == Opcode::ENDF) {
         Equality::Equal => {

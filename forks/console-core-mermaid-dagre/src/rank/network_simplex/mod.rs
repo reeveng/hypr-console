@@ -280,8 +280,8 @@ impl PinnedUndirectedNeighbors {
 
     #[must_use]
     fn get(&self, node_ix: usize, position: usize) -> Option<usize> {
-        let start = *self.offsets.get(node_ix)?;
-        let end = *self.offsets.get(node_ix.checked_add(1)?)?;
+        let start = ::core::option::Option::<&_>::copied(self.offsets.get(node_ix))?;
+        let end = ::core::option::Option::<&_>::copied(self.offsets.get(node_ix.checked_add(1)?))?;
 
         match {
             ::core::primitive::bool::then_some(position >= end.saturating_sub(start), ())
@@ -312,21 +312,18 @@ impl PinnedUndirectedNeighbors {
 
 #[derive(Debug, Clone, PartialEq)]
 struct TreeState {
-    /// Tree node index -> graph node index.
     g_ix_by_t_ix: Vec<Option<usize>>,
-    /// Graph node index -> tree node index.
     t_ix_by_g_ix: Vec<Option<usize>>,
 
     parent_t_ix: Vec<Option<usize>>,
     low: Vec<i32>,
     lim: Vec<i32>,
 
-    /// Cut value for the tree edge between this node and its parent (roots have 0.0).
     cut_to_parent: Vec<f64>,
 
     roots: Vec<usize>,
 
-    // Reused scratch buffers to avoid repeated allocations in the simplex loop.
+
     node_ixs: Vec<usize>,
     roots_to_visit: Vec<usize>,
     visited: Vec<bool>,
@@ -426,13 +423,13 @@ impl TreeState {
                 return;
             };
 
-            let Ok(next_count) = checked_add(next_count, usize::from(w_array_index.is_some()))
+            let Ok(next_count_2) = checked_add(next_count, usize::from(w_array_index.is_some()))
             else {
                 tree_error = Some(RankError::Work(WorkError::ArithmeticOverflow));
                 return;
             };
 
-            array_index_adjacency_entry_count = next_count;
+            array_index_adjacency_entry_count = next_count_2;
         });
 
         match tree_error {
@@ -506,9 +503,10 @@ impl TreeState {
             ::core::option::Option::None => {},
         }
 
+        let checked_value = self.low_by_g_ix.get(g_ix).copied()?;
         Some((
-            self.low_by_g_ix.get(g_ix).copied()?,
-            self.lim_by_g_ix.get(g_ix).copied()?,
+            checked_value,
+            { let checked_value_2 = self.lim_by_g_ix.get(g_ix).copied()?; checked_value_2 },
         ))
     }
 
@@ -524,9 +522,9 @@ impl TreeState {
         self.lim.fill(0);
         self.cut_to_parent.fill(0.0);
 
-        // Pinned dagre-d3-es 7.0.14 implements undirected `neighbors(v)` as the union of
-        // predecessor Object.keys followed by successor Object.keys. Array-index IDs are numeric
-        // within each bucket; ordinary IDs retain the current tree-edge insertion order.
+
+
+
         self.neighbors.rebuild(
             &self.tree_edges_in_order,
             &self.array_index_by_t_ix,
@@ -554,7 +552,7 @@ impl TreeState {
 
         for &start_ix in &self.roots_to_visit {
             match {
-                ::core::primitive::bool::then_some(start_ix >= self.visited.len() || self.visited[start_ix], ())
+                ::core::primitive::bool::then_some(match <[_]>::get(&self.visited, start_ix) { ::core::option::Option::Some(&checked_element) => checked_element, ::core::option::Option::None => true }, ())
             } {
                 ::core::option::Option::Some(()) => {
                     continue;
@@ -616,7 +614,7 @@ impl TreeState {
                         }
 
                         match {
-                            ::core::primitive::bool::then_some(w_ix >= self.visited.len() || self.visited[w_ix], ())
+                            ::core::primitive::bool::then_some(match <[_]>::get(&self.visited, w_ix) { ::core::option::Option::Some(&checked_element) => checked_element, ::core::option::Option::None => true }, ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 continue 'inner_while_2;
@@ -653,9 +651,10 @@ impl TreeState {
                 } = frame;
                 self.low[v_ix] = low;
                 self.lim[v_ix] = next_lim;
-                next_lim = next_lim
+                let checked_value = next_lim
                     .checked_add(1)
                     .ok_or(WorkError::ArithmeticOverflow)?;
+                next_lim = checked_value;
             }
         }
 
@@ -670,9 +669,9 @@ impl TreeState {
         self.low_by_g_ix.fill(0);
         self.lim_by_g_ix.fill(0);
         self.parent_g_ix_by_g_ix.fill(None);
-        // `cut_to_parent_by_g_ix` is written in postorder during `rebuild_cut_values`;
-        // roots are never read through this mapping, so we don't need to clear the whole
-        // buffer here.
+
+
+
 
         for &t_ix in &self.node_ixs {
             let g_ix = {
@@ -788,7 +787,7 @@ impl TreeState {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 0,
             };
-            let lim = {
+            let lim_2 = {
                 let outcome_lim = usize::try_from(lim);
 
                 match outcome_lim {
@@ -798,10 +797,10 @@ impl TreeState {
             };
 
             match {
-                ::core::primitive::bool::then_some(lim < self.g_ix_by_lim.len(), ())
+                ::core::primitive::bool::then_some(lim_2 < self.g_ix_by_lim.len(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    self.g_ix_by_lim[lim] = Some(g_ix);
+                    self.g_ix_by_lim[lim_2] = Some(g_ix);
                 },
                 ::core::option::Option::None => {},
             }
@@ -824,22 +823,22 @@ impl TreeState {
         }
 
         for (child_ix, parent_ix) in self.parent_t_ix.iter().copied().enumerate() {
-            let parent_ix = match parent_ix {
+            let parent_ix_2 = match parent_ix {
                 Some(matched_parent_ix) => matched_parent_ix,
                 ::core::option::Option::None => continue,
             };
 
             match {
-                ::core::primitive::bool::then_some(parent_ix < self.children.len(), ())
+                ::core::primitive::bool::then_some(parent_ix_2 < self.children.len(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    self.children[parent_ix].push(child_ix);
+                    self.children[parent_ix_2].push(child_ix);
                 },
                 ::core::option::Option::None => {},
             }
         }
 
-        // Postorder traversal for each tree component.
+
         self.postorder.clear();
 
         for &root_ix in &self.roots {
@@ -880,7 +879,7 @@ impl TreeState {
                     ::core::option::Option::None => {},
                 }
 
-                let (v_ix, _idx) = {
+                let (v_ix_2, _idx) = {
                     let optional_v_ix = self.post_stack.pop();
 
                     match optional_v_ix {
@@ -888,15 +887,15 @@ impl TreeState {
                         ::core::option::Option::None => break 'inner_while_2,
                     }
                 };
-                self.postorder.push(v_ix);
+                self.postorder.push(v_ix_2);
             }
         }
 
         self.cut_to_parent_by_g_ix
             .resize(self.t_ix_by_g_ix.len(), 0.0);
 
-        // `cut_to_parent_by_g_ix` is populated in postorder below; we intentionally avoid
-        // clearing the whole buffer here to keep rebuild costs down.
+
+
         for &child_tix in &self.postorder {
             match {
                 ::core::primitive::bool::then_some(self.parent_t_ix.get(child_tix).copied().flatten().is_none(), ())
@@ -946,13 +945,13 @@ impl TreeState {
                     },
                 },
             };
-            let child_tix = match child_tix {
+            let child_tix_2 = match child_tix {
                 Some(matched_child_tix) => matched_child_tix,
                 ::core::option::Option::None => continue,
             };
 
             match {
-                ::core::primitive::bool::then_some((match self.cut_to_parent.get(child_tix).copied() {
+                ::core::primitive::bool::then_some((match self.cut_to_parent.get(child_tix_2).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 0.0,
                 }) < 0.0, ())
@@ -1028,9 +1027,9 @@ impl TreeState {
                 };
                 let in_sign: f64 = -out_sign;
 
-                // Pinned Graphlib nodeEdges(child) concatenates incoming edges before outgoing edges.
-                // Preserve that accumulation order because f64 addition is not associative and the
-                // sign of a cut value decides whether the edge leaves the tree.
+
+
+
                 g.for_each_in_edge_ix(child_gix, None, |tail_ix, _head_ix, _ek, lbl| {
                     match {
                         ::core::primitive::bool::then_some(tail_ix == parent_gix, ())
@@ -1244,9 +1243,9 @@ pub(crate) fn network_simplex_controlled(
     g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), RankError> {
-    // These graph and tree owners are deliberately boxed. In debug builds their aggregate return
-    // places otherwise remain live together across the whole network-simplex coordinator, which
-    // can exhaust small worker stacks even though every topology traversal is iterative.
+
+
+
     let mut simplified = build_simplified_graph_boxed(g, work_control)?;
     util::longest_path_controlled(&mut simplified, work_control)?;
     let t = build_feasible_tree_boxed_controlled(&mut simplified, work_control)?;
@@ -1293,9 +1292,9 @@ fn simplify_work_units(g: &Graph<NodeLabel, EdgeLabel, GraphLabel>) -> Result<us
         g.node_count(),
         g.directed_array_index_adjacency_entry_count(),
     )?;
-    // Rank validation and endpoint aggregation each scan the slot-backed edge storage. The
-    // ordered endpoint index gives the merge a deterministic logarithmic bound while the separate
-    // first-occurrence vector avoids the second endpoint-string sort used by the legacy path.
+
+
+
     let slot_scan_work = checked_mul(g.edge_slot_count(), 2)?;
     let live_edge_work = checked_mul(g.edge_count(), 3)?;
     let ordered_merge_work = checked_n_log_n(g.edge_count())?;
@@ -1333,10 +1332,10 @@ fn build_feasible_tree_boxed_controlled(
     g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
     work_control: &mut dyn WorkControl,
 ) -> Result<Box<Graph<tree::TreeNodeLabel, tree::TreeEdgeLabel, ()>>, RankError> {
-    Ok(Box::new(feasible_tree::feasible_tree_controlled(
+    Ok(Box::new({ let checked_value = feasible_tree::feasible_tree_controlled(
         g,
         work_control,
-    )?))
+    )?; checked_value }))
 }
 
 fn tree_state_new_work_units(
@@ -1376,12 +1375,12 @@ fn build_tree_state_boxed_controlled(
     root: Option<&str>,
     work_control: &mut dyn WorkControl,
 ) -> Result<Box<TreeState>, RankError> {
-    Ok(Box::new(build_tree_state_controlled(
+    Ok(Box::new({ let checked_value = build_tree_state_controlled(
         tree,
         g,
         root,
         work_control,
-    )?))
+    )?; checked_value }))
 }
 
 fn dense_tree_state_rebuild_work_units(
@@ -1393,8 +1392,8 @@ fn dense_tree_state_rebuild_work_units(
     let graph_nodes = checked_mul(g.node_slot_count(), 3)?;
     let graph_edges = checked_mul(g.edge_slot_count(), 3)?;
     let tree_node_work = checked_mul(tree_nodes, 8)?;
-    // Neighbor reconstruction performs one validation/size-planning pass before the two build
-    // passes so all allocation sizes and cursors are checked before mutation.
+
+
     let tree_edge_work = checked_mul(tree_edges, 6)?;
     let numeric_adjacency_work =
         checked_ordered_key_updates(tree_nodes, numeric_adjacency_entries)?;
@@ -1412,12 +1411,12 @@ fn simplex_iteration_work_units(
     tree: &TreeState,
 ) -> Result<usize, WorkError> {
     let entering_and_rank_work = checked_add(checked_mul(g.node_count(), 2)?, g.edge_count())?;
-    // Validate that the entering edge is not already live, then shift the dense suffix during the
-    // stable removal. The cached leaving position avoids a third full tree-edge scan.
+
+
     let stable_exchange_work = checked_mul(tree.edge_count(), 2)?;
-    // The entering edge can increase the number of numeric Object.keys adjacency entries after
-    // this pre-mutation charge. Bound the rebuild by both endpoints of every live tree edge rather
-    // than by the current topology's count.
+
+
+
     let numeric_adjacency_entries = match {
         ::core::primitive::bool::then_some(tree.has_array_index_nodes, ())
     } {
@@ -1449,8 +1448,8 @@ fn pivot_controlled(
     leaving: OrderedTreeEdge,
     work_control: &mut dyn WorkControl,
 ) -> Result<(), RankError> {
-    // Charge the complete pivot before candidate discovery mutates scratch state or the stable
-    // exchange changes tree order. A rejected tranche therefore leaves topology and ranks intact.
+
+
     work_control.charge(simplex_iteration_work_units(g, tree)?)?;
     let entering = enter_edge_fast(tree, g, rank_by_ix, leaving)?;
     tree.exchange_edge(leaving, &entering, g)?;
@@ -1546,9 +1545,9 @@ fn enter_edge_fast(
         },
     };
 
-    let is_in_tail = |t_state: &TreeState, g_ix: usize| -> bool {
+    let is_in_tail = |t_state_2: &TreeState, g_ix: usize| -> bool {
         match {
-            ::core::primitive::bool::then_some(!(match t_state.in_tree_by_g_ix.get(g_ix).copied() {
+            ::core::primitive::bool::then_some(!(match t_state_2.in_tree_by_g_ix.get(g_ix).copied() {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => false,
             }), ())
@@ -1559,7 +1558,7 @@ fn enter_edge_fast(
             ::core::option::Option::None => {},
         }
 
-        let lim = match t_state.lim_by_g_ix.get(g_ix).copied() {
+        let lim = match t_state_2.lim_by_g_ix.get(g_ix).copied() {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0,
         };
@@ -1567,7 +1566,7 @@ fn enter_edge_fast(
     };
 
     t_state.tail_g_ixs.clear();
-    let tail_low = {
+    let tail_low_2 = {
         let outcome_tail_low = usize::try_from(tail_low);
 
         match outcome_tail_low {
@@ -1575,7 +1574,7 @@ fn enter_edge_fast(
             ::core::result::Result::Err(_) => return Err(RankError::InvalidNetworkSimplexTree),
         }
     };
-    let tail_lim = {
+    let tail_lim_2 = {
         let outcome_tail_lim = usize::try_from(tail_lim);
 
         match outcome_tail_lim {
@@ -1585,7 +1584,7 @@ fn enter_edge_fast(
     };
 
     match {
-        ::core::primitive::bool::then_some(tail_low == 0 || tail_low > tail_lim, ())
+        ::core::primitive::bool::then_some(tail_low_2 == 0 || tail_low_2 > tail_lim_2, ())
     } {
         ::core::option::Option::Some(()) => {
             return Err(RankError::InvalidNetworkSimplexTree);
@@ -1596,7 +1595,7 @@ fn enter_edge_fast(
     let max_lim = t_state.g_ix_by_lim.len().saturating_sub(1);
 
     match {
-        ::core::primitive::bool::then_some(tail_lim > max_lim, ())
+        ::core::primitive::bool::then_some(tail_lim_2 > max_lim, ())
     } {
         ::core::option::Option::Some(()) => {
             return Err(RankError::InvalidNetworkSimplexTree);
@@ -1604,10 +1603,10 @@ fn enter_edge_fast(
         ::core::option::Option::None => {},
     }
 
-    let tail_node_count = checked_add(tail_lim.saturating_sub(tail_low), 1)?;
+    let tail_node_count = checked_add(tail_lim_2.saturating_sub(tail_low_2), 1)?;
     t_state.tail_g_ixs.reserve(tail_node_count);
 
-    for lim in tail_low..=tail_lim {
+    for lim in tail_low_2..=tail_lim_2 {
         let g_ix = {
             let optional_g_ix = t_state.g_ix_by_lim.get(lim).copied().flatten();
 
@@ -1636,7 +1635,7 @@ fn enter_edge_fast(
                             |edge_ix, tail_ix, head_ix, _key, lbl| {
                                 debug_assert_eq!(head_ix, head_gix);
 
-                                // Skip re-adding the leaving edge.
+
                                 match {
                                     ::core::primitive::bool::then_some((tail_ix == leave_u_gix && head_ix == leave_v_gix)
                                     || (tail_ix == leave_v_gix && head_ix == leave_u_gix), ())
@@ -1680,11 +1679,11 @@ fn enter_edge_fast(
                                     ::core::option::Option::None => 0,
                                 };
                                 let minlen = lbl.minlen as i128;
-                                let slack = w_rank - v_rank - minlen;
+                                let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(w_rank, v_rank), minlen);
 
                                 match &best {
                                     Some(best_key) if (slack, edge_ix) >= *best_key => {}
-                                    _ => best = Some((slack, edge_ix)),
+                                    ::core::option::Option::None | ::core::option::Option::Some(_) => best = Some((slack, edge_ix)),
                                 }
                             },
                         );
@@ -1698,7 +1697,7 @@ fn enter_edge_fast(
                             |edge_ix, tail_ix, head_ix, _key, lbl| {
                                 debug_assert_eq!(tail_ix, tail_gix);
 
-                                // Skip re-adding the leaving edge.
+
                                 match {
                                     ::core::primitive::bool::then_some((tail_ix == leave_u_gix && head_ix == leave_v_gix)
                                     || (tail_ix == leave_v_gix && head_ix == leave_u_gix), ())
@@ -1742,11 +1741,11 @@ fn enter_edge_fast(
                                     ::core::option::Option::None => 0,
                                 };
                                 let minlen = lbl.minlen as i128;
-                                let slack = w_rank - v_rank - minlen;
+                                let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(w_rank, v_rank), minlen);
 
                                 match &best {
                                     Some(best_key) if (slack, edge_ix) >= *best_key => {}
-                                    _ => best = Some((slack, edge_ix)),
+                                    ::core::option::Option::None | ::core::option::Option::Some(_) => best = Some((slack, edge_ix)),
                                 }
                             },
                         );
@@ -1772,11 +1771,11 @@ fn enter_edge_fast(
                             ::core::option::Option::None => 0,
                         };
                         let minlen = lbl.minlen as i128;
-                        let slack = w_rank - v_rank - minlen;
+                        let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(w_rank, v_rank), minlen);
 
                         match &best {
                             Some(best_key) if (slack, edge_ix) >= *best_key => {}
-                            _ => best = Some((slack, edge_ix)),
+                            ::core::option::Option::None | ::core::option::Option::Some(_) => best = Some((slack, edge_ix)),
                         }
                     },
                     ::core::option::Option::None => {},
@@ -1865,10 +1864,10 @@ fn update_ranks_fast(
 
                 let rank = match ::core::primitive::bool::then_some(child_is_tail, ()) {
                     ::core::option::Option::Some(()) => {
-                        parent_rank - minlen
+                        ::core::primitive::i128::wrapping_sub(parent_rank, minlen)
                     },
                     ::core::option::Option::None => {
-                        parent_rank + minlen
+                        ::core::primitive::i128::wrapping_add(parent_rank, minlen)
                     },
                 };
                 let rank_i32 = i32::try_from(rank).map_err(|_| WorkError::ArithmeticOverflow)?;
@@ -1901,7 +1900,7 @@ pub fn init_low_lim_values(
     tree: &mut Graph<tree::TreeNodeLabel, tree::TreeEdgeLabel, ()>,
     root: Option<&str>,
 ) {
-    let Some(root) = root
+    let Some(root_2) = root
         .map(|s| s.to_string())
         .or_else(|| tree.nodes().next().map(|s| s.to_string()))
     else {
@@ -1909,7 +1908,7 @@ pub fn init_low_lim_values(
     };
 
     let root_ix = {
-        let optional_root_ix = tree.node_ix(&root);
+        let optional_root_ix = tree.node_ix(&root_2);
 
         match optional_root_ix {
             Some(matched_root_ix) => matched_root_ix,
@@ -1924,9 +1923,9 @@ pub fn init_low_lim_values(
             neighbors.push(neighbor_ix);
         });
         tree.for_each_pinned_successor_ix(node_ix, |neighbor_ix| {
-            // A self loop occupies both predecessor and successor objects; Graphlib's union keeps
-            // only the predecessor-side occurrence. Other undirected endpoint pairs are canonical
-            // and therefore occur in exactly one bucket.
+
+
+
             match {
                 ::core::primitive::bool::then_some(!neighbors.contains(&neighbor_ix), ())
             } {
@@ -1970,7 +1969,7 @@ pub fn init_low_lim_values(
         match next_child {
             Some((w_ix, parent_v_ix, parent_ix)) => {
                 match {
-                    ::core::primitive::bool::then_some(parent_ix.is_some_and(|parent_ix| parent_ix == w_ix) || visited[w_ix], ())
+                    ::core::primitive::bool::then_some(parent_ix.is_some_and(|parent_ix_2| parent_ix_2 == w_ix) || visited[w_ix], ())
                 } {
                     ::core::option::Option::Some(()) => {
                         continue;
@@ -2018,7 +2017,7 @@ pub fn init_low_lim_values(
             ::core::option::Option::None => {},
         }
 
-        next_lim += 1;
+        next_lim = ::core::primitive::i32::wrapping_add(next_lim, 1);
     }
 }
 
@@ -2125,11 +2124,11 @@ pub fn calc_cut_value(
                 ::core::option::Option::Some(_) => {},
             }
 
-            let graph_edge = match graph_edge {
+            let graph_edge_2 = match graph_edge {
                 Some(matched_graph_edge) => matched_graph_edge,
                 ::core::option::Option::None => return 0.0,
             };
-            graph_edge
+            graph_edge_2
         },
     };
 
@@ -2244,9 +2243,9 @@ pub fn calc_cut_value(
             });
         },
         ::core::option::Option::None => {
-            // Graphlib `nodeEdges(child)` concatenates incoming edges before outgoing edges for both
-            // directed and undirected graphs. Dugong's undirected adjacency iterator exposes every
-            // incident edge, so filter its canonical endpoints into the same two ordered buckets.
+
+
+
             g.for_each_out_edge(child, None, |ek, lbl| {
                 match {
                     ::core::primitive::bool::then_some(ek.w != child, ())
@@ -3035,8 +3034,8 @@ mod tests {
             .map(|&t_ix| tree_node_id(&state, &graph, t_ix))
             .collect::<Vec<_>>();
 
-        // dagre-d3-es 7.0.14 Graph.neighbors is union(predecessors, successors). Each bucket uses
-        // Object.keys order, so numeric IDs precede ordinary IDs and are sorted numerically.
+
+
         assert_eq!(neighbors, ["2", "10", "a", "b", "z", "y"]);
         for (id, expected_lim) in [("2", 1), ("10", 2), ("a", 3), ("b", 4), ("z", 5), ("y", 6)] {
             let g_ix = graph.node_ix(id).expect("fixture node is present");
@@ -3304,8 +3303,8 @@ mod tests {
             TreeState::new(&spanning_tree, &graph).expect("the tree is a graph-edge subset");
         assert_eq!(state.tree_edges_in_order.len(), LEAVES);
 
-        // Rebuild and rank propagation own immutable snapshots. Mutating the source labels after
-        // construction proves these O(V) passes no longer query the root's growing out-edge list.
+
+
         for index in 0..LEAVES {
             let leaf = format!("leaf-{index}");
             let edge = graph
@@ -3799,6 +3798,3 @@ mod tests {
         assert_eq!(fast, slow);
     }
 }
-
-// NOTE: Dagre treats the feasible tree as an undirected structure. We consider an edge to be a
-// tree edge if it exists in `t` (queried via `t.edge(u, v, None)` in the hot loops).

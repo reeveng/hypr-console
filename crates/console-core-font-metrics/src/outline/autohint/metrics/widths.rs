@@ -9,142 +9,168 @@ use super::super::{
   topo::{Axis, Dimension, compute_segments, link_segments},
 };
 use crate::MetadataProvider;
+use crate::explicit_answers::Requirements;
 use console_core_font_reading::{TableProvider, types::F2Dot14};
 
-/// Compute all stem widths and initialize standard width and height for the
-/// given script.
-///
-/// Returns width metrics and unscaled widths for each dimension.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L54>
+#[doc = " Compute all stem widths and initialize standard width and height for the"]
+#[doc = " given script."]
+#[doc = ""]
+#[doc = " Returns width metrics and unscaled widths for each dimension."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L54>"]
+#[must_use]
 pub(super) fn compute_widths(
   shaper: &Shaper,
   coords: &[F2Dot14],
   style: &StyleClass,
   quirks: QuirksMode,
-) -> [(WidthMetrics, UnscaledWidths); 2] {
+) -> Result<[(WidthMetrics, UnscaledWidths); 2], console_core_never::Never> {
   let mut result: [(WidthMetrics, UnscaledWidths); 2] = Default::default();
-  let font = shaper.font();
+  let Ok(font) = shaper.font();
   let glyphs = font.outline_glyphs();
-  let units_per_em = font
-    .head()
-    .map(|head| {
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          ({
-            let Ok(value) = head.units_per_em();
-            value
-          }),
-        );
-        migrated_value
-      })
-    })
-    .unwrap_or_default();
+  let units_per_em = match font.head().map(|head| {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+      let Ok(value) = head.units_per_em();
+      value
+    });
+    migrated_value
+  }) {
+    Ok(value) => value,
+    Err(_missing_head_table) => Default::default(),
+  };
   let mut outline = Outline::default();
   let mut axis = Axis::default();
-  let mut cluster_shaper = shaper.cluster_shaper(style);
+  let Ok(mut cluster_shaper) = shaper.cluster_shaper(style);
   let mut shaped_cluster = ShapedCluster::default();
 
-  let glyph = style
-    .script
-    .std_chars
-    .split(' ')
-    .filter_map(|cluster| {
-      cluster_shaper.shape(cluster, &mut shaped_cluster);
+  let mut glyph = None;
 
-      match shaped_cluster.as_slice() {
-        [glyph]
-          if ({
-            let Ok(value) = glyph.id.to_u32();
-            value
-          }) != 0 =>
-        {
-          (glyphs.get(glyph.id))
-        }
-        _ => None,
+  for cluster in style.script.std_chars.split(' ') {
+    let Ok(()) = cluster_shaper.shape(cluster, &mut shaped_cluster);
+    let candidate = match shaped_cluster.as_slice() {
+      [single] => single.id,
+      _ => continue,
+    };
+    let Ok(id) = candidate.to_u32();
+
+    match id {
+      0 => continue,
+      _ => {}
+    }
+
+    let Ok(found) = glyphs.get(candidate);
+
+    match found {
+      Some(outline_glyph) => {
+        glyph = Some(outline_glyph);
+        break;
       }
-    })
-    .next();
+      None => {}
+    }
+  }
+
   match glyph {
-    Some(glyph) => {
-      match outline.fill(&glyph, coords, quirks).is_ok() && !outline.points.is_empty() {
-        true => {
+    Some(glyph_2) => {
+      let usable = match outline.fill(&glyph_2, coords, quirks) {
+        Ok(_) => Requirements::from(!outline.points.is_empty()),
+        Err(_unreadable_outline) => Requirements::Unmet,
+      };
+
+      match usable {
+        Requirements::Met => {
           for (dim, (_metrics, widths)) in [Dimension::Horizontal, Dimension::Vertical]
             .into_iter()
             .zip(result.iter_mut())
           {
-            axis.reset(dim, outline.orientation);
-
-            compute_segments(&mut outline, &mut axis, ScriptGroup::Default);
-            link_segments(&outline, &mut axis, 0, ScriptGroup::Default, None);
-            let segments = axis.segments.as_slice();
-            for (segment_ix, segment) in segments.iter().enumerate() {
-              let segment_ix = ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, u16>(segment_ix);
-                migrated_value
-              });
-              let link_ix = match segment.link_ix {
-                Some(link_ix) => link_ix,
-                None => {
-                  continue;
-                }
-              };
-              let link = &segments[({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped_index(link_ix);
-                migrated_value
-              })];
-              match link_ix > segment_ix && link.link_ix == Some(segment_ix) {
-                true => {
-                  let dist = (({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(segment.pos);
-                    migrated_value
-                  }) - ({
-                    let Ok(migrated_value) =
-                      console_core_number_conversion::wrapped::<_, i32>(link.pos);
-                    migrated_value
-                  }))
-                  .abs();
-                  match widths.len() < MAX_WIDTHS {
-                    true => {
-                      widths.push(dist);
-                    }
-                    false => {
-                      break;
-                    }
-                  }
-                }
-                false => {}
-              }
-            }
-
-            match widths.is_empty() {
-              true => {
-                widths.push(0);
-              }
-              false => {}
-            }
-
-            metrics::sort_and_quantize_widths(widths, units_per_em / 100);
+            let Ok(()) = measure_axis_widths(&mut outline, &mut axis, dim, widths, units_per_em);
           }
         }
-        false => {}
+        Requirements::Unmet => {}
       }
     }
     None => {}
   }
-  for (metrics, widths) in result.iter_mut() {
-    let stdw = widths
-      .first()
-      .copied()
-      .unwrap_or_else(|| derived_constant(units_per_em, 50));
 
-    metrics.edge_distance_threshold = stdw / 5;
+  for (metrics, widths) in result.iter_mut() {
+    let stdw = match widths.first().copied() {
+      Some(found_value) => found_value,
+      None => {
+        let Ok(explicit_value) = derived_constant(crate::arguments::DesignConstant {
+          units_per_em,
+          value: 50,
+        });
+        explicit_value
+      }
+    };
+
+    metrics.edge_distance_threshold = i32::wrapping_div(stdw, 5);
     metrics.standard_width = stdw;
     metrics.is_extra_light = false;
   }
-  result
+
+  Ok(result)
+}
+
+fn measure_axis_widths(
+  outline: &mut Outline,
+  axis: &mut Axis,
+  dim: Dimension,
+  widths: &mut UnscaledWidths,
+  units_per_em: i32,
+) -> Result<(), console_core_never::Never> {
+  let Ok(()) = axis.reset(dim, outline.orientation);
+
+  matches!(
+    {
+      let Ok(explicit_value) = compute_segments(outline, axis, ScriptGroup::Default);
+      explicit_value
+    },
+    crate::explicit_answers::SegmentBuild::Complete
+  );
+  let Ok(()) = link_segments(outline, axis, 0, ScriptGroup::Default, None);
+  let segments = axis.segments.as_slice();
+
+  for (segment_ix, segment) in segments.iter().enumerate() {
+    let Ok(segment_ix_2) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
+    let link_ix = match segment.link_ix {
+      Some(link_ix) => link_ix,
+      None => continue,
+    };
+
+    let Ok(position) = console_core_number_conversion::index(link_ix);
+    let link = match segments.get(position) {
+      Some(linked) => linked,
+      None => continue,
+    };
+
+    match Requirements::from(link_ix > segment_ix_2 && link.link_ix == Some(segment_ix_2)) {
+      Requirements::Unmet => continue,
+      Requirements::Met => {}
+    }
+
+    let Ok(pos_i32) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
+    let Ok(pos_i32_2) = console_core_number_conversion::wrapped::<_, i32>(link.pos);
+    let dist = i32::wrapping_sub(pos_i32, pos_i32_2).abs();
+
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(widths.len());
+
+    match crate::explicit_answers::LowerBound::from(fixed_index < u64::from(MAX_WIDTHS)) {
+      crate::explicit_answers::LowerBound::Below => {
+        widths.push(dist);
+      }
+      crate::explicit_answers::LowerBound::NotBelow => break,
+    }
+  }
+
+  match crate::explicit_answers::Emptiness::from(widths.is_empty()) {
+    crate::explicit_answers::Emptiness::Empty => {
+      widths.push(0);
+    }
+    crate::explicit_answers::Emptiness::NonEmpty => {}
+  }
+
+  let Ok(()) = metrics::sort_and_quantize_widths(widths, i32::wrapping_div(units_per_em, 100));
+  Ok(())
 }
 
 #[cfg(test)]
@@ -156,7 +182,7 @@ mod tests {
   use console_core_font_reading::FontRef;
 
   #[test]
-  fn computed_widths() {
+  fn computed_widths() -> Result<(), crate::outline::error::DrawError> {
     check_widths(
       console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
       super::StyleClass::HEBR,
@@ -178,11 +204,12 @@ mod tests {
           &[21, 109],
         ),
       ],
-    );
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn fallback_widths() {
+  fn fallback_widths() -> Result<(), crate::outline::error::DrawError> {
     check_widths(
       console_core_font_fixtures::CANTARELL_VF_TRIMMED,
       super::StyleClass::LATN,
@@ -204,11 +231,12 @@ mod tests {
           &[],
         ),
       ],
-    );
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn cjk_computed_widths() {
+  fn cjk_computed_widths() -> Result<(), crate::outline::error::DrawError> {
     check_widths(
       console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
       super::StyleClass::HANI,
@@ -230,18 +258,52 @@ mod tests {
           &[29],
         ),
       ],
-    );
+    )?;
+    Ok(())
   }
 
-  fn check_widths(font_data: &[u8], style_class: usize, expected: [(WidthMetrics, &[i32]); 2]) {
-    let font = FontRef::new(font_data).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let script = &style::STYLE_CLASSES[style_class];
-    let [(hori_metrics, hori_widths), (vert_metrics, vert_widths)] =
-      compute_widths(&shaper, Default::default(), script, QuirksMode::default());
-    assert_eq!(hori_metrics, expected[0].0);
-    assert_eq!(hori_widths.as_slice(), expected[0].1);
-    assert_eq!(vert_metrics, expected[1].0);
-    assert_eq!(vert_widths.as_slice(), expected[1].1);
+  fn check_widths(
+    font_data: &[u8],
+    style_class: &'static style::StyleClass,
+    expected: [(WidthMetrics, &[i32]); 2],
+  ) -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(font_data)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let script = style_class;
+    let [(hori_metrics, hori_widths), (vert_metrics, vert_widths)] = {
+      let Ok(explicit_value) =
+        compute_widths(&shaper, Default::default(), script, QuirksMode::default());
+      explicit_value
+    };
+    assert_eq!(
+      hori_metrics,
+      match &expected {
+        [element, ..] => element,
+      }
+      .0
+    );
+    assert_eq!(
+      hori_widths.as_slice(),
+      match &expected {
+        [element, ..] => element,
+      }
+      .1
+    );
+    assert_eq!(
+      vert_metrics,
+      match &expected {
+        [_, element, ..] => element,
+      }
+      .0
+    );
+    assert_eq!(
+      vert_widths.as_slice(),
+      match &expected {
+        [_, element, ..] => element,
+      }
+      .1
+    );
+
+    Ok(())
   }
 }

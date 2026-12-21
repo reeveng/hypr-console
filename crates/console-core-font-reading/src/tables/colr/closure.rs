@@ -3,10 +3,10 @@
 //! Closure callers request partial results. An unreadable COLR record is an absent dependency.
 //! Each distinct paint starts inside the table and can schedule at most 255 children.
 //! The work stack follows their table order, retaining the first-visit rule for shared paints.
+use console_core_font_types::{GlyphId, GlyphId16};
 use console_core_integer_sets::{Domain, Membership};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, wrapped};
-use console_core_font_types::{GlyphId, GlyphId16};
 
 use crate::{
   Presence, ReadError, ResolveOffset, collections::IntSet, tables::variations::NO_VARIATION_INDEX,

@@ -41,13 +41,11 @@ impl<'a> TerminalTextSegment<'a> {
     }
 }
 
-/// Normalizes untrusted authored text for terminal display without changing printable text.
 #[must_use]
 pub fn normalize_terminal_text(value: &str) -> Cow<'_, str> {
     normalize_terminal_text_with_capacity(value, usize::MAX, false)
 }
 
-/// Produces a bounded, terminal-safe human-readable diagnostic.
 #[must_use]
 pub fn normalize_terminal_diagnostic(value: &str) -> String {
     normalize_terminal_diagnostic_with_capacity(value, MAX_DIAGNOSTIC_BYTES)
@@ -199,13 +197,16 @@ pub fn visit_terminal_text_segments<'a, E>(
                         },
                         _ => match {
                             ::core::primitive::bool::then_some(scalar_requires_visible_escape(ch)
-                            || UnicodeWidthChar::width(ch).unwrap_or(0) == 0, ())
+                            || (match UnicodeWidthChar::width(ch) {
+                                ::core::option::Option::Some(present) => present,
+                                ::core::option::Option::None => 0,
+                            }) == 0, ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 TerminalTextSegmentKind::VisibleEscape(ch)
                             },
                             ::core::option::Option::None => {
-                                TerminalTextSegmentKind::Grapheme(&grapheme[offset..offset + ch.len_utf8()])
+                                TerminalTextSegmentKind::Grapheme(&grapheme[offset..(::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0])
                             },
                         },
                     };
@@ -284,26 +285,26 @@ pub fn visible_escape_len(ch: char) -> usize {
     let mut value = u32::from(ch);
 
     while value >= 16 {
-        digits += 1;
-        value /= 16;
+        digits = ::core::primitive::usize::wrapping_add(digits, 1);
+        value = ::core::primitive::u32::wrapping_div(value, 16);
     }
 
-    4 + digits
+    ::core::primitive::usize::wrapping_add(4, digits)
 }
 
 pub fn visible_escape(ch: char, buffer: &mut [u8; 10]) -> &str {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let digits = visible_escape_len(ch) - 4;
+    let digits = visible_escape_len(ch).wrapping_sub(4);
     buffer[..3].copy_from_slice(b"\\u{");
     let mut value = u32::from(ch);
 
     for index in (0..digits).rev() {
-        buffer[3 + index] = HEX[(value & 0x0f) as usize];
-        value >>= 4;
+        buffer[::core::primitive::usize::wrapping_add(3, index)] = HEX[(value & 0x0f) as usize];
+        value = ::core::primitive::u32::wrapping_shr(value, 4_u32);
     }
 
-    buffer[3 + digits] = b'}';
-    std::str::from_utf8(&buffer[..4 + digits]).expect("visible escapes contain only ASCII")
+    buffer[digits.wrapping_add(3)] = b'}';
+    std::str::from_utf8(&buffer[..digits.wrapping_add(4)]).expect("visible escapes contain only ASCII")
 }
 
 #[must_use]
@@ -317,7 +318,7 @@ fn normalize_terminal_diagnostic_with_capacity(value: &str, maximum_capacity: us
         Ok(normalized) => normalized,
         Err(_) => return owned_normalization_failure_placeholder(String::new()),
     };
-    let content_byte_limit = MAX_DIAGNOSTIC_BYTES - DIAGNOSTIC_ELLIPSIS.len();
+    let content_byte_limit = MAX_DIAGNOSTIC_BYTES.wrapping_sub(DIAGNOSTIC_ELLIPSIS.len());
     let mut output = String::new();
     let mut truncated = input_truncated;
     let mut graphemes = 0usize;
@@ -344,8 +345,13 @@ fn normalize_terminal_diagnostic_with_capacity(value: &str, maximum_capacity: us
 
     match ::core::primitive::bool::then_some(truncated, ()) {
         ::core::option::Option::Some(()) => {
-            let Some(final_bytes) = output.len().checked_add(DIAGNOSTIC_ELLIPSIS.len()) else {
-                return owned_normalization_failure_placeholder(output);
+            let final_bytes = {
+                let optional_final_bytes = output.len().checked_add(DIAGNOSTIC_ELLIPSIS.len());
+
+                match optional_final_bytes {
+                    Some(matched_final_bytes) => matched_final_bytes,
+                    ::core::option::Option::None => return owned_normalization_failure_placeholder(output),
+                }
             };
 
             match {
@@ -422,19 +428,19 @@ fn bounded_grapheme_prefix(value: &str) -> (&str, bool) {
     let mut byte_limit = MAX_DIAGNOSTIC_INPUT_BYTES;
 
     while !value.is_char_boundary(byte_limit) {
-        byte_limit -= 1;
+        byte_limit = byte_limit.wrapping_sub(1);
     }
 
     let probe_end = value[byte_limit..]
         .chars()
         .next()
-        .map_or(byte_limit, |ch| byte_limit + ch.len_utf8());
+        .map_or(byte_limit, |ch| byte_limit.wrapping_add(ch.len_utf8()));
     let probe = &value[..probe_end];
     let mut byte_end = 0usize;
     let Ok(graphemes) = probe.grapheme_indices(ClusterKind::Extended);
 
     for (start, grapheme) in graphemes.map(|(start, grapheme)| (start as usize, grapheme)) {
-        let grapheme_end = start + grapheme.len();
+        let grapheme_end = (::core::num::Wrapping(start) + ::core::num::Wrapping(grapheme.len())).0;
 
         match {
             ::core::primitive::bool::then_some(grapheme_end > byte_limit, ())

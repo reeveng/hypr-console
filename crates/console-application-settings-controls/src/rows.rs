@@ -1,9 +1,10 @@
+use crate::Reading;
 use crate::words::Word;
 use console_core_controls::Switch;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_panel_user_interface::page::Rows;
 use console_panel_user_interface::page::{Answer, Aside, Choices, Handler, Level, Row, Showing};
+use console_panel_user_interface::page::{Page, Rows};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
 use std::sync::Arc;
@@ -11,6 +12,22 @@ use std::sync::Arc;
 pub const ON: &str = "On";
 
 pub const OFF: &str = "Off";
+
+pub fn unavailable(
+  service: &str,
+  previous: impl IntoIterator<Item = String>,
+) -> Result<Vec<Row>, Never> {
+  let Ok(retry) = Handler::and_stay(|showing| showing.refresh());
+  let Ok(status) = Row::new(&format!("{service} unavailable"), Aside("Retry"), retry);
+  let mut rows = vec![status];
+
+  for label in previous {
+    let Ok(row) = Row::text(&label, Aside("Last seen"));
+    rows.push(row);
+  }
+
+  Ok(rows)
+}
 
 pub fn switch(says: &str, state: Aside<'_>, command: Command) -> Result<Row, Never> {
   let Ok(task) = Task::of(command);
@@ -233,4 +250,90 @@ pub fn computed(
 
     rows
   })
+}
+
+pub fn previewed(
+  title: &str,
+  read: impl Fn(Reading) -> Result<Vec<Row>, Never> + Clone + Send + Sync + 'static,
+) -> Result<Page, Never> {
+  let cached = read.clone();
+  let Ok(rows) = computed(move || read(Reading::Fresh));
+
+  with_preview(title, rows, move || cached(Reading::Cached))
+}
+
+pub fn with_preview(
+  title: &str,
+  rows: Rows,
+  preview: impl Fn() -> Result<Vec<Row>, Never> + Send + Sync + 'static,
+) -> Result<Page, Never> {
+  let Ok(page) = Page::new(title, rows);
+  page.meanwhile(move || {
+    let Ok(shown) = preview();
+
+    shown
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn opening_a_preview_defers_the_live_read_until_the_worker_runs() -> Result<(), &'static str> {
+    let (send, reads) = std::sync::mpsc::sync_channel(2);
+    let Ok(page) = previewed("Devices", move |reading| {
+      let _sent = send.try_send(reading);
+      Ok(Vec::new())
+    });
+    let preview = page.meanwhile.ok_or("missing preview")?;
+    let _cached = preview();
+    assert_eq!(reads.try_iter().collect::<Vec<_>>(), [Reading::Cached]);
+    assert!(matches!(page.rows, Rows::Computed(_)));
+    let Ok(_rows) = page.rows.read();
+    assert_eq!(reads.try_iter().collect::<Vec<_>>(), [Reading::Fresh]);
+    Ok(())
+  }
+}
+
+#[cfg(feature = "testing")]
+pub mod testing {
+  use super::Row;
+  use console_core_number_conversion::index;
+
+  type Failure = Box<dyn std::error::Error>;
+
+  pub fn offered<'a>(
+    rows: &'a [Row],
+    said: &str,
+  ) -> Result<(Vec<&'a str>, Option<&'a str>), Failure> {
+    let found = row(rows, said)?;
+    let choices = found
+      .choices
+      .as_ref()
+      .ok_or(format!("{said:?} carries no choices"))?;
+    let Ok(at) = index(choices.chosen);
+    let every: Vec<&str> = choices.said.iter().map(String::as_str).collect();
+    let chosen = every.get(at).copied();
+
+    Ok((every, chosen))
+  }
+
+  pub fn row<'a>(rows: &'a [Row], said: &str) -> Result<&'a Row, Failure> {
+    let found = rows
+      .iter()
+      .find(|row| row.says == said)
+      .ok_or(format!("no row says {said:?}"))?;
+
+    Ok(found)
+  }
+
+  pub fn at(rows: &[Row], place: u32) -> Result<&Row, Failure> {
+    let Ok(place_at) = index(place);
+    let found = rows
+      .get(place_at)
+      .ok_or(format!("no row {place} among {}", rows.len()))?;
+
+    Ok(found)
+  }
 }

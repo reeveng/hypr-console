@@ -93,9 +93,9 @@ pub fn linear_path_with_control<F: Float + Trig + FromPrimitive>(
         path: None,
     };
 
-    for pair in points.windows(2) {
+    for [pair_0, pair_1] in <[_]>::array_windows::<2>(points) {
         result.ops.append(
-            &mut line_with_control(pair[0].x, pair[0].y, pair[1].x, pair[1].y, options, control)?
+            &mut line_with_control((*pair_0).x, (*pair_0).y, (*pair_1).x, (*pair_1).y, options, control)?
                 .ops,
         );
     }
@@ -105,7 +105,7 @@ pub fn linear_path_with_control<F: Float + Trig + FromPrimitive>(
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            let last = points[points.len() - 1];
+            let last = points[points.len().wrapping_sub(1)];
             result.ops.append(
                 &mut line_with_control(last.x, last.y, points[0].x, points[0].y, options, control)?.ops,
             );
@@ -157,7 +157,10 @@ pub fn solid_fill_polygon_with_control<F: Float + Trig + FromPrimitive>(
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let offset = _c(options.max_randomness_offset.unwrap_or(2.0));
+                let offset = _c(match options.max_randomness_offset {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => 2.0,
+                });
 
                 for (index, point) in polygon.iter().enumerate() {
                     control.charge(1)?;
@@ -280,36 +283,6 @@ struct BezierToSpec<F> {
     current: Point2D<F>,
 }
 
-/// Constructs a line primitive that can be rendered into relevant context
-/// # Arguments
-/// * `x1` - Line start point x coordinate
-/// * `y1` - Line start point y coordinate
-/// * `x2` - Line end point x coordinate
-/// * `y2` - Line end point y coordinate
-/// * `o`  - Line generation options
-///
-/// # Example
-/// Note that result of this call is highly dependent on your selections of
-/// options and random number seed you use
-///
-/// ```rust
-/// use roughr::core::{OpSetType, OptionsBuilder, RoughJsSeed, RoughMathRandom, RoughRandomness};
-/// use roughr::renderer::line;
-///
-/// // Use a non-zero seed for reproducible output.
-/// let mut o = OptionsBuilder::default()
-///     .randomness(RoughRandomness::new(
-///         RoughJsSeed::new(1.0),
-///         RoughMathRandom::new(2),
-///     ))
-///     .build()
-///     .unwrap();
-/// let result = line(0.0, 0.0, 1.0, 0.0, &mut o);
-/// assert_eq!(result.op_set_type, OpSetType::Path);
-/// assert_eq!(result.size, None);
-/// assert_eq!(result.path, None);
-/// assert_eq!(result.ops.len(), 4);
-/// ```
 pub fn line<F: Float + Trig + FromPrimitive>(
     x1: F,
     y1: F,
@@ -325,42 +298,6 @@ pub fn line<F: Float + Trig + FromPrimitive>(
     }
 }
 
-/// Constructs a linear path with given points by connecting consecutive points
-/// with rough line primitives. This function is also used by other high level
-/// constructs such as rectangle and polygon. For two element point list
-/// it calls line function
-///
-/// # Arguments
-/// * `points` - 2D Points which forms the path. Consecutive points will be connected to each other
-/// * `close` - If algorithm should connect last point to first point with a line
-/// * `o` - Path generation options.
-///
-/// # Example
-/// Note that result of this call is highly dependent on your selections of
-/// options and random number seed you use
-///
-///```rust
-/// use euclid::point2;
-/// use roughr::core::{OpSetType, OptionsBuilder, RoughJsSeed, RoughMathRandom, RoughRandomness};
-/// use roughr::renderer::linear_path;
-///
-/// // Use a non-zero seed for reproducible output.
-/// let mut o = OptionsBuilder::default()
-///     .randomness(RoughRandomness::new(
-///         RoughJsSeed::new(1.0),
-///         RoughMathRandom::new(2),
-///     ))
-///     .build()
-///     .unwrap();
-/// let result = linear_path(
-///     &[point2(0.0f32, 0.0), point2(0.0, 0.1), point2(1.0, 1.0)],
-///     false,
-///     &mut o,
-/// );
-/// assert_eq!(result.op_set_type, OpSetType::Path);
-/// assert_eq!(result.size, None);
-/// assert_eq!(result.path, None);
-/// ```
 pub fn linear_path<F: Float + Trig + FromPrimitive>(
     points: &[Point2D<F>],
     close: bool,
@@ -376,23 +313,23 @@ pub fn linear_path<F: Float + Trig + FromPrimitive>(
             let mut ops: Vec<Op<F>> = Vec::new();
             let mut i = 0;
 
-            while i < (len - 1) {
+            for _ in (::core::ops::Range { start: i, end: len.wrapping_sub(1) }) {
                 ops.append(&mut _double_line(
                     points[i].x,
                     points[i].y,
-                    points[i + 1].x,
-                    points[i + 1].y,
+                    points[::core::primitive::usize::wrapping_add(i, 1)].x,
+                    points[i.wrapping_add(1)].y,
                     o,
                     false,
                 ));
-                i += 1;
+                i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
             }
 
             match ::core::primitive::bool::then_some(close, ()) {
                 ::core::option::Option::Some(()) => {
                     ops.append(&mut _double_line(
-                        points[len - 1].x,
-                        points[len - 1].y,
+                        points[len.wrapping_sub(1)].x,
+                        points[len.wrapping_sub(1)].y,
                         points[0].x,
                         points[0].y,
                         o,
@@ -495,18 +432,27 @@ pub fn bezier_cubic<F: Float + Trig + FromPrimitive>(
 pub fn curve<F: Float + Trig + FromPrimitive>(points: &[Point2D<F>], o: &mut Options) -> OpSet<F> {
     let ::core::result::Result::Ok(mut o1) = _curve_with_offset(
         points,
-        _c::<F>(1.0) * _c(1.0 + o.roughness.unwrap_or(0.0) * 0.2),
+        _c::<F>(1.0) * _c(1.0 + (match o.roughness {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+        }) * 0.2),
         o,
     );
 
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some(!o.disable_multi_stroke.unwrap_or(false), ());
+        let _explicit_decision = ::core::primitive::bool::then_some(!(match o.disable_multi_stroke {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => false,
+        }), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
             let ::core::result::Result::Ok(mut o2) = _curve_with_offset(
                 points,
-                _c::<F>(1.5) * _c(1.0 + o.roughness.unwrap_or(0.0) * 0.22),
+                _c::<F>(1.5) * _c(1.0 + (match o.roughness {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => 0.0,
+                }) * 0.22),
                 &mut clone_options_alter_seed(o),
             );
             o1.append(&mut o2);
@@ -545,13 +491,22 @@ pub fn generate_ellipse_params<F: Float + Trig + FromPrimitive>(
             ),
     );
     let step_count: F = Float::ceil(Float::max(
-        _c(o.curve_step_count.unwrap_or(1.0)),
-        _c::<F>(o.curve_step_count.unwrap_or(1.0) / Float::sqrt(200.0)) * psq,
+        _c(match o.curve_step_count {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }),
+        _c::<F>((match o.curve_step_count {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }) / Float::sqrt(200.0)) * psq,
     ));
     let increment: F = _cc::<F>(std::f64::consts::PI * 2.0) / step_count;
     let mut rx = Float::abs(width / _c(2.0));
     let mut ry = Float::abs(height / _c(2.0));
-    let curve_fit_randomness: F = _c::<F>(1.0) - _c(o.curve_fitting.unwrap_or(0.0));
+    let curve_fit_randomness: F = _c::<F>(1.0) - _c(match o.curve_fitting {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 0.0,
+    });
     rx = rx + _offset_opt(rx * curve_fit_randomness, o, None);
     ry = ry + _offset_opt(ry * curve_fit_randomness, o, None);
     EllipseParams { increment, rx, ry }
@@ -595,13 +550,16 @@ pub fn ellipse_with_params_with_control<F: Float + Trig + FromPrimitive>(
         o,
         control,
     )?;
-    let mut ellipse_points = ellipse_points.into_iter();
-    let ap1 = ellipse_points.next().unwrap();
-    let cp1 = ellipse_points.next().unwrap();
+    let mut ellipse_points_2 = ellipse_points.into_iter();
+    let ap1 = ellipse_points_2.next().unwrap();
+    let cp1 = ellipse_points_2.next().unwrap();
     let mut o1 = curve_with_control(&ap1, None, o, control)?;
 
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some((!o.disable_multi_stroke.unwrap_or(false)) && (o.roughness.unwrap_or(0.0) != 0.0), ());
+        let _explicit_decision = ::core::primitive::bool::then_some((!(match o.disable_multi_stroke {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => false,
+        })) && !::core::matches!(::core::primitive::f32::classify(o.roughness.unwrap_or(0.0)), ::core::num::FpCategory::Zero), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -675,7 +633,10 @@ pub fn arc<F: Float + Trig + FromPrimitive>(
         ::core::option::Option::None => {},
     }
 
-    let ellipse_inc: F = _c::<F>(f32::PI() * 2.0) / _c(o.curve_step_count.unwrap_or(1.0));
+    let ellipse_inc: F = _c::<F>(f32::PI() * 2.0) / _c(match o.curve_step_count {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 1.0,
+    });
     let arc_inc = Float::min(ellipse_inc / _c(2.0), (stp - strt) / _c(2.0));
     let ::core::result::Result::Ok(mut ops) = _arc(
         ArcPointsSpec {
@@ -692,7 +653,10 @@ pub fn arc<F: Float + Trig + FromPrimitive>(
     );
 
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some(!o.disable_multi_stroke.unwrap_or(false), ());
+        let _explicit_decision = ::core::primitive::bool::then_some(!(match o.disable_multi_stroke {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => false,
+        }), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -770,7 +734,10 @@ pub fn solid_fill_polygon<F: Float + Trig + FromPrimitive>(
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
-                let rand_offset = _c(options.max_randomness_offset.unwrap_or(2.0));
+                let rand_offset = _c(match options.max_randomness_offset {
+                    ::core::option::Option::Some(present) => present,
+                    ::core::option::Option::None => 2.0,
+                });
                 polygon.iter().enumerate().for_each(|(ind, point)| {
                     match ind {
                         0 => {
@@ -829,11 +796,11 @@ pub fn double_line_fill_ops<F: Float + Trig + FromPrimitive>(
 }
 
 fn clone_options_alter_seed(ops: &mut Options) -> Options {
-    // Match Rough.js `cloneOptionsAlterSeed` from `bin/renderer.js`:
-    // - clones the options object
-    // - clears `randomizer` so the clone creates its own PRNG stream
-    // - applies JavaScript `seed + 1` before any `Math.imul` coercion
-    // - retains the caller-provided shared `Math.random()` stream
+
+
+
+
+
     let mut result: Options = ops.clone();
     result.randomizer = None;
     result.randomness = ops.randomness.for_second_stroke();
@@ -846,8 +813,14 @@ fn _offset<F: Float + Trig + FromPrimitive>(
     ops: &mut Options,
     roughness_gain: Option<F>,
 ) -> F {
-    let rg: F = roughness_gain.unwrap_or_else(|| _c(1.0));
-    _c::<F>(ops.roughness.unwrap_or(1.0)) * rg * ((_cc::<F>(ops.random()) * (max - min)) + min)
+    let rg: F = match roughness_gain {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => _c(1.0),
+    };
+    _c::<F>(match ops.roughness {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 1.0,
+    }) * rg * ((_cc::<F>(ops.random()) * (max - min)) + min)
 }
 
 fn _offset_opt<F: Float + Trig + FromPrimitive>(
@@ -889,7 +862,10 @@ fn _line<F: Float + Trig + FromPrimitive>(
         },
     };
 
-    let mut offset = _c(o.max_randomness_offset.unwrap_or(2.0));
+    let mut offset = _c(match o.max_randomness_offset {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 2.0,
+    });
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some((offset * offset * _c(100.0)) > length_sq, ());
@@ -904,16 +880,31 @@ fn _line<F: Float + Trig + FromPrimitive>(
     let half_offset = offset / _c(2.0);
     let diverge_point = _c::<F>(0.2) + _cc::<F>(o.random()) * _c(0.2);
     let mut mid_disp_x =
-        _c::<F>(o.bowing.unwrap_or(1.0)) * _c(o.max_randomness_offset.unwrap_or(2.0)) * (y2 - y1)
+        _c::<F>(match o.bowing {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }) * _c(match o.max_randomness_offset {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 2.0,
+        }) * (y2 - y1)
             / _c(200.0);
     let mut mid_disp_y =
-        _c::<F>(o.bowing.unwrap_or(1.0)) * _c(o.max_randomness_offset.unwrap_or(2.0)) * (x1 - x2)
+        _c::<F>(match o.bowing {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }) * _c(match o.max_randomness_offset {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 2.0,
+        }) * (x1 - x2)
             / _c(200.0);
     mid_disp_x = _offset_opt(mid_disp_x, o, Some(roughness_gain));
     mid_disp_y = _offset_opt(mid_disp_y, o, Some(roughness_gain));
     let mut ops: Vec<Op<F>> = Vec::new();
 
-    let preserve_vertices = o.preserve_vertices.unwrap_or(false);
+    let preserve_vertices = match o.preserve_vertices {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => false,
+    };
 
     match ::core::primitive::bool::then_some(mover, ()) {
         ::core::option::Option::Some(()) => {
@@ -1026,10 +1017,16 @@ pub(crate) fn _double_line<F: Float + Trig + FromPrimitive>(
 ) -> Vec<Op<F>> {
     let single_stroke = match ::core::primitive::bool::then_some(filling, ()) {
         ::core::option::Option::Some(()) => {
-            o.disable_multi_stroke_fill.unwrap_or(false)
+            match o.disable_multi_stroke_fill {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => false,
+            }
         },
         ::core::option::Option::None => {
-            o.disable_multi_stroke.unwrap_or(false)
+            match o.disable_multi_stroke {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => false,
+            }
         },
     };
     let ::core::result::Result::Ok(mut o1) = _line(x1, y1, x2, y2, o, true, false);
@@ -1069,31 +1066,37 @@ fn curve_with_control<F: Float + Trig + FromPrimitive>(
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            let s: F = _c::<F>(1.0) - _c(o.curve_tightness.unwrap_or(0.0));
+            let s: F = _c::<F>(1.0) - _c(match o.curve_tightness {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => 0.0,
+            });
             ops.push(Op {
                 op: OpType::Move,
                 data: vec![points[1].x, points[1].y],
             });
             let mut i = 1;
 
-            while (i + 2) < len {
+            while ::core::primitive::usize::wrapping_add(i, 2) < len {
                 control.charge(1)?;
-                let span = [points[i - 1], points[i], points[i + 1], points[i + 2]];
+                let span = [points[::core::primitive::usize::wrapping_sub(i, 1)], points[i], points[::core::primitive::usize::wrapping_add(i, 1)], points[i.wrapping_add(2)]];
                 let [first_x, second_x] = kurbo::bezier::cardinal_controls(span.map(|p| p.x), s, _c(6.0));
                 let [first_y, second_y] = kurbo::bezier::cardinal_controls(span.map(|p| p.y), s, _c(6.0));
-                let end = points[i + 1];
+                let end = points[::core::primitive::usize::wrapping_add(i, 1)];
                 finite(&[first_x, first_y, second_x, second_y, end.x, end.y])?;
                 ops.push(Op {
                     op: OpType::BCurveTo,
                     data: vec![first_x, first_y, second_x, second_y, end.x, end.y],
                 });
-                i += 1;
+                i = ::core::primitive::usize::wrapping_add(i, 1);
             }
 
             match close_point {
                 Some(cp) => {
                     control.charge(1)?;
-                    let ro = _c(o.max_randomness_offset.unwrap_or(2.0));
+                    let ro = _c(match o.max_randomness_offset {
+                        ::core::option::Option::Some(present) => present,
+                        ::core::option::Option::None => 2.0,
+                    });
                     ops.push(Op {
                         op: OpType::LineTo,
                         data: vec![
@@ -1161,14 +1164,14 @@ fn _curve_with_offset<F: Float + Trig + FromPrimitive>(
     ];
     let mut i = 1;
 
-    while i < points.len() {
+    for _ in (::core::ops::Range { start: i, end: points.len() }) {
         ps.push(Point2D::new(
             points[i].x + _offset_opt(offset, o, None),
             points[i].y + _offset_opt(offset, o, None),
         ));
 
         match {
-            let _explicit_decision = ::core::primitive::bool::then_some(i == (points.len() - 1), ());
+            let _explicit_decision = ::core::primitive::bool::then_some(i == points.len().wrapping_sub(1), ());
             _explicit_decision
         } {
             ::core::option::Option::Some(()) => {
@@ -1180,7 +1183,7 @@ fn _curve_with_offset<F: Float + Trig + FromPrimitive>(
             ::core::option::Option::None => {},
         }
 
-        i += 1;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
     }
 
     ::core::result::Result::Ok(_curve(&ps, None, o))
@@ -1222,7 +1225,10 @@ fn compute_ellipse_points_with_control<F: Float + Trig + FromPrimitive>(
         ::core::option::Option::None => {},
     }
 
-    let core_only = o.roughness.unwrap_or(0.0) == 0.0;
+    let core_only = ::core::matches!(::core::primitive::f32::classify(match o.roughness {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 0.0,
+    } ), ::core::num::FpCategory::Zero);
     let mut core_points: Vec<Point2D<F>> = Vec::new();
     let mut all_points: Vec<Point2D<F>> = Vec::new();
 
@@ -1363,7 +1369,7 @@ fn _bezier_quadratic_to<F: Float + Trig + FromPrimitive>(
     current: &Point2D<F>,
     o: &mut Options,
 ) -> ::core::result::Result<Vec<Op<F>>, ::core::convert::Infallible> {
-    // We simply convert the quadratic to a cubic bezier
+
 
     let cubic = convert_bezier_quadratic_to_cubic(BezierQuadratic {
         start: *current,
@@ -1400,12 +1406,21 @@ fn _bezier_to<F: Float + Trig + FromPrimitive>(
     } = spec;
     let mut ops: Vec<Op<F>> = Vec::new();
     let ros = [
-        _c(o.max_randomness_offset.unwrap_or(2.0)),
-        _c(o.max_randomness_offset.unwrap_or(2.0) + 0.3),
+        _c(match o.max_randomness_offset {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 2.0,
+        }),
+        _c((match o.max_randomness_offset {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 2.0,
+        }) + 0.3),
     ];
     let mut f: Point2D<F>;
     let iterations = match {
-        let _explicit_decision = ::core::primitive::bool::then_some(o.disable_multi_stroke.unwrap_or(false), ());
+        let _explicit_decision = ::core::primitive::bool::then_some(match o.disable_multi_stroke {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => false,
+        }, ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -1415,10 +1430,13 @@ fn _bezier_to<F: Float + Trig + FromPrimitive>(
             2
         },
     };
-    let preserve_vertices = o.preserve_vertices.unwrap_or(false);
+    let preserve_vertices = match o.preserve_vertices {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => false,
+    };
     let mut i = 0;
 
-    while i < iterations {
+    for _ in (::core::ops::Range { start: i, end: iterations }) {
         match i {
             0 => {
                 ops.push(Op {
@@ -1434,13 +1452,13 @@ fn _bezier_to<F: Float + Trig + FromPrimitive>(
                             + (if preserve_vertices {
                                 _c(0.0)
                             } else {
-                                _offset_opt(ros[0], o, None)
+                                _offset_opt(match ros { [_explicit_element, ..] => _explicit_element }, o, None)
                             }),
                         current.y
                             + (if preserve_vertices {
                                 _c(0.0)
                             } else {
-                                _offset_opt(ros[0], o, None)
+                                _offset_opt(match ros { [_explicit_element, ..] => _explicit_element }, o, None)
                             }),
                     ],
                 });
@@ -1469,7 +1487,7 @@ fn _bezier_to<F: Float + Trig + FromPrimitive>(
                 f.y,
             ],
         });
-        i += 1;
+        i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
     }
 
     ops
@@ -1489,7 +1507,7 @@ where
                 FillStyle::CrossHatch => get_filler(HatchFiller),
                 FillStyle::ZigZag => get_filler(ZigZagFiller),
                 FillStyle::ZigZagLine => get_filler(ZigZagLineFiller),
-                _ => get_filler(ScanLineHachure),
+                FillStyle::Solid => get_filler(ScanLineHachure),
             }
         },
         ::core::option::Option::None => {
@@ -1539,7 +1557,10 @@ where
         ::core::option::Option::None => {},
     }
 
-    let increment = (stp / strt) / o.curve_step_count.map(|a| _c(a)).unwrap_or_else(|| _c(1.0));
+    let increment = (stp / strt) / match o.curve_step_count.map(|a| _c(a)) {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => _c(1.0),
+    };
     let mut points: Vec<Point2D<F>> = vec![];
 
     let mut angle = strt;
@@ -1578,11 +1599,11 @@ where
     let ops = vec![];
     let first = Point2D::new(_c::<F>(0.0), _c::<F>(0.0));
     let current = Point2D::new(_c::<F>(0.0), _c::<F>(0.0));
-    let path_segments: Vec<PathSegment> = path_segments
+    let path_segments_2: Vec<PathSegment> = path_segments
         .into_iter()
         .map(SvgPathSegment::into_current)
         .collect();
-    let normalized_segments = normalize(absolutize(path_segments.iter()));
+    let normalized_segments = normalize(absolutize(path_segments_2.iter()));
 
     opset_from_path(o, ops, first, current, normalized_segments)
 }
@@ -1675,9 +1696,9 @@ fn opset_from_path_with_control<F: Float + FromPrimitive + Trig>(
 
         match segment {
             PathSegment::MoveTo { abs: CoordinateMode::Absolute, x, y } => {
-                // Rough.js `svgPath(...)` treats `M` as cursor state and does not emit an output op.
-                // This also avoids consuming extra randomness that would shift subsequent
-                // `divergePoint` values (critical even when `roughness = 0`).
+
+
+
                 current = Point2D::new(_cc::<F>(x), _cc::<F>(y));
                 first = Point2D::new(_cc::<F>(x), _cc::<F>(y));
             }

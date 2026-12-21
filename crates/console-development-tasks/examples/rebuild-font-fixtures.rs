@@ -3,7 +3,7 @@ use console_core_computer_concepts::Equality;
 use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use console_concurrency::for_each;
 use console_core_external_programs::Program;
@@ -52,17 +52,8 @@ fn main() -> ExitCode {
   }
 }
 
-fn checked(command: &mut Command) -> Result<(), Failure> {
-  let status =
-    console_program_lifetime::Effect::run(console_program_lifetime::wait_for_exit(), command)?;
-
-  match status.code() {
-    Some(0) => Ok(()),
-    Some(_) | None => Err(Box::new(io::Error::other(format!(
-      "{command:?} exited with {status}"
-    )))),
-  }
-}
+mod support;
+use support::checked;
 
 fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
   let python = venv.join("bin/python");
@@ -71,7 +62,7 @@ fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
   ) {
     Ok(file) => Environment::from(file.is_file()),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => Environment::Missing,
+      ::core::cmp::Ordering::Equal => Environment::Absent,
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
         return Err(Box::new(fault));
       }
@@ -80,7 +71,7 @@ fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
 
   match environment {
     Environment::Ready => {}
-    Environment::Missing => {
+    Environment::Absent => {
       let Ok(mut initializer) = Program::Python3.command();
       checked(initializer.args(["-m", "venv"]).arg(venv))?;
     }
@@ -98,14 +89,14 @@ fn prepare(venv: &Path, data: &Path) -> Result<(), Failure> {
 
 enum Environment {
   Ready,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for Environment {
   fn from(python_exists: bool) -> Self {
     match python_exists {
       true => Self::Ready,
-      false => Self::Missing,
+      false => Self::Absent,
     }
   }
 }
@@ -125,13 +116,13 @@ impl Source {
   }
 }
 
-struct Job {
+struct Task {
   kind: Source,
   path: PathBuf,
   output: PathBuf,
 }
 
-fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
+fn jobs(data: &Path) -> Result<Vec<Task>, Failure> {
   let mut jobs = Vec::new();
 
   for kind in [Source::Ttx, Source::Features] {
@@ -153,7 +144,7 @@ fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
         Equality::Equal => {
           let filename = path.file_name().ok_or("source has no filename")?;
           let output = Path::new(filename).with_extension("ttf");
-          jobs.push(Job { kind, path, output });
+          jobs.push(Task { kind, path, output });
         }
         Equality::Unequal => {}
       }
@@ -186,7 +177,7 @@ fn jobs(data: &Path) -> Result<Vec<Job>, Failure> {
     reason = "jobs store the file name from a directory entry with a fixed ttf extension"
   )
 )]
-fn generate(job: &Job, data: &Path, scratch: &Path, venv: &Path) -> Result<(), Failure> {
+fn generate(job: &Task, data: &Path, scratch: &Path, venv: &Path) -> Result<(), Failure> {
   let output = scratch.join("ttf").join(&job.output);
 
   match job.kind {

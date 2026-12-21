@@ -308,7 +308,7 @@ fn cache_path(cache: &Path, key: &str) -> Result<PathBuf, Never> {
   Ok(cache.join("waveforms-v1").join(format!("{hash:016x}.json")))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn audio_for<'request, Dependency: FileSystem + Reader + Writer>(
   cache: &'request Path,
   song: &'request Song,
@@ -361,7 +361,7 @@ fn load_audio(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read_json<Value: serde::de::DeserializeOwned, Dependency: Reader>(
   path: &Path,
 ) -> impl Effect<Option<Value>, Never, Dependency> {
@@ -396,7 +396,7 @@ fn parse_file<Value: serde::de::DeserializeOwned>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn record<'request, Dependency: Writer>(
   at: &'request Path,
   data: &'request impl Serialize,
@@ -411,7 +411,7 @@ pub(crate) fn record<'request, Dependency: Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn write_json<'request, Dependency: Writer>(
   at: &'request Path,
   data: &'request (impl Serialize + ?Sized),
@@ -424,20 +424,14 @@ pub(crate) fn write_json<'request, Dependency: Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn remove<Dependency: FileSystem>(
   at: &Path,
 ) -> impl Effect<(), io::Error, Dependency> {
-  move |files: &mut Dependency| match filesystem::remove_file(at).run(files) {
-    Ok(()) => Ok(()),
-    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-      Ordering::Equal => Ok(()),
-      Ordering::Less | Ordering::Greater => Err(fault),
-    },
-  }
+  filesystem::remove_file_if_present(at)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn forget<'request, Dependency: FileSystem + Reader + Writer>(
   cache: &'request Path,
   removed: &'request BTreeSet<String>,
@@ -456,7 +450,7 @@ fn forget_removed(
     let Ok(stored) = read_json::<Cached, _>(&at).run(files);
 
     match stored {
-      Some(saved) => match saved.path.cmp(&*path) {
+      Some(saved) => match saved.path.cmp(path) {
         Ordering::Equal => remove(&at).run(files)?,
         Ordering::Less | Ordering::Greater => {}
       },
@@ -485,7 +479,7 @@ fn forget_removed(
 
 pub(crate) const FINDINGS_FILE: &str = "findings-v2.json";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn findings<Places: Locations, Files: Reader>()
 -> impl Effect<Option<Vec<Finding>>, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
@@ -498,7 +492,7 @@ pub fn findings<Places: Locations, Files: Reader>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save<'request, Dependency: Writer>(
   cache: &'request Path,
   findings: &'request [Finding],
@@ -752,6 +746,18 @@ fn groups(songs: &[Song], edges: &[Vec<(u64, Evidence)>]) -> Result<Vec<Finding>
   Ok(findings)
 }
 
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};
+
+impl From<bool> for Resemblance {
+  fn from(matched: bool) -> Self {
+    match matched {
+      true => Self::Match,
+      false => Self::Difference,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -805,17 +811,5 @@ mod tests {
     let Ok(only_copies) = compare(&exact, &[Some(audio_2.clone()), Some(audio_2)]);
     let evidence = only_copies.first().map(|group| group.evidence);
     assert_eq!(evidence, Some(Evidence::IdenticalAudio));
-  }
-}
-
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};
-
-impl From<bool> for Resemblance {
-  fn from(matched: bool) -> Self {
-    match matched {
-      true => Self::Match,
-      false => Self::Difference,
-    }
   }
 }

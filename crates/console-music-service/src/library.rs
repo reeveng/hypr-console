@@ -62,7 +62,7 @@ pub fn playable(at: &Path) -> Result<Playable, Never> {
   Ok(Playable::from(KINDS.contains(&kind.as_str())))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn queueable<Files: FileSystem + Reader>(
   at: &Path,
 ) -> impl Effect<Playable, Never, Files> {
@@ -104,7 +104,7 @@ impl From<bool> for DiskPresence {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn disk_presence<Files: FileSystem>(
   path: &Path,
   device: u64,
@@ -136,7 +136,7 @@ pub fn disk_presence<Files: FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn songs_under<Walk: Directories, Files: FileSystem>(
   folder: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, (Walk, Files)> {
@@ -209,7 +209,7 @@ pub fn album_paths(argument: &str) -> Result<Option<AlbumQueue>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn folder<Places: Locations, Files: FileSystem>()
 -> impl Effect<PathBuf, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
@@ -251,7 +251,7 @@ pub fn folder_under(home: Option<&Path>, said: Option<String>) -> Result<PathBuf
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn config_path<Places: Locations>() -> impl Effect<Option<PathBuf>, Never, Places> {
   |places: &mut Places| {
     let Ok(ours) = Base::Configuration.ours().run(places);

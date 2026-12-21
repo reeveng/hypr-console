@@ -38,7 +38,7 @@ pub const COMMAND: Command = Command {
   operands: Operands::None,
 };
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn copy_text<Dependency: ClipboardServices>(
   input: impl std::io::Read,
 ) -> impl Effect<(), std::io::Error, Dependency> {
@@ -53,7 +53,7 @@ pub fn copy_text<Dependency: ClipboardServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn copy_png<Dependency: ClipboardServices>(
   input: impl std::io::Read,
 ) -> impl Effect<(), std::io::Error, Dependency> {

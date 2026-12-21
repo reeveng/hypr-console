@@ -1,8 +1,8 @@
 //! Types for collecting the output when drawing a glyph outline.
 
 use alloc::{string::String, vec::Vec};
-use core::fmt::{self, Write};
 use console_core_font_types::BoundingBox;
+use core::fmt::{self, Write};
 
 pub trait OutlinePen {
   #[cfg_attr(
@@ -154,13 +154,11 @@ impl SvgPen {
   }
 
   fn maybe_push_space(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    {
-      match self.0.len() {
-        1.. => {
-          self.0.push(' ');
-        }
-        0 => {}
+    match self.0.len() {
+      1.. => {
+        self.0.push(' ');
       }
+      0 => {}
     };
 
     Ok(())
@@ -294,22 +292,20 @@ impl ControlBoundsPen {
     &mut self,
     crate::types::Point { x, y }: crate::types::Point<f32>,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      match &mut self.0 {
-        Some(bb) => {
-          bb.x_min = bb.x_min.min(x);
-          bb.y_min = bb.y_min.min(y);
-          bb.x_max = bb.x_max.max(x);
-          bb.y_max = bb.y_max.max(y);
-        }
-        None => {
-          self.0 = Some(BoundingBox {
-            x_min: x,
-            y_min: y,
-            x_max: x,
-            y_max: y,
-          });
-        }
+    match &mut self.0 {
+      Some(bb) => {
+        bb.x_min = bb.x_min.min(x);
+        bb.y_min = bb.y_min.min(y);
+        bb.x_max = bb.x_max.max(x);
+        bb.y_max = bb.y_max.max(y);
+      }
+      None => {
+        self.0 = Some(BoundingBox {
+          x_min: x,
+          y_min: y,
+          x_max: x,
+          y_max: y,
+        });
       }
     };
 
@@ -319,22 +315,22 @@ impl ControlBoundsPen {
 
 impl OutlinePen for ControlBoundsPen {
   fn move_to(&mut self, x: f32, y: f32) {
-    let Ok(()) = self.update_bounds(crate::types::Point { x: x, y: y });
+    let Ok(()) = self.update_bounds(crate::types::Point { x, y });
   }
 
   fn line_to(&mut self, x: f32, y: f32) {
-    let Ok(()) = self.update_bounds(crate::types::Point { x: x, y: y });
+    let Ok(()) = self.update_bounds(crate::types::Point { x, y });
   }
 
   fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
     let Ok(()) = self.update_bounds(crate::types::Point { x: cx0, y: cy0 });
-    let Ok(()) = self.update_bounds(crate::types::Point { x: x, y: y });
+    let Ok(()) = self.update_bounds(crate::types::Point { x, y });
   }
 
   fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
     let Ok(()) = self.update_bounds(crate::types::Point { x: cx0, y: cy0 });
     let Ok(()) = self.update_bounds(crate::types::Point { x: cx1, y: cy1 });
-    let Ok(()) = self.update_bounds(crate::types::Point { x: x, y: y });
+    let Ok(()) = self.update_bounds(crate::types::Point { x, y });
   }
 
   fn close(&mut self) {}

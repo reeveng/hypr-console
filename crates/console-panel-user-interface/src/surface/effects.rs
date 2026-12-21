@@ -201,7 +201,7 @@ impl Front {
     }
 
     for submission in background.into_inner() {
-      let Ok(()) = background_job::submit(submission);
+      let Ok(()) = crate::background_work::Pool::run(background_job::submit(submission));
     }
 
     for command in interrupted.into_inner() {
@@ -239,6 +239,7 @@ impl Showing for Front {
     self.asking.replace(Some(Prompt {
       question: question.to_string(),
       typed,
+      initial: initial.0.to_owned(),
       secret: Secret::No,
       then: PromptAnswer::Plain(then),
       identity: 0,
@@ -255,7 +256,7 @@ impl Showing for Front {
       about: about.0.to_string(),
       answers,
       at: 0,
-      then,
+      then: super::Confirmed::Run(then),
     }));
   }
 

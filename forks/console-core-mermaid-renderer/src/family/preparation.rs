@@ -1479,14 +1479,16 @@ pub(super) fn prepare_non_class_render<'parsed>(
         #[cfg(feature = "diagram-kanban")]
         RenderSemanticModel::Kanban(model) => {
             BuiltinFamilyArtifact::Kanban(prepare_pair(model, |model| {
-                crate::kanban::prepare_kanban_diagram_typed_with_work_meter(
+                let prepare_kanban_diagram_typed_with_work_meter = crate::kanban::prepare_kanban_diagram_typed_with_work_meter(
                     model,
                     &meta.effective_config,
                     execution.resolved_theme(),
                     execution.text_measurer(),
                     execution.work_meter_ref(),
                     options,
-                )?
+                )?;
+
+                prepare_kanban_diagram_typed_with_work_meter
                 .with_retained_text_accounting(&execution.work_meter())
             })?)
         }

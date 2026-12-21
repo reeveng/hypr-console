@@ -234,7 +234,7 @@ impl DecoderContext {
   ) -> Result<(), DecodeError> {
     (self.decoded == self.settings.columns)
       .then_some(())
-      .ok_or_else(|| DecodeError::LineLengthMismatch)?;
+      .ok_or(DecodeError::LineLengthMismatch)?;
 
     core::mem::swap(&mut self.above, &mut self.here);
     self.here.clear();

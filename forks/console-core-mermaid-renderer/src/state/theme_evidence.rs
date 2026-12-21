@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use crate::diagram_theme::{FamilyThemeMechanismKey, ThemeCapability};
 use crate::family::{FamilyThemeEvidence, FamilyThemeResidualReason};
 
-/// The visibility switches relevant to an actual State styling decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateThemeSurface {
     Title,
@@ -18,10 +17,6 @@ pub(crate) struct StateAppliedThemeOutcome {
     pub(crate) occurrences: BTreeSet<StateThemeSurface>,
 }
 
-/// Selected styles are shared by layout and the writer. Only output visibility remains deferred.
-///
-/// There is no independent identity or signature ledger: successful emission uses those same
-/// prepared styles, and debug filtering is the only writer choice that can hide their surfaces.
 #[derive(Debug, Clone)]
 pub(crate) struct StateThemeOutcomes {
     selected: BTreeMap<FamilyThemeMechanismKey, StateAppliedThemeOutcome>,

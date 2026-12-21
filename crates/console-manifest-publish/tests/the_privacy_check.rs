@@ -82,7 +82,7 @@ fn git(source: &Path, arguments: &[&str]) -> std::io::Result<()> {
 }
 
 fn publish(source: &Path, export: &Path) -> std::io::Result<Output> {
-  let output = console_program_lifetime::Effect::run(
+  console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
       let Ok(prepared_command) = console_core_external_programs::command_for(PUBLISHER);
@@ -92,7 +92,5 @@ fn publish(source: &Path, export: &Path) -> std::io::Result<Output> {
     .env_remove("CONSOLE_HOST")
     .arg("--export-only")
     .arg(export),
-  );
-
-  output
+  )
 }

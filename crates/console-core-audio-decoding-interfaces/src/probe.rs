@@ -327,10 +327,7 @@ impl Probe {
             Ok(format) => {
               let Ok(current) = metadata.metadata();
               let Ok(revision) = current.current();
-              let metadata_2 = match revision {
-                Some(_revision) => Some(metadata),
-                None => None,
-              };
+              let metadata_2 = revision.map(|_| ()).map(|()| metadata);
 
               Step::Halt(Ok(ProbeResult {
                 format,

@@ -61,14 +61,20 @@ fn only_the_linux_vulkan_adapter_declares_ash() -> Result<(), Failure> {
     .workspace_packages()
     .into_iter()
     .flat_map(|package| {
-      package.dependencies.iter().filter_map(|dependency| match dependency.name.as_str() {
-        "ash" => Some(package.name.as_str()),
-        _ => None,
-      })
+      package
+        .dependencies
+        .iter()
+        .filter_map(|dependency| match dependency.name.as_str() {
+          "ash" => Some(package.name.as_str()),
+          _ => None,
+        })
     })
     .collect();
 
-  assert_eq!(users, BTreeSet::from(["console-operating-system-linux-vulkan"]));
+  assert_eq!(
+    users,
+    BTreeSet::from(["console-operating-system-linux-vulkan"])
+  );
 
   Ok(())
 }

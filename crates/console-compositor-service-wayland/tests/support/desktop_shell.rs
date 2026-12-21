@@ -82,10 +82,12 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
   drop(original);
 
   wait_for_marker(&directory.join("unclaimed"))?;
-  let after_timeout = native::session_protection(&control)?;
+  let after_timeout =
+    console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(after_timeout, Protection::Locked);
   wait_for_marker_within(&directory.join("first-pending"), Duration::from_secs(12))?;
-  let while_waiting = native::session_protection(&control)?;
+  let while_waiting =
+    console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(while_waiting, Protection::Locked);
   let mut observer = Client::connect(&server)?;
   let observer_queue = observer.queue.handle();
@@ -101,11 +103,13 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
   wait_for_marker(&directory.join("first-destroyed"))?;
 
   wait_for_marker(&directory.join("second-pending"))?;
-  let before_presentation = native::session_protection(&control)?;
+  let before_presentation =
+    console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(before_presentation, Protection::Locked);
   host.send(host::Event::Present)?;
   wait_for_marker(&directory.join("recovered"))?;
-  let after_recovery = native::session_protection(&control)?;
+  let after_recovery =
+    console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(after_recovery, Protection::Locked);
   LocalFiles::run(console_core_atomic_writes::publish(
     &directory.join("unlock"),
@@ -113,7 +117,8 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
   ))?;
   until(
     || {
-      let protection = native::session_protection(&control)?;
+      let protection =
+        console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
 
       Ok(protection == Protection::Unlocked)
     },
@@ -677,7 +682,7 @@ fn await_capture(client: &mut Client) -> Result<()> {
 
 #[test]
 fn a_mapped_panel_reflows_tiles_and_appears_in_regional_captures() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut shell = Client::connect(&server)?;
   let mut application = Client::connect(&server)?;
   let window = application.window("application")?;
@@ -848,7 +853,8 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
   let other_handle = observer.queue.handle();
   let _ordinary_keyboard = observer.seat.get_keyboard(&other_handle, ());
   let Ok(control) = native::control_path(&server.display);
-  let updates = native::subscribe(&control, &mut LocalSocket)?;
+  let updates =
+    console_compositor::native::Effect::run(native::subscribe(&control), &mut LocalSocket)?;
   let expect_protection = |expected| expect_protection_update(&updates, &control, expected);
   expect_protection(Protection::Unlocked)?;
   let LockResources {
@@ -858,7 +864,8 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
     lock_surface,
   } = acquire_nested_lock(&mut locker, &host, |expected| {
     expect_protection(expected)?;
-    let observed = native::stop_when_unlocked(&control)?;
+    let observed =
+      console_compositor::native::LocalDatagrams::run(native::stop_when_unlocked(&control))?;
     assert_eq!(observed, expected);
 
     Ok(())
@@ -877,9 +884,7 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
   assert_eq!(observer.events.desktop_shell.capture, Capture::Failed);
   failed.destroy();
 
-  let config = server.directory.join("console/compositor.json");
-  write_configuration(&config, &json!({"version": 1, "output_scale_percent": 125}))?;
-  applied(&server, json!({"action": "reload_configuration"}))?;
+  reload_scale_while_locked(&server)?;
   locker.roundtrip()?;
   assert_eq!(locker.events.output.scale, Some(1));
   assert_eq!(locker.events.desktop_shell.lock_size, Some((800, 480)));
@@ -906,9 +911,20 @@ fn lock_ownership_gates_capture_and_survives_disconnect() -> Result<()> {
   observer.roundtrip()?;
   assert_eq!(observer.events.desktop_shell.lock, LockObservation::Denied);
   assert_eq!(observer.events.desktop_shell.capture, Capture::Failed);
-  let protection = native::session_protection(&control)?;
+  let protection =
+    console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(protection, Protection::Locked);
   server.stop()
+}
+
+fn reload_scale_while_locked(server: &Server) -> Result<()> {
+  let config = server.directory.join("console/compositor.json");
+  write_configuration(
+    &config,
+    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "output_scale_percent": 125}),
+  )?;
+
+  applied(server, json!({"action": "reload_configuration"}))
 }
 
 fn expect_focus_after_unlock(
@@ -938,11 +954,12 @@ fn expect_protection_update(
 
   until(
     || {
-      let update = native::read_update(updates)?;
+      let update = console_compositor::native::run_shared(native::read_update(), updates)?;
 
       match update {
-        WorkspaceUpdate::Changed => {
-          let current = native::session_protection(control)?;
+        WorkspaceUpdate::Modified => {
+          let current =
+            console_compositor::native::LocalDatagrams::run(native::session_protection(control))?;
           Ok(current == expected)
         }
         WorkspaceUpdate::Pending => Ok(false),
@@ -1121,7 +1138,7 @@ fn a_cursor_free_capture_waits_for_scene_damage_after_the_pointer_moves() -> Res
   let directory = LocalTemporaryDirectories::run(private("capture-cursor-damage"))?;
   let path = directory.join("host");
   let host = host::Host::start(&path)?;
-  let mut server = Server::launch(Some(&path))?;
+  let mut server = Server::borderless(Some(&path))?;
   let mut hidden = Client::connect(&server)?;
   let mut visible = Client::connect(&server)?;
   let background = visible.window("capture-background")?;
@@ -1184,7 +1201,10 @@ fn a_cursor_free_capture_waits_for_scene_damage_after_the_pointer_moves() -> Res
 fn an_image_capture_session_waits_for_updated_output_pixels() -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("scaled-image-capture"))?;
   let config = directory.join("console/compositor.json");
-  write_configuration(&config, &json!({"version": 1, "output_scale_percent": 125}))?;
+  write_configuration(
+    &config,
+    &json!({"version": 1, "tiling": super::BORDERLESS_TILES, "output_scale_percent": 125}),
+  )?;
   let mut server = Server::launch_at(directory, None, None)?;
   let mut client = Client::connect(&server)?;
   let handle = client.queue.handle();
@@ -1262,7 +1282,11 @@ fn panels_image_capture_and_session_lock_use_the_requested_output() -> Result<()
   let config = directory.join("console/compositor.json");
   write_configuration(
     &config,
-    &json!({"version": 1, "virtual_outputs": [{"width": 320, "height": 200}]}),
+    &json!({
+      "version": 1,
+      "tiling": super::BORDERLESS_TILES,
+      "virtual_outputs": [{"width": 320, "height": 200}]
+    }),
   )?;
   let mut server = Server::launch_at(directory, None, None)?;
   let mut left = Client::connect(&server)?;

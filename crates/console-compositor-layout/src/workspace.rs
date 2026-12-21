@@ -310,42 +310,49 @@ impl Node {
       _ => {}
     }
 
-    let Ok(path) = walk((self, area), |(node, room), pending| -> Result<_, LayoutError> {
-      let (branch, first, second) = match node {
-        Self::Window(_) => return Ok(None),
-        Self::Split { branch, first, second } => (branch, first, second),
-      };
-      let Ok(split) = branch.resolved(room.size);
-      let tiles = split.tiles(room)?;
-      let first_window = {
-        let Ok(mut windows) = first.windows();
+    let Ok(path) = walk(
+      (self, area),
+      |(node, room), pending| -> Result<_, LayoutError> {
+        let (branch, first, second) = match node {
+          Self::Window(_) => return Ok(None),
+          Self::Split {
+            branch,
+            first,
+            second,
+          } => (branch, first, second),
+        };
+        let Ok(split) = branch.resolved(room.size);
+        let tiles = split.tiles(room)?;
+        let first_window = {
+          let Ok(mut windows) = first.windows();
 
-        windows.find(|id| *id == window)
-      };
-      let signed = match first_window.cmp(&Some(window)) {
-        Ordering::Equal => {
-          pending.push((first.as_mut(), tiles.first));
+          windows.find(|id| *id == window)
+        };
+        let signed = match first_window.cmp(&Some(window)) {
+          Ordering::Equal => {
+            pending.push((first.as_mut(), tiles.first));
 
-          f64::from(pixels)
-        }
-        Ordering::Less | Ordering::Greater => {
-          pending.push((second.as_mut(), tiles.second));
+            f64::from(pixels)
+          }
+          Ordering::Less | Ordering::Greater => {
+            pending.push((second.as_mut(), tiles.second));
 
-          -f64::from(pixels)
-        }
-      };
+            -f64::from(pixels)
+          }
+        };
 
-      match (split.axis, axis) {
-        (SplitAxis::LeftRight, SplitAxis::LeftRight) => {
-          Ok(Some((branch, signed, room.size.width)))
+        match (split.axis, axis) {
+          (SplitAxis::LeftRight, SplitAxis::LeftRight) => {
+            Ok(Some((branch, signed, room.size.width)))
+          }
+          (SplitAxis::TopBottom, SplitAxis::TopBottom) => {
+            Ok(Some((branch, signed, room.size.height)))
+          }
+          (SplitAxis::LeftRight, SplitAxis::TopBottom)
+          | (SplitAxis::TopBottom, SplitAxis::LeftRight) => Ok(None),
         }
-        (SplitAxis::TopBottom, SplitAxis::TopBottom) => {
-          Ok(Some((branch, signed, room.size.height)))
-        }
-        (SplitAxis::LeftRight, SplitAxis::TopBottom)
-        | (SplitAxis::TopBottom, SplitAxis::LeftRight) => Ok(None),
-      }
-    });
+      },
+    );
     let mut nearest = None;
 
     for step in path {
@@ -397,7 +404,9 @@ impl Node {
           Some(containing_side) => {
             match change {
               BranchChange::Swap => core::mem::swap(first, second),
-              BranchChange::ResizeWindow { .. } | BranchChange::Resize(_) | BranchChange::Toggle => {
+              BranchChange::ResizeWindow { .. }
+              | BranchChange::Resize(_)
+              | BranchChange::Toggle => {
                 let Ok(()) = branch.change(change, room);
               }
             }
@@ -536,7 +545,11 @@ impl Workspace {
 
   fn insert_beside(
     &mut self,
-    Beside { window, anchor, side }: Beside,
+    Beside {
+      window,
+      anchor,
+      side,
+    }: Beside,
     mut branch: Branch,
   ) -> Result<(), Never> {
     use crate::workspaces::Direction;

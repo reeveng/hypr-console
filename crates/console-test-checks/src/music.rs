@@ -101,7 +101,7 @@ fn answering(seen: &mut Device) -> Result<Ready, Never> {
 
   Ok(match PrefixMatch::from(said.trim().starts_with("b ")) {
     PrefixMatch::Found => Ready::Yes,
-    PrefixMatch::Missing => Ready::NotYet,
+    PrefixMatch::NotFound => Ready::NotYet,
   })
 }
 
@@ -554,7 +554,7 @@ fn playing_the_library(stage: &mut Device, song: &str) -> CheckResult {
 
   match PrefixMatch::from(answered.trim().starts_with("b ")) {
     PrefixMatch::Found => {}
-    PrefixMatch::Missing => {
+    PrefixMatch::NotFound => {
       return failed(format!(
         "the player did not start: it said {}",
         answered.trim()
@@ -621,6 +621,34 @@ fn single_quoted(word: &str) -> Result<String, Never> {
   Ok(format!("'{}'", word.replace('\'', r"'\''")))
 }
 
+enum PrefixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for PrefixMatch {
+  fn from(prefix_matches: bool) -> Self {
+    match prefix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -640,33 +668,5 @@ mod tests {
   #[test]
   fn a_name_with_a_quote_in_it_is_still_one_word() {
     assert_eq!(single_quoted("don't"), Ok(r"'don'\''t'".to_string()));
-  }
-}
-
-enum PrefixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

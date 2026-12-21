@@ -31,20 +31,20 @@ pub trait DirectoryWatches {
   fn open(&mut self) -> Result<Self::Watch, <Self::Watch as DirectoryWatch>::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Provider: DirectoryWatches>()
 -> impl Effect<Provider::Watch, <Provider::Watch as DirectoryWatch>::Error, Provider> {
   Provider::open
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn refresh<'watch, Watch: DirectoryWatch>(
   folders: &[Watch::Path],
 ) -> impl Effect<(), Never, &'watch Watch> {
   move |watch: &mut &'watch Watch| watch.refresh(folders)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn changed<'watch, Watch: DirectoryWatch>(
   folders: &[Watch::Path],
 ) -> impl Effect<Option<FileInvalidation>, Watch::Error, &'watch Watch> {

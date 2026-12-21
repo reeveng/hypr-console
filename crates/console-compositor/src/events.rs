@@ -57,13 +57,13 @@ const RENAMED_WITH_TITLE: &str = "windowtitlev2>>";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputChange {
-  Changed,
+  Modified,
   Unchanged,
 }
 
 pub fn outputs_changed(line: &str) -> Result<OutputChange, Never> {
   Ok(match line.trim().split_once(">>") {
-    Some(("monitoraddedv2" | "monitorremovedv2", _)) => OutputChange::Changed,
+    Some(("monitoraddedv2" | "monitorremovedv2", _)) => OutputChange::Modified,
     Some((_, _)) | None => OutputChange::Unchanged,
   })
 }

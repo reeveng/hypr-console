@@ -275,7 +275,11 @@ impl GlobalDispatch<ExtForeignToplevelListV1, ()> for Desktop {
     let listener = data.init(resource, ());
 
     for window in &desktop.windows {
-      match desktop.foreign_toplevels.windows.get_mut(&window.managed.id) {
+      match desktop
+        .foreign_toplevels
+        .windows
+        .get_mut(&window.managed.id)
+      {
         Some(listing) => {
           let Ok(()) = listing.announce(display, &listener, window);
         }

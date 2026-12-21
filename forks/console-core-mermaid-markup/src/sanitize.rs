@@ -4,58 +4,32 @@ mod fragment;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-/// Failure produced by the shared sanitizer pipeline.
-///
-/// This is an internal cross-crate SPI, not a stable extension surface.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SanitizeFailure<E> {
-    /// Fragment construction exceeded its structural admission bound.
     RejectedInput,
-    /// The caller-owned output sink rejected an allocation or output chunk.
     Output(E),
-    /// The caller's output sink produced bytes that were not valid UTF-8.
     InvalidUtf8Output,
 }
 
-/// Caller-owned storage policy for the shared sanitizer pipeline.
-///
-/// The core text API uses an ordinary `String` sink. Renderers handling untrusted retained
-/// markup can supply a bounded sink without adding their resource-limit machinery to semantic-only
-/// artifacts.
-///
-/// This is an internal cross-crate SPI, not a stable extension surface.
 #[doc(hidden)]
 pub trait SanitizeOutputSink {
-    /// Sink-specific output or allocation error.
     type Error;
 
-    /// Checks cancellation while parsing, walking, and serializing a fragment.
     fn checkpoint(&self) -> Result<(), Self::Error> {
         Ok(())
     }
 
-    /// Accounts for parser tree-builder work that does not allocate retained output.
-    ///
-    /// The HTML5 tree builder performs ancestor and formatting-list scans through
-    /// `TreeSink` callbacks. Renderers override this hook to charge those scans to
-    /// their operation budget; the core-only sink retains the cancellation checkpoint
-    /// semantics without imposing a renderer-specific quota.
     fn charge_parse_work(&self, _additional: usize) -> Result<(), Self::Error> {
         self.checkpoint()
     }
 
-    /// Supplies an optional core-only parser fallback ceiling.
-    ///
-    /// Resource-aware sinks leave this unset and reject work through
-    /// `charge_parse_work`, preserving their typed operation errors.
     #[must_use]
     fn parse_work_limit(&self, _input_bytes: usize) -> Option<usize> {
         None
     }
 
-    /// Admits parser input and retained tree storage independently of output length.
     fn check_parse_storage(
         &self,
         _input_bytes: usize,
@@ -65,16 +39,12 @@ pub trait SanitizeOutputSink {
         Ok(())
     }
 
-    /// Checks the length of a generated output fragment before it is allocated.
     fn checked_output_len(&self, current: usize, additional: usize) -> Result<usize, Self::Error>;
 
-    /// Allocates a string whose final length has already passed `checked_output_len`.
     fn string_with_capacity(&self, capacity: usize) -> Result<String, Self::Error>;
 
-    /// Allocates the target serializer's byte buffer.
     fn output_buffer(&self, input_len: usize) -> Result<Vec<u8>, Self::Error>;
 
-    /// Appends one serialized chunk to the output buffer.
     fn push_output_chunk(&self, output: &mut Vec<u8>, chunk: &[u8]) -> Result<(), Self::Error>;
 }
 
@@ -88,8 +58,8 @@ impl SanitizeOutputSink for StringOutputSink {
     type Error = StringOutputError;
 
     fn parse_work_limit(&self, input_bytes: usize) -> Option<usize> {
-        // Semantic-only APIs have no operation meter. Bound parser amplification
-        // linearly in source bytes and retain their existing fail-closed projection.
+
+
         Some(input_bytes.saturating_add(1).saturating_mul(256))
     }
 
@@ -130,10 +100,10 @@ fn mermaid_line_break_tag_end(input: &str, start: usize) -> Option<usize> {
     match {
         ::core::primitive::bool::then_some(bytes.get(start) != Some(&b'<')
         || !bytes
-            .get(start + 1)
+            .get((::core::num::Wrapping(start) + ::core::num::Wrapping(1)).0)
             .is_some_and(|b| b.eq_ignore_ascii_case(&b'b'))
         || !bytes
-            .get(start + 2)
+            .get((::core::num::Wrapping(start) + ::core::num::Wrapping(2)).0)
             .is_some_and(|b| b.eq_ignore_ascii_case(&b'r')), ())
     } {
         ::core::option::Option::Some(()) => {
@@ -142,7 +112,7 @@ fn mermaid_line_break_tag_end(input: &str, start: usize) -> Option<usize> {
         ::core::option::Option::None => {},
     }
 
-    let mut cursor = start + 3;
+    let mut cursor = (::core::num::Wrapping(start) + ::core::num::Wrapping(3)).0;
 
     while cursor < input.len() {
         let ch = input[cursor..].chars().next()?;
@@ -156,19 +126,19 @@ fn mermaid_line_break_tag_end(input: &str, start: usize) -> Option<usize> {
             ::core::option::Option::None => {},
         }
 
-        cursor += ch.len_utf8();
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     match {
         ::core::primitive::bool::then_some(bytes.get(cursor) == Some(&b'/'), ())
     } {
         ::core::option::Option::Some(()) => {
-            cursor += 1;
+            cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
         },
         ::core::option::Option::None => {},
     }
 
-    (bytes.get(cursor) == Some(&b'>')).then_some(cursor + 1)
+    (bytes.get(cursor) == Some(&b'>')).then_some(::core::primitive::usize::wrapping_add(cursor, 1))
 }
 
 #[must_use]
@@ -213,9 +183,10 @@ fn escape_html_preserving_breaks<S: SanitizeOutputSink>(
         if text.as_bytes()[cursor] == b'<'
             && let Some(end) = mermaid_line_break_tag_end(text, cursor)
         {
-            output_len = sink
+            let map_err = sink
                 .checked_output_len(output_len, "<br/>".len())
                 .map_err(SanitizeFailure::Output)?;
+            output_len = map_err;
             cursor = end;
             continue;
         }
@@ -229,10 +200,12 @@ fn escape_html_preserving_breaks<S: SanitizeOutputSink>(
             '=' if escape_equals => 5,
             _ => ch.len_utf8(),
         };
-        output_len = sink
+        let map_err = sink
             .checked_output_len(output_len, replacement_len)
             .map_err(SanitizeFailure::Output)?;
-        cursor += ch.len_utf8();
+        output_len = map_err;
+
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let mut out = sink
@@ -261,7 +234,7 @@ fn escape_html_preserving_breaks<S: SanitizeOutputSink>(
             _ => out.push(ch),
         }
 
-        cursor += ch.len_utf8();
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     Ok(out)
@@ -327,8 +300,13 @@ fn default_data_uri_tags() -> &'static HashSet<&'static str> {
 
 #[must_use]
 fn is_dompurify_data_attr_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("data-") else {
-        return false;
+    let rest = {
+        let optional_rest = name.strip_prefix("data-");
+
+        match optional_rest {
+            Some(matched_rest) => matched_rest,
+            ::core::option::Option::None => return false,
+        }
     };
 
     !rest.is_empty() && rest.chars().all(is_dompurify_data_attr_suffix_char)
@@ -341,7 +319,7 @@ fn is_renderer_reserved_math_data_attr_name(name: &str) -> bool {
 
 #[must_use]
 fn is_dompurify_data_attr_suffix_char(ch: char) -> bool {
-    // Source: DOMPurify 3.4.12 `DATA_ATTR = /^data-[\-\w.\u00B7-\uFFFF]+$/`.
+
     matches!(
         ch,
         '-' | '.' | '_' | '0'..='9' | 'A'..='Z' | 'a'..='z'
@@ -350,8 +328,13 @@ fn is_dompurify_data_attr_suffix_char(ch: char) -> bool {
 
 #[must_use]
 fn is_dompurify_aria_attr_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("aria-") else {
-        return false;
+    let rest = {
+        let optional_rest = name.strip_prefix("aria-");
+
+        match optional_rest {
+            Some(matched_rest) => matched_rest,
+            ::core::option::Option::None => return false,
+        }
     };
 
     !rest.is_empty() && rest.chars().all(is_dompurify_aria_attr_suffix_char)
@@ -359,7 +342,7 @@ fn is_dompurify_aria_attr_name(name: &str) -> bool {
 
 #[must_use]
 fn is_dompurify_aria_attr_suffix_char(ch: char) -> bool {
-    // Source: DOMPurify 3.4.12 `ARIA_ATTR = /^aria-[\-\w]+$/`.
+
     matches!(ch, '-' | '_' | '0'..='9' | 'A'..='Z' | 'a'..='z')
 }
 
@@ -384,7 +367,7 @@ fn remove_dompurify_attr_whitespace(input: &str) -> std::borrow::Cow<'_, str> {
 
 #[must_use]
 fn is_dompurify_attr_whitespace(ch: char) -> bool {
-    // Source: DOMPurify 3.4.12 `ATTR_WHITESPACE`.
+
     matches!(
         ch,
         '\u{0000}'..='\u{0020}'
@@ -399,9 +382,14 @@ fn is_dompurify_attr_whitespace(ch: char) -> bool {
 
 #[must_use]
 fn is_dompurify_script_or_data_uri(value: &str) -> bool {
-    // Source: DOMPurify 3.4.12 `IS_SCRIPT_OR_DATA = /^(?:\w+script|data):/i`.
-    let Some(colon) = value.find(':') else {
-        return false;
+
+    let colon = {
+        let optional_colon = value.find(':');
+
+        match optional_colon {
+            Some(matched_colon) => matched_colon,
+            ::core::option::Option::None => return false,
+        }
     };
 
     let scheme = &value[..colon];
@@ -420,7 +408,7 @@ fn is_dompurify_script_or_data_uri(value: &str) -> bool {
 
     match {
         ::core::primitive::bool::then_some(bytes.len() <= script.len()
-        || !bytes[bytes.len() - script.len()..].eq_ignore_ascii_case(script), ())
+        || !bytes[bytes.len().wrapping_sub(script.len())..].eq_ignore_ascii_case(script), ())
     } {
         ::core::option::Option::Some(()) => {
             return false;
@@ -428,14 +416,14 @@ fn is_dompurify_script_or_data_uri(value: &str) -> bool {
         ::core::option::Option::None => {},
     }
 
-    bytes[..bytes.len() - script.len()]
+    bytes[..bytes.len().wrapping_sub(script.len())]
         .iter()
         .all(|byte| is_js_regex_word_byte(*byte))
 }
 
 #[must_use]
 fn is_dompurify_allowed_uri(value: &str) -> bool {
-    // Source: DOMPurify 3.4.12 `IS_ALLOWED_URI`.
+
     match {
         ::core::primitive::bool::then_some(value.is_empty(), ())
     } {
@@ -471,7 +459,7 @@ fn is_dompurify_allowed_uri(value: &str) -> bool {
         .get(cursor)
         .is_some_and(|byte| is_dompurify_uri_scheme_byte(*byte))
     {
-        cursor += 1;
+        cursor = cursor.wrapping_add(1);
     }
 
     cursor == bytes.len()
@@ -480,21 +468,14 @@ fn is_dompurify_allowed_uri(value: &str) -> bool {
             .is_some_and(|byte| !is_dompurify_uri_scheme_byte(*byte) && *byte != b':')
 }
 
-/// Normalizes a URI-bearing attribute value that already exists in the DOM.
-///
-/// DOMPurify trims every attribute except `value`, validates URI attributes after removing its
-/// `ATTR_WHITESPACE` set, and writes the trimmed value back to the DOM. This entry point must not
-/// decode character references again: a literal `&colon;` assigned through `setAttribute()` is a
-/// literal DOM value, not an encoded colon.
 #[doc(hidden)]
 #[must_use]
 pub fn dompurify_normalize_dom_uri_attribute(value: &str) -> Option<String> {
-    let value = dompurify_normalize_dom_attribute_value("href", value);
-    let value_no_ws = remove_dompurify_attr_whitespace(value);
-    (is_dompurify_allowed_uri(value_no_ws.as_ref()) || value.is_empty()).then(|| value.to_string())
+    let value_2 = dompurify_normalize_dom_attribute_value("href", value);
+    let value_no_ws = remove_dompurify_attr_whitespace(value_2);
+    (is_dompurify_allowed_uri(value_no_ws.as_ref()) || value_2.is_empty()).then(|| value_2.to_string())
 }
 
-/// Applies DOMPurify's pre-validation attribute-value normalization to an existing DOM value.
 #[doc(hidden)]
 #[must_use]
 pub fn dompurify_normalize_dom_attribute_value<'a>(name: &str, value: &'a str) -> &'a str {
@@ -510,9 +491,6 @@ pub fn dompurify_normalize_dom_attribute_value<'a>(name: &str, value: &'a str) -
     }
 }
 
-/// Normalizes a URI-bearing attribute read from serialized SVG source.
-///
-/// Serialized source is decoded exactly once before applying the DOM-value contract.
 #[doc(hidden)]
 #[must_use]
 pub fn dompurify_normalize_serialized_uri_attribute(value: &str) -> Option<String> {
@@ -598,7 +576,7 @@ fn dompurify_extract_string_list(
     dompurify_config: Option<&serde_json::Map<String, serde_json::Value>>,
     key: &str,
 ) -> Vec<String> {
-    dompurify_config
+    match dompurify_config
         .and_then(|o| o.get(key))
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -606,8 +584,10 @@ fn dompurify_extract_string_list(
                 .filter_map(|x| x.as_str())
                 .map(|s| s.to_ascii_lowercase())
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+        }) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => ::std::vec::Vec::new(),
+    }
 }
 
 #[must_use]
@@ -617,25 +597,33 @@ fn dompurify_effective_config(
 ) -> DompurifyEffectiveConfig {
     let dompurify_cfg = dompurify_config_object(config);
 
-    let allow_aria_attr = dompurify_cfg
+    let allow_aria_attr = match dompurify_cfg
         .and_then(|o| o.get("ALLOW_ARIA_ATTR"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .and_then(|v| v.as_bool()) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => true,
+    };
 
-    let allow_data_attr = dompurify_cfg
+    let allow_data_attr = match dompurify_cfg
         .and_then(|o| o.get("ALLOW_DATA_ATTR"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .and_then(|v| v.as_bool()) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => true,
+    };
 
-    let allow_unknown_protocols = dompurify_cfg
+    let allow_unknown_protocols = match dompurify_cfg
         .and_then(|o| o.get("ALLOW_UNKNOWN_PROTOCOLS"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .and_then(|v| v.as_bool()) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => false,
+    };
 
-    let keep_content = dompurify_cfg
+    let keep_content = match dompurify_cfg
         .and_then(|o| o.get("KEEP_CONTENT"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .and_then(|v| v.as_bool()) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => true,
+    };
 
     let mut allowed_tags: HashSet<String> = match {
         ::core::primitive::bool::then_some(dompurify_cfg
@@ -724,11 +712,11 @@ fn dompurify_effective_config(
         ::core::option::Option::None => {},
     }
 
-    // DOMPurify inserts the HTML5 parser's implicit `tbody` whenever tables are
-    // allowed and removes `tbody` from FORBID_TAGS at the same time. Keeping the
-    // implicit container is necessary for a table's rows to survive sanitization;
-    // this also applies when callers explicitly supplied FORBID_TAGS or set
-    // KEEP_CONTENT=false.
+
+
+
+
+
     match {
         ::core::primitive::bool::then_some(allowed_tags.contains("table"), ())
     } {
@@ -742,8 +730,8 @@ fn dompurify_effective_config(
         .into_iter()
         .collect();
 
-    // Source: the pinned DOMPurify DEFAULT_FORBID_CONTENTS. These elements must
-    // not leak raw-text or foreign children when the surrounding tag is removed.
+
+
     let mut forbid_contents: HashSet<String> = match {
         ::core::primitive::bool::then_some(dompurify_cfg
         .and_then(|c| c.get("FORBID_CONTENTS"))
@@ -778,10 +766,12 @@ fn dompurify_effective_config(
         allow_data_attr,
         allow_unknown_protocols,
         keep_content,
-        safe_for_xml: dompurify_cfg
+        safe_for_xml: match dompurify_cfg
             .and_then(|cfg| cfg.get("SAFE_FOR_XML"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
+            .and_then(serde_json::Value::as_bool) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => true,
+        },
     }
 }
 
@@ -792,8 +782,8 @@ fn dompurify_is_valid_attribute(
     lc_name: &str,
     value: &str,
 ) -> bool {
-    // DOMPurify applies FORBID_ATTR before its data-* and aria-* convenience paths.
-    // Keeping that priority here makes every accepted attribute route obey one policy.
+
+
     match {
         ::core::primitive::bool::then_some(cfg.forbid_attr.contains(lc_name), ())
     } {
@@ -828,7 +818,7 @@ fn dompurify_is_valid_attribute(
                     .iter()
                     .any(|name| {
                         value
-                            .get(offset + 2..offset + 2 + name.len())
+                            .get(::core::primitive::usize::wrapping_add(offset, 2)..::core::primitive::usize::wrapping_add(offset, 2).wrapping_add(name.len()))
                             .is_some_and(|tail| tail.eq_ignore_ascii_case(name))
                     })
                 }), ())
@@ -851,8 +841,8 @@ fn dompurify_is_valid_attribute(
         ::core::option::Option::None => {},
     }
 
-    // Renderer evidence markers are injected only after user-authored HTML has been sanitized.
-    // Letting source markup retain these names would let it impersonate native math evidence.
+
+
     match {
         ::core::primitive::bool::then_some(is_renderer_reserved_math_data_attr_name(lc_name), ())
     } {
@@ -935,15 +925,15 @@ fn dompurify_is_valid_attribute(
 
 #[must_use]
 fn decode_attr_html_entities(input: &str) -> String {
-    // Serialized SVG callers decode exactly one layer. Parsed HTML attributes already contain
-    // DOM values and do not pass through this helper.
+
+
     htmlize::unescape_attribute(input).into_owned()
 }
 
 #[must_use]
 fn ascii_case_insensitive_starts_with(haystack: &[u8], start: usize, needle: &[u8]) -> bool {
     haystack
-        .get(start..start + needle.len())
+        .get(start..(::core::num::Wrapping(start) + ::core::num::Wrapping(needle.len())).0)
         .is_some_and(|candidate| {
             candidate
                 .iter()
@@ -987,17 +977,19 @@ fn try_remove_script<S: SanitizeOutputSink>(
 
 #[must_use]
 fn effective_html_labels(config: &MermaidConfig) -> bool {
-    config
+    match config
         .get_bool("htmlLabels")
-        .or_else(|| config.get_bool("flowchart.htmlLabels"))
-        .unwrap_or(true)
+        .or_else(|| config.get_bool("flowchart.htmlLabels")) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => true,
+    }
 }
 
 #[must_use]
 fn is_unformatted_ascii_paragraph(text: &str) -> bool {
     let Some(body) = text
         .strip_prefix("<p>")
-        .and_then(|text| text.strip_suffix("</p>"))
+        .and_then(|text_2| text_2.strip_suffix("</p>"))
     else {
         return false;
     };
@@ -1087,10 +1079,6 @@ pub fn sanitize_text(text: &str, config: &MermaidConfig) -> String {
     sanitize_text_with_sink(text, config, &StringOutputSink).unwrap_or_default()
 }
 
-/// Serializes an HTML fragment as XHTML without applying a second sanitization policy.
-///
-/// Callers retain responsibility for admitting the input. Parsing uses the ordinary string
-/// sink's work ceiling; rejection is distinct from an empty fragment.
 #[doc(hidden)]
 #[must_use]
 pub fn html_fragment_to_xhtml(text: &str) -> Option<String> {
@@ -1104,32 +1092,28 @@ pub fn html_fragment_to_xhtml(text: &str) -> Option<String> {
     .ok()
 }
 
-/// Prepares sanitized HTML for direct embedding beneath an XHTML parent in SVG.
 #[doc(hidden)]
 #[must_use]
 pub fn sanitize_xhtml(text: &str, config: &MermaidConfig) -> String {
     sanitize_xhtml_with_sink(text, config, &StringOutputSink).unwrap_or_default()
 }
 
-/// Mirrors SVG `innerHTML` fragment parsing used by Architecture icon labels.
 #[doc(hidden)]
 #[must_use]
 pub fn sanitize_xhtml_in_svg_context(text: &str, config: &MermaidConfig) -> String {
     sanitize_xhtml_in_svg_context_with_sink(text, config, &StringOutputSink).unwrap_or_default()
 }
 
-/// Fallible projection of the sanitized SVG `innerHTML` assignment.
 #[doc(hidden)]
 pub fn sanitize_xhtml_in_svg_context_with_sink<S: SanitizeOutputSink>(
     text: &str,
     config: &MermaidConfig,
     sink: &S,
 ) -> Result<String, SanitizeFailure<S::Error>> {
-    let text = sanitize_text_with_sink(text, config, sink)?;
-    fragment::xhtml_from_sanitized_svg_fragment(&text, sink)
+    let text_2 = sanitize_text_with_sink(text, config, sink)?;
+    fragment::xhtml_from_sanitized_svg_fragment(&text_2, sink)
 }
 
-/// Fallible XHTML projection with caller-owned parsing and output controls.
 #[doc(hidden)]
 pub fn sanitize_xhtml_with_sink<S: SanitizeOutputSink>(
     text: &str,
@@ -1148,20 +1132,15 @@ pub fn sanitize_xhtml_with_sink<S: SanitizeOutputSink>(
         ::core::option::Option::None => {},
     }
 
-    let text = sanitize_more(text, config, sink)?;
+    let text_2 = sanitize_more(text, config, sink)?;
     fragment::sanitize(
-        &text,
+        &text_2,
         &dompurify_effective_config(config, true),
         sink,
         fragment::Output::Xhtml,
     )
 }
 
-/// Runs the shape-helper sanitization stage on serialized FlowDB labels.
-///
-/// Flowchart shape rendering calls `sanitizeText(decodeEntities(label), config)` after FlowDB has
-/// already sanitized the label. DOMPurify returns strings without a literal `<` unchanged; parsing
-/// those strings here would decode entity-authored dollar signs into unintended math delimiters.
 #[doc(hidden)]
 #[must_use]
 pub fn sanitize_text_as_html_fragment(text: &str, config: &MermaidConfig) -> String {
@@ -1176,29 +1155,23 @@ pub fn sanitize_text_as_html_fragment(text: &str, config: &MermaidConfig) -> Str
 
     let sink = StringOutputSink;
 
-    let Ok(text) = sanitize_more(text, config, &sink) else {
+    let Ok(text_2) = sanitize_more(text, config, &sink) else {
         return String::new();
     };
 
     match {
-        ::core::primitive::bool::then_some(!text.contains('<'), ())
+        ::core::primitive::bool::then_some(!text_2.contains('<'), ())
     } {
         ::core::option::Option::Some(()) => {
-            return text;
+            return text_2;
         },
         ::core::option::Option::None => {},
     }
 
     let cfg = dompurify_effective_config(config, true);
-    dompurify_like_sanitize_html(&text, &cfg, &sink).unwrap_or_default()
+    dompurify_like_sanitize_html(&text_2, &cfg, &sink).unwrap_or_default()
 }
 
-/// Sanitizes text through a caller-owned output sink.
-///
-/// Unrecoverable input fails closed. Resource-aware callers should implement a sink that
-/// rejects output growth and allocation failure according to their local policy.
-///
-/// This is an internal cross-crate SPI, not a stable extension surface.
 #[doc(hidden)]
 pub fn sanitize_text_with_sink<S: SanitizeOutputSink>(
     text: &str,
@@ -1214,8 +1187,8 @@ pub fn sanitize_text_with_sink<S: SanitizeOutputSink>(
         ::core::option::Option::None => {},
     }
 
-    // This grammar contains no user-controlled markup. Skip DOM parsing only when the configured
-    // policy also guarantees that the sole generated `<p>` element is preserved unchanged.
+
+
     match {
         ::core::primitive::bool::then_some(is_unformatted_ascii_paragraph(text)
         && sanitizer_preserves_unformatted_ascii_paragraph(config), ())
@@ -1419,8 +1392,8 @@ mod tests {
 
     #[test]
     fn html5_fragment_lifecycle_is_stack_safe_on_success_and_parse_rejection() {
-        // HTML5 tokenizer/tree-builder debug frames exceed 64 KiB even for one span.
-        // Optimized builds retain the 64 KiB canary; both profiles test identical depth.
+
+
         let stack_bytes = if cfg!(debug_assertions) {
             512 * 1024
         } else {
@@ -1499,8 +1472,8 @@ mod tests {
                     }
                 }
                 for error in [OutputError::Cancelled, OutputError::Refused] {
-                    // The full deep tree exists before the first serializer output
-                    // callback fails. Both errors must survive flat-tree cleanup.
+
+
                     assert_eq!(
                         sanitize_xhtml_with_sink(&source, &cfg_strict(), &RejectOutput(error),),
                         Err(SanitizeFailure::Output(error))
@@ -1513,8 +1486,8 @@ mod tests {
                     "<svg><foreignObject><b><p>one</b></foreignObject></svg>",
                 ] {
                     for limit in 0..24 {
-                        // Refused tree callbacks must remain inert while the HTML5
-                        // builder finishes the current chunk's reconstruction rules.
+
+
                         let _ = sanitize_xhtml_with_sink(input, &cfg_strict(), &Reject(limit));
                     }
                 }
@@ -1992,8 +1965,8 @@ mod tests {
 
     #[test]
     fn sanitize_text_dompurify_config_add_attr_allows_onclick_like_dompurify() {
-        // Mermaid supports passing `dompurifyConfig` through to DOMPurify.
-        // Reference: `repo-ref/mermaid/packages/mermaid/src/diagrams/common/common.ts`.
+
+
         let cfg = MermaidConfig::from_value(json!({
             "securityLevel": "loose",
             "flowchart": { "htmlLabels": true },
@@ -2240,8 +2213,8 @@ mod tests {
             &cfg,
         );
         assert!(!out.contains("target=\"_blank\""));
-        // In Mermaid strict mode, the `removeScript()` pass adds `rel=noopener` before the second
-        // DOMPurify pass runs, so `rel` can remain even if the target is later removed.
+
+
         assert!(out.contains("rel=\"noopener\""));
     }
 

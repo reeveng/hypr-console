@@ -100,7 +100,8 @@ use console_core_number_conversion::{Float, toward_zero_u64};
 use console_core_places::Folder;
 use console_core_places::session::LocalSessions;
 use console_core_places::{LocalPlaces, Locations};
-use console_core_state_machine::{Machine, Transition};
+use console_core_state_machine::checkpoint::{Checkpoint, Coverage, Record};
+use console_core_state_machine::{Machine, Service, Transition};
 use console_core_subtitle_files::Seconds;
 use console_core_time::MonotonicClock;
 use console_film_decoding::LocalFilmFiles;
@@ -127,7 +128,7 @@ fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn listing<Dependency: Reader + FileSystem>(
   folder: &Path,
 ) -> impl console_core_atomic_writes::Effect<Vec<(String, MimeType)>, Never, Dependency> {
@@ -185,14 +186,28 @@ struct Looking {
   facts: Option<(PathBuf, Option<Facts>)>,
   sound: Option<Sounding>,
   measured: Option<(PathBuf, (u32, u32))>,
-  reported: Option<PlaybackBookmark>,
+  reported: Checkpoint<PlaybackBookmark>,
 }
 
 struct PlaybackBookmark {
-  file: PathBuf,
+  file: String,
+  interval: u64,
   second: u64,
   speed: u32,
   captions: u32,
+}
+
+impl Record for PlaybackBookmark {
+  const SERVICES: &'static [Service] = &[Service::Session];
+
+  fn covers(&self, candidate: &Self) -> Result<Coverage, Never> {
+    Ok(Coverage::from(
+      self.file == candidate.file
+        && self.speed == candidate.speed
+        && self.captions == candidate.captions
+        && self.second.abs_diff(candidate.second) < candidate.interval,
+    ))
+  }
 }
 
 trait ViewerSources: MonotonicClock<Instant = Instant> {
@@ -228,7 +243,7 @@ impl MonotonicClock for LocalViewer {
 }
 
 impl Looking {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn of<Dependency: ViewerSources>(
     asked: &Path,
     cores: console_concurrency::Cores,
@@ -271,6 +286,7 @@ impl Looking {
     let Ok(watching) = Watching::of(reel, Since::ZERO);
 
     let Ok(began) = services.now();
+    let Ok(reported) = Checkpoint::empty();
     Ok(Some(Looking {
       cores,
       folder,
@@ -280,11 +296,11 @@ impl Looking {
       facts: None,
       sound: None,
       measured: None,
-      reported: None,
+      reported,
     }))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn now<'clock, Dependency: MonotonicClock<Instant = Instant>>(
     &self,
   ) -> impl console_core_time::Effect<Since, Never, &'clock Dependency> {
@@ -654,53 +670,36 @@ impl Looking {
       Err(_absolute_path_unavailable) => return Ok(()),
     };
 
-    let second = self.watching.along.at;
-    let speed = self.watching.speed;
+    let file = match path.into_os_string().into_string() {
+      Ok(location) => location,
+      Err(_not_text) => return Ok(()),
+    };
     let Ok(track) = self.watching.captions.track();
-    let captions = track.map_or(0, |track_2| track_2.saturating_add(1));
-
-    let unchanged = self.reported.as_ref().filter(|saved| {
-      saved.file == path
-        && saved.speed == speed
-        && saved.captions == captions
-        && (second == saved.second || (self.film.is_some() && saved.second.abs_diff(second) < 5))
+    let bookmark = PlaybackBookmark {
+      file,
+      interval: self.film.as_ref().map_or(1, |_| 5),
+      second: self.watching.along.at,
+      speed: self.watching.speed,
+      captions: track.map_or(0, |index| index.saturating_add(1)),
+    };
+    let write = self.reported.record(bookmark, |value, sessions| {
+      let arguments = [
+        value.file.as_str(),
+        RESUME_AT.spelling,
+        &value.second.to_string(),
+        RESUME_SPEED.spelling,
+        &value.speed.to_string(),
+        RESUME_CAPTIONS.spelling,
+        &value.captions.to_string(),
+      ];
+      console_core_atomic_writes::Effect::run(
+        console_core_places::session::publish(COMMAND.name, &arguments),
+        sessions,
+      )
     });
 
-    match unchanged {
-      Some(_saved) => return Ok(()),
-      None => {}
-    }
-
-    let location = match path.to_str() {
-      Some(text) => text,
-      None => return Ok(()),
-    };
-
-    let position = second.to_string();
-    let speed_text = speed.to_string();
-    let captions_text = captions.to_string();
-
-    let arguments = [
-      location,
-      RESUME_AT.spelling,
-      &position,
-      RESUME_SPEED.spelling,
-      &speed_text,
-      RESUME_CAPTIONS.spelling,
-      &captions_text,
-    ];
-    match LocalSessions::run(console_core_places::session::publish(
-      COMMAND.name,
-      &arguments,
-    )) {
-      Ok(()) => {
-        self.reported = Some(PlaybackBookmark {
-          file: path,
-          second,
-          speed,
-          captions,
-        })
-      }
+    match LocalSessions::run(write) {
+      Ok(()) => {}
       Err(fault) => console_core_logging::warn!("viewer: saving playback position: {fault}"),
     }
 
@@ -860,7 +859,7 @@ struct Owner {
 }
 
 impl Owner {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn start<Dependency: Workers>(
     looking: Looking,
   ) -> impl console_concurrency::Effect<Owner, Dependency::StartError, Dependency> {
@@ -877,7 +876,7 @@ impl Owner {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn close<Dependency: Workers>(
     &mut self,
   ) -> impl console_concurrency::Effect<(), Never, Dependency> {
@@ -926,7 +925,18 @@ fn requested(looking: Looking, received: Receiver<Mail>) -> Result<(), Never> {
 
         Step::Again((viewer, inbox))
       }
-      Ok(Mail::Close) | Err(RecvError) => Step::Halt(()),
+      Ok(Mail::Close) | Err(RecvError) => {
+        let Ok(()) = viewer.stop();
+
+        match viewer.sound.take() {
+          Some(sound) => {
+            let Ok(()) = LocalPlayback::run(sound.close());
+          }
+          None => {}
+        }
+
+        Step::Halt(())
+      }
     })
   });
 
@@ -1482,7 +1492,7 @@ const MEDIA: [Folder; 3] = [Folder::Pictures, Folder::Videos, Folder::Downloads]
 
 const CARD: u32 = 0;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn media_index<Places: Locations, Files: Reader + FileSystem>(
   here: &Path,
 ) -> impl console_core_atomic_writes::Effect<Vec<index::Found>, Never, (Places, Files)> {
@@ -1888,6 +1898,31 @@ mod tests {
   use std::error::Error;
 
   use super::*;
+
+  #[test]
+  fn only_position_changes_within_the_current_interval_are_coalesced() {
+    let saved = PlaybackBookmark {
+      file: "film".to_owned(),
+      interval: 5,
+      second: 10,
+      speed: 100,
+      captions: 0,
+    };
+    let mut next = PlaybackBookmark {
+      file: saved.file.clone(),
+      second: 14,
+      ..saved
+    };
+    assert_eq!(saved.covers(&next), Ok(Coverage::Current));
+    next.second = 5;
+    assert_eq!(saved.covers(&next), Ok(Coverage::Different));
+    next.second = 11;
+    next.interval = 1;
+    assert_eq!(saved.covers(&next), Ok(Coverage::Different));
+    next.second = 10;
+    next.captions = 1;
+    assert_eq!(saved.covers(&next), Ok(Coverage::Different));
+  }
 
   fn a_folder_with_a_film() -> Result<PathBuf, Box<dyn Error>> {
     let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(

@@ -6,6 +6,7 @@
 //! including the notification integration check's freedesktop tools. The
 //! stock session helper and Console's installed binary share a basename.
 
+mod responsibilities;
 mod tiers;
 
 use console_core_computer_concepts::Equality;
@@ -18,7 +19,7 @@ use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_repository::sources::{self, LocalSources, Spelled, Word};
 
-type Failure = Box<dyn std::error::Error>;
+use super::Failure;
 
 const OWNERS: &[(&str, &[Program])] = &[
   (
@@ -302,208 +303,6 @@ fn first_party_applications_use_the_panel_user_interface() -> Result<(), Failure
   Ok(())
 }
 
-const CRATE_FACADES: &[(&str, &str)] = &[
-  ("console-core-shells-", "console-core-shells"),
-  ("console-application-books-", "console-application-books"),
-  (
-    "console-application-settings-",
-    "console-application-settings",
-  ),
-  (
-    "console-panel-user-interface-",
-    "console-panel-user-interface",
-  ),
-  ("console-core-geometry-", "console-core-geometry"),
-  (
-    "console-core-computer-concepts-",
-    "console-core-computer-concepts",
-  ),
-  ("console-core-effect-", "console-core-effect"),
-  (
-    "console-operating-system-error-reporting",
-    "console-core-logging",
-  ),
-  (
-    "console-operating-system-processes",
-    "console-core-processes",
-  ),
-  (
-    "console-operating-system-randomness",
-    "console-core-randomness",
-  ),
-  (
-    "console-operating-system-linux-",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-unix-",
-    "console-operating-system-unix",
-  ),
-  (
-    "console-operating-system-calendar-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-battery-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-file-watching-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-process-supervision-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-wall-clock-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-processor-budget-linux",
-    "console-operating-system-linux",
-  ),
-  (
-    "console-operating-system-processor-budget-standard-library",
-    "console-operating-system-processor-budget-local",
-  ),
-  (
-    "console-operating-system-wall-clock-standard-library",
-    "console-operating-system-wall-clock-local",
-  ),
-  (
-    "console-core-single-instruction-multiple-data-",
-    "console-core-single-instruction-multiple-data",
-  ),
-];
-
-const LINUX_TARGET_ROUTES: &[(&str, &str)] = &[
-  (
-    "console-operating-system-battery-local",
-    "console-operating-system-battery-linux",
-  ),
-  (
-    "console-operating-system-linux-resource-usage",
-    "console-operating-system-battery-linux",
-  ),
-  (
-    "console-operating-system-calendar-local",
-    "console-operating-system-calendar-linux",
-  ),
-  (
-    "console-operating-system-file-watching-linux",
-    "console-operating-system-linux-interprocess-communication",
-  ),
-  (
-    "console-operating-system-file-watching-local",
-    "console-operating-system-file-watching-linux",
-  ),
-  (
-    "console-operating-system-process-supervision-linux",
-    "console-operating-system-linux-interprocess-communication",
-  ),
-  (
-    "console-operating-system-process-supervision-local",
-    "console-operating-system-process-supervision-linux",
-  ),
-  (
-    "console-operating-system-processor-budget-local",
-    "console-operating-system-processor-budget-linux",
-  ),
-  (
-    "console-operating-system-wall-clock-local",
-    "console-operating-system-wall-clock-linux",
-  ),
-];
-
-#[test]
-fn component_crates_are_imported_through_their_facades() -> Result<(), Failure> {
-  let root = console_repository::LocalFiles::run(console_repository::root())?;
-  let workspace = MetadataCommand::new().current_dir(&root).no_deps().exec()?;
-  let mut checked = BTreeSet::new();
-  let mut violations = BTreeSet::new();
-
-  for package in workspace.workspace_packages() {
-    let _ = checked.insert(package.manifest_path.clone().into_std_path_buf());
-    let Ok(()) = check_facade_dependencies(package, &mut violations);
-  }
-
-  for directory in [root.join("crates"), root.join("forks"), root.join("tools")] {
-    let entries = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(directory),
-    )?;
-
-    'manifests: for item in entries {
-      let entry = item?;
-      let manifest = entry.path().join("Cargo.toml");
-
-      match Membership::from(checked.contains(&manifest)) {
-        Membership::Included => continue 'manifests,
-        Membership::Excluded => {}
-      }
-
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(&manifest),
-      ) {
-        Ok(_manifest) => {}
-        Err(fault) => match Membership::from(matches!(
-          fault.kind(),
-          std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-        )) {
-          Membership::Included => continue 'manifests,
-          Membership::Excluded => return Err(Box::new(fault)),
-        },
-      }
-
-      let standalone = MetadataCommand::new()
-        .manifest_path(&manifest)
-        .no_deps()
-        .exec()?;
-
-      for package in standalone.workspace_packages() {
-        let Ok(()) = check_facade_dependencies(package, &mut violations);
-      }
-    }
-  }
-
-  assert!(violations.is_empty(), "{violations:#?}");
-  Ok(())
-}
-
-fn check_facade_dependencies(
-  package: &cargo_metadata::Package,
-  violations: &mut BTreeSet<String>,
-) -> Result<(), Never> {
-  let consumer = package.name.as_str();
-
-  for dependency in &package.dependencies {
-    let selected_for_linux = LINUX_TARGET_ROUTES.contains(&(consumer, dependency.name.as_str()))
-      && dependency
-        .target
-        .as_ref()
-        .is_some_and(|target| target.to_string() == "cfg(target_os = \"linux\")");
-
-    for &(component, facade) in CRATE_FACADES {
-      let violation = dependency.name.starts_with(component)
-        && consumer != facade
-        && !consumer.starts_with(component)
-        && !selected_for_linux;
-
-      match Membership::from(violation) {
-        Membership::Included => {
-          let _ = violations.insert(format!(
-            "{consumer} depends on {}. Use {facade}.",
-            dependency.name
-          ));
-        }
-        Membership::Excluded => {}
-      }
-    }
-  }
-
-  Ok(())
-}
-
 const BOOT_MENU_TIMEOUT: &[(&str, &str)] = &[
   (
     "files/etc/systemd/system/console-boot-complete.service",
@@ -614,7 +413,11 @@ fn shipped_commands_use_the_same_backends() -> Result<(), Failure> {
   Ok(())
 }
 
-fn vm_fixture_command(at: &Path, command: &str, program: Program) -> Result<Option<&'static str>, Never> {
+fn vm_fixture_command(
+  at: &Path,
+  command: &str,
+  program: Program,
+) -> Result<Option<&'static str>, Never> {
   match Equality::from(at == Path::new("nix/test-checks.nix")) {
     Equality::Equal => Ok(VM_COMMANDS.iter().find_map(|&(expected, backend, _)| {
       (command == expected && program == backend).then_some(expected)

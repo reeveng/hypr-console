@@ -155,7 +155,6 @@ fn finalizer_separates_terminal_lanes_after_crossing_cleanup() {
 
 #[test]
 fn upstream_same_rank_detour_keeps_distinct_terminal_attachments() {
-    // Port the fixed dimensions and graph in Mermaid 12.2 sameRankDetour.spec.ts.
     let lanes = ["Lead", "Head", "Seeker"];
     let mut nodes = lanes
         .iter()
@@ -217,8 +216,6 @@ fn upstream_same_rank_detour_keeps_distinct_terminal_attachments() {
     .unwrap();
 
     let issues = super::super::validation::validate_swimlanes_layout(&layout);
-    // Upstream's validateLayout counts crossings in its score, not its issues.
-    // Its pure core retains this one crossing while fixing the shared attachment.
     assert_eq!(
         issues
             .iter()
@@ -557,7 +554,6 @@ fn shifts_lr_lane_title_bands_left_of_a_clear_left_side_rail() {
 
 #[test]
 fn left_title_bands_clear_rails_on_all_four_borders() {
-    // Mermaid 12.2 counts boundary rails as intersections, like validateLayout.
     for points in [
         vec![point(-40.0, 100.0), point(60.0, 100.0)],
         vec![point(-40.0, 300.0), point(60.0, 300.0)],
@@ -932,8 +928,6 @@ fn terminal_tail_second_candidate_scan_is_rejected_at_the_cumulative_boundary() 
     let crate::Error::ResourceLimitExceeded(error) = error else {
         panic!("expected max_layout_work_units resource limit error");
     };
-    // The first candidate consumes the exact boundary. The second candidate has four
-    // segments and three node rectangles, so its next scan requests 12 more units.
     assert_eq!(budget.used(), 37);
     assert_eq!(error.actual, 49);
     assert_eq!(error.max, 37);

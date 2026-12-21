@@ -59,7 +59,7 @@ impl UploadTransport for LocalUpload {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn send<'request, Dependency: UploadTransport>(
   destination: &'request Destination,
   report: &'request Path,

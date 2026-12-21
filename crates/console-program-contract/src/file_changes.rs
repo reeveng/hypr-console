@@ -4,6 +4,6 @@ use crate::FilePath;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileInvalidation {
-  Changed(FilePath),
+  Modified(FilePath),
   Rescan,
 }

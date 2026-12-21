@@ -140,7 +140,7 @@ fn tagged(song: &Song) -> Result<Tags, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn local<'request, Dependency: Writer>(
   cache: &'request Path,
   songs: &'request [Song],
@@ -225,7 +225,7 @@ impl LocalMetadata {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn local_results<Places: Locations, Files: Reader>()
 -> impl Effect<Vec<Proposal>, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
@@ -292,7 +292,7 @@ fn lock(cache: &Path, files: &mut (impl FileSystem + Writer)) -> io::Result<std:
   Ok(guard)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn forget<'request, Places: Locations, Files: FileSystem + Reader + Writer>(
   cache: &'request Path,
   removed: &'request BTreeSet<String>,
@@ -346,7 +346,7 @@ fn remove_track_record<Record: serde::de::DeserializeOwned>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn online_results<Places: Locations, Files: Reader>(
   file: &FoundTrack,
 ) -> impl Effect<Option<Vec<Proposal>>, Never, (Places, Files)> {
@@ -366,7 +366,7 @@ pub fn online_results<Places: Locations, Files: Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn apply<Places: Locations, Files: FileSystem + Writer>(
   choice: &Proposal,
 ) -> impl Effect<(), io::Error, (Places, Files)> {
@@ -404,7 +404,7 @@ fn validate(file: &FoundTrack, files: &mut impl FileSystem) -> io::Result<()> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn apply_saved<Places: Locations, Files: Reader>(
   songs: &mut [Song],
 ) -> impl Effect<(), Never, (Places, Files)> {
@@ -621,7 +621,7 @@ pub struct SearchServices<Places, Files, Processes, Wall, Waiting> {
   pub waiting: Waiting,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn search<
   Places: Locations,
   Files: FileSystem + Writer,
@@ -691,6 +691,10 @@ fn lookup(
     .run(&mut services.files)
     .map_err(io::Error::other)
 }
+
+use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_core_atomic_writes::{Effect, Reader, Writer, open_lock_file};
+use console_core_state_machine::portable::run_shared;
 
 #[cfg(test)]
 mod tests {
@@ -767,7 +771,3 @@ mod tests {
     assert_eq!(selected.map(|tag| tag.album), Some(String::new()));
   }
 }
-
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Writer, open_lock_file};
-use console_core_state_machine::portable::run_shared;

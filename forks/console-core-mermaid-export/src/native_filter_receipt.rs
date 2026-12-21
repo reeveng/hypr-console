@@ -113,8 +113,6 @@ impl RawReferenceProof {
         has_typed_reference: bool,
     ) -> Result<(), ()> {
         let local_name = element.local_name();
-        // Admit literal geometry/text sources, including HTML fallback's nested SVG.
-        // References inside a source need a separate expansion proof and fail closed.
         let mut source = RawSource {
             ids: Vec::new(),
             admission: SourceAdmission::from(is_svg_namespace(reader, element)
@@ -147,8 +145,6 @@ impl RawReferenceProof {
                 continue;
             }
             let (namespace, name) = reader.resolver().resolve_attribute(attribute.key);
-            // XML use expansion reads local-name identity before presentation filtering.
-            // Keep a finite literal identity surface rather than guessing a different target.
             match name.as_ref() {
                 "id" if !matches!(namespace, ResolveResult::Unbound) => return Err(()),
                 "href"
@@ -168,8 +164,6 @@ impl RawReferenceProof {
                 .map_err(|_| ())?;
             match name.as_ref() {
                 "id" => {
-                    // usvg's XML use lookup and converted resource lookup project IDs
-                    // differently. Namespaced or duplicate source IDs are not certified.
                     source.admission.record(SourceAdmission::from(matches!(
                         namespace,
                         ResolveResult::Unbound
@@ -252,7 +246,6 @@ impl RawReferenceProof {
 }
 
 fn plain_reference_style(style: &str) -> bool {
-    // Only literal writer declarations are admitted; this is not a CSS resolver.
     !style.to_ascii_lowercase().contains("url")
         && style
             .split(';')
@@ -314,7 +307,6 @@ fn parse_raw_drop_shadows(
                 if open_style.is_some() {
                     return None;
                 }
-                // usvg discovers stylesheets by local name, in every namespace.
                 if element.local_name().as_ref() == "style" {
                     open_style = Some((depth, String::new()));
                 }
@@ -347,8 +339,6 @@ fn parse_raw_drop_shadows(
                     .is_some_and(|(style_depth, _)| *style_depth == depth)
                 {
                     let (_, style) = open_style.take()?;
-                    // This is finite writer-syntax admission, not partial CSS interpretation.
-                    // Escapes can hide typed IDs; reject them without depending on CSS decoding.
                     if style.contains('\\') || style.contains(TYPED_FILTER_ID_MARKER) {
                         return None;
                     }
@@ -492,8 +482,6 @@ fn record_typed_reference(
         {
             continue;
         }
-        // usvg projects these accepted namespaces to presentation-attribute local names.
-        // The finite writer proof admits only the unqualified form, without precedence inference.
         if !matches!(namespace, ResolveResult::Unbound) {
             return Err(());
         }
@@ -501,8 +489,6 @@ fn record_typed_reference(
             .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|_| ())?;
         if local_name.as_ref() == "style" {
-            // Admit the writer's literal CSS surface only, after XML entity normalization.
-            // Even an unrelated escape prevents proving that no typed application is hidden.
             if value.contains('\\') {
                 return Err(());
             }
@@ -539,8 +525,6 @@ fn record_typed_reference(
 }
 
 fn inline_style_matches_typed_reference(style: &str, filter_id: &str) -> bool {
-    // Admit only the writer's single mirrored filter declaration, without CSS cascade
-    // inference. Multiple declarations, conflicting values, and style-only paint fail closed.
     if style.matches(TYPED_FILTER_ID_MARKER).count() != 1 {
         return false;
     }
@@ -704,9 +688,6 @@ fn observe_filter_child(
     Ok(())
 }
 
-// Recognize only the writer's sRGB shadow expansion, with an optional identity offset.
-// The two merge nodes are the last two elements of each stage; this is not a general
-// SVG filter-program parser.
 fn observe_expanded_shadow(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
@@ -781,8 +762,6 @@ fn exact_attribute_values(
     Ok(values.into_iter().collect())
 }
 
-// Recognize only the independent stack emitted by Merman: bounded branches from SourceAlpha,
-// followed by one ordered merge. Arbitrary SVG filter graphs remain outside this receipt.
 fn observe_independent_shadow(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'_>,
@@ -1018,8 +997,6 @@ fn parse_drop_shadow(
         }
     }
 
-    // Unknown result names fall back to the previous stage in usvg. Accept only the
-    // explicit writer grammar so that this recovery cannot certify a different graph.
     let input = match input.as_deref() {
         Some("SourceGraphic") => Some(EffectInput::SourceGraphic),
         None if stage_index > 0 => Some(EffectInput::Previous),
@@ -1457,8 +1434,6 @@ fn same_f32(left: f32, right: f32) -> bool {
     normalized_bits(left) == normalized_bits(right)
 }
 
-/// Text paint bounds in local coordinates plus filter restrictions for every paint kind.
-/// Each subtree is visited once; independent siblings do not become one another's source.
 #[derive(Clone, Copy, Default)]
 struct TextPaint {
     bounds: Option<usvg::Rect>,
@@ -1496,15 +1471,12 @@ fn visit_group(
     let group_ptr = std::ptr::from_ref(group);
     if let Some(paint) = visited.get(&group_ptr) {
         let mut paint = (*paint)?;
-        // Cached typed paint cannot certify a restricted embedding without rechecking its
-        // source. Preserve all application flags and fail closed rather than reuse that proof.
         if clipped && paint.has_typed_application {
             return None;
         }
         paint.restricted |= clipped;
         return Some(paint);
     }
-    // Reuse restrictions on shared subroots; an in-progress entry cannot prove a cycle safe.
     visited.insert(group_ptr, None);
     let mut text_paint = TextPaint {
         restricted: clipped,
@@ -1524,8 +1496,6 @@ fn visit_group(
                 }
             }
             usvg::Node::Text(text) => {
-                // usvg derives this box from flattened outlines, unlike its SVG text-metrics
-                // objectBoundingBox. SVG element transforms are already represented by groups.
                 let bounds = text.stroke_bounding_box();
                 text_paint.include(bounds)?;
             }
@@ -1566,12 +1536,9 @@ fn visit_group(
         .iter()
         .find(|filter| expected.contains_key(filter.id()));
     if let Some(filter) = typed_filter {
-        // Typed groups keep their single exact filter and exclude untyped source effects.
         if group.filters().len() != 1 || clipped || text_paint.filter_restricted {
             return None;
         }
-        // usvg can retain a filter group after discarding empty text or a missing font.
-        // Such a definition is not an observed paint terminal.
         if group.children().is_empty() {
             return None;
         }
@@ -1605,8 +1572,6 @@ fn visit_group(
         }
         text_paint.has_typed_application = true;
     } else if !group.filters().is_empty() {
-        // Unknown filters may alter or clip typed descendant paint. Carry the restriction
-        // upward even without text bounds so a typed ancestor cannot consume their output.
         if text_paint.has_typed_application {
             return None;
         }
@@ -1637,8 +1602,6 @@ fn visit_group(
 }
 
 fn contains_with_roundoff(outer: usvg::Rect, inner: usvg::Rect) -> bool {
-    // Account only for f32 arithmetic at each compared edge. A large canvas width must not
-    // grant unrelated slack at its zero origin.
     [
         (inner.left(), outer.left()),
         (inner.top(), outer.top()),
@@ -1666,7 +1629,6 @@ fn resolved_filter_region_matches(
         let Some(object_bbox) = group.bounding_box().to_non_zero_rect() else {
             return false;
         };
-        // usvg normalizes the fractional rectangle before scaling it to object coordinates.
         let Some(mapped) = usvg::NonZeroRect::from_xywh(
             expected.x() * object_bbox.width() + object_bbox.x(),
             expected.y() * object_bbox.height() + object_bbox.y(),
@@ -1677,8 +1639,6 @@ fn resolved_filter_region_matches(
         };
         expected = mapped;
     }
-    // Compare the same native rectangle representation: xywh construction rounds right/bottom
-    // to f32, so subtracting x/y need not recover the original serialized width/height bits.
     [actual.left(), actual.top(), actual.right(), actual.bottom()]
         .into_iter()
         .zip([
@@ -1861,8 +1821,6 @@ mod tests {
                 let color = pixels.pixel(x, 45).unwrap().demultiply();
                 let actual = [color.red(), color.green(), color.blue(), color.alpha()];
                 assert_eq!(actual[3], expected[3], "{color_space} alpha at x={x}");
-                // The native backend uses 8-bit linearRGB intermediates: converting dark sRGB
-                // channels to linear and back can differ by two levels. sRGB stays exact.
                 let tolerance = if color_space == "linearRGB" { 2 } else { 0 };
                 assert!(
                     actual[..3]
@@ -2600,9 +2558,6 @@ mod tests {
             )
             .to_vec(),
         );
-        // These are the emitted metrics for the failing Linux title, popup, and Flowchart labels.
-        // The fixed-em allocation excludes real DejaVu outlines plus their halo. A reserve
-        // proportional to the declared line metrics fits all three without changing the receipt.
         for (text, font_size, measured_width, anchor, family, weight) in [
             (
                 "Request Volume",
@@ -2941,7 +2896,6 @@ mod tests {
                     tiny_skia::Transform::identity(),
                     &mut pixels.as_mut(),
                 );
-                // Sample outside the white path, where only the cyan shadow can paint.
                 let (x, y) = if path.starts_with("M 40") {
                     (93, 83)
                 } else {

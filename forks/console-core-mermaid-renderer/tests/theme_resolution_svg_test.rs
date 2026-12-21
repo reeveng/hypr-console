@@ -53,7 +53,6 @@ fn render_with_engine(
 
 #[test]
 fn base_theme_source_and_host_overrides_reach_family_svg_styles() {
-    // Mermaid 11.17.2 theme-base updateColors() derives all four families from these inputs.
     let config = json!({
         "theme": "base",
         "themeVariables": { "primaryColor": "#181818", "lineColor": "#a0a0a0" }
@@ -468,8 +467,6 @@ fn source_and_host_fonts_are_xml_encoded_once_at_the_stylesheet_boundary() {
             cssparser::serialize_string(font, &mut expected).unwrap();
             expected.push_str(", monospace");
             let config = json!({"themeVariables": {"fontFamily": expected}});
-            // Source presentation admission requires CSS spelling without XML metacharacters.
-            // Mermaid's public root fontFamily path preserves these CSS string escapes.
             let source_font = expected
                 .replace('&', "\\26 ")
                 .replace('<', "\\3c ")

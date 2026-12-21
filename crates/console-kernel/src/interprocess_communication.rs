@@ -39,7 +39,7 @@ pub enum Slot {
   Free,
   Queued(Packet),
   Received(Packet),
-  Settled(Receipt),
+  Ready(Receipt),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,7 @@ impl State {
   pub fn reserved(self) -> Result<u8, Never> {
     Ok(match self.slot {
       Slot::Queued(_) | Slot::Received(_) => 1,
-      Slot::Free | Slot::Settled(_) => 0,
+      Slot::Free | Slot::Ready(_) => 0,
     })
   }
 }
@@ -94,7 +94,7 @@ pub enum Effect {
     receipt: Receipt,
     cleanup: QueueCleanup,
   },
-  Taken(Receipt),
+  Claimed(Receipt),
 }
 
 impl EffectDependencies for Effect {
@@ -160,11 +160,11 @@ impl SingleEffectMachine for Call {
         state.abandon(packet, QueueCleanup::DiscardRequest)
       }
       (Event::ClientExit, Slot::Received(packet)) => state.abandon(packet, QueueCleanup::None),
-      (Event::ClientExit, Slot::Settled(_)) => {
+      (Event::ClientExit, Slot::Ready(_)) => {
         state.slot = Slot::Free;
         Ok(None)
       }
-      (Event::Take(identifier), Slot::Settled(receipt)) => state.take(identifier, receipt),
+      (Event::Take(identifier), Slot::Ready(receipt)) => state.take(identifier, receipt),
       (
         Event::Submit(_)
         | Event::Receive(_)
@@ -173,7 +173,7 @@ impl SingleEffectMachine for Call {
         | Event::ServerExit
         | Event::ClientExit
         | Event::Take(_),
-        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Settled(_),
+        Slot::Free | Slot::Queued(_) | Slot::Received(_) | Slot::Ready(_),
       ) => Ok(None),
     };
 
@@ -212,7 +212,7 @@ impl State {
   ) -> Result<Option<Effect>, Never> {
     Ok(match candidate {
       Some(receipt) => {
-        self.slot = Slot::Settled(receipt);
+        self.slot = Slot::Ready(receipt);
         Some(Effect::Refunded { receipt, cleanup })
       }
       None => None,
@@ -237,7 +237,7 @@ impl State {
       match Equality::from(identifier == receipt.packet.identifier) {
         Equality::Equal => {
           self.slot = Slot::Free;
-          Some(Effect::Taken(receipt))
+          Some(Effect::Claimed(receipt))
         }
         Equality::Unequal => None,
       },

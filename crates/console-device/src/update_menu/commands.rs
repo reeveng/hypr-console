@@ -13,7 +13,7 @@ pub trait UpdateProcesses {
   fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn output<Dependency: UpdateProcesses>(
   command: &mut Command,
 ) -> impl Effect<String, UpdateError, Dependency> {
@@ -43,7 +43,7 @@ pub fn diagnostic(bytes: &[u8]) -> Result<Cow<'_, str>, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn checked<Dependency: UpdateProcesses>(
   command: &mut Command,
 ) -> impl Effect<(), UpdateError, Dependency> {

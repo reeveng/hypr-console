@@ -5,10 +5,6 @@ use crate::{OperationControl, OperationControlResult};
 
 use super::PresentationConfigError;
 
-/// Construction-local work, independent of a diagram's retained model complexity.
-///
-/// Validate borrowed data before allocating indexes or copying joined ownership paths. The
-/// policy's existing capacities bound this operation without changing artifact accounting.
 pub(super) struct ConfigConstructionBudget<'a> {
     policy: &'a InputResourcePolicy,
     control: &'a OperationControl,
@@ -37,17 +33,27 @@ impl<'a> ConfigConstructionBudget<'a> {
     ) -> OperationControlResult<Result<(), PresentationConfigError>> {
         self.control.checkpoint()?;
 
-        let Some(items) = self.work.items.checked_add(items) else {
-            return Ok(Err(PresentationConfigError::SizeOverflow));
+        let items_2 = {
+            let optional_items = self.work.items.checked_add(items);
+
+            match optional_items {
+                Some(matched_items) => matched_items,
+                ::core::option::Option::None => return Ok(Err(PresentationConfigError::SizeOverflow)),
+            }
         };
 
-        let Some(text_bytes) = self.work.text_bytes.checked_add(text_bytes) else {
-            return Ok(Err(PresentationConfigError::SizeOverflow));
+        let text_bytes_2 = {
+            let optional_text_bytes = self.work.text_bytes.checked_add(text_bytes);
+
+            match optional_text_bytes {
+                Some(matched_text_bytes) => matched_text_bytes,
+                ::core::option::Option::None => return Ok(Err(PresentationConfigError::SizeOverflow)),
+            }
         };
 
         self.work = ModelComplexity::new(
-            items,
-            text_bytes,
+            items_2,
+            text_bytes_2,
             self.work.nesting_depth.max(nesting_depth),
         );
         Ok(self
@@ -73,14 +79,19 @@ impl<'a> ConfigConstructionBudget<'a> {
             self.control.checkpoint()?;
             let charged = match frame {
                 JsonFrame::Value(value, depth) => match value {
-                    Value::String(value) => self.charge(0, value.len(), 0)?,
+                    Value::String(value_2) => self.charge(0, value_2.len(), 0)?,
                     Value::Array(values) => {
                         let charged = self.charge(values.len(), 0, depth)?;
 
                         match charged {
                             ::core::result::Result::Ok(_) => {
-                                let Some(child_depth) = depth.checked_add(1) else {
-                                    return Ok(Err(PresentationConfigError::SizeOverflow));
+                                let child_depth = {
+                                    let optional_child_depth = depth.checked_add(1);
+
+                                    match optional_child_depth {
+                                        Some(matched_child_depth) => matched_child_depth,
+                                        ::core::option::Option::None => return Ok(Err(PresentationConfigError::SizeOverflow)),
+                                    }
                                 };
 
                                 pending.push(JsonFrame::Array(values.iter(), child_depth));
@@ -95,8 +106,13 @@ impl<'a> ConfigConstructionBudget<'a> {
 
                         match charged {
                             ::core::result::Result::Ok(_) => {
-                                let Some(child_depth) = depth.checked_add(1) else {
-                                    return Ok(Err(PresentationConfigError::SizeOverflow));
+                                let child_depth = {
+                                    let optional_child_depth = depth.checked_add(1);
+
+                                    match optional_child_depth {
+                                        Some(matched_child_depth) => matched_child_depth,
+                                        ::core::option::Option::None => return Ok(Err(PresentationConfigError::SizeOverflow)),
+                                    }
                                 };
 
                                 pending.push(JsonFrame::Object(values.iter(), child_depth));

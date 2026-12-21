@@ -1,7 +1,6 @@
 use crate::preprocess::SourceConfigEvidence;
 use crate::{CapturedPanic, Error, ParsedEditorFacts, SemanticDiagramModel, SemanticMetadata};
 
-/// Canonical result of the single family construction requested by an editor capture.
 #[derive(Debug)]
 #[allow(
     clippy::large_enum_variant,
@@ -22,7 +21,6 @@ impl SemanticParseOutcome {
     }
 }
 
-/// Canonical meaning and requested recovery facts from one semantic parse operation.
 #[derive(Debug)]
 pub struct SemanticDiagramSnapshot {
     metadata: SemanticMetadata,
@@ -90,7 +88,6 @@ impl SemanticDiagramSnapshot {
     }
 }
 
-/// A non-cancellation capture, retaining source-config evidence even before metadata exists.
 #[derive(Debug)]
 #[allow(
     clippy::large_enum_variant,

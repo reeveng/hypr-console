@@ -14,7 +14,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 const TARGET: ThemeTarget = ThemeTarget::EdgeLabelBackground;
 
-/// The shared background CSS has its own semantic target, independent of label foreground.
 #[derive(Debug)]
 pub(crate) struct EdgeLabelBackgroundPlan {
     theme: Option<ResolvedDiagramTheme>,
@@ -80,8 +79,6 @@ impl EdgeLabelBackgroundPlan {
         self.theme.is_some()
     }
 
-    /// An explicit static background introduces a content box on Swimlane labelRect.
-    /// The unthemed Mermaid layout sentinel remains unchanged.
     #[must_use]
     pub(crate) fn supplies_background(&self) -> bool {
         self.fill.is_some() && !self.config_owned
@@ -105,8 +102,6 @@ impl EdgeLabelBackgroundPlan {
             .stylesheet_emitted = true;
     }
 
-    /// Reconcile the semantic label surface separately from its emitted background paint.
-    /// An unsupported request still targets a sized label even when it creates no rectangle.
     pub(crate) fn record_terminal(
         &self,
         has_area: bool,
@@ -128,7 +123,9 @@ impl EdgeLabelBackgroundPlan {
             .terminal
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        receipt.ordinal += 1;
+
+        match (1, &mut receipt.ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let dynamic;
         let style = if self.ordinal_rules {
             dynamic = { let checked_value = theme.style_with_work_meter(

@@ -34,6 +34,7 @@ mod line_clipper;
 mod mask;
 mod math;
 mod nearest_pixmap;
+pub use nearest_pixmap::over_premultiplied;
 mod path64;
 mod path_geometry;
 mod pipeline;

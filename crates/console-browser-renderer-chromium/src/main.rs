@@ -7,12 +7,43 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
   let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
 
-  match arguments.as_slice() {
-    [mode, profile] => match Invocation::from(mode == chromium::POOL_FLAG) {
+  match (
+    arguments.first().and_then(|mode| mode.to_str()),
+    arguments.as_slice(),
+  ) {
+    (
+      Some(console_operating_system_linux::program_runtime::background_job::queue::WORKER),
+      [_, token],
+    ) => {
+      let result = token
+        .to_str()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+        .and_then(|id| {
+          console_browser_downloads::LocalDownloads::run(chromium::recovery::run(id))
+        });
+
+      match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fault) => {
+          console_core_logging::warn!("resuming browser download: {fault}");
+          ExitCode::FAILURE
+        }
+      }
+    }
+    (_, [mode, profile]) => match Invocation::from(mode == chromium::POOL_FLAG) {
       Invocation::Pool => {
         let Ok(diagnostics) = diagnostics();
-        let Ok(pool_main) = chromium::pool_main(PathBuf::from(profile), diagnostics);
-        pool_main
+
+        match console_browser_renderer::Effect::run(
+          chromium::pool_main(PathBuf::from(profile), diagnostics),
+          &mut std::io::stdin(),
+        ) {
+          Ok(()) => ExitCode::SUCCESS,
+          Err(fault) => {
+            console_core_logging::error!("shared Chromium: {fault}");
+            ExitCode::FAILURE
+          }
+        }
       }
       Invocation::Unsupported => ExitCode::FAILURE,
     },

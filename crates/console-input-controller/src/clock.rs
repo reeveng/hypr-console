@@ -48,7 +48,7 @@ pub struct Instant {
   pub suspended: Seconds,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn now<'clock, Dependency: MonotonicClock<Instant = Instant>>()
 -> impl Effect<Instant, Never, &'clock Dependency> {
   monotonic_time()

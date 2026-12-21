@@ -152,10 +152,12 @@ literals:
 
 # Deployment requires the vocabulary check, test VMs, Clippy and Explicit Rust.
 # Clippy and Explicit Rust use the crates reached since the last recorded pass.
+# When there is no config file, supply Dylint's default once so every rule
+# can skip the workspace metadata lookup for each crate.
 
 # everything that must hold before a deploy
 ready:
-    @cargo x ready
+    @if [ ! -e dylint.toml ]; then export DYLINT_TOML="${DYLINT_TOML-}"; fi; cargo x ready
 
 # The words `vocabulary.conf` retired, renamed one definition at a time.
 #
@@ -202,6 +204,11 @@ explicit:
 [positional-arguments]
 explicit-gate *scope:
     @{{ runner }} explicit-batch audit "$@"
+
+# Check lint configuration and run the compiler fixtures for changed rules.
+[positional-arguments]
+explicit-test base="HEAD":
+    @bash tools/explicit-rust/test.sh "$1"
 
 # Run library proof harnesses in every workspace package that owns them.
 [positional-arguments]

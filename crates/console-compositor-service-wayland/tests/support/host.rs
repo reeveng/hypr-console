@@ -55,16 +55,36 @@ enum HostTurn {
 pub const KEYMAP: &[u8] = c"xkb_keymap { }".to_bytes_with_nul();
 
 pub enum Event {
-  Enter { x: f64, y: f64 },
+  Enter {
+    x: f64,
+    y: f64,
+  },
   Leave,
-  Motion { x: f64, y: f64 },
+  Motion {
+    x: f64,
+    y: f64,
+  },
   RelativeMotion(RelativeMotion),
   Click,
-  Button { code: KeyCode, press: Press },
+  Button {
+    code: KeyCode,
+    press: Press,
+  },
   Key,
-  KeyEdge { code: KeyCode, press: Press },
-  TouchDown { id: i32, x: f64, y: f64 },
-  TouchMotion { id: i32, x: f64, y: f64 },
+  KeyEdge {
+    code: KeyCode,
+    press: Press,
+  },
+  TouchDown {
+    id: i32,
+    x: f64,
+    y: f64,
+  },
+  TouchMotion {
+    id: i32,
+    x: f64,
+    y: f64,
+  },
   TouchUp(i32),
   TouchFrame,
   TouchCancel,
@@ -90,6 +110,7 @@ pub enum Event {
 
 pub struct Host {
   commands: SyncSender<Event>,
+  stop_request: SyncSender<()>,
   wake: File,
   driver: Option<JoinHandle<std::result::Result<(), String>>>,
 }
@@ -98,21 +119,21 @@ pub struct Host {
 enum Presentation {
   #[default]
   Automatic,
-  Held,
+  Deferred,
 }
 
 #[derive(Default)]
 enum BufferRelease {
   #[default]
   Immediate,
-  Held(Vec<wl_buffer::WlBuffer>),
+  Deferred(Vec<wl_buffer::WlBuffer>),
 }
 
 #[derive(Default)]
 enum FrameDelivery {
   #[default]
   Immediate,
-  Held(Vec<wl_callback::WlCallback>),
+  Deferred(Vec<wl_callback::WlCallback>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -149,7 +170,7 @@ impl Host {
   pub fn hold_presentation(path: &Path) -> Result<Self> {
     Self::launch(
       path,
-      Presentation::Held,
+      Presentation::Deferred,
       RelativePointerSupport::Unavailable,
     )
   }
@@ -165,6 +186,7 @@ impl Host {
       unix_stream::Mode::Nonblocking,
     ))?;
     let (commands, inbox) = sync_channel(64);
+    let (shutdown, stopping) = sync_channel(1);
     let Latch { waiting, saying } = LocalWakeups::run(latch::pipe())?;
     let driver = LocalThreads::run(spawn(Builder::new(), move || {
       let run = || -> Result<()> {
@@ -197,8 +219,11 @@ impl Host {
         }
 
         let step = |services: &mut (DisplayHandle, Display<State>, State)| -> Result<Option<()>> {
-          let (display_handle, display, runtime) = services;
           let Ok(()) = LocalWakeups::run(latch::drain(&waiting));
+          let (display_handle, display, runtime) = match stopping.try_recv() {
+            Ok(()) | Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(Some(())),
+            Err(std::sync::mpsc::TryRecvError::Empty) => services,
+          };
 
           let accepted = match LocalSocket::run(unix_stream::accept(&listener)) {
             Ok((connection, _address)) => Some(connection),
@@ -232,15 +257,15 @@ impl Host {
                 let Ok(()) = runtime.present();
               }
               Event::HoldPresentation(done) => {
-                runtime.presentation = Presentation::Held;
+                runtime.presentation = Presentation::Deferred;
                 done.send(())?;
               }
               Event::HoldFrames(done) => {
-                runtime.delivery = FrameDelivery::Held(Vec::new());
+                runtime.delivery = FrameDelivery::Deferred(Vec::new());
                 done.send(())?;
               }
               Event::ReleaseFrames => match std::mem::take(&mut runtime.delivery) {
-                FrameDelivery::Held(callbacks) => {
+                FrameDelivery::Deferred(callbacks) => {
                   for callback in callbacks {
                     callback.done(1);
                   }
@@ -273,16 +298,16 @@ impl Host {
               Event::HoldBuffers(done) => {
                 match runtime.buffer_release {
                   BufferRelease::Immediate => {
-                    runtime.buffer_release = BufferRelease::Held(Vec::new())
+                    runtime.buffer_release = BufferRelease::Deferred(Vec::new())
                   }
-                  BufferRelease::Held(_) => {}
+                  BufferRelease::Deferred(_) => {}
                 }
 
                 done.send(())?;
               }
               Event::ReleaseBuffers => match std::mem::take(&mut runtime.buffer_release) {
                 BufferRelease::Immediate => {}
-                BufferRelease::Held(buffers) => {
+                BufferRelease::Deferred(buffers) => {
                   for buffer in buffers {
                     buffer.release();
                   }
@@ -351,6 +376,7 @@ impl Host {
 
     Ok(Self {
       commands,
+      stop_request: shutdown,
       wake: saying,
       driver: Some(driver),
     })
@@ -481,8 +507,19 @@ fn wait_for_host(
 
 impl Drop for Host {
   fn drop(&mut self) {
-    let _sent = self.send(Event::Quit);
-    let _ended = self.finish_driver();
+    match self.driver.as_ref().map(JoinHandle::is_finished) {
+      Some(false) => {
+        let _already_stopping = self.stop_request.try_send(());
+        let _notification = run_shared(latch::offer(), &self.wake);
+      }
+      Some(true) | None => {}
+    }
+
+    let _ended = console_core_state_machine::portable::run_on_drop(
+      Self::finish_driver,
+      self,
+      "after signalling and waking the fixture, reap its driver before reusing the display socket, bounded by the host deadline",
+    );
   }
 }
 
@@ -541,7 +578,7 @@ impl State {
 
     match &mut self.buffer_release {
       BufferRelease::Immediate => buffer.release(),
-      BufferRelease::Held(buffers) => buffers.push(buffer),
+      BufferRelease::Deferred(buffers) => buffers.push(buffer),
     }
 
     Ok(())
@@ -888,7 +925,7 @@ requests!(
         for callback in state.frame_requests.drain(..) {
           match &mut state.delivery {
             FrameDelivery::Immediate => callback.done(1),
-            FrameDelivery::Held(callbacks) => callbacks.push(callback),
+            FrameDelivery::Deferred(callbacks) => callbacks.push(callback),
           }
         }
 
@@ -896,7 +933,7 @@ requests!(
           Presentation::Automatic => {
             let Ok(()) = state.present();
           }
-          Presentation::Held => {}
+          Presentation::Deferred => {}
         }
       }
       wl_surface::Request::Attach { buffer, .. } => state.attached = buffer,

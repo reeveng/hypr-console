@@ -184,12 +184,12 @@ impl<'a> VennCursor<'a> {
     }
 
     fn skip_ws(&mut self) {
-        self.pos += self
+        match (self
             .remaining()
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
-            .sum::<usize>();
+            .sum::<usize>(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     #[cfg(feature = "editor-facts")]
@@ -205,8 +205,10 @@ impl<'a> VennCursor<'a> {
 
         match parse_string_token(rest) {
             Some((value, after)) => {
-                let consumed = rest.len() - after.len();
-                self.pos += consumed;
+                let consumed = rest.len().wrapping_sub(after.len());
+
+                match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Ok(VennFieldSpan {
                     text: normalize_text(&value),
                     #[cfg(feature = "editor-facts")]
@@ -227,8 +229,10 @@ impl<'a> VennCursor<'a> {
             }
         };
 
-        let consumed = rest.len() - after.len();
-        self.pos += consumed;
+        let consumed = rest.len().wrapping_sub(after.len());
+
+        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(VennFieldSpan {
             text: value.to_string(),
             #[cfg(feature = "editor-facts")]
@@ -253,8 +257,10 @@ impl<'a> VennCursor<'a> {
             }
         };
 
-        let consumed = rest.len() - after.len();
-        self.pos += consumed;
+        let consumed = rest.len().wrapping_sub(after.len());
+
+        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(VennFieldSpan {
             text: value.to_string(),
             #[cfg(feature = "editor-facts")]
@@ -272,8 +278,10 @@ impl<'a> VennCursor<'a> {
 
         match parse_string_token(rest) {
             Some((value, after)) => {
-                let consumed = rest.len() - after.len();
-                self.pos += consumed;
+                let consumed = rest.len().wrapping_sub(after.len());
+
+                match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Ok((
                     VennFieldSpan {
                         text: normalize_text(&value),
@@ -290,8 +298,10 @@ impl<'a> VennCursor<'a> {
 
         match parse_numeric_token(rest) {
             Some((value, after)) => {
-                let consumed = rest.len() - after.len();
-                self.pos += consumed;
+                let consumed = rest.len().wrapping_sub(after.len());
+
+                match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 return Ok((
                     VennFieldSpan {
                         text: value,
@@ -337,8 +347,9 @@ impl<'a> VennCursor<'a> {
                 };
 
                 let text = rest[..end].to_string();
-                let consumed = end + 4;
-                self.pos += consumed;
+                let consumed = ::core::primitive::usize::wrapping_add(end, 4);
+
+                match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 if text.is_empty() {
                     return Ok(None);
@@ -370,8 +381,9 @@ impl<'a> VennCursor<'a> {
 
         let raw = &rest[..end];
         let text = raw.trim().to_string();
-        let consumed = end + 2;
-        self.pos += consumed;
+        let consumed = ::core::primitive::usize::wrapping_add(end, 2);
+
+        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         if text.is_empty() {
             return Ok(None);
@@ -407,7 +419,8 @@ impl<'a> VennCursor<'a> {
             }
         };
 
-        self.pos += 1;
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.skip_ws();
         #[cfg(feature = "editor-facts")]
         let token_start = self.abs_start();
@@ -422,8 +435,10 @@ impl<'a> VennCursor<'a> {
             }
         };
 
-        let consumed = rest.len() - after.len();
-        self.pos += consumed;
+        let consumed = rest.len().wrapping_sub(after.len());
+
+        match (consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Ok(Some(VennFieldSpan {
             text: value,
             #[cfg(feature = "editor-facts")]
@@ -487,7 +502,9 @@ impl<'a> VennCursor<'a> {
         let span_start = token_start + leading;
         #[cfg(feature = "editor-facts")]
         let span_end = span_start + trimmed.len();
-        self.pos += raw.len();
+
+        match (raw.len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let text = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
             normalize_text(trimmed)
         } else {
@@ -527,7 +544,8 @@ impl<'a> VennCursor<'a> {
 
     fn take_delimiter(&mut self, delimiter: char) -> bool {
         if self.remaining().starts_with(delimiter) {
-            self.pos += delimiter.len_utf8();
+            match (delimiter.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -681,7 +699,9 @@ fn construct_venn_parse_outcome_controlled(
     for segment in code.split_inclusive('\n') {
         control.checkpoint()?;
         let line_start = offset;
-        offset += segment.len();
+
+        match (segment.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let line = segment.trim_end_matches(['\n', '\r']);
         let stripped = strip_inline_comment_aware(line);
 
@@ -693,12 +713,12 @@ fn construct_venn_parse_outcome_controlled(
             header_decided = true;
             let indent = leading_indent_len(stripped);
             let statement = &stripped[indent..];
-            let statement_start = line_start + indent;
+            let statement_start = line_start.wrapping_add(indent);
 
             let Some(rest) = strip_keyword_ci(statement, "venn-beta") else {
                 let span = SourceSpan::new(
                     statement_start,
-                    statement_start + statement.trim_end().len(),
+                    statement_start.wrapping_add(statement.trim_end().len()),
                 );
                 recover_venn_error(
                     diagram_type,
@@ -735,7 +755,7 @@ fn construct_venn_parse_outcome_controlled(
             if !rest.trim().is_empty()
                 && let Err(error) = parse_venn_statement_facts(
                     rest,
-                    statement_start + "venn-beta".len(),
+                    statement_start.wrapping_add("venn-beta".len()),
                     &mut state,
                     diagram_type,
                 )
@@ -751,7 +771,7 @@ fn construct_venn_parse_outcome_controlled(
                     format!("venn parser recovered after parse error: {message}"),
                     SourceSpan::new(
                         statement_start,
-                        statement_start + statement.trim_end().len(),
+                        statement_start.wrapping_add(statement.trim_end().len()),
                     ),
                 );
             }
@@ -772,7 +792,7 @@ fn construct_venn_parse_outcome_controlled(
                         error,
                         #[cfg(feature = "editor-facts")]
                         format!("venn parser recovered after parse error: {message}"),
-                        SourceSpan::new(line_start + indent, line_start + stripped.trim_end().len()),
+                        SourceSpan::new(line_start.wrapping_add(indent), line_start.wrapping_add(stripped.trim_end().len())),
                     );
                 },
                 ::core::result::Result::Ok(_) => {},
@@ -848,7 +868,7 @@ fn parse_venn_statement_facts(
         return Ok(());
     }
 
-    let statement_start = line_start + indent;
+    let statement_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(indent)).0;
 
     if indent > 0 && state.indent_mode && starts_with_keyword_ci(statement, "text") {
         #[cfg(feature = "editor-facts")]
@@ -859,7 +879,7 @@ fn parse_venn_statement_facts(
             .expect("starts_with_keyword_ci and strip_keyword_ci agree");
         return parse_venn_text_statement_facts(
             rest,
-            statement_start + "text".len(),
+            (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("text".len())).0,
             state,
             diagram_type,
             true,
@@ -895,7 +915,7 @@ fn parse_venn_statement_facts(
             if let Some(facts) = state.rich_editor_facts() {
                 facts.push_directive_prefix("title");
             }
-            let mut cursor = VennCursor::new(rest, statement_start + "title".len());
+            let mut cursor = VennCursor::new(rest, (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("title".len())).0);
 
             let _payload = {
                 let optional_payload = cursor.take_remaining_payload();
@@ -927,7 +947,7 @@ fn parse_venn_statement_facts(
             }
             return parse_venn_set_statement_facts(
                 rest,
-                statement_start + "set".len(),
+                (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("set".len())).0,
                 state,
                 diagram_type,
             );
@@ -943,7 +963,7 @@ fn parse_venn_statement_facts(
             }
             return parse_venn_union_statement_facts(
                 rest,
-                statement_start + "union".len(),
+                (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("union".len())).0,
                 state,
                 diagram_type,
             );
@@ -959,7 +979,7 @@ fn parse_venn_statement_facts(
             }
             return parse_venn_text_statement_facts(
                 rest,
-                statement_start + "text".len(),
+                (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("text".len())).0,
                 state,
                 diagram_type,
                 false,
@@ -976,7 +996,7 @@ fn parse_venn_statement_facts(
             }
             return parse_venn_style_statement_facts(
                 rest,
-                statement_start + "style".len(),
+                (::core::num::Wrapping(statement_start) + ::core::num::Wrapping("style".len())).0,
                 state,
                 diagram_type,
             );
@@ -1150,11 +1170,13 @@ fn parse_venn_text_statement_facts(
     let mut cursor = VennCursor::new(input, line_start);
     let parsed = (|| {
         let (explicit_sets, set_fields) = if indented {
+            let current_sets = state
+                .current_sets
+                .clone()
+                .ok_or_else(|| parse_error(diagram_type, "text requires set"))?;
+
             (
-                state
-                    .current_sets
-                    .clone()
-                    .ok_or_else(|| parse_error(diagram_type, "text requires set"))?,
+                current_sets,
                 None,
             )
         } else {
@@ -1423,8 +1445,8 @@ fn push_venn_payload_fact(
 fn parse_string_token(input: &str) -> Option<(String, &str)> {
     let rest = input.strip_prefix('"')?;
     let end = rest.find('"')?;
-    let value = &input[..end + 2];
-    Some((value.to_string(), &rest[end + 1..]))
+    let value = &input[..::core::primitive::usize::wrapping_add(end, 2)];
+    Some((value.to_string(), &rest[::core::primitive::usize::wrapping_add(end, 1)..]))
 }
 
 #[must_use]
@@ -1442,7 +1464,7 @@ fn parse_bare_identifier_token(input: &str) -> Option<(&str, &str)> {
         let byte = bytes[end];
 
         if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' {
-            end += 1;
+            end = end.wrapping_add(1);
         } else {
             break;
         }
@@ -1462,19 +1484,19 @@ fn parse_numeric_token(input: &str) -> Option<(String, &str)> {
     let integer_start = end;
 
     while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     let has_integer = end > integer_start;
 
     let has_fraction =
-        bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit);
+        bytes.get(end) == Some(&b'.') && bytes.get(::core::primitive::usize::wrapping_add(end, 1)).is_some_and(u8::is_ascii_digit);
 
     if has_fraction {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
 
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
     }
 
@@ -1575,7 +1597,7 @@ fn parse_rgb_like_token(input: &str) -> Option<(&str, &str)> {
         return None;
     }
 
-    Some((&input[..end + 1], &input[end + 1..]))
+    Some((&input[..::core::primitive::usize::wrapping_add(end, 1)], &input[::core::primitive::usize::wrapping_add(end, 1)..]))
 }
 
 #[must_use]
@@ -1587,7 +1609,7 @@ fn parse_hex_color_token(input: &str) -> Option<(&str, &str)> {
         .count();
 
     if (3..=8).contains(&len) {
-        Some((&input[..len + 1], &input[len + 1..]))
+        Some((&input[..len.wrapping_add(1)], &input[len.wrapping_add(1)..]))
     } else {
         None
     }
@@ -1608,7 +1630,7 @@ fn normalize_text(text: &str) -> String {
     let trimmed = text.trim();
 
     if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        trimmed[1..trimmed.len() - 1].to_string()
+        trimmed[1..trimmed.len().wrapping_sub(1)].to_string()
     } else {
         trimmed.to_string()
     }

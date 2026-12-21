@@ -37,7 +37,7 @@ impl Default for Entry {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn file_types<Files: Reader>() -> impl Effect<Table, Never, Files> {
   |files: &mut Files| {
     Ok(match Table::here().run(files) {
@@ -51,7 +51,7 @@ pub(crate) fn file_types<Files: Reader>() -> impl Effect<Table, Never, Files> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read<'listing, Files: filesystem::FileSystem + Reader>(
   path: &'listing Path,
   types: Option<&'listing Table>,
@@ -63,7 +63,7 @@ pub(crate) fn read<'listing, Files: filesystem::FileSystem + Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read_entries<'listing, Files: filesystem::FileSystem + Reader>(
   path: &'listing Path,
   types: Option<&'listing Table>,

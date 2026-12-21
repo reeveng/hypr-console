@@ -77,7 +77,7 @@ impl BoundsState {
     }
 
     fn insert_rect(&mut self, rect: &mut Rect, c4_shape_in_row: usize, conf: &C4Conf) {
-        self.next.cnt += 1;
+        match (1, &mut self.next.cnt) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         let startx = if <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&self.next.startx, &self.next.stopx) == ::core::option::Option::Some(::core::cmp::Ordering::Equal) {
             self.next.stopx + rect.margin
@@ -325,8 +325,7 @@ fn line_polygon_intersection(
     nearest.map(|(_, point)| point)
 }
 
-#[must_use]
-fn person_polygon(PersonPolygonArguments { width, height }: PersonPolygonArguments) -> Vec<LayoutPoint> {
+fn person_polygon(PersonPolygonArguments { width, height }: PersonPolygonArguments) -> ::core::result::Result<Vec<LayoutPoint>, ::core::convert::Infallible> {
     fn append_arc(
         points: &mut Vec<LayoutPoint>,
         center_x: f64,
@@ -338,7 +337,7 @@ fn person_polygon(PersonPolygonArguments { width, height }: PersonPolygonArgumen
     ) {
 
         let start = start_deg.to_radians();
-        let step = (end_deg.to_radians() - start) / (count - 1) as f64;
+        let step = (end_deg.to_radians() - start) / (::core::num::Wrapping(count) - ::core::num::Wrapping(1)).0 as f64;
 
         for index in 0..count {
             let angle = start + index as f64 * step;
@@ -402,7 +401,7 @@ fn person_polygon(PersonPolygonArguments { width, height }: PersonPolygonArgumen
         append_arc(&mut points, center_x, center_y, body_radius, 12, start, end);
     }
 
-    points
+    ::core::result::Result::Ok(points)
 }
 
 struct PersonPolygonArguments {
@@ -479,7 +478,7 @@ fn intersect_shape_point(shape: C4NodeShape, from: &Rect, end_point: LayoutPoint
         C4NodeShape::Rounded => intersect_rect_point(from, end_point),
         C4NodeShape::Framed => intersect_framed_point(from, end_point),
         C4NodeShape::Person => {
-            let polygon = person_polygon(self::PersonPolygonArguments { width: from.size.width, height: from.size.height });
+            let ::core::result::Result::Ok(polygon) = person_polygon(self::PersonPolygonArguments { width: from.size.width, height: from.size.height });
             intersect_polygon_point(from, end_point, &polygon)
         }
         C4NodeShape::Cylinder => intersect_cylinder_point(from, end_point),
@@ -492,7 +491,7 @@ fn layout_c4_shape_array(
     shape_indices: &[usize],
     ctx: &C4LayoutContext<'_>,
     state: &mut C4LayoutState,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     for idx in shape_indices {
         let shape = &ctx.model.shapes[*idx];
         let type_c4_shape = shape.type_c4_shape.as_str().to_string();
@@ -749,6 +748,7 @@ fn layout_c4_shape_array(
     }
 
     current_bounds.bump_last_margin(ctx.conf.c4_shape_margin);
+    ::core::result::Result::Ok(())
 }
 
 struct PendingC4BoundaryLayout {
@@ -908,7 +908,7 @@ fn finish_c4_boundary_layout(
     pending: PendingC4BoundaryLayout,
     ctx: &C4LayoutContext<'_>,
     state: &mut C4LayoutState,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     let startx = match current_bounds.data.startx {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0.0,
@@ -969,6 +969,7 @@ fn finish_c4_boundary_layout(
     state.global_max_y = state
         .global_max_y
         .max(parent_bounds.data.stopy.unwrap_or(state.global_max_y));
+    ::core::result::Result::Ok(())
 }
 
 fn layout_inside_boundary(
@@ -986,7 +987,7 @@ fn layout_inside_boundary(
     while let Some(frame) = stack.last_mut() {
         match frame.pending.take() {
             Some(pending) => {
-                finish_c4_boundary_layout(
+                let ::core::result::Result::Ok(()) = finish_c4_boundary_layout(
                     &mut frame.parent_bounds,
                     &frame.current_bounds,
                     pending,
@@ -1022,7 +1023,8 @@ fn layout_inside_boundary(
 
         let i = frame.next_index;
         let idx = frame.boundary_indices[i];
-        frame.next_index += 1;
+
+        match (1, &mut frame.next_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         let boundary = &ctx.model.boundaries[idx];
         let width_limit = frame.current_bounds.data.width_limit;
@@ -1071,7 +1073,7 @@ fn layout_inside_boundary(
         if let Some(shape_indices) = ctx.shape_children.get(&boundary.alias)
             && !shape_indices.is_empty()
         {
-            layout_c4_shape_array(&mut frame.current_bounds, shape_indices, ctx, state);
+            let ::core::result::Result::Ok(()) = layout_c4_shape_array(&mut frame.current_bounds, shape_indices, ctx, state);
         }
 
         if let Some(next_boundaries) = ctx.boundary_children.get(&boundary.alias)
@@ -1087,7 +1089,7 @@ fn layout_inside_boundary(
             continue;
         }
 
-        finish_c4_boundary_layout(
+        let ::core::result::Result::Ok(()) = finish_c4_boundary_layout(
             &mut frame.parent_bounds,
             &frame.current_bounds,
             pending,
@@ -1099,7 +1101,6 @@ fn layout_inside_boundary(
     Ok(())
 }
 
-/// Lays out a typed C4 render model without a compatibility-JSON round trip.
 pub(crate) fn layout_c4_diagram_typed(
     model: &C4DiagramModel,
     effective_config: &Value,
@@ -1264,7 +1265,7 @@ pub(crate) fn layout_c4_diagram_typed(
         let mut label_text = rel.label.as_str().to_string();
 
         if model.c4_type == "C4Dynamic" {
-            label_text = format!("{}: {}", i + 1, label_text);
+            label_text = format!("{}: {}", ::core::primitive::usize::wrapping_add(i, 1), label_text);
         }
 
         let rel_text_wrap = rel.wrap && conf.wrap;

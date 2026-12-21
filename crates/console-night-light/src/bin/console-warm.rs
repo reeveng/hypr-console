@@ -27,6 +27,14 @@ mod display;
 
 use display::{GammaPercent, Look};
 
+type RuntimeServices<Places, Files, Wayland, Readiness, Time, Settings, LocationFiles, Restart> =
+  Services<
+    Places,
+    Files,
+    display::Services<Wayland, Readiness, Time, Settings, LocationFiles>,
+    Restart,
+  >;
+
 const UNIT: &str = "console-warm.service";
 
 const TEMPERATURE: Flag = Flag {
@@ -156,7 +164,7 @@ struct Services<Places, Files, Display, Restart> {
   restart: Restart,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<
   Places: Locations,
   Files: FileSystem + Reader + Writer,
@@ -172,12 +180,7 @@ fn run<
 ) -> impl Effect<
   ExitCode,
   Never,
-  Services<
-    Places,
-    Files,
-    display::Services<Wayland, Readiness, Time, Settings, LocationFiles>,
-    Restart,
-  >,
+  RuntimeServices<Places, Files, Wayland, Readiness, Time, Settings, LocationFiles, Restart>,
 > {
   move |services: &mut Services<Places, Files, _, Restart>| run_with(asked, &options, services)
 }
@@ -203,7 +206,9 @@ fn run_with(
       let Ok(native) = display::native_control();
       return Ok(match native {
         None => ExitCode::SUCCESS,
-        Some(at) => match console_compositor::native::set_color_gains(&at, [1.0; 3]) {
+        Some(at) => match console_compositor::native::LocalDatagrams::run(
+          console_compositor::native::set_color_gains(&at, [1.0; 3]),
+        ) {
           Ok(()) => ExitCode::SUCCESS,
           Err(fault) => {
             eprintln!("console-warm: restoring neutral colors: {fault}");

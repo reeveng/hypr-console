@@ -141,7 +141,7 @@ impl SequencePreparedActorTheme {
                     ordinal_styles.push({ let checked_value = theme_2.style_with_work_meter(
                         ThemeTarget::Actor,
                         ThemeVariant::Default,
-                        Some(index + 1),
+                        Some(index.wrapping_add(1)),
                         work_meter,
                     )?; checked_value });
                 }

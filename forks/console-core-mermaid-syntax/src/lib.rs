@@ -147,49 +147,31 @@ pub use presentation::{
 
 use merman_model::MAX_DIAGRAM_NESTING_DEPTH;
 
-/// Returns Mermaid theme names supported by the pinned baseline.
 #[must_use]
 pub fn supported_themes() -> &'static [&'static str] {
     MermaidThemeId::NAMES
 }
 
-/// Returns the typed Mermaid theme catalog for the pinned baseline.
 #[must_use]
 pub fn supported_theme_ids() -> &'static [MermaidThemeId] {
     MermaidThemeId::ALL
 }
 
-/// Returns metadata names backed by semantic parsers compiled into this build.
-///
-/// Aliases share their catalog-owned metadata name. This does not promise an output adapter;
-/// use the complete [`diagram_family_capabilities`] catalog to distinguish known identities
-/// from available implementations.
 #[must_use]
 pub fn supported_diagrams() -> &'static [&'static str] {
     family::supported_diagram_metadata_ids()
 }
 
-/// Returns every known Mermaid diagram id in the pinned baseline, including unavailable ones.
-///
-/// Identity, detector, header, and configuration facts are retained independently of the parser,
-/// editor, and typed render-model callbacks compiled into this build.
 #[must_use]
 pub fn diagram_family_capabilities() -> &'static [DiagramFamilyCapability] {
     family::diagram_family_capabilities()
 }
 
-/// Returns each compiled concrete built-in typed render-model family exactly once.
-///
-/// This is independent of output adapters and deduplicates aliases sharing a typed model.
 #[must_use]
 pub fn built_in_typed_render_families() -> &'static [BuiltInTypedRenderFamily] {
     family::built_in_typed_render_families()
 }
 
-/// Returns known header facts for Mermaid diagram starters in the pinned baseline.
-///
-/// A header identifies a known family; actionable suggestions must also check that its semantic
-/// parser is available in [`diagram_family_capabilities`].
 #[must_use]
 pub fn diagram_header_facts() -> &'static [DiagramHeaderFact] {
     family::diagram_header_facts()

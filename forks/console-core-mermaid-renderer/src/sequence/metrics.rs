@@ -58,8 +58,6 @@ pub(crate) fn wrap_sequence_label_like_mermaid_lines(
     )
 }
 
-/// Accept the static family-list grammar using CSS tokens, including quoted semicolons and
-/// escaped identifiers. A declaration separator is never a family value passed to CSSOM.
 #[must_use]
 pub(crate) fn sequence_inline_font_family(style: &TextStyle) -> Option<String> {
     use cssparser::ToCss;
@@ -139,11 +137,6 @@ pub(super) fn measure_svg_like_with_html_br(
     Ok((dimensions.width as f64, dimensions.height as f64))
 }
 
-/// Prepare one final SVG text node after splitting or wrapping the authored label.
-///
-/// Mermaid 12.1/12.2 restore placeholders after serializing `drawText`'s text nodes;
-/// the browser then decodes one entity layer. Encoded markup remains literal text,
-/// and nested references must not be decoded again by the XML writer.
 #[must_use]
 pub(crate) fn prepare_sequence_text_line(raw: &str) -> std::borrow::Cow<'_, str> {
     merman_model::text::decode_mermaid_entities_to_unicode(raw)
@@ -201,7 +194,6 @@ pub(super) fn measure_drawn_svg_like_with_html_br(
     Ok((width, height))
 }
 
-/// Measures the final text DOM shape, after resolving its inherited font.
 pub(crate) fn measure_sequence_drawn_line_height(
     measurer: &dyn TextMeasurer,
     text: &str,
@@ -223,7 +215,6 @@ pub(crate) fn measure_sequence_drawn_line_height(
     Ok(height.max(0.0))
 }
 
-/// The middle/center branch of svgDraw.drawText, before its per-row rounding.
 #[must_use]
 pub(crate) fn sequence_drawn_text_first_y(base_y: f64, margin: f64) -> f64 {
     base_y + if margin > 0.0 { margin / 2.0 } else { 0.0 }
@@ -284,8 +275,8 @@ fn sequence_math_chunks<'text>(
 
     while let Some(start_rel) = text[search_from..].find("$$") {
         checkpoints.checkpoint()?;
-        let start = search_from + start_rel;
-        let content_start = start + 2;
+        let start = search_from.wrapping_add(start_rel);
+        let content_start = start.wrapping_add(2);
 
         let end_rel = {
             let optional_end_rel = text[content_start..].find("$$");
@@ -296,7 +287,7 @@ fn sequence_math_chunks<'text>(
             }
         };
 
-        let end = content_start + end_rel + 2;
+        let end = content_start.wrapping_add(end_rel).wrapping_add(2);
         chunks.push(&text[start..end]);
         search_from = end;
     }
@@ -397,7 +388,7 @@ fn measure_sequence_mixed_math_label(
 
     for line in split_html_br_lines(text) {
         checkpoints.checkpoint()?;
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
         let (line_width, line_height) = if let Some(parsed) = parse_delimited_math_line(line) {
             saw_math = true;
 

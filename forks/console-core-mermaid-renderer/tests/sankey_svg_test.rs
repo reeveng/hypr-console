@@ -835,7 +835,6 @@ fn sankey_text_evidence_accounts_for_each_winning_facet() {
         }
     }
 
-    // Only the second label wins this unsupported sibling; it must not be missed by a static probe.
     let theme = DiagramThemeCompiler::new()
         .compile(
             DiagramThemeSpec::new().with_styles(

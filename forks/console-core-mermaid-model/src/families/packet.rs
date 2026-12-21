@@ -8,26 +8,26 @@ pub struct PacketBitsPerRowError {
     pub value: i64,
 }
 
-/// Validates the shared Packet row-width configuration before either semantic construction or
-/// layout consumes it. Mermaid's configuration schema declares a minimum of one.
 pub fn validate_packet_bits_per_row(
     value: Option<i64>,
 ) -> std::result::Result<i64, PacketBitsPerRowError> {
-    let value = value.unwrap_or(DEFAULT_PACKET_BITS_PER_ROW);
+    let value_2 = match value {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => DEFAULT_PACKET_BITS_PER_ROW,
+    };
 
     match {
-        ::core::primitive::bool::then_some(value < 1, ())
+        ::core::primitive::bool::then_some(value_2 < 1, ())
     } {
         ::core::option::Option::Some(()) => {
-            return Err(PacketBitsPerRowError { value });
+            return Err(PacketBitsPerRowError { value: value_2 });
         },
         ::core::option::Option::None => {},
     }
 
-    Ok(value)
+    Ok(value_2)
 }
 
-/// Packet bit ranges grouped by the admitted row-width configuration.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct PacketDiagramModel {
     pub title: Option<String>,
@@ -46,10 +46,6 @@ pub struct PacketBlock {
     pub label: String,
 }
 
-/// Declared compatibility output shape retained independently of JSON projection.
-///
-/// Full source construction distinguishes empty input from a header-only model. Manual output
-/// defaults to `Model`; this declaration does not authenticate source admission.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PacketOutputData {

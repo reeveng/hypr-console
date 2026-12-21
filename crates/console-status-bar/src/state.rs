@@ -737,7 +737,9 @@ mod tests {
     assert_eq!(switching, PressEffect::Action(BarAction::Workspace(3)));
     assert_eq!(
       opening,
-      PressEffect::Panel(PanelEffect::Start(Panel::Settings(SettingsTab::Battery)))
+      PressEffect::Panel(PanelEffect::RequestResident(Panel::Settings(
+        SettingsTab::Battery
+      )))
     );
   }
 
@@ -770,7 +772,9 @@ mod tests {
     assert_eq!(clipboard(&state, &preferences), Some(Lit::No));
     assert_eq!(
       state.pressed(BarAction::Clipboard),
-      Ok(PressEffect::Panel(PanelEffect::Start(Panel::Clipboard)))
+      Ok(PressEffect::Panel(PanelEffect::RequestResident(
+        Panel::Clipboard
+      )))
     );
     assert_eq!(clipboard(&state, &preferences), Some(Lit::Yes));
     let Ok(()) = preferences.toggle(Item::Clipboard);
@@ -826,7 +830,7 @@ mod tests {
 
       assert_eq!(
         opening,
-        PressEffect::Panel(PanelEffect::Start(Panel::Settings(tab)))
+        PressEffect::Panel(PanelEffect::RequestResident(Panel::Settings(tab)))
       );
       assert_eq!(
         open_applets,

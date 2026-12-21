@@ -172,7 +172,7 @@ pub fn receiving(link: &str) -> Result<Receiving, Never> {
   let index = words.windows(2).find_map(|pair| match pair {
     [named, index] => match SuffixMatch::from(named.ends_with("MCS")) {
       SuffixMatch::Found => Some(index.parse::<u32>()),
-      SuffixMatch::Missing => None,
+      SuffixMatch::NotFound => None,
     },
     _ => None,
   });
@@ -377,6 +377,34 @@ pub fn joined(name: &str, answer: &Answer) -> Result<Notification, Never> {
       }
     }
   })
+}
+
+enum SuffixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -813,33 +841,5 @@ no:Locked:30:2437 MHz:WPA1 WPA2";
     );
     assert_eq!(password("\n"), Ok(None));
     assert_eq!(password(""), Ok(None));
-  }
-}
-
-enum SuffixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

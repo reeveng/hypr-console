@@ -24,7 +24,6 @@ mod ordered_json;
 mod parse;
 mod resolve;
 
-/// Whether an unquoted spelling is one complete identifier in the pinned grammar.
 #[cfg(feature = "editor-facts")]
 pub(crate) fn is_valid_editor_identifier(candidate: &str) -> bool {
     if candidate.is_empty()

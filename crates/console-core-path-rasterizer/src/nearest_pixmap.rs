@@ -10,7 +10,7 @@ use crate::geom::{IntSizeExt, PixelPosition};
 use crate::{FloatRectangle, IntRect, PixmapMut, PixmapRef, Transform};
 
 pub(super) enum Drawing {
-  Drawn,
+  Visible,
   Unsupported,
 }
 
@@ -45,7 +45,7 @@ pub(super) fn draw(
   };
   let visible = match intersection {
     Some(visible) => visible,
-    None => return Ok(Drawing::Drawn),
+    None => return Ok(Drawing::Visible),
   };
   let Ok(target_width) = target.width();
   let Ok(source_width) = source.width();
@@ -61,7 +61,7 @@ pub(super) fn draw(
   };
   let Ok(()) = blitter.rectangle(visible);
 
-  Ok(Drawing::Drawn)
+  Ok(Drawing::Visible)
 }
 
 fn device_rect(rect: FloatRectangle, transform: Transform) -> Result<Option<IntRect>, Never> {
@@ -148,7 +148,7 @@ impl Nearest<'_> {
     let Ok(drawn) = translated_span(source, span, at.x, horizontal);
 
     match drawn {
-      Drawing::Drawn => return Ok(()),
+      Drawing::Visible => return Ok(()),
       Drawing::Unsupported => {}
     }
 
@@ -158,7 +158,7 @@ impl Nearest<'_> {
 
       match source.get(column_index) {
         Some(pixel) => {
-          let Ok(()) = over(destination, *pixel);
+          let Ok(()) = over_premultiplied(destination, *pixel);
         }
         None => {}
       }
@@ -206,10 +206,10 @@ fn translated_span(
   };
 
   for (destination, pixel) in target.iter_mut().zip(pixels) {
-    let Ok(()) = over(destination, *pixel);
+    let Ok(()) = over_premultiplied(destination, *pixel);
   }
 
-  Ok(Drawing::Drawn)
+  Ok(Drawing::Visible)
 }
 
 fn sample(coordinate: u32, axis: SampleAxis) -> Result<u32, Never> {
@@ -221,7 +221,7 @@ fn sample(coordinate: u32, axis: SampleAxis) -> Result<u32, Never> {
   Ok(inside.min(axis.size.saturating_sub(1)))
 }
 
-fn over(destination: &mut [u8; 4], source: [u8; 4]) -> Result<(), Never> {
+pub fn over_premultiplied(destination: &mut [u8; 4], source: [u8; 4]) -> Result<(), Never> {
   match source {
     [0, 0, 0, 0] => {}
     [_, _, _, 255] => *destination = source,

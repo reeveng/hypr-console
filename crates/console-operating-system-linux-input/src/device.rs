@@ -59,7 +59,7 @@ impl Device {
     Self::describe(path, File::from(descriptor))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<ServiceProvider: Service>(
     path: &Path,
   ) -> impl Effect<Device, io::Error, ServiceProvider> {
@@ -107,7 +107,7 @@ impl Device {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn every<ServiceProvider: Service>() -> impl Effect<Vec<Device>, Never, ServiceProvider> {
     ServiceProvider::devices
   }
@@ -140,7 +140,7 @@ impl Device {
     )
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn absolute<'dependency>()
   -> impl Effect<Vec<(AbsoluteAxisCode, AbsInfo)>, io::Error, &'dependency Self> {
     |device: &mut &'dependency Self| device.read_axes()
@@ -157,24 +157,24 @@ impl Device {
     Ok(every)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn touch_slots<'dependency>(
     axis: AbsoluteAxisCode,
   ) -> impl Effect<TouchSlotValues, io::Error, &'dependency Self> {
     move |device: &mut &'dependency Self| kernel::touch_slots(device.as_fd(), axis)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn grab<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
     |device: &mut &'dependency Self| kernel::grab(device.file.as_fd(), Grab::Take)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn ungrab<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
     |device: &mut &'dependency Self| kernel::grab(device.file.as_fd(), Grab::Release)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn nonblocking<'dependency>() -> impl Effect<(), io::Error, &'dependency Self> {
     |device: &mut &'dependency Self| device.enable_nonblocking()
   }
@@ -186,7 +186,7 @@ impl Device {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read_events() -> impl Effect<Vec<InputEvent>, io::Error, Self> {
     Self::read_batch
   }

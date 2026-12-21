@@ -3,6 +3,7 @@
 //! Trash keeps the file and its metadata together for restore. If a download
 //! directory contains extra user files, trash moves only the selected file.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -94,7 +95,7 @@ impl DownloadServices for LocalDownloads {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn folder<Dependency: DownloadServices>() -> impl Effect<PathBuf, io::Error, Dependency> {
   |services: &mut Dependency| {
     let Ok(downloads) = Folder::Downloads.user().run(services.places());
@@ -107,22 +108,32 @@ pub fn folder<Dependency: DownloadServices>() -> impl Effect<PathBuf, io::Error,
   }
 }
 
-pub struct Staging(PathBuf);
+pub struct Staging(TemporaryPath);
 
 impl Staging {
-  #[must_use]
+  fn owned(path: PathBuf) -> Result<Self, console_core_never::Never> {
+    let Ok(directory) = TemporaryPath::directory(path, |_, fault| {
+      console_core_logging::warn!("removing browser download staging directory: {fault}")
+    });
+
+    Ok(Self(directory))
+  }
+
+  #[must_use = "this effect does nothing until it is run"]
   pub fn temporary<Dependency: TemporaryDirectories>(
     label: &str,
   ) -> impl Effect<Self, io::Error, Dependency> {
     move |directories: &mut Dependency| {
-      console_core_temporary_directories::private(label)
+      let path = console_core_temporary_directories::private(label)
         .run(directories)
-        .map(Self)
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+      let Ok(staging) = Self::owned(path);
+
+      Ok(staging)
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn new<Dependency: DownloadServices>(
     root: &Path,
   ) -> impl Effect<Self, io::Error, Dependency> {
@@ -138,7 +149,7 @@ impl Staging {
         ::core::cmp::Ordering::Equal => {
           let metadata = filesystem::link_metadata(&pending).run(services.files())?;
 
-          (metadata.is_dir()).then_some(()).ok_or_else(|| fault)?;
+          (metadata.is_dir()).then_some(()).ok_or(fault)?;
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => return Err(fault),
       },
@@ -156,33 +167,18 @@ impl Staging {
     label: &str,
     directories: &mut impl TemporaryDirectories,
   ) -> io::Result<Self> {
-    console_core_temporary_directories::private_under(parent, label)
+    let path = console_core_temporary_directories::private_under(parent, label)
       .run(directories)
-      .map(Self)
-      .map_err(io::Error::other)
+      .map_err(io::Error::other)?;
+    let Ok(staging) = Self::owned(path);
+
+    Ok(staging)
   }
 }
 
 impl AsRef<Path> for Staging {
   fn as_ref(&self) -> &Path {
     &self.0
-  }
-}
-
-impl Drop for Staging {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
-      Ok(()) => {}
-      Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => {}
-        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          console_core_logging::warn!(
-            "could not clean browser downloads at {}: {fault}",
-            self.0.display()
-          )
-        }
-      },
-    }
   }
 }
 
@@ -276,7 +272,18 @@ pub fn source_site(url: &str) -> Result<Option<&str>, Never> {
     .and_then(|part| part.split(['/', '?', '#']).next())
     .and_then(|authority| authority.rsplit('@').next());
   let host = host_and_port.and_then(|part| match part.strip_prefix('[') {
-    Some(ipv6) => ipv6.split_once(']').map(|(host, _port)| host),
+    Some(ipv6) => ipv6
+      .split_once(']')
+      .and_then(|(host, suffix)| match suffix {
+        "" => match host.parse::<core::net::Ipv6Addr>() {
+          Ok(_address) => Some(host),
+          Err(_invalid_address) => None,
+        },
+        _with_port => match part.parse::<core::net::SocketAddrV6>() {
+          Ok(_socket) => Some(host),
+          Err(_invalid_socket) => None,
+        },
+      }),
     None => part.split(':').next(),
   });
 
@@ -369,7 +376,7 @@ pub struct Stored {
   path: PathBuf,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stored<'location, Dependency: DownloadServices>(
   root: &'location Path,
   id: &'location Id,
@@ -445,7 +452,7 @@ impl AsRef<Path> for MetadataName<'_> {
 }
 
 enum LocatedFile {
-  Missing,
+  NotFound,
   One(filesystem::DirectoryEntry),
 }
 
@@ -482,7 +489,7 @@ fn stored_file(
     None => {}
   }
 
-  let mut only = LocatedFile::Missing;
+  let mut only = LocatedFile::NotFound;
   let dir = filesystem::read_directory(directory).run(files)?;
 
   for result in dir {
@@ -501,7 +508,7 @@ fn stored_file(
     }
 
     only = match only {
-      LocatedFile::Missing => LocatedFile::One(entry),
+      LocatedFile::NotFound => LocatedFile::One(entry),
       LocatedFile::One(_already_found) => return Ok(None),
     };
   }
@@ -516,11 +523,11 @@ fn stored_file(
         path: entry.path(),
       }))
     }
-    LocatedFile::Missing => Ok(None),
+    LocatedFile::NotFound => Ok(None),
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn locate<'location, Dependency: DownloadServices>(
   root: &'location Path,
   id: &'location Id,
@@ -537,7 +544,7 @@ pub fn locate<'location, Dependency: DownloadServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn trash_target<'location, Dependency: DownloadServices>(
   root: &'location Path,
   id: &'location Id,
@@ -546,7 +553,7 @@ pub fn trash_target<'location, Dependency: DownloadServices>(
 }
 
 enum SelectedFile {
-  Missing,
+  NotFound,
   Found,
 }
 
@@ -558,7 +565,7 @@ fn choose_trash_target(
   let file = locate(root, id).run(services)?;
   let directory = root.join(id);
 
-  let mut found = SelectedFile::Missing;
+  let mut found = SelectedFile::NotFound;
   let dir = filesystem::read_directory(&directory).run(services.files())?;
 
   for entry in dir {
@@ -591,7 +598,7 @@ fn choose_trash_target(
 
   match found {
     SelectedFile::Found => Ok(directory),
-    SelectedFile::Missing => Err(io::Error::new(
+    SelectedFile::NotFound => Err(io::Error::new(
       io::ErrorKind::NotFound,
       "Download has moved or been removed",
     )),
@@ -638,7 +645,7 @@ fn write_details(
     .map_err(io::Error::other)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn publish<'download, Dependency: DownloadServices>(
   staging: &'download Path,
   id: &'download Id,
@@ -694,9 +701,38 @@ fn publish_download(
   }
 
   services.rename_without_replacing(&completed.0, &root.join(id))?;
+  let Ok(()) = completed.0.moved();
   let directory = filesystem::open_read_only(root).run(services.files())?;
 
   filesystem::sync_file().run(&mut &directory)
+}
+
+enum DirectoryKind {
+  Directory,
+  Other,
+}
+
+impl ::core::convert::From<bool> for DirectoryKind {
+  fn from(directory: bool) -> Self {
+    match directory {
+      true => Self::Directory,
+      false => Self::Other,
+    }
+  }
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -750,6 +786,12 @@ mod tests {
         Some("downloads.example.org"),
       ),
       ("http://[::1]:4500/download", Some("::1")),
+      ("https://[2001:db8::1]/file", Some("2001:db8::1")),
+      ("https://[bad:address]/file", None),
+      ("https://[::1]example.org/file", None),
+      ("https://[::1]:65536/file", None),
+      ("https://[::1]:+80/file", None),
+      ("http://[::ffff:192.0.2.1]:80/", Some("::ffff:192.0.2.1")),
       ("file:///home/me/file.txt", None),
       ("data:text/plain,hello", None),
     ] {
@@ -852,33 +894,5 @@ mod tests {
     assert_eq!(metadata.name.as_deref(), Some("report.txt"));
     assert_eq!(metadata.saved_at, Some(0));
     Ok(())
-  }
-}
-
-enum DirectoryKind {
-  Directory,
-  Other,
-}
-
-impl ::core::convert::From<bool> for DirectoryKind {
-  fn from(directory: bool) -> Self {
-    match directory {
-      true => Self::Directory,
-      false => Self::Other,
-    }
-  }
-}
-
-enum RegularFile {
-  Regular,
-  Other,
-}
-
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::Regular,
-      false => Self::Other,
-    }
   }
 }

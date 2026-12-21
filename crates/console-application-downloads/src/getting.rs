@@ -47,7 +47,7 @@ pub const NAMED: &str = "%(title)s [%(id)s].%(ext)s";
 
 pub const LONGEST_TITLE: u32 = 120;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn into<Places: Locations, Files: FileSystem>(
   kind: Kind,
 ) -> impl Effect<PathBuf, Never, (Places, Files)> {
@@ -355,7 +355,7 @@ pub fn copies(
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn holds<'a, Files: filesystem::FileSystem>(
   folder: &'a Path,
   id: &'a str,

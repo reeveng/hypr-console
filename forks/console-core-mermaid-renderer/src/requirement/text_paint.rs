@@ -16,7 +16,6 @@ use crate::family::{
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 use crate::text::VisibleTextStyleFacts;
 
-/// Source declarations are classified by the same node-style parser that emits them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RequirementTextColorOwner {
     Inherited,
@@ -60,7 +59,6 @@ impl RequirementTextTerminalId {
     }
 }
 
-/// A shared CSS color is resolved once; actual label writers own applicability and ordinals.
 #[derive(Debug)]
 pub(crate) struct RequirementTextPaintPlan {
     theme: Option<ResolvedDiagramTheme>,
@@ -218,7 +216,9 @@ impl RequirementTextPaintReceipt<'_> {
         self.valid &= !self.title_seen;
         self.title_seen = true;
         work.charge(1)?;
-        self.ordinal += 1;
+
+        match (1, &mut self.ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let theme = self.plan.theme.as_ref().expect("requested text theme");
         let ordinal_style;
         let style = if self.plan.ordinal_rules {
@@ -257,14 +257,14 @@ impl RequirementTextPaintReceipt<'_> {
         Ok(())
     }
 
-    /// Own the exact declarations inside the original .label and .label text,span rules.
     pub(crate) fn write_node_css(
         &mut self,
         out: &mut impl std::fmt::Write,
         configured: &str,
         include_fill: bool,
     ) -> std::fmt::Result {
-        self.css_counts[usize::from(include_fill)] += 1;
+        match (1, &mut self.css_counts[usize::from(include_fill)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let color = if self.plan.node_owned {
             configured
         } else {
@@ -282,13 +282,13 @@ impl RequirementTextPaintReceipt<'_> {
         result
     }
 
-    /// Own the original SVG edge-label fill declaration.
     pub(crate) fn write_relation_css(
         &mut self,
         out: &mut impl std::fmt::Write,
         configured: &str,
     ) -> std::fmt::Result {
-        *{ let [_, _, _explicit_part, ..] = &mut self.css_counts; _explicit_part } += 1;
+        match (1, &mut *{ let [_, _, _explicit_part, ..] = &mut self.css_counts; _explicit_part }) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let color = if self.plan.relation_owned {
             configured
         } else {
@@ -310,7 +310,7 @@ impl RequirementTextPaintReceipt<'_> {
         source: RequirementTextColorOwner,
         work: &OperationWorkMeter,
     ) -> Result<(), OperationWorkError> {
-        work.charge(1 + facts.visible_run_count())?;
+        work.charge(facts.visible_run_count().wrapping_add(1))?;
 
         let Some(seen) = self.terminals.get_mut(&id) else {
             self.valid = false;
@@ -324,7 +324,8 @@ impl RequirementTextPaintReceipt<'_> {
             return Ok(());
         }
 
-        self.ordinal += 1;
+        match (1, &mut self.ordinal) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let config_owned = if svg_edge {
             self.plan.relation_owned
         } else {

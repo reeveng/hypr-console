@@ -15,6 +15,9 @@ dylint_linting = { workspace = true }
 
 [dev-dependencies]
 console-actor = { path = "../../../crates/console-actor" }
+console-core-atomic-writes = { path = "../../../crates/console-core-atomic-writes" }
+console-core-parallel-execution = { path = "../../../crates/console-core-parallel-execution" }
+console-core-synchronization = { path = "../../../crates/console-core-synchronization" }
 console-core-state-machine = { path = "../../../crates/console-core-state-machine" }
 dylint_testing = { workspace = true }
 

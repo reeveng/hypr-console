@@ -16,11 +16,14 @@ fn transform_four_wide_16bpc<const HEIGHT: usize>(
   plan: NarrowHighTransform,
   bitdepth_max: i32,
 ) -> Rav1dResult {
-  let active = coeff.as_chunks_mut::<HEIGHT>().0
+  let active = coeff
+    .as_chunks_mut::<HEIGHT>()
+    .0
     .first_chunk_mut::<4>()
     .ok_or(Rav1dError::EINVAL)?;
   let Ok(bounds) = TransformAxisBounds::wide(bitdepth_max);
-  let mut scratch = rectangular_transform_rows(active, plan.rows, plan.scale, plan.row_shift, bounds)?;
+  let mut scratch =
+    rectangular_transform_rows(active, plan.rows, plan.scale, plan.row_shift, bounds)?;
   let residuals = scratch.as_flattened_mut();
   transform_scalar_columns(residuals, STRIDE_4, plan.columns, bounds.columns)?;
 
@@ -51,7 +54,6 @@ fn inv_txfm_add_dct_dct_4x8_16bpc_avx2_inner(
   transform_four_wide_16bpc::<8>(token, dst, byte_stride, coeff, plan, bitdepth_max)
 }
 
-
 #[cfg(target_arch = "x86_64")]
 struct RectangularRows {
   transform: Itx1dFn,
@@ -71,7 +73,12 @@ fn transform_rectangular_16bpc<
   coeff: &mut [i32],
   rows: RectangularRows,
   bitdepth_max: i32,
-  columns: impl FnOnce(Desktop64, &mut [i32], console_core_geometry::Size<u32>, CoefficientBounds) -> Rav1dResult,
+  columns: impl FnOnce(
+    Desktop64,
+    &mut [i32],
+    console_core_geometry::Size<u32>,
+    CoefficientBounds,
+  ) -> Rav1dResult,
 ) -> Rav1dResult {
   let width = u32::try_from(WIDTH).map_err(|_| Rav1dError::EINVAL)?;
   let height = u32::try_from(HEIGHT).map_err(|_| Rav1dError::EINVAL)?;
@@ -84,7 +91,8 @@ fn transform_rectangular_16bpc<
   let active = coeff.get_mut(..count).ok_or(Rav1dError::EINVAL)?;
   let coefficients = active.chunks_exact(coefficient_pitch.max(1));
   let Ok(bounds) = TransformAxisBounds::wide(bitdepth_max);
-  let mut scratch = transform_active_rows::<_, WIDTH, HEIGHT>(coefficients, input_height.get(), rows, bounds)?;
+  let mut scratch =
+    transform_active_rows::<_, WIDTH, HEIGHT>(coefficients, input_height.get(), rows, bounds)?;
   let residuals = scratch.as_flattened_mut();
   columns(token, residuals, extent, bounds.columns)?;
   let pixel_stride = ::core::primitive::u64::wrapping_shr(byte_stride, 1_u32);
@@ -94,7 +102,9 @@ fn transform_rectangular_16bpc<
   };
 
   match wide {
-    Some(server) => add_to_dst_16bpc_avx512(server, dst, pixel_stride, residuals, extent, bitdepth_max)?,
+    Some(server) => {
+      add_to_dst_16bpc_avx512(server, dst, pixel_stride, residuals, extent, bitdepth_max)?
+    }
     None => add_to_dst_16bpc_avx2(token, dst, pixel_stride, residuals, extent, bitdepth_max)?,
   }
 
@@ -116,7 +126,9 @@ fn inv_txfm_add_dct_dct_8x4_16bpc_avx2_inner(
     scale: RectangularScale::Apply,
     shift: 0,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_8, rav1d_inv_dct4_1d_c, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_8, rav1d_inv_dct4_1d_c, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<8, 4>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -140,9 +152,13 @@ fn inv_txfm_add_dct_dct_8x16_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct16_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct16_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<8, 16>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -164,11 +180,12 @@ fn inv_txfm_add_dct_dct_16x8_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, bounds: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct8_cols_avx512(server, residuals, extent, bounds)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct8_cols_avx512(server, residuals, extent, bounds))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -179,9 +196,13 @@ fn inv_txfm_add_dct_dct_16x8_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct8_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct8_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<16, 8>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -205,7 +226,6 @@ fn inv_txfm_add_dct_dct_4x16_16bpc_avx2_inner(
   transform_four_wide_16bpc::<16>(token, dst, byte_stride, coeff, plan, bitdepth_max)
 }
 
-
 #[cfg(target_arch = "x86_64")]
 #[arcane]
 fn inv_txfm_add_dct_dct_16x4_16bpc_avx2_inner(
@@ -220,7 +240,9 @@ fn inv_txfm_add_dct_dct_16x4_16bpc_avx2_inner(
     scale: RectangularScale::Skip,
     shift: 1,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_16, rav1d_inv_dct4_1d_c, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_16, rav1d_inv_dct4_1d_c, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<16, 4>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -241,11 +263,12 @@ fn inv_txfm_add_dct_dct_16x32_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, bounds: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct32_cols_avx512(server, residuals, extent, bounds)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct32_cols_avx512(server, residuals, extent, bounds))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -256,9 +279,13 @@ fn inv_txfm_add_dct_dct_16x32_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct32_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct32_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<16, 32>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -280,11 +307,12 @@ fn inv_txfm_add_dct_dct_32x16_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, bounds: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct16_cols_avx512(server, residuals, extent, bounds)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct16_cols_avx512(server, residuals, extent, bounds))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -295,9 +323,13 @@ fn inv_txfm_add_dct_dct_32x16_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct16_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct16_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<32, 16>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -322,9 +354,13 @@ fn inv_txfm_add_dct_dct_8x32_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct32_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct32_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<8, 32>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -346,11 +382,12 @@ fn inv_txfm_add_dct_dct_32x8_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, bounds: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct8_cols_avx512(server, residuals, extent, bounds)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct8_cols_avx512(server, residuals, extent, bounds))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -361,9 +398,13 @@ fn inv_txfm_add_dct_dct_32x8_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(bounds.lower),
       upper: _mm256_set1_epi32(bounds.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, limits, |column_token, values, clipping| {
-      dct8_1d_cols8(column_token, values, clipping)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      limits,
+      |column_token, values, clipping| dct8_1d_cols8(column_token, values, clipping),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<32, 8>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -383,7 +424,9 @@ fn inv_txfm_add_dct_dct_32x64_16bpc_avx2_inner(
     scale: RectangularScale::Apply,
     shift: 1,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_32, inv_dct64_1d_x86, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_32, inv_dct64_1d_x86, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<32, 64>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -404,11 +447,12 @@ fn inv_txfm_add_dct_dct_64x32_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, limits: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct32_cols_avx512(server, residuals, extent, limits)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct32_cols_avx512(server, residuals, extent, limits))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -419,9 +463,13 @@ fn inv_txfm_add_dct_dct_64x32_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(limits.lower),
       upper: _mm256_set1_epi32(limits.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, clipping, |column_token, lanes, bounds| {
-      dct32_1d_cols8(column_token, lanes, bounds)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      clipping,
+      |column_token, lanes, bounds| dct32_1d_cols8(column_token, lanes, bounds),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<64, 32>(token, dst, stride, coeff, rows, bitdepth_max, columns)
@@ -441,7 +489,9 @@ fn inv_txfm_add_dct_dct_16x64_16bpc_avx2_inner(
     scale: RectangularScale::Skip,
     shift: 2,
   };
-  let columns = |_, residuals: &mut [i32], _, bounds| transform_scalar_columns(residuals, STRIDE_16, inv_dct64_1d_x86, bounds);
+  let columns = |_, residuals: &mut [i32], _, bounds| {
+    transform_scalar_columns(residuals, STRIDE_16, inv_dct64_1d_x86, bounds)
+  };
   let stride = byte_stride;
   transform_rectangular_16bpc::<16, 64>(token, dst, stride, coeff, rows, bitdepth_max, columns)
 }
@@ -462,11 +512,12 @@ fn inv_txfm_add_dct_dct_64x16_16bpc_avx2_inner(
   };
   let columns = |desktop, residuals: &mut [i32], extent, limits: CoefficientBounds| {
     let Ok(avx512) = crate::src::cpu::summon_avx512();
-    let wide = match avx512 {
-      Some(server) => Some(dct16_cols_avx512(server, residuals, extent, limits)),
-      None => None,
+    let Ok(dispatch) = match avx512 {
+      Some(server) => {
+        scratch_column_dispatch(dct16_cols_avx512(server, residuals, extent, limits))
+      }
+      None => Ok(ColumnDispatch::Fallback),
     };
-    let Ok(dispatch) = scratch_column_dispatch(wide);
 
     match dispatch {
       ColumnDispatch::Applied => return Ok(()),
@@ -477,9 +528,13 @@ fn inv_txfm_add_dct_dct_64x16_16bpc_avx2_inner(
       lower: _mm256_set1_epi32(limits.lower),
       upper: _mm256_set1_epi32(limits.upper),
     };
-    apply_transform_columns_avx2(desktop, residuals, extent, clipping, |column_token, lanes, bounds| {
-      dct16_1d_cols8(column_token, lanes, bounds)
-    })
+    apply_transform_columns_avx2(
+      desktop,
+      residuals,
+      extent,
+      clipping,
+      |column_token, lanes, bounds| dct16_1d_cols8(column_token, lanes, bounds),
+    )
   };
   let stride = byte_stride;
   transform_rectangular_16bpc::<64, 16>(token, dst, stride, coeff, rows, bitdepth_max, columns)

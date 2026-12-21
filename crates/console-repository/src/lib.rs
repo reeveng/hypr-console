@@ -32,7 +32,7 @@ pub const DEVICE_ROOT: &str = "/etc/console";
 pub const RELEASE_ROOT: &str = "/etc/console/.release";
 pub const RELEASE_MARKER: &str = ".git/console-release";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Never, Dependency> {
   |files: &mut Dependency| {
     let release = Path::new(RELEASE_ROOT);
@@ -49,19 +49,19 @@ pub fn installed_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Ne
 
 enum CheckoutMarker {
   Present,
-  Missing,
+  Absent,
 }
 
 impl From<bool> for CheckoutMarker {
   fn from(found: bool) -> Self {
     match found {
       true => Self::Present,
-      false => Self::Missing,
+      false => Self::Absent,
     }
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn release_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Never, Dependency> {
   |files: &mut Dependency| {
     let Ok(installed) = installed_root().run(files);
@@ -70,7 +70,7 @@ pub fn release_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Neve
     Ok(
       match CheckoutMarker::from(observed.is_ok_and(|entry| entry.is_dir() || entry.is_file())) {
         CheckoutMarker::Present => installed,
-        CheckoutMarker::Missing => Path::new(RELEASE_ROOT),
+        CheckoutMarker::Absent => Path::new(RELEASE_ROOT),
       },
     )
   }
@@ -114,7 +114,7 @@ impl AsRef<Path> for RelativePath<'_> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn above<Dependency: FileSystem>(
   here: &Path,
 ) -> impl Effect<Option<PathBuf>, Never, Dependency> {
@@ -184,7 +184,7 @@ impl WorkingDirectory for LocalFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn root<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, NotFound, Dependency> {
   |files: &mut Dependency| {
     let here = files.current_directory().map_err(NotFound::Nowhere)?;
@@ -193,11 +193,25 @@ pub fn root<Dependency: WorkingDirectory>() -> impl Effect<PathBuf, NotFound, De
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn change_directory<Dependency: WorkingDirectory>(
   at: &Path,
 ) -> impl Effect<(), std::io::Error, Dependency> {
   move |directory: &mut Dependency| directory.change_directory(at)
+}
+
+enum RegularFile {
+  Regular,
+  Other,
+}
+
+impl ::core::convert::From<bool> for RegularFile {
+  fn from(regular: bool) -> Self {
+    match regular {
+      true => Self::Regular,
+      false => Self::Other,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -239,19 +253,5 @@ mod tests {
     let Ok(above) = LocalFiles::run(above(Path::new("/")));
 
     assert_eq!(above, None);
-  }
-}
-
-enum RegularFile {
-  Regular,
-  Other,
-}
-
-impl ::core::convert::From<bool> for RegularFile {
-  fn from(regular: bool) -> Self {
-    match regular {
-      true => Self::Regular,
-      false => Self::Other,
-    }
   }
 }

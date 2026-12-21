@@ -184,7 +184,7 @@ pub fn at(home: &Path) -> Result<PathBuf, Never> {
   Ok(ours.join(FILE_NAME))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn stored<Dependency: Reader>(
   home: &Path,
 ) -> impl Effect<StoredPattern, PatternStoreError, Dependency> {
@@ -269,7 +269,7 @@ impl From<bool> for HashSyntax {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn store<'pattern, Dependency: Writer>(
   home: &'pattern Path,
   hash: &'pattern Hash,
@@ -289,7 +289,7 @@ pub fn store<'pattern, Dependency: Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove<Dependency: Writer>(home: &Path) -> impl Effect<(), PatternStoreError, Dependency> {
   move |files: &mut Dependency| {
     let Ok(path) = at(home);

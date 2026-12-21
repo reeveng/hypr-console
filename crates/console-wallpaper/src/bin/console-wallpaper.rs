@@ -65,7 +65,7 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run_scene<Dependency: Host>() -> impl Effect<ExitCode, Never, Dependency> {
   |host: &mut Dependency| {
     let Ok(wanted) = Wanted::load().run(host.storage());
@@ -102,7 +102,7 @@ impl std::fmt::Display for Untabled {
 
 impl std::error::Error for Untabled {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<Dependency: Host>(going: Going) -> impl Effect<ExitCode, Untabled, Dependency> {
   move |host: &mut Dependency| {
     let table = read_table(host.storage().files())?;
@@ -252,7 +252,7 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
       }
     };
     let pinned_file = match wanted.selection {
-      Selection::Following => PinnedFile::Missing,
+      Selection::Following => PinnedFile::Absent,
       Selection::Still | Selection::Live(_) => {
         let Ok(found) = place::picture(&wanted.picture).run(self.host.storage());
 

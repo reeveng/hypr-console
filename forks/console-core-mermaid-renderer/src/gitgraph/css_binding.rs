@@ -123,9 +123,6 @@ impl GitGraphCssBinding {
         }
     }
 
-    /// Resolves the gradient start using the same raw/typed fallback order for defs and CSS.
-    ///
-    /// An authored empty string is a value and must therefore remain distinct from absence.
     #[must_use]
     pub(crate) fn gradient_start<'a>(&'a self, typed_primary_border: Option<&'a str>) -> &'a str {
         self.gradient_start
@@ -134,10 +131,6 @@ impl GitGraphCssBinding {
             .unwrap_or(&self.primary_border)
     }
 
-    /// Resolves the gradient stop after the start has already been selected.
-    ///
-    /// The explicit stop and secondary border preserve their raw CSS spelling, including an
-    /// authored empty string; only an absent value falls back to the selected start.
     #[must_use]
     pub(crate) fn gradient_stop<'a>(&'a self, start: &'a str) -> &'a str {
         self.gradient_stop

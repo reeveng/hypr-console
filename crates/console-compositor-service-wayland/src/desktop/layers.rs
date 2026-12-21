@@ -145,10 +145,21 @@ impl Desktop {
       Attachment::Detach => Commit::Detach,
       Attachment::Buffer(_) => Commit::Buffer,
     };
-    self.arrangement = Arrangement::Pending;
+    let Ok(previous) = layer.settings();
+    let committed = layer.commit(commit);
+    let Ok(current) = layer.settings();
+    let Ok(backing) = self.surfaces.get(&surface.id());
+    let mapped = backing.and_then(|slot| slot.frame.as_ref());
 
-    match layer.commit(commit) {
-      Ok(layer_shell::Content::Keep) => {}
+    match (mapped, commit, Equality::from(previous == current)) {
+      (Some(_), Commit::Empty | Commit::Buffer, Equality::Equal) => {}
+      (None, _, _) | (_, Commit::Detach, _) | (_, _, Equality::Unequal) => {
+        self.arrangement = Arrangement::Pending;
+      }
+    }
+
+    match committed {
+      Ok(layer_shell::Content::Retain) => {}
       Ok(layer_shell::Content::Unmap) => {
         let id = surface.id();
         let Ok(found) = self.surface_mut(&id);

@@ -14,12 +14,9 @@ trait Get<'a> {
 
 impl<'a> Get<'a> for Result<Option<Index2<'a>>, ReadError> {
   fn get(self, nth: u64) -> Result<&'a [u8], ReadError> {
-    {
-      let maybe_index = self?;
-      maybe_index
-    }
-    .ok_or(ReadError::NullOffset)
-    .and_then(|index| index.get(nth).map_err(|_| ReadError::OutOfBounds))
+    { self? }
+      .ok_or(ReadError::NullOffset)
+      .and_then(|index| index.get(nth).map_err(|_| ReadError::OutOfBounds))
   }
 }
 
@@ -170,7 +167,7 @@ pub struct VarcGlyph<'a> {
 }
 
 impl<'a> VarcGlyph<'a> {
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -836,6 +833,20 @@ impl<'a> MultiItemVariationData<'a> {
   }
 }
 
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use console_core_font_types::GlyphId16;
@@ -1168,16 +1179,8 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     assert_eq!(table.axis_indices_count(), ::core::result::Result::Ok(2));
-    assert_eq!(
-      vec![2, 3, 4, 5, 6],
-      match table.axis_indices(1) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .iter()
-      .collect::<Vec<_>>()
-    );
+    let sample = table.axis_indices(1)?;
+    assert_eq!(vec![2, 3, 4, 5, 6], sample.iter().collect::<Vec<_>>());
     ::core::result::Result::Ok(())
   }
 
@@ -1457,15 +1460,8 @@ mod tests {
     let bytes = font_with_empty_axis_indices()?;
     let font = FontRef::new(&bytes)?;
     let table = font.varc()?;
-    assert_eq!(
-      match table.axis_indices(0) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .count_or_compute(),
-      0
-    );
+    let sample = table.axis_indices(0)?;
+    assert_eq!(sample.count_or_compute(), 0);
 
     let mut bytes_2 = Vec::new();
     bytes_2.extend_from_slice(
@@ -1500,15 +1496,8 @@ mod tests {
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
-    assert_eq!(
-      match table.axis_indices(1) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .count_or_compute(),
-      5
-    );
+    let sample = table.axis_indices(1)?;
+    assert_eq!(sample.count_or_compute(), 5);
 
     let mut bytes = Vec::new();
     bytes.extend_from_slice(
@@ -1836,15 +1825,8 @@ mod tests {
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
-    assert_eq!(
-      match table.axis_indices(1) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .count_or_compute(),
-      5
-    );
+    let sample = table.axis_indices(1)?;
+    assert_eq!(sample.count_or_compute(), 5);
 
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::HAVE_AXES.bits();
@@ -2046,13 +2028,9 @@ mod tests {
       )?;
       let mut out = [0.0f32; 5];
       crate::test_support::fixture_value(
-        {
-          let axis_coordinates =
-            crate::test_support::fixture_value(component.axis_values(), "fixture value")?;
-          axis_coordinates
-        }
-        .fetcher()
-        .add_to_f32_scaled(&mut out, 1.0),
+        { crate::test_support::fixture_value(component.axis_values(), "fixture value")? }
+          .fetcher()
+          .add_to_f32_scaled(&mut out, 1.0),
         "fixture value",
       )?;
       assert_eq!(out, expected);
@@ -2455,40 +2433,24 @@ mod tests {
     assert_eq!(
       vec![-1, 33, 0, 0, 0, 0],
       {
-        let delta_set = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           {
-            let variation_data_record = crate::test_support::fixture_value(
+            crate::test_support::fixture_value(
               ({
                 let Ok(explicit_value) = varstore.variation_data();
                 explicit_value
               })
               .get(0),
               "fixture value",
-            )?;
-            variation_data_record
+            )?
           }
           .delta_set(5),
           "fixture value",
-        )?;
-        delta_set
+        )?
       }
       .iter()
       .collect::<Vec<_>>()
     );
     Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

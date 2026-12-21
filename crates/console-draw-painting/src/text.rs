@@ -17,6 +17,7 @@ use std::marker::PhantomData;
 
 use console_core_path_rasterizer::{
   Color, ColorU8, FilterQuality, FloatRectangle, Pixmap, PixmapPaint, Transform,
+  over_premultiplied,
 };
 
 use crate::raster::Canvas;
@@ -159,7 +160,7 @@ fn paint_slot(words: &Text) -> Result<u16, Never> {
 pub struct FontCatalog(FontSystem);
 
 impl FontCatalog {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn discover<Dependency: FontEnvironment>(
     prepare: impl FnOnce(),
   ) -> impl Effect<Self, Never, Dependency> {
@@ -170,7 +171,7 @@ impl FontCatalog {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn discover_with<Prepared, Dependency: FontEnvironment>(
     prepare: impl FnOnce() -> Prepared,
   ) -> impl Effect<(Self, Prepared), Never, Dependency> {
@@ -211,7 +212,7 @@ impl FontCatalog {
       reason = "drawing threads hand off their fonts between text operations, outside the current thread's cache borrow"
     )
   )]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn for_another_draw_thread<Dependency: FontEnvironment>()
   -> impl Effect<Self, Never, Dependency> {
     |environment: &mut Dependency| {
@@ -238,13 +239,8 @@ impl FontCatalog {
 }
 
 enum GlyphRaster {
-  Mask {
-    coverage: Vec<u8>,
-    size: Size<u32>,
-  },
-  Color {
-    surface: Pixmap,
-  },
+  Mask { coverage: Vec<u8>, size: Size<u32> },
+  Color { surface: Pixmap },
 }
 
 struct Glyph {
@@ -311,11 +307,7 @@ impl<Key: Eq + Hash, Value: Default> Recent<Key, Value> {
 
     let value = match self.previous.remove(&key) {
       Some(value) => value,
-      None => {
-        let generated = generate(context)?;
-
-        generated
-      }
+      None => generate(context)?,
     };
     let Ok(bytes) = cost(&value);
 
@@ -412,22 +404,23 @@ fn build_layout(
     style,
     ..Query::default()
   });
-  let face_2 = match {
+  let face_2 = {
     let Ok(explicit_value) = face;
-    explicit_value
-  } {
-    Some(id) => {
-      let Ok(font_2) = system.fonts.get_font(id, weight_2);
 
-      font_2
+    match explicit_value {
+      Some(id) => {
+        let Ok(font_2) = system.fonts.get_font(id, weight_2);
+
+        font_2
+      }
+      None => None,
     }
-    None => None,
   };
   let line_height = match face_2 {
     Some(face_3) => {
       let Ok(metrics) = face_3.metrics();
 
-      height_2 * (metrics.ascent - metrics.descent + metrics.leading)
+      height_2 * (metrics.ascent.0 - metrics.descent.0 + metrics.leading.0)
         / f32::from(metrics.units_per_em.max(1))
     }
     None => height_2 * 1.4,
@@ -805,12 +798,18 @@ fn device_clip_bounds(
 
 fn div_255(value: u16) -> Result<u8, Never> {
   let rounded = value.saturating_add(128);
-  let shifted = rounded.saturating_add(rounded.wrapping_shr(8)).wrapping_shr(8);
+  let shifted = rounded
+    .saturating_add(rounded.wrapping_shr(8))
+    .wrapping_shr(8);
 
   fitted::<u16, u8>(shifted)
 }
 
-fn blend_mask_pixel(destination: &mut [u8; 4], alpha: u8, opaque_tint: [u8; 4]) -> Result<(), Never> {
+fn blend_mask_pixel(
+  destination: &mut [u8; 4],
+  alpha: u8,
+  opaque_tint: [u8; 4],
+) -> Result<(), Never> {
   match alpha {
     0 => {}
     255 => *destination = opaque_tint,
@@ -822,25 +821,6 @@ fn blend_mask_pixel(destination: &mut [u8; 4], alpha: u8, opaque_tint: [u8; 4]) 
         let Ok(s) = div_255(u16::from(src).saturating_mul(a));
         let Ok(d) = div_255(u16::from(*dst).saturating_mul(uncovered));
         *dst = s.saturating_add(d);
-      }
-    }
-  }
-
-  Ok(())
-}
-
-fn over_premultiplied(destination: &mut [u8; 4], source: [u8; 4]) -> Result<(), Never> {
-  match source {
-    [0, 0, 0, 0] => {}
-    [_, _, _, 255] => *destination = source,
-    [_, _, _, alpha] => {
-      let uncovered = 255_u16.saturating_sub(u16::from(alpha));
-
-      for (dst, src) in destination.iter_mut().zip(source) {
-        let product = u16::from(*dst).saturating_mul(uncovered).saturating_add(128);
-        let blended = product.saturating_add(product.wrapping_shr(8)).wrapping_shr(8);
-        let Ok(channel) = fitted::<u16, u8>(u16::from(src).saturating_add(blended));
-        *dst = channel;
       }
     }
   }
@@ -1382,6 +1362,20 @@ fn raster_image(
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1412,12 +1406,36 @@ mod tests {
       let Ok(_entry) = fetch_value(&mut cache, CacheProbe { key, fallback: key });
     }
 
-    let Ok(reused) = fetch_value(&mut cache, CacheProbe { key: 1, fallback: 100 });
+    let Ok(reused) = fetch_value(
+      &mut cache,
+      CacheProbe {
+        key: 1,
+        fallback: 100,
+      },
+    );
     assert_eq!(reused, 1);
-    let Ok(_entry) = fetch_value(&mut cache, CacheProbe { key: 4, fallback: 4 });
-    let Ok(expired) = fetch_value(&mut cache, CacheProbe { key: 2, fallback: 200 });
+    let Ok(_entry) = fetch_value(
+      &mut cache,
+      CacheProbe {
+        key: 4,
+        fallback: 4,
+      },
+    );
+    let Ok(expired) = fetch_value(
+      &mut cache,
+      CacheProbe {
+        key: 2,
+        fallback: 200,
+      },
+    );
     assert_eq!(expired, 200);
-    let Ok(reused_again) = fetch_value(&mut cache, CacheProbe { key: 1, fallback: 100 });
+    let Ok(reused_again) = fetch_value(
+      &mut cache,
+      CacheProbe {
+        key: 1,
+        fallback: 100,
+      },
+    );
     assert_eq!(reused_again, 1);
   }
 
@@ -1606,20 +1624,6 @@ mod tests {
         Some(&sample) => sample,
         None => 0,
       })
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

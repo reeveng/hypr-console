@@ -3,7 +3,6 @@ pub(crate) use merman_model::families::state::{
 };
 use merman_model::families::state::{StateDocumentBuilder, StateDocumentError};
 
-/// Mutable grammar/DB construction; only a validated completed tree crosses into model data.
 #[derive(Debug, Default)]
 pub(crate) struct StateDocumentScratch {
     builder: StateDocumentBuilder,

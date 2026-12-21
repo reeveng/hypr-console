@@ -1,3 +1,7 @@
+use crate::explicit_answers::{Alternatives, Requirements, UpperBound};
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use core::ops::RangeInclusive;
 
 use console_core_font_reading::tables::glyf::PointCoord;
@@ -11,32 +15,41 @@ use console_core_font_reading::{
 
 use super::PHANTOM_POINT_COUNT;
 
-/// Compute a set of deltas for the component offsets of a composite glyph.
-///
-/// Interpolation is meaningless for component offsets so this is a
-/// specialized function that skips the expensive bits.
+#[doc = " Compute a set of deltas for the component offsets of a composite glyph."]
+#[doc = ""]
+#[doc = " Interpolation is meaningless for component offsets so this is a"]
+#[doc = " specialized function that skips the expensive bits."]
 pub(super) fn composite_glyph<D: PointCoord>(
   gvar: &Gvar,
   glyph_id: GlyphId,
   coords: &[F2Dot14],
   deltas: &mut [Point<D>],
 ) -> Result<(), ReadError> {
-  compute_deltas_for_glyph(gvar, glyph_id, coords, deltas, |scalar, tuple, deltas| {
-    for tuple_delta in tuple.deltas() {
-      let ix = ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped_index(tuple_delta.position);
-        migrated_value
-      });
-      match deltas.get_mut(ix) {
-        Some(delta) => {
-          *delta += tuple_delta.apply_scalar(scalar);
+  compute_deltas_for_glyph(
+    gvar,
+    glyph_id,
+    coords,
+    deltas,
+    &mut (),
+    |(), scalar, tuple, deltas_2| {
+      for tuple_delta in tuple.deltas() {
+        let ix = {
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(tuple_delta.position);
+          migrated_value
+        };
+
+        match deltas_2.font_record_mut(ix) {
+          Ok(delta) => {
+            *delta += tuple_delta.apply_scalar(scalar);
+          }
+          Err(_out_of_bounds) => continue,
         }
-        None => {}
       }
-    }
-    Ok(())
-  })?;
+
+      Ok(())
+    },
+  )?;
   Ok(())
 }
 
@@ -46,11 +59,11 @@ pub(super) struct SimpleGlyph<'a, C: PointCoord> {
   pub contours: &'a [u16],
 }
 
-/// Compute a set of deltas for the points in a simple glyph.
-///
-/// This function will use interpolation to infer missing deltas for tuples
-/// that contain sparse sets. The `iup_buffer` buffer is temporary storage
-/// used for this and the length must be >= glyph.points.len().
+#[doc = " Compute a set of deltas for the points in a simple glyph."]
+#[doc = ""]
+#[doc = " This function will use interpolation to infer missing deltas for tuples"]
+#[doc = " that contain sparse sets. The `iup_buffer` buffer is temporary storage"]
+#[doc = " used for this and the length must be >= glyph.points.len()."]
 pub(super) fn simple_glyph<C, D>(
   gvar: &Gvar,
   glyph_id: GlyphId,
@@ -64,53 +77,79 @@ where
   D: PointCoord,
   D: From<C>,
 {
-  match iup_buffer.len() < glyph.points.len() || glyph.points.len() < PHANTOM_POINT_COUNT {
-    true => {
-      return Err(ReadError::InvalidArrayLen);
-    }
-    false => {}
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(iup_buffer.len());
+
+  match Alternatives::from(
+    fixed_index < {
+      let Ok(length) = console_core_number_conversion::fixed_index(glyph.points.len());
+      length
+    } || {
+      let Ok(length) = console_core_number_conversion::fixed_index(glyph.points.len());
+      length
+    } < PHANTOM_POINT_COUNT,
+  ) {
+    Alternatives::Any => return Err(ReadError::InvalidArrayLen),
+    Alternatives::None => {}
   }
-  match gvar.glyph_variation_data(glyph_id).is_err() {
-    true => {
-      return Ok(());
-    }
-    false => {}
+
+  match gvar.glyph_variation_data(glyph_id) {
+    Err(_invalid_variation_data) => return Ok(()),
+    Ok(_) => {}
   };
+
   let SimpleGlyph {
     points,
     flags,
     contours,
   } = glyph;
-  compute_deltas_for_glyph(gvar, glyph_id, coords, deltas, |scalar, tuple, deltas| {
-    for ((flag, point), iup_point) in flags.iter_mut().zip(points).zip(&mut iup_buffer[..]) {
-      *iup_point = ({
-        let Ok(value) = point.map(D::from);
-        value
-      });
-      flag.clear_marker(PointMarker::HAS_DELTA);
-    }
-    tuple.accumulate_sparse_deltas(iup_buffer, flags, scalar)?;
-    interpolate_deltas(points, flags, contours, &mut iup_buffer[..])
-      .ok_or(ReadError::OutOfBounds)?;
-    for ((delta, point), iup_point) in deltas.iter_mut().zip(points).zip(iup_buffer.iter()) {
-      *delta += *iup_point
-        - ({
+  compute_deltas_for_glyph(
+    gvar,
+    glyph_id,
+    coords,
+    deltas,
+    &mut (flags, iup_buffer),
+    |(flags_2, iup_buffer_2), scalar, tuple, deltas_2| {
+      for ((flag, point), iup_point) in
+        flags_2.iter_mut().zip(points).zip(iup_buffer_2.iter_mut())
+      {
+        *iup_point = {
           let Ok(value) = point.map(D::from);
           value
-        });
-    }
-    Ok(())
-  })?;
+        };
+        flag.clear_marker(PointMarker::HAS_DELTA);
+      }
+
+      tuple.accumulate_sparse_deltas(iup_buffer_2, flags_2, scalar)?;
+      ({
+        let Ok(explicit_value) = interpolate_deltas(points, flags_2, contours, iup_buffer_2);
+        explicit_value
+      })
+      .ok_or(ReadError::OutOfBounds)?;
+
+      for ((delta, point), iup_point) in deltas_2.iter_mut().zip(points).zip(iup_buffer_2.iter())
+      {
+        *delta += *iup_point
+          - ({
+            let Ok(value) = point.map(D::from);
+            value
+          });
+      }
+
+      Ok(())
+    },
+  )?;
   Ok(())
 }
 
-/// The common parts of simple and complex glyph processing
-fn compute_deltas_for_glyph<C, D>(
+#[doc = " The common parts of simple and complex glyph processing"]
+fn compute_deltas_for_glyph<C, D, T>(
   gvar: &Gvar,
   glyph_id: GlyphId,
   coords: &[F2Dot14],
   deltas: &mut [Point<D>],
+  state: &mut T,
   mut apply_tuple_missing_deltas_fn: impl FnMut(
+    &mut T,
     Fixed,
     TupleVariation<GlyphDelta>,
     &mut [Point<D>],
@@ -124,105 +163,145 @@ where
   for delta in deltas.iter_mut() {
     *delta = Default::default();
   }
-  let Ok(Some(var_data)) = gvar.glyph_variation_data(glyph_id) else {
-    return Ok(());
+
+  let var_data = match gvar.glyph_variation_data(glyph_id) {
+    Ok(Some(data)) => data,
+    Ok(None) => return Ok(()),
+    Err(_unreadable_glyph_variations) => return Ok(()),
   };
+
   for (tuple, scalar) in var_data.active_tuples_at(coords) {
-    match tuple.has_deltas_for_all_points() {
-      true => {
+    match crate::explicit_answers::Flag::from(tuple.has_deltas_for_all_points()) {
+      crate::explicit_answers::Flag::Set => {
         tuple.accumulate_dense_deltas(deltas, scalar)?;
       }
-      false => {
-        apply_tuple_missing_deltas_fn(scalar, tuple, deltas)?;
+      crate::explicit_answers::Flag::Clear => {
+        apply_tuple_missing_deltas_fn(state, scalar, tuple, deltas)?;
       }
     }
   }
+
   Ok(())
 }
 
-/// Interpolate points without delta values, similar to the IUP hinting
-/// instruction.
-///
-/// Modeled after the FreeType implementation:
-/// <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3881>
+#[doc = " Interpolate points without delta values, similar to the IUP hinting"]
+#[doc = " instruction."]
+#[doc = ""]
+#[doc = " Modeled after the FreeType implementation:"]
+#[doc = " <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3881>"]
 fn interpolate_deltas<C, D>(
   points: &[Point<C>],
   flags: &[PointFlags],
   contours: &[u16],
   out_points: &mut [Point<D>],
-) -> Option<()>
+) -> core::result::Result<Option<()>, Never>
 where
   C: PointCoord,
   D: PointCoord,
   D: From<C>,
 {
   let mut jiggler = Jiggler { points, out_points };
-  let mut point_ix = 0usize;
+  let mut point_ix = 0u64;
+
   for &end_point_ix in contours {
-    let end_point_ix = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(end_point_ix);
-      migrated_value
-    });
+    let Ok(end_point_ix_2) = console_core_number_conversion::wrapped::<_, u64>(end_point_ix);
     let first_point_ix = point_ix;
 
-    while point_ix <= end_point_ix
-      && matches!(
-        flags.get(point_ix)?.marker_presence(PointMarker::HAS_DELTA),
+    let point_ix_steps = point_ix..=end_point_ix_2;
+
+    'over__point_ix_step_2: for _point_ix_step in point_ix_steps {
+      match Requirements::from(matches!(
+        (match flags.get(match console_core_number_conversion::index(point_ix) {
+          Ok(position) => position,
+        }) {
+          Some(value) => value,
+          None => return Ok(None),
+        })
+        .marker_presence(PointMarker::HAS_DELTA),
         console_core_font_reading::Presence::Absent
-      )
-    {
-      point_ix += 1;
+      )) {
+        Requirements::Met => {}
+        Requirements::Unmet => break 'over__point_ix_step_2,
+      }
+
+      point_ix = point_ix.wrapping_add(1);
     }
 
-    match point_ix > end_point_ix {
-      true => {
-        continue;
-      }
-      false => {}
+    match UpperBound::from(point_ix > end_point_ix_2) {
+      UpperBound::Above => continue,
+      UpperBound::NotAbove => {}
     }
+
     let first_delta_ix = point_ix;
     let mut cur_delta_ix = point_ix;
-    point_ix += 1;
+    point_ix = point_ix.wrapping_add(1);
 
-    while point_ix <= end_point_ix {
-      match flags.get(point_ix)?.marker_presence(PointMarker::HAS_DELTA) {
+    let point_ix_steps_2 = point_ix..=end_point_ix_2;
+
+    'over__point_ix_step_2: for _point_ix_step in point_ix_steps_2 {
+      match Requirements::from(point_ix <= end_point_ix_2) {
+        Requirements::Met => {}
+        Requirements::Unmet => break 'over__point_ix_step_2,
+      }
+
+      let checked_value = match flags.font_record(point_ix) {
+        Ok(explicit_value) => explicit_value,
+        Err(_out_of_bounds) => return Ok(None),
+      };
+
+      match checked_value.marker_presence(PointMarker::HAS_DELTA) {
         console_core_font_reading::Presence::Present => {
-          jiggler.interpolate(
-            cur_delta_ix + 1..=point_ix - 1,
+          (match jiggler.interpolate(
+            cur_delta_ix.wrapping_add(1)..=point_ix.wrapping_sub(1),
             RefPoints(cur_delta_ix, point_ix),
-          )?;
+          ) {
+            Ok(Some(explicit_value)) => explicit_value,
+            Ok(None) => return Ok(None),
+          });
           cur_delta_ix = point_ix;
         }
         console_core_font_reading::Presence::Absent => {}
       }
-      point_ix += 1;
+
+      point_ix = point_ix.wrapping_add(1);
     }
 
-    match cur_delta_ix == first_delta_ix {
-      true => {
-        jiggler.shift(first_point_ix..=end_point_ix, cur_delta_ix)?;
+    match console_core_computer_concepts::Equality::from(cur_delta_ix == first_delta_ix) {
+      console_core_computer_concepts::Equality::Equal => {
+        (match jiggler.shift(first_point_ix..=end_point_ix_2, cur_delta_ix) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        });
       }
-      false => {
-        jiggler.interpolate(
-          cur_delta_ix + 1..=end_point_ix,
+      console_core_computer_concepts::Equality::Unequal => {
+        (match jiggler.interpolate(
+          cur_delta_ix.wrapping_add(1)..=end_point_ix_2,
           RefPoints(cur_delta_ix, first_delta_ix),
-        )?;
-        match first_delta_ix > 0 {
-          true => {
-            jiggler.interpolate(
-              first_point_ix..=first_delta_ix - 1,
-              RefPoints(cur_delta_ix, first_delta_ix),
-            )?;
-          }
-          false => {}
+        ) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        });
+
+        match UpperBound::from((first_delta_ix) > 0) {
+          UpperBound::NotAbove => continue,
+          UpperBound::Above => {}
         }
+
+        (match jiggler.interpolate(
+          first_point_ix..=u64::wrapping_sub(first_delta_ix, 1),
+          RefPoints(cur_delta_ix, first_delta_ix),
+        ) {
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
+        });
       }
     }
   }
-  Some(())
+
+  Ok(Some(()))
 }
 
-struct RefPoints(usize, usize);
+struct RefPoints(u64, u64);
 
 struct Jiggler<'a, C, D>
 where
@@ -240,89 +319,183 @@ where
   D: PointCoord,
   D: From<C>,
 {
-  /// Shift the coordinates of all points in the specified range using the
-  /// difference given by the point at `ref_ix`.
-  ///
-  /// Modeled after the FreeType implementation: <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3776>
-  fn shift(&mut self, range: RangeInclusive<usize>, ref_ix: usize) -> Option<()> {
-    let ref_in = (self.points.get(ref_ix))?.map(D::from);
-    let ref_out = (self.out_points.get(ref_ix))?;
+  #[doc = " Shift the coordinates of all points in the specified range using the"]
+  #[doc = " difference given by the point at `ref_ix`."]
+  #[doc = ""]
+  #[doc = " Modeled after the FreeType implementation: <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3776>"]
+  fn shift(
+    &mut self,
+    range: RangeInclusive<u64>,
+    ref_ix: u64,
+  ) -> core::result::Result<Option<()>, Never> {
+    let checked_value = match self.points.font_record(ref_ix) {
+      Ok(explicit_value) => explicit_value,
+      Err(_out_of_bounds) => return Ok(None),
+    };
+    let ref_in = checked_value.map(D::from);
+    let ref_out = match self.out_points.font_record(ref_ix) {
+      Ok(explicit_value) => explicit_value,
+      Err(_out_of_bounds) => return Ok(None),
+    };
     let delta = *ref_out
       - ({
         let Ok(value) = ref_in;
         value
       });
-    match delta.x == D::zeroed() && delta.y == D::zeroed() {
-      true => {
-        return Some(());
+
+    match Requirements::from(delta.x == D::zeroed() && delta.y == D::zeroed()) {
+      Requirements::Met => {
+        return Ok(Some(()));
       }
-      false => {}
+      Requirements::Unmet => {}
     }
 
-    for out_point in self.out_points.get_mut(*range.start()..ref_ix)? {
+    let Ok(indices) = console_core_number_conversion::indices(*range.start()..ref_ix);
+
+    for out_point in match self.out_points.get_mut(indices) {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    } {
       *out_point += delta;
     }
-    for out_point in self.out_points.get_mut(ref_ix + 1..=*range.end())? {
+
+    let Ok(indices_inclusive) =
+      console_core_number_conversion::indices_inclusive(ref_ix.wrapping_add(1)..=*range.end());
+
+    for out_point in match self.out_points.get_mut(indices_inclusive) {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    } {
       *out_point += delta;
     }
-    Some(())
+
+    Ok(Some(()))
   }
 
-  /// Interpolate the coordinates of all points in the specified range using
-  /// `ref1_ix` and `ref2_ix` as the reference point indices.
-  ///
-  /// Modeled after the FreeType implementation: <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3813>
-  ///
-  /// For details on the algorithm, see: <https://learn.microsoft.com/en-us/typography/opentype/spec/gvar#inferred-deltas-for-un-referenced-point-numbers>
-  fn interpolate(&mut self, range: RangeInclusive<usize>, ref_points: RefPoints) -> Option<()> {
-    match range.is_empty() {
-      true => {
-        return Some(());
+  #[doc = " Interpolate the coordinates of all points in the specified range using"]
+  #[doc = " `ref1_ix` and `ref2_ix` as the reference point indices."]
+  #[doc = ""]
+  #[doc = " Modeled after the FreeType implementation: <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3813>"]
+  #[doc = ""]
+  #[doc = " For details on the algorithm, see: <https://learn.microsoft.com/en-us/typography/opentype/spec/gvar#inferred-deltas-for-un-referenced-point-numbers>"]
+  fn interpolate(
+    &mut self,
+    range: RangeInclusive<u64>,
+    ref_points: RefPoints,
+  ) -> core::result::Result<Option<()>, Never> {
+    match crate::explicit_answers::Emptiness::from(range.is_empty()) {
+      crate::explicit_answers::Emptiness::Empty => return Ok(Some(())),
+      crate::explicit_answers::Emptiness::NonEmpty => {}
+    }
+
+    match self.interpolate_range(range, ref_points) {
+      Ok(()) => {}
+      Err(_out_of_bounds) => return Ok(None),
+    }
+
+    Ok(Some(()))
+  }
+}
+
+struct AxisInterpolation<D> {
+  low: D,
+  high: D,
+  base: D,
+  lower_delta: D,
+  upper_delta: D,
+  scale: D,
+}
+
+impl<D: PointCoord> AxisInterpolation<D> {
+  fn between<C: PointCoord>(mut first: (C, D), mut last: (C, D)) -> Result<Option<Self>, Never>
+  where
+    D: From<C>,
+  {
+    match UpperBound::from(first.0 > last.0) {
+      UpperBound::Above => core::mem::swap(&mut first, &mut last),
+      UpperBound::NotAbove => {}
+    }
+
+    let low = D::from(first.0);
+    let high = D::from(last.0);
+    let base = first.1;
+    let scale = match console_core_computer_concepts::Equality::from(low == high) {
+      console_core_computer_concepts::Equality::Equal => {
+        match console_core_computer_concepts::Equality::from(base == last.1) {
+          console_core_computer_concepts::Equality::Unequal => return Ok(None),
+          console_core_computer_concepts::Equality::Equal => D::zeroed(),
+        }
       }
-      false => {}
+      console_core_computer_concepts::Equality::Unequal => (last.1 - base) / (high - low),
+    };
+    Ok(Some(Self {
+      low,
+      high,
+      base,
+      lower_delta: base - low,
+      upper_delta: last.1 - high,
+      scale,
+    }))
+  }
+
+  fn apply(&self, input: D) -> Result<D, Never> {
+    match crate::explicit_answers::Maximum::from(input <= self.low) {
+      crate::explicit_answers::Maximum::Within => return Ok(input + self.lower_delta),
+      crate::explicit_answers::Maximum::Outside => {}
     }
 
-    macro_rules! interp_coord {
-      ($coord:ident) => {
-        let RefPoints(mut ref1_ix, mut ref2_ix) = ref_points;
-        if self.points.get(ref1_ix)?.$coord > self.points.get(ref2_ix)?.$coord {
-          core::mem::swap(&mut ref1_ix, &mut ref2_ix);
+    Ok(
+      match crate::explicit_answers::Minimum::from(input >= self.high) {
+        crate::explicit_answers::Minimum::Reached => input + self.upper_delta,
+        crate::explicit_answers::Minimum::NotReached => {
+          self.base + (input - self.low) * self.scale
         }
-        let in1 = D::from(self.points.get(ref1_ix)?.$coord);
-        let in2 = D::from(self.points.get(ref2_ix)?.$coord);
-        let out1 = self.out_points.get(ref1_ix)?.$coord;
-        let out2 = self.out_points.get(ref2_ix)?.$coord;
+      },
+    )
+  }
+}
 
-        if in1 != in2 || out1 == out2 {
-          let scale = if in1 != in2 {
-            (out2 - out1) / (in2 - in1)
-          } else {
-            D::zeroed()
-          };
-          let d1 = out1 - in1;
-          let d2 = out2 - in2;
-          for (point, out_point) in self
-            .points
-            .get(range.clone())?
-            .iter()
-            .zip(self.out_points.get_mut(range.clone())?)
-          {
-            let mut out = D::from(point.$coord);
-            if out <= in1 {
-              out += d1;
-            } else if out >= in2 {
-              out += d2;
-            } else {
-              out = out1 + (out - in1) * scale;
-            }
-            out_point.$coord = out;
-          }
+impl<C: PointCoord, D: PointCoord + From<C>> Jiggler<'_, C, D> {
+  fn interpolate_range(
+    &mut self,
+    range: RangeInclusive<u64>,
+    RefPoints(first, last): RefPoints,
+  ) -> Result<(), ReadError> {
+    let a = self.points.font_record(first)?;
+    let b = self.points.font_record(last)?;
+    let start = self.out_points.font_record(first)?;
+    let end = self.out_points.font_record(last)?;
+    let Ok(x) = AxisInterpolation::between((a.x, start.x), (b.x, end.x));
+    let Ok(y) = AxisInterpolation::between((a.y, start.y), (b.y, end.y));
+    let Ok(indices) = console_core_number_conversion::indices_inclusive(range);
+    let inputs = self
+      .points
+      .get(indices.clone())
+      .ok_or(ReadError::OutOfBounds)?;
+    let outputs = self
+      .out_points
+      .get_mut(indices)
+      .ok_or(ReadError::OutOfBounds)?;
+
+    for (point, out) in inputs.iter().zip(outputs) {
+      match &x {
+        Some(axis) => {
+          let Ok(value) = axis.apply(D::from(point.x));
+          out.x = value;
         }
-      };
+        None => {}
+      }
+
+      match &y {
+        Some(axis) => {
+          let Ok(value) = axis.apply(D::from(point.y));
+          out.y = value;
+        }
+        None => {}
+      }
     }
-    interp_coord!(x);
-    interp_coord!(y);
-    Some(())
+
+    Ok(())
   }
 }
 
@@ -330,22 +503,24 @@ where
 mod tests {
   use super::*;
 
-  fn make_points(tuples: &[(i32, i32)]) -> Vec<Point<i32>> {
-    tuples
-      .iter()
-      .map(|&(x, y)| {
-        ({
+  #[must_use]
+  fn make_points(tuples: &[(i32, i32)]) -> core::result::Result<Vec<Point<i32>>, Never> {
+    Ok(
+      tuples
+        .iter()
+        .map(|&(x, y)| {
           let Ok(value) = Point::new(x, y);
           value
         })
-      })
-      .collect()
+        .collect(),
+    )
   }
 
+  #[must_use]
   fn make_working_points_and_flags(
     points: &[Point<i32>],
     deltas: &[Point<i32>],
-  ) -> (Vec<Point<Fixed>>, Vec<PointFlags>) {
+  ) -> core::result::Result<(Vec<Point<Fixed>>, Vec<PointFlags>), Never> {
     let working_points = points
       .iter()
       .zip(deltas)
@@ -369,25 +544,43 @@ mod tests {
       .iter()
       .map(|delta| {
         let mut flags = PointFlags::default();
-        match delta.x != 0 || delta.y != 0 {
-          true => {
+
+        match Alternatives::from(delta.x != 0 || delta.y != 0) {
+          Alternatives::Any => {
             flags.set_marker(PointMarker::HAS_DELTA);
           }
-          false => {}
+          Alternatives::None => {}
         }
+
         flags
       })
       .collect();
-    (working_points, flags)
+
+    Ok((working_points, flags))
   }
 
   #[test]
-  fn shift() {
-    let points = make_points(&[(245, 630), (260, 700), (305, 680)]);
+  fn shift() -> ::core::result::Result<(), &'static str> {
+    let Ok(points) = make_points(&[(245, 630), (260, 700), (305, 680)]);
 
-    let deltas = make_points(&[(20, -10), (0, 0), (0, 0)]);
-    let (mut working_points, flags) = make_working_points_and_flags(&points, &deltas);
-    interpolate_deltas(&points, &flags, &[2], &mut working_points).unwrap();
+    let Ok(deltas) = make_points(&[(20, -10), (0, 0), (0, 0)]);
+    let (mut working_points, flags) = {
+      let Ok(explicit_value) = make_working_points_and_flags(&points, &deltas);
+      explicit_value
+    };
+
+    match interpolate_deltas(&points, &flags, &[2], &mut working_points) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return ::core::result::Result::Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+
     let expected = &[
       ({
         let Ok(point) = ({
@@ -424,29 +617,50 @@ mod tests {
       }),
     ];
     assert_eq!(&working_points, expected);
+    ::core::result::Result::Ok(())
   }
 
   #[test]
-  fn interpolate() {
-    let points = make_points(&[(245, 630), (260, 700), (305, 680)]);
-    let deltas = make_points(&[(28, -62), (0, 0), (-42, -57)]);
-    let (mut working_points, flags) = make_working_points_and_flags(&points, &deltas);
-    interpolate_deltas(&points, &flags, &[2], &mut working_points).unwrap();
+  fn interpolate() -> ::core::result::Result<(), &'static str> {
+    let Ok(points) = make_points(&[(245, 630), (260, 700), (305, 680)]);
+    let Ok(deltas) = make_points(&[(28, -62), (0, 0), (-42, -57)]);
+    let (mut working_points, flags) = {
+      let Ok(explicit_value) = make_working_points_and_flags(&points, &deltas);
+      explicit_value
+    };
+
+    match interpolate_deltas(&points, &flags, &[2], &mut working_points) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return ::core::result::Result::Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+
+    let middle = working_points
+      .get(1)
+      .ok_or("missing interpolated middle point")?;
+
     assert_eq!(
-      working_points[1],
+      *middle,
       ({
         let Ok(value) = Point::new(
-          ({
+          {
             let Ok(value) = Fixed::from_f64(260.0 + 10.4999237060547);
             value
-          }),
-          ({
+          },
+          {
             let Ok(value) = Fixed::from_f64(700.0 - 57.0);
             value
-          }),
+          },
         );
         value
       })
     );
+    ::core::result::Result::Ok(())
   }
 }

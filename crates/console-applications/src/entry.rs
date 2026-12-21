@@ -188,7 +188,7 @@ pub fn serialize(application: &Application) -> Result<String, Never> {
   ))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn files<Dependency: DesktopFiles>(
   roots: &[PathBuf],
 ) -> impl Effect<Vec<PathBuf>, Never, Dependency> {
@@ -212,7 +212,7 @@ pub fn files<Dependency: DesktopFiles>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn under<Dependency: DesktopFiles>(
   root: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, Dependency> {

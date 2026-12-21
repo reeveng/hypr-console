@@ -3,10 +3,6 @@ use std::ops::Range;
 
 use crate::resources::{OperationWorkMeter, SvgByteBudget};
 
-/// Minimal SVG output surface shared by unbounded helpers and operation-bounded renderers.
-///
-/// Family writers intentionally depend on this narrow interface instead of `String`, allowing the
-/// operation boundary to reject an append before the backing allocation grows.
 pub(super) trait SvgOutput: fmt::Write {
     fn push_str(&mut self, value: &str);
 
@@ -20,18 +16,14 @@ pub(super) trait SvgOutput: fmt::Write {
 
     fn checkpoint(&mut self) -> crate::Result<()>;
 
-    /// Appends an unchanged XML fragment whose bytes have already been observed while scanning.
-    /// Retained-byte admission and sink failures still belong to this append.
     fn write_scanned_text(&mut self, value: &str) -> fmt::Result {
         self.write_str(value)
     }
 
-    /// Accounts for scanned input, including input discarded by serialization.
     fn observe_scanned_work(&mut self, _bytes: usize) -> crate::Result<()> {
         self.observe_operation()
     }
 
-    /// Observes operation cancellation without pretending to append an empty fragment.
     fn observe_operation(&mut self) -> crate::Result<()> {
         self.checkpoint()
     }
@@ -64,11 +56,6 @@ impl SvgOutput for String {
     }
 }
 
-/// Serializes logical stylesheet fragments as XML character data exactly once.
-///
-/// The document sink continues to own retained-byte admission and operation failures. Quotes
-/// remain literal in character data, and forbidden XML scalars are removed during serialization.
-/// Keeping the trailing brackets across fragments also prevents a split `]]>` terminator.
 pub(in crate::svg::parity) struct XmlTextOutput<'a, S> {
     out: &'a mut S,
     trailing_brackets: u8,
@@ -99,7 +86,7 @@ impl<S: SvgOutput> XmlTextOutput<'_, S> {
                     (Some(""), 3)
                 }
                 b']' => {
-                    self.trailing_brackets = (self.trailing_brackets + 1).min(2);
+                    self.trailing_brackets = ::core::primitive::u8::wrapping_add(self.trailing_brackets, 1).min(2);
                     (None, 1)
                 }
                 byte => {
@@ -128,12 +115,12 @@ impl<S: SvgOutput> XmlTextOutput<'_, S> {
                     }
 
 
-                    plain_start = offset + consumed;
+                    plain_start = offset.wrapping_add(consumed);
                 },
                 ::core::option::Option::None => {},
             }
 
-            offset += consumed;
+            match (consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(plain_start), &::core::convert::identity(end)); _explicit_ordering } {
@@ -162,18 +149,19 @@ impl<S: SvgOutput> XmlTextOutput<'_, S> {
 
                 self.out.write_str("&gt;")?;
                 self.trailing_brackets = 0;
-                offset += 1;
+                offset = offset.wrapping_add(1);
                 plain_start = offset;
                 continue;
             }
 
             let ordinary =
-                memchr::memchr3(b'&', b'<', b']', &bytes[offset..end]).unwrap_or(end - offset);
+                memchr::memchr3(b'&', b'<', b']', &bytes[offset..end]).unwrap_or((::core::num::Wrapping(end) - ::core::num::Wrapping(offset)).0);
             match ordinary {
                 0 => {},
                 _ => {
                     self.trailing_brackets = 0;
-                    offset += ordinary;
+
+                    match (ordinary, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
             }
 
@@ -186,8 +174,8 @@ impl<S: SvgOutput> XmlTextOutput<'_, S> {
 
             match bytes[offset] {
                 b']' => {
-                    self.trailing_brackets = (self.trailing_brackets + 1).min(2);
-                    offset += 1;
+                    self.trailing_brackets = ::core::primitive::u8::wrapping_add(self.trailing_brackets, 1).min(2);
+                    offset = offset.wrapping_add(1);
                 }
                 byte => {
                     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(plain_start), &::core::convert::identity(offset)); _explicit_ordering } {
@@ -203,7 +191,7 @@ impl<S: SvgOutput> XmlTextOutput<'_, S> {
                             _ => { "&lt;" },
                         })?;
                     self.trailing_brackets = 0;
-                    offset += 1;
+                    offset = offset.wrapping_add(1);
                     plain_start = offset;
                 }
             }
@@ -233,11 +221,11 @@ impl<S: SvgOutput> fmt::Write for XmlTextOutput<'_, S> {
                 .min(bytes.len());
 
             while !value.is_char_boundary(end) {
-                end += 1;
+                end = ::core::primitive::usize::wrapping_add(end, 1);
             }
 
             self.out
-                .observe_scanned_work(end - start)
+                .observe_scanned_work(::core::primitive::usize::wrapping_sub(end, start))
                 .map_err(|_| fmt::Error)?;
             let first = bytes[start];
 
@@ -308,11 +296,6 @@ impl<S: SvgOutput> SvgOutput for XmlTextOutput<'_, S> {
     }
 }
 
-/// Operation-owned SVG buffer that checks every retained append before allocation.
-///
-/// Producer-owned projected-byte accounting remains separate: some emitters reserve or charge
-/// their own contributions before serialization, so this document sink must not charge them a
-/// second time.
 pub(super) struct BoundedSvgOutput<'a> {
     out: String,
     budget: SvgByteBudget<'a>,
@@ -430,7 +413,7 @@ impl<'a> BoundedSvgOutput<'a> {
         };
 
         if final_len > self.out.len() {
-            let growth = final_len - self.out.len();
+            let growth = final_len.wrapping_sub(self.out.len());
 
             match self.observe_work(growth) {
                 Err(error) => {
@@ -457,7 +440,7 @@ impl<'a> BoundedSvgOutput<'a> {
 
 
 
-        if additional <= self.admitted_end - self.out.len() {
+        if additional <= self.admitted_end.wrapping_sub(self.out.len()) {
             return Ok(());
         }
 

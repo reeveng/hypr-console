@@ -3,9 +3,9 @@ use crate::object::Stream;
 use crate::sync::MutexExt;
 use crate::util::SegmentList;
 use alloc::borrow::Cow;
+use alloc::vec::Vec;
 #[cfg(not(feature = "std"))]
 use alloc::{collections::BTreeMap, rc::Rc};
-use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
 #[cfg(feature = "std")]

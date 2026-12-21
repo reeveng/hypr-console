@@ -103,37 +103,39 @@ pub(crate) fn convert(
         }
       };
 
-      match {
+      {
         let Ok(explicit_value) = viewbox_transform(node, child, &use_state);
-        explicit_value
-      } {
-        Some(ts) => {
-          let Ok(pre_concat) = new_ts.pre_concat(ts);
-          new_ts = pre_concat;
+
+        match explicit_value {
+          Some(ts) => {
+            let Ok(pre_concat) = new_ts.pre_concat(ts);
+            new_ts = pre_concat;
+          }
+          None => {}
         }
-        None => {}
       }
 
-      match {
+      {
         let Ok(explicit_value) = get_clip_rect(node, child, &use_state);
-        explicit_value
-      } {
-        Some(clip_rect) => {
-          let Ok(()) = append_clipped_symbol(
-            node,
-            child,
-            clip_rect,
-            SymbolTransforms {
-              group: orig_ts,
-              viewport: new_ts,
-            },
-            &use_state,
-            cache,
-            parent,
-          );
-          return Ok(());
+
+        match explicit_value {
+          Some(clip_rect) => {
+            let Ok(()) = append_clipped_symbol(
+              node,
+              child,
+              clip_rect,
+              SymbolTransforms {
+                group: orig_ts,
+                viewport: new_ts,
+              },
+              &use_state,
+              cache,
+              parent,
+            );
+            return Ok(());
+          }
+          None => {}
         }
-        None => {}
       }
     }
     Some(_) | None => {}
@@ -235,15 +237,16 @@ pub(crate) fn convert_svg(
   let Ok(pre_translate) = new_ts.pre_translate_by(::console_core_paths::Point { x, y });
   new_ts = pre_translate;
 
-  match {
+  {
     let Ok(explicit_value) = viewbox_transform(node, node, state);
-    explicit_value
-  } {
-    Some(ts) => {
-      let Ok(pre_concat) = new_ts.pre_concat(ts);
-      new_ts = pre_concat;
+
+    match explicit_value {
+      Some(ts) => {
+        let Ok(pre_concat) = new_ts.pre_concat(ts);
+        new_ts = pre_concat;
+      }
+      None => {}
     }
-    None => {}
   }
 
   let mut new_state = state.clone();
@@ -274,36 +277,37 @@ pub(crate) fn convert_svg(
     }
   };
 
-  match {
+  {
     let Ok(explicit_value) = get_clip_rect(node, node, state);
-    explicit_value
-  } {
-    Some(clip_rect) => {
-      let Ok(mut g) = clip_element(node, clip_rect, orig_ts, state, cache);
-      let Ok(pre_concat) = parent.abs_transform.pre_concat(orig_ts);
-      g.abs_transform = pre_concat;
-      let Ok(()) = convert_children(
-        node,
-        new_ts,
-        &new_state,
-        cache,
-        GroupPaintContext::ParentBounds,
-        &mut g,
-      );
-      let Ok(_) = g.calculate_bounding_boxes();
-      parent.children.push(Node::Group(Box::new(g)));
-    }
-    None => {
-      let Ok(pre_concat) = orig_ts.pre_concat(new_ts);
-      orig_ts = pre_concat;
-      let Ok(()) = convert_children(
-        node,
-        orig_ts,
-        &new_state,
-        cache,
-        GroupPaintContext::ParentBounds,
-        parent,
-      );
+
+    match explicit_value {
+      Some(clip_rect) => {
+        let Ok(mut g) = clip_element(node, clip_rect, orig_ts, state, cache);
+        let Ok(pre_concat) = parent.abs_transform.pre_concat(orig_ts);
+        g.abs_transform = pre_concat;
+        let Ok(()) = convert_children(
+          node,
+          new_ts,
+          &new_state,
+          cache,
+          GroupPaintContext::ParentBounds,
+          &mut g,
+        );
+        let Ok(_) = g.calculate_bounding_boxes();
+        parent.children.push(Node::Group(Box::new(g)));
+      }
+      None => {
+        let Ok(pre_concat) = orig_ts.pre_concat(new_ts);
+        orig_ts = pre_concat;
+        let Ok(()) = convert_children(
+          node,
+          orig_ts,
+          &new_state,
+          cache,
+          GroupPaintContext::ParentBounds,
+          parent,
+        );
+      }
     }
   }
 
@@ -569,12 +573,13 @@ fn viewbox_transform(
     Equality::Unequal => {}
   }
 
-  let size = match {
+  let size = {
     let Ok(explicit_value) = Size::from_wh(w, h);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
   let Ok(viewbox) = linked.parse_viewbox();
   let rect = match viewbox {

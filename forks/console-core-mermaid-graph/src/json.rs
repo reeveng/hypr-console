@@ -57,7 +57,7 @@ where
                 .ok_or_else(|| missing_node_label_error(&id))?;
             Ok(GraphJsonNode {
                 v: id.clone(),
-                value: option_label_to_json(value)?,
+                value: { let checked_value = option_label_to_json(value)?; checked_value },
                 parent: graph.parent(&id).map(str::to_string),
             })
         })
@@ -74,7 +74,7 @@ where
                 v: key.v,
                 w: key.w,
                 name: key.name,
-                value: option_label_to_json(value)?,
+                value: { let checked_value = option_label_to_json(value)?; checked_value },
             })
         })
         .collect::<Result<Vec<_>, serde_json::Error>>()?;
@@ -138,7 +138,7 @@ where
                 .ok_or_else(|| missing_node_label_error(&id))?;
             Ok(GraphJsonNode {
                 v: id.clone(),
-                value: default_label_to_json(value)?,
+                value: { let checked_value = default_label_to_json(value)?; checked_value },
                 parent: graph.parent(&id).map(str::to_string),
             })
         })
@@ -155,7 +155,7 @@ where
                 v: key.v,
                 w: key.w,
                 name: key.name,
-                value: default_label_to_json(value)?,
+                value: { let checked_value = default_label_to_json(value)?; checked_value },
             })
         })
         .collect::<Result<Vec<_>, serde_json::Error>>()?;
@@ -236,7 +236,7 @@ where
     T: Serialize,
 {
     match value {
-        Some(value) => Ok(Some(serde_json::to_value(value)?)),
+        Some(value_2) => Ok(Some({ let checked_value_2 = serde_json::to_value(value_2)?; checked_value_2 })),
         None => Ok(None),
     }
 }
@@ -246,7 +246,7 @@ where
     T: DeserializeOwned,
 {
     match value {
-        Some(value) => serde_json::from_value(value).map(Some),
+        Some(value_2) => serde_json::from_value(value_2).map(Some),
         None => Ok(None),
     }
 }
@@ -255,8 +255,8 @@ fn default_label_to_json<T>(value: &T) -> Result<Option<JsonValue>, serde_json::
 where
     T: Serialize,
 {
-    let value = serde_json::to_value(value)?;
-    Ok((value != JsonValue::Null).then_some(value))
+    let value_2 = serde_json::to_value(value)?;
+    Ok((value_2 != JsonValue::Null).then_some(value_2))
 }
 
 fn default_label_from_json<T>(value: Option<JsonValue>) -> Result<T, serde_json::Error>
@@ -264,7 +264,7 @@ where
     T: Default + DeserializeOwned,
 {
     match value {
-        Some(value) => serde_json::from_value(value),
+        Some(value_2) => serde_json::from_value(value_2),
         None => Ok(T::default()),
     }
 }

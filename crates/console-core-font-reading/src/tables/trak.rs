@@ -132,7 +132,7 @@ mod tests {
 
     for (track, expected_values) in track_table.iter().zip(expected_per_size_tracking_values) {
       let values = {
-        let vertical_sizes = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           track.per_size_values(
             {
               let Ok(explicit_value) = trak.offset_data();
@@ -144,8 +144,7 @@ mod tests {
             },
           ),
           "fixture value",
-        )?;
-        vertical_sizes
+        )?
       }
       .iter()
       .map(|v| {
@@ -281,7 +280,7 @@ mod tests {
     )?;
     let Ok(track_table) = horiz.track_table();
     assert!(matches!(
-      (*match <[_]>::get(&*track_table, 0) {
+      (*match <[_]>::get(track_table, 0) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None =>
           return ::core::result::Result::Err(crate::test_support::Failure::from(

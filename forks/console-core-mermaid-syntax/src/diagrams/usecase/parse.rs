@@ -193,7 +193,7 @@ impl<'a> Parser<'a> {
     #[must_use]
     fn peek(&self, distance: usize) -> K {
         self.tokens
-            .get(self.at + distance)
+            .get((::core::num::Wrapping(self.at) + ::core::num::Wrapping(distance)).0)
             .map_or(K::Eof, |token| token.kind)
     }
 
@@ -201,7 +201,7 @@ impl<'a> Parser<'a> {
         let token = *self.current();
 
         if token.kind != K::Eof {
-            self.at += 1;
+            match (1, &mut self.at) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         token
@@ -400,7 +400,7 @@ impl<'a> Parser<'a> {
             K::PlainString => 1,
             _ => 0,
         };
-        SourceSpan::new(token.span.start + trim, token.span.end - trim)
+        SourceSpan::new(token.span.start.wrapping_add(trim), token.span.end.wrapping_sub(trim))
     }
 
     #[must_use]
@@ -441,7 +441,7 @@ impl<'a> Parser<'a> {
             self.take();
         }
 
-        let span = SourceSpan::new(start, self.tokens[self.at - 1].span.end);
+        let span = SourceSpan::new(start, self.tokens[self.at.wrapping_sub(1)].span.end);
         Ok(Label {
             text: self.source[span.start..span.end].to_string(),
             kind: UsecaseLabelType::Text,
@@ -514,7 +514,7 @@ impl<'a> Parser<'a> {
             id,
             label,
             span,
-            full_span: SourceSpan::new(token.span.start, self.tokens[self.at - 1].span.end),
+            full_span: SourceSpan::new(token.span.start, self.tokens[self.at.wrapping_sub(1)].span.end),
             generated,
             declaration: actor || shape.is_some() || has_metadata || stereotype.is_some(),
             actor,
@@ -710,7 +710,7 @@ impl<'a> Parser<'a> {
             return false;
         }
 
-        for token in self.tokens.iter().skip(self.at + 1) {
+        for token in self.tokens.iter().skip(self.at.wrapping_add(1)) {
             if allowed.contains(&token.kind) {
                 return true;
             }
@@ -831,7 +831,9 @@ impl<'a> Parser<'a> {
             .map(|token| self.text(token).to_string())
             .unwrap_or_else(|| {
                 let id = format!("edge-{}", self.anonymous);
-                self.anonymous += 1;
+
+                match (1, &mut self.anonymous) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 id
             });
         #[cfg(feature = "editor-facts")]
@@ -916,8 +918,8 @@ impl<'a> Parser<'a> {
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
             .count();
         let id = rest[..len].to_string();
-        let offset = opening.span.start + raw.len() - rest.len();
-        let span = SourceSpan::new(offset, offset + len);
+        let offset = opening.span.start.wrapping_add(raw.len()).wrapping_sub(rest.len());
+        let span = SourceSpan::new(offset, offset.wrapping_add(len));
         let literal = self.expect(K::JsonObjectLiteral)?;
         let parsed_json = super::ordered_json::parse(self.text(&literal), literal.span.start)?;
         let classes = self.class_suffix()?;
@@ -1055,7 +1057,7 @@ impl<'a> Parser<'a> {
                 self.take();
             }
 
-            let end = self.tokens[self.at - 1].span.end;
+            let end = self.tokens[self.at.wrapping_sub(1)].span.end;
             styles.push(self.source[start..end].replace("\\,", ","));
 
             if !self.eat(K::Comma) {

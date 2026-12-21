@@ -10,9 +10,6 @@ use indexmap::IndexMap;
 #[cfg(all(test, feature = "presentation-data"))]
 mod tests;
 
-/// Flat Block records in Mermaid database insertion order.
-///
-/// Child indices address `blocks_flat`; compatibility serialization expands the nested wire shape.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct BlockDiagramModel {
     pub blocks_flat: Vec<BlockNode>,
@@ -31,13 +28,11 @@ struct BlockRecordMetrics {
 }
 
 impl BlockDiagramModel {
-    /// Returns the canonical root composite, when present.
     #[must_use]
     pub fn root(&self) -> Option<&BlockNode> {
         self.root.and_then(|index| self.blocks_flat.get(index))
     }
 
-    /// Resolves a direct child index without constructing a subtree.
     #[must_use]
     pub fn block(&self, index: usize) -> Option<&BlockNode> {
         self.blocks_flat.get(index)
@@ -52,8 +47,13 @@ impl BlockDiagramModel {
             let mut stack = vec![(start, false)];
 
             while let Some((index, complete)) = stack.pop() {
-                let Some(block) = self.blocks_flat.get(index) else {
-                    return Err(format!("invalid Block child index {index}"));
+                let block = {
+                    let optional_block = self.blocks_flat.get(index);
+
+                    match optional_block {
+                        Some(matched_block) => matched_block,
+                        ::core::option::Option::None => return Err(format!("invalid Block child index {index}")),
+                    }
                 };
 
                 match ::core::primitive::bool::then_some(complete, ()) {
@@ -120,13 +120,11 @@ impl BlockDiagramModel {
         Ok(metrics)
     }
 
-    /// Checks flat child references before an upper owner expands nested output.
     #[cfg(feature = "presentation-data")]
     pub fn validate_child_relationships(&self) -> Result<(), String> {
         self.record_metrics().map(|_| ())
     }
 
-    /// Counts the previous typed wire shape without allocating repeated descendant output.
     #[cfg(feature = "presentation-data")]
     #[must_use]
     fn wire_model_complexity(&self) -> ModelComplexity {
@@ -190,7 +188,6 @@ pub struct BlockNode {
     pub id: String,
     pub label: String,
     pub block_type: String,
-    /// Indices of direct children in the owning model's `blocks_flat` records.
     pub children: Vec<usize>,
     pub columns: Option<i64>,
     pub width_in_columns: Option<i64>,
@@ -214,19 +211,15 @@ pub struct BlockEdge {
 }
 
 impl BlockClassDef {
-    /// Creates an empty class definition with its canonical identifier.
     #[must_use]
     pub fn new(id: impl Into<String>) -> Self {
         Self {
-            id: id.into(),
+            id: <_ as ::core::convert::Into<::std::string::String>>::into(id),
             ..Self::default()
         }
     }
 }
 
-/// Declares whether an optional compatibility array is emitted.
-///
-/// Manual models use their nonempty data unless explicit field presence is supplied.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BlockFieldPresence {
@@ -269,9 +262,6 @@ pub struct BlockNodeFieldPresence {
     pub directions: BlockFieldPresence,
 }
 
-/// Optional declared output facts, indexed in canonical node and edge order.
-///
-/// These facts preserve empty versus omitted arrays; they do not certify source admission.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Default)]
 pub enum BlockProjectionFacts {
@@ -286,7 +276,6 @@ pub enum BlockProjectionFacts {
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Default)]
 pub struct BlockVisuals {
-    /// Palette slots in canonical insertion order; the root has no slot.
     pub color_indices: Vec<Option<usize>>,
 }
 
@@ -334,7 +323,6 @@ impl BlockDiagramRenderModel {
         }
     }
 
-    /// Assembles data and declared output facts without granting source provenance.
     #[must_use]
     pub fn from_parts(
         semantic: BlockDiagramModel,
@@ -382,15 +370,22 @@ impl BlockDiagramRenderModel {
 #[must_use]
 pub fn model_complexity_from_block(model: &BlockDiagramModel) -> ModelComplexity {
     let mut complexity = ModelComplexity::from_serializable(model);
-    let mut pending = model
+    let mut pending = match model
         .root
-        .map(|root| vec![(root, 0usize)])
-        .unwrap_or_default();
+        .map(|root| vec![(root, 0usize)]) {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => ::std::vec::Vec::new(),
+    };
     let mut visited = vec![false; model.blocks_flat.len()];
 
     while let Some((index, depth)) = pending.pop() {
-        let Some(node) = model.blocks_flat.get(index) else {
-            continue;
+        let node = {
+            let optional_node = model.blocks_flat.get(index);
+
+            match optional_node {
+                Some(matched_node) => matched_node,
+                ::core::option::Option::None => continue,
+            }
         };
 
         match {

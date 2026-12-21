@@ -102,8 +102,6 @@ fn geometry_contains_every_painted_edge_occurrence_for_each_flowchart_adapter() 
             );
             queried.entry(edge.id).or_default().push(points.len());
         }
-        // DOM traversal can visit recursive roots in a different order. Retain multiplicity,
-        // including duplicate public IDs, instead of collapsing either consumer into a set.
         for occurrences in painted.values_mut().chain(queried.values_mut()) {
             occurrences.sort_unstable();
         }

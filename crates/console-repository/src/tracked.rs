@@ -43,7 +43,7 @@ impl fmt::Display for Untracked {
 
 impl std::error::Error for Untracked {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn tracked<Dependency: Programs>(
   root: &Path,
 ) -> impl Effect<Vec<PathBuf>, Untracked, Dependency> {

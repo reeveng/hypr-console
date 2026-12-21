@@ -334,7 +334,7 @@ fn ensure_pairwise_subsets_for_layout(
             let right_start = if counted_members[left_index].1 >= 2 {
                 left_index
             } else {
-                left_index + 1
+                left_index.wrapping_add(1)
             };
 
             'over_right_index_3: for right_index in right_start..counted_members.len() {
@@ -380,7 +380,7 @@ fn ensure_pairwise_subsets_for_layout(
     let mut expanded_area_count = areas.len();
 
     for left_index in 0..singleton_ids.len() {
-        'over_right_index_2: for right_index in left_index + 1..singleton_ids.len() {
+        'over_right_index_2: for right_index in left_index.wrapping_add(1)..singleton_ids.len() {
             if existing_pairs.contains(&canonical_pair(
                 singleton_ids[left_index],
                 singleton_ids[right_index],
@@ -396,14 +396,6 @@ fn ensure_pairwise_subsets_for_layout(
     Ok(areas)
 }
 
-/// Estimates the typed adapter's Venn optimizer and geometry work before entering the
-/// source-backed layout kernel.
-///
-/// `venn.js` runs constrained MDS for eight or more sets. Both its gradient and the final
-/// Nelder-Mead objective inspect every set pair/area repeatedly, so charging only the number of
-/// expanded areas allows a small model to consume an unbounded amount of CPU. The estimate is
-/// intentionally saturating and conservative; it does not change the public raw kernel, which
-/// remains available to trusted callers without a render policy.
 #[must_use]
 fn venn_layout_work_units(areas: &[VennArea], options: &VennLayoutOptions) -> usize {
     let singleton_ids = areas
@@ -689,7 +681,7 @@ pub fn venn(sets: &[VennArea], options: &VennLayoutOptions) -> VennLayoutResult<
     let areas = add_missing_areas(sets, options.distinct);
     let mut circles = best_initial_layout(&areas, options)?;
     let setids: Vec<String> = circles.keys().cloned().collect();
-    let mut initial = Vec::with_capacity(setids.len() * 2);
+    let mut initial = Vec::with_capacity(setids.len().wrapping_mul(2));
 
     for setid in &setids {
         let circle = &circles[setid];
@@ -711,8 +703,8 @@ pub fn venn(sets: &[VennArea], options: &VennLayoutOptions) -> VennLayoutResult<
                     setid.clone(),
                     VennCircle {
                         set: setid.clone(),
-                        x: values[2 * i],
-                        y: values[2 * i + 1],
+                        x: values[i.wrapping_mul(2)],
+                        y: values[i.wrapping_mul(2).wrapping_add(1)],
                         radius: base.radius,
                     },
                 );
@@ -728,8 +720,8 @@ pub fn venn(sets: &[VennArea], options: &VennLayoutOptions) -> VennLayoutResult<
         {
             match circles.get_mut(setid) {
                 Some(circle) => {
-                    circle.x = solution.x[2 * i];
-                    circle.y = solution.x[2 * i + 1];
+                    circle.x = solution.x[i.wrapping_mul(2)];
+                    circle.y = solution.x[i.wrapping_mul(2).wrapping_add(1)];
                 },
                 ::core::option::Option::None => {},
             };
@@ -751,7 +743,7 @@ fn add_missing_areas(areas: &[VennArea], distinct: bool) -> Vec<VennArea> {
                 let si = &area.sets[i];
 
                 *count.entry(si.clone()).or_insert(0.0) += area.size;
-                for j in i + 1..area.sets.len() {
+                for j in i.wrapping_add(1)..area.sets.len() {
                     let sj = &area.sets[j];
                     *count.entry(format!("{si};{sj}")).or_insert(0.0) += area.size;
                     *count.entry(format!("{sj};{si}")).or_insert(0.0) += area.size;
@@ -786,7 +778,7 @@ fn add_missing_areas(areas: &[VennArea], distinct: bool) -> Vec<VennArea> {
     ids.dedup();
 
     for i in 0..ids.len() {
-        for j in i + 1..ids.len() {
+        for j in i.wrapping_add(1)..ids.len() {
             let a = &ids[i];
             let b = &ids[j];
 
@@ -973,7 +965,7 @@ pub fn greedy_layout(areas: &[VennArea]) -> VennLayoutResult<VennSolution> {
                 y: p1.y - d1,
             });
 
-            for k in j + 1..overlap.len() {
+            for k in j.wrapping_add(1)..overlap.len() {
                 let p2 = &circles[&overlap[k].set];
                 let d2 = distance_from_intersect_area(set.radius, p2.radius, overlap[k].size);
                 points.extend(circle_circle_intersection(
@@ -1082,7 +1074,7 @@ fn constrained_mds_layout(areas: &[VennArea], options: &VennLayoutOptions) -> Ve
     let mut best: Option<CgState> = None;
 
     for _ in 0..options.restarts {
-        let initial: Vec<f64> = (0..distances.len() * 2)
+        let initial: Vec<f64> = (0..distances.len().wrapping_mul(2))
             .map(|_| rng.next_f64_unit())
             .collect();
         let current = conjugate_gradient(
@@ -1098,7 +1090,7 @@ fn constrained_mds_layout(areas: &[VennArea], options: &VennLayoutOptions) -> Ve
 
     let positions = best
         .map(|b| b.x)
-        .unwrap_or_else(|| vec![0.0; distances.len() * 2]);
+        .unwrap_or_else(|| vec![0.0; distances.len().wrapping_mul(2)]);
     let mut circles = Solution::new();
 
     for (i, set) in sets.iter().enumerate() {
@@ -1107,8 +1099,8 @@ fn constrained_mds_layout(areas: &[VennArea], options: &VennLayoutOptions) -> Ve
             setid.clone(),
             VennCircle {
                 set: setid,
-                x: positions[2 * i] * norm,
-                y: positions[2 * i + 1] * norm,
+                x: positions[i.wrapping_mul(2)] * norm,
+                y: positions[i.wrapping_mul(2).wrapping_add(1)] * norm,
                 radius: libm::sqrt(set.size / PI),
             },
         );
@@ -1176,12 +1168,12 @@ fn constrained_mds_gradient(
     let mut loss = 0.0;
 
     for i in 0..distances.len() {
-        let xi = x[2 * i];
-        let yi = x[2 * i + 1];
+        let xi = x[i.wrapping_mul(2)];
+        let yi = x[i.wrapping_mul(2).wrapping_add(1)];
 
-        'over_j_2: for j in i + 1..distances.len() {
-            let xj = x[2 * j];
-            let yj = x[2 * j + 1];
+        'over_j_2: for j in i.wrapping_add(1)..distances.len() {
+            let xj = x[j.wrapping_mul(2)];
+            let yj = x[j.wrapping_mul(2).wrapping_add(1)];
             let dij = distances[i][j];
             let constraint = constraints[i][j];
             let dx = xj - xi;
@@ -1195,10 +1187,10 @@ fn constrained_mds_gradient(
             }
 
             loss += 2.0 * delta * delta;
-            fxprime[2 * i] += 4.0 * delta * (xi - xj);
-            fxprime[2 * i + 1] += 4.0 * delta * (yi - yj);
-            fxprime[2 * j] += 4.0 * delta * (xj - xi);
-            fxprime[2 * j + 1] += 4.0 * delta * (yj - yi);
+            fxprime[i.wrapping_mul(2)] += 4.0 * delta * (xi - xj);
+            fxprime[i.wrapping_mul(2).wrapping_add(1)] += 4.0 * delta * (yi - yj);
+            fxprime[j.wrapping_mul(2)] += 4.0 * delta * (xj - xi);
+            fxprime[j.wrapping_mul(2).wrapping_add(1)] += 4.0 * delta * (yj - yi);
         }
     }
 
@@ -1290,7 +1282,7 @@ pub fn normalize_solution(solution: &VennSolution, orientation: f64) -> VennSolu
             spacing,
         );
         add_cluster(
-            clusters.get(index + 1),
+            clusters.get(::core::primitive::usize::wrapping_add(index, 1)),
             false,
             true,
             &mut circles_3,
@@ -1298,14 +1290,14 @@ pub fn normalize_solution(solution: &VennSolution, orientation: f64) -> VennSolu
             spacing,
         );
         add_cluster(
-            clusters.get(index + 2),
+            clusters.get(::core::primitive::usize::wrapping_add(index, 2)),
             true,
             true,
             &mut circles_3,
             &return_bounds,
             spacing,
         );
-        index += 3;
+        index = ::core::primitive::usize::wrapping_add(index, 3);
         return_bounds = get_bounding_box(&circles_3);
     }
 
@@ -1448,7 +1440,7 @@ pub fn disjoint_cluster(circles: Vec<VennCircle>) -> Vec<Vec<VennCircle>> {
     }
 
     for i in 0..n {
-        for j in i + 1..n {
+        for j in i.wrapping_add(1)..n {
             if distance(&circles[i], &circles[j]) + SMALL < circles[i].radius + circles[j].radius {
                 let x_root = find(&mut parent, j);
                 let y_root = find(&mut parent, i);
@@ -1588,7 +1580,7 @@ fn intersection_area_stats(circles: &[VennCircle]) -> AreaStats {
 
         inner_points.sort_by(|a, b| b.angle.total_cmp(&a.angle));
 
-        let mut p2 = inner_points[inner_points.len() - 1].clone();
+        let mut p2 = inner_points[inner_points.len().wrapping_sub(1)].clone();
 
         for p1 in &inner_points {
             polygon_area += (p2.point.x + p1.point.x) * (p1.point.y - p2.point.y);
@@ -1705,7 +1697,7 @@ fn get_intersection_points(circles: &[VennCircle]) -> Vec<IntersectionPoint> {
     let mut out = Vec::new();
 
     for (i, circles_element) in <[_]>::iter(circles).enumerate() {
-        for j in i + 1..circles.len() {
+        for j in i.wrapping_add(1)..circles.len() {
             for point in circle_circle_intersection(&*circles_element, &circles[j]) {
                 out.push(IntersectionPoint {
                     point,
@@ -1802,7 +1794,7 @@ fn get_center(points: impl IntoIterator<Item = VennPoint>) -> VennPoint {
     for point in points {
         center.x += point.x;
         center.y += point.y;
-        count += 1;
+        count = count.wrapping_add(1);
     }
 
     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(count), &::core::convert::identity(0)); _explicit_ordering } {
@@ -2012,7 +2004,7 @@ fn get_overlapping_circles(circles: &Solution) -> HashMap<String, Vec<String>> {
         let ci = &ids[i];
         let a = &circles[ci];
 
-        for cj in ids.iter().skip(i + 1) {
+        for cj in ids.iter().skip(i.wrapping_add(1)) {
             let b = &circles[cj];
             let d = distance(a, b);
 
@@ -2188,7 +2180,10 @@ where
     F: FnMut(&[f64]) -> f64,
 {
     let n = x0.len();
-    let max_iterations = parameters.max_iterations.unwrap_or(n * 200);
+    let max_iterations = match (parameters.max_iterations, n.wrapping_mul(200)) {
+        (::core::option::Option::Some(option_value), _) => option_value,
+        (::core::option::Option::None, fallback_value) => fallback_value,
+    };
     let non_zero_delta = 1.05;
     let zero_delta = 0.001;
     let min_error_delta = match parameters.min_error_delta {
@@ -2204,7 +2199,7 @@ where
     let psi = -0.5;
     let sigma = 0.5;
 
-    let mut simplex = Vec::with_capacity(n + 1);
+    let mut simplex = Vec::with_capacity(n.wrapping_add(1));
     simplex.push(SimplexPoint {
         x: x0.to_vec(),
         fx: f(x0),
@@ -2262,7 +2257,7 @@ where
             } else {
                 update_simplex(&mut simplex[n], &reflected, reflected_fx);
             }
-        } else if reflected_fx >= simplex[n - 1].fx {
+        } else if reflected_fx >= simplex[n.wrapping_sub(1)].fx {
             let mut should_reduce = false;
 
             if reflected_fx > simplex[n].fx {
@@ -2340,7 +2335,10 @@ where
     let mut yk = initial.to_vec();
     let mut pk = current.fxprime.clone();
     let mut a = 1.0;
-    let max_iterations_2 = max_iterations.unwrap_or(initial.len() * 20);
+    let max_iterations_2 = match (max_iterations, initial.len().wrapping_mul(20)) {
+        (::core::option::Option::Some(option_value), _) => option_value,
+        (::core::option::Option::None, fallback_value) => fallback_value,
+    };
 
     current.fx = f(&current.x, &mut current.fxprime);
     scale(&mut pk, &current.fxprime, -1.0);

@@ -110,7 +110,7 @@ impl Manager {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn availability<Services: PackageServices>(
     self,
   ) -> impl Effect<Installed, Never, Services> {
@@ -123,7 +123,7 @@ impl Manager {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn search_remote<Services: PackageServices>(
     self,
     query: &str,
@@ -190,7 +190,7 @@ impl Source {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn install<Services: PackageServices>(
     &self,
     profile: &Profile,
@@ -211,7 +211,7 @@ impl Source {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn remove<Services: PackageServices>(
     &self,
     profile: &Profile,
@@ -268,7 +268,7 @@ pub struct Available {
 }
 
 impl Available {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
     move |services: &mut Services| {
       let Ok(detected) = Catalogue::detecting().run(services);
@@ -298,7 +298,7 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn detecting<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
     move |services: &mut Services| {
       let mut managers = Vec::new();
@@ -319,7 +319,7 @@ impl Catalogue {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
     move |services: &mut Services| {
       let Ok(mut catalogue) = Self::read_installed().run(services);
@@ -329,7 +329,7 @@ impl Catalogue {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read_installed<Services: PackageServices>() -> impl Effect<Self, Never, Services> {
     move |services: &mut Services| {
       let Ok(mut catalogue) = Self::detecting().run(services);
@@ -378,7 +378,7 @@ impl Catalogue {
     )
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn search<Services: PackageServices>(
     &self,
     manager: Manager,
@@ -879,7 +879,10 @@ mod tests {
     let Ok(()) = index(&mut available.cached, available_tool.clone());
     let Ok(()) = catalogue.set_available(available);
     let Ok(before) = catalogue.cached_matches("node", None);
-    assert_eq!(before.packages, [available_tool.clone()]);
+    assert_eq!(
+      before.packages.as_slice(),
+      std::slice::from_ref(&available_tool)
+    );
 
     let mut installed = Catalogue {
       managers: vec![Manager::Mise],

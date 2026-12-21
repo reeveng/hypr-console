@@ -227,38 +227,22 @@ mod tests {
     assert_eq!(fixture_value, b"2.9");
 
     assert_eq!(
-      {
-        let notice =
-          crate::test_support::fixture_value(cff.string(Sid::new(392)), "fixture value")?;
-        notice
-      },
+      { crate::test_support::fixture_value(cff.string(Sid::new(392)), "fixture value")? },
       b"Noto is a trademark of Google LLC."
     );
 
     assert_eq!(
-      {
-        let copyright =
-          crate::test_support::fixture_value(cff.string(Sid::new(393)), "fixture value")?;
-        copyright
-      },
+      { crate::test_support::fixture_value(cff.string(Sid::new(393)), "fixture value")? },
       b"Copyright 2022 The Noto Project Authors https:github.comnotofontslatin-greek-cyrillic"
     );
 
     assert_eq!(
-      {
-        let full_name =
-          crate::test_support::fixture_value(cff.string(Sid::new(394)), "fixture value")?;
-        full_name
-      },
+      { crate::test_support::fixture_value(cff.string(Sid::new(394)), "fixture value")? },
       b"Noto Serif Display Regular"
     );
 
     assert_eq!(
-      {
-        let family_name =
-          crate::test_support::fixture_value(cff.string(Sid::new(395)), "fixture value")?;
-        family_name
-      },
+      { crate::test_support::fixture_value(cff.string(Sid::new(395)), "fixture value")? },
       b"Noto Serif Display"
     );
     ::core::result::Result::Ok(())
@@ -274,7 +258,10 @@ mod tests {
 
   #[test]
   fn icons_glyph_names() -> Result<(), crate::test_support::Failure> {
-    test_glyph_names(console_core_font_fixtures::MATERIAL_ICONS_SUBSET, &[".notdef", "_10k"])
+    test_glyph_names(
+      console_core_font_fixtures::MATERIAL_ICONS_SUBSET,
+      &[".notdef", "_10k"],
+    )
   }
 
   fn test_glyph_names(

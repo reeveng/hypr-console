@@ -2868,13 +2868,15 @@ fn apply_filter_tile<BD: BitDepth>(
         data: dst.data,
         offset: origin,
       };
-      let (mut compact, byte_pitch) =
-        match compact_origin.compact_read_per_row::<BD>(width, height) {
-          (bytes, native_pitch) => {
-            let Ok(pitch) = console_core_number_conversion::fixed_index(native_pitch);
-            (bytes, pitch)
-          }
-        };
+      #[cfg_attr(
+        dylint_lib = "explicit051_no_machine_width",
+        expect(
+          explicit051_no_machine_width,
+          reason = "the native pitch returned by the row adapter is converted to a fixed width on the following line"
+        )
+      )]
+      let (mut compact, native_pitch) = compact_origin.compact_read_per_row::<BD>(width, height);
+      let Ok(byte_pitch) = console_core_number_conversion::fixed_index(native_pitch);
       let Ok(mut pristine) = take_compact_scratch();
       pristine.clear();
       pristine.extend_from_slice(&compact);

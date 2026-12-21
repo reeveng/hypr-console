@@ -313,12 +313,13 @@ fn asked(words: &[String]) -> Result<Arguments, ValidationError> {
     open: open.to_vec(),
     press,
     then: word(THEN),
-    press_count: match {
-      let checked_value = line.parsed::<NonZeroU64>(PRESS_COUNT)?;
-      checked_value
-    } {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => NonZeroU64::MIN,
+    press_count: {
+      let match_value = { line.parsed::<NonZeroU64>(PRESS_COUNT)? };
+
+      match match_value {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => NonZeroU64::MIN,
+      }
     },
     sample: sample.to_vec(),
     screen: match window {

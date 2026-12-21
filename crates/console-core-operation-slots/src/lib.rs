@@ -91,9 +91,69 @@ impl<T, V> OperationSlot<T, V> {
   }
 }
 
+#[doc = "One replaceable request. Cancellation revokes the reply even when the worker cannot interrupt the effect. Generations belong to this owner."]
+pub struct LatestOperation(OperationSlot<()>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplyStatus {
+  Current,
+  Stale,
+}
+
+impl Default for LatestOperation {
+  fn default() -> Self {
+    Self::EMPTY
+  }
+}
+
+impl LatestOperation {
+  pub const EMPTY: Self = Self(OperationSlot {
+    generation: 0,
+    entry: SlotEntry::Vacant(()),
+  });
+
+  pub fn begin(&mut self) -> Result<u64, InsertError> {
+    let Ok(()) = self.cancel();
+    self.0.insert_with(|_generation| ())
+  }
+
+  pub fn cancel(&mut self) -> Result<(), Infallible> {
+    self.0.entry = SlotEntry::Vacant(());
+    Ok(())
+  }
+
+  pub fn complete(&mut self, generation: u64) -> Result<ReplyStatus, Infallible> {
+    let Ok(removed) = self.0.remove(generation, ());
+    Ok(removed.map_or(ReplyStatus::Stale, |()| ReplyStatus::Current))
+  }
+}
+
 #[cfg(test)]
 mod tests {
-  use super::{InsertError, OperationSlot, SlotEntry};
+  use super::{InsertError, LatestOperation, OperationSlot, ReplyStatus, SlotEntry};
+
+  #[test]
+  fn cancellation_replacement_and_delivery_revoke_a_reply() -> Result<(), InsertError> {
+    let mut pending = LatestOperation::default();
+    let first = pending.begin()?;
+    let second = pending.begin()?;
+    assert_eq!(pending.complete(first), Ok(ReplyStatus::Stale));
+    assert_eq!(pending.complete(second), Ok(ReplyStatus::Current));
+    assert_eq!(pending.complete(second), Ok(ReplyStatus::Stale));
+    let third = pending.begin()?;
+    let Ok(()) = pending.cancel();
+    assert_eq!(pending.complete(third), Ok(ReplyStatus::Stale));
+    Ok(())
+  }
+
+  #[test]
+  fn an_exhausted_replacement_also_revokes_the_previous_reply() {
+    let Ok(slot) = OperationSlot::vacant((), u64::MAX.saturating_sub(1));
+    let mut pending = LatestOperation(slot);
+    assert_eq!(pending.begin(), Ok(u64::MAX));
+    assert_eq!(pending.begin(), Err(InsertError::Exhausted));
+    assert_eq!(pending.complete(u64::MAX), Ok(ReplyStatus::Stale));
+  }
 
   #[test]
   fn an_exhausted_generation_cannot_revive_an_old_key() {

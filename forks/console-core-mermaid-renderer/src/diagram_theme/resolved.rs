@@ -527,8 +527,6 @@ impl ResolvedThemeStyle {
         self.effect.merge_from(&other.effect);
     }
 
-    /// A more specific family role overrides only the properties it actually specifies.
-    /// Rule ordering has already been resolved inside each role, including Default and ordinal.
     pub(crate) fn overlay_role(&mut self, other: Self) {
         self.fill.overlay_role(other.fill);
         self.stroke.overlay_role(other.stroke);
@@ -760,7 +758,6 @@ impl ResolvedThemeStyle {
     }
 }
 
-/// Immutable family projection of a compiled diagram theme. It carries no mutable renderer state.
 #[derive(Debug, Clone)]
 pub struct ResolvedDiagramTheme {
     theme: super::DiagramTheme,
@@ -940,7 +937,6 @@ impl ResolvedDiagramTheme {
             .resolve_text_style_with_work_meter(target, variant, ordinal, work_meter)
     }
 
-    /// Preserve the existing Text/fallback author order, then override specified role facets.
     pub(crate) fn text_style_with_role_override(
         &self,
         fallback_target: ThemeTarget,
@@ -971,7 +967,6 @@ impl ResolvedDiagramTheme {
     }
 }
 
-/// Independent rule-order oracle used to verify the compiled family program in tests.
 #[cfg(test)]
 pub(crate) fn resolve_style(
     spec: &super::DiagramThemeSpec,

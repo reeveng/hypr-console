@@ -23,14 +23,14 @@ impl DirectedEdgeAdjCache {
     #[must_use]
     pub(in crate::graph) fn out_edges(&self, v_ix: usize) -> &[usize] {
         let start = self.out_offsets[v_ix];
-        let end = self.out_offsets[v_ix + 1];
+        let end = self.out_offsets[(::core::num::Wrapping(v_ix) + ::core::num::Wrapping(1)).0];
         &self.out_edges[start..end]
     }
 
     #[must_use]
     pub(in crate::graph) fn in_edges(&self, v_ix: usize) -> &[usize] {
         let start = self.in_offsets[v_ix];
-        let end = self.in_offsets[v_ix + 1];
+        let end = self.in_offsets[(::core::num::Wrapping(v_ix) + ::core::num::Wrapping(1)).0];
         &self.in_edges[start..end]
     }
 }
@@ -79,7 +79,8 @@ impl Iterator for NumericLinkIter<'_> {
     type Item = usize;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let link_ix = *self.entries.as_mut()?.next()?;
+        let entries = self.entries.as_mut()?;
+        let link_ix = ::core::option::Option::<&_>::copied(entries.next())?;
         let link = self.links[link_ix]
             .as_ref()
             .expect("numeric adjacency referenced a removed link");
@@ -112,9 +113,6 @@ impl Iterator for OrderedLinkIter<'_> {
     }
 }
 
-/// Graphlib keeps `_sucs` and `_preds` as ordinary JavaScript objects with parallel-edge counts.
-/// Array-index endpoint keys enumerate numerically before ordinary keys, while ordinary keys retain
-/// property-creation order until the last parallel edge removes and recreates the property.
 #[derive(Debug, Clone, Default)]
 pub(in crate::graph) struct DirectedNodeAdjacency {
     link_index: DirectedLinkIndex,
@@ -217,7 +215,8 @@ impl DirectedNodeAdjacency {
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(link.count), &::core::convert::identity(1)); _explicit_ordering } {
                 ::core::cmp::Ordering::Greater => {
-                    link.count -= 1;
+                    match (1, &mut link.count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     return;
                 },
                 ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
@@ -233,8 +232,6 @@ impl DirectedNodeAdjacency {
         self.free_links.push(link_ix);
     }
 
-    /// Removes every endpoint pair incident to a marked node, regardless of parallel-edge count.
-    /// Numeric maps and ordinary linked lists are each retained once per neighbor bucket.
     pub(in crate::graph) fn remove_incident_edges(&mut self, removed_nodes: &[bool]) {
         debug_assert_eq!(removed_nodes.len(), self.successors.len());
         debug_assert_eq!(removed_nodes.len(), self.predecessors.len());
@@ -279,12 +276,12 @@ impl DirectedNodeAdjacency {
                 ::core::option::Option::None => {},
             }
 
-            let link_ix = *link_ix;
-            let link = links[link_ix]
+            let link_ix_2 = *link_ix;
+            let link = links[link_ix_2]
                 .take()
                 .expect("directed link index referenced a removed link");
             debug_assert_eq!((link.v_ix, link.w_ix), (v_ix, w_ix));
-            free_links.push(link_ix);
+            free_links.push(link_ix_2);
             false
         });
     }
@@ -298,25 +295,36 @@ impl DirectedNodeAdjacency {
         let mut link_remap = vec![None; old.links.len()];
 
         for (old_link_ix, old_link) in old.links.iter().enumerate() {
-            let Some(old_link) = old_link else {
-                continue;
+            let old_link_2 = match old_link {
+                Some(matched_old_link) => matched_old_link,
+                ::core::option::Option::None => continue,
             };
 
-            let Some(v_ix) = node_remap.get(old_link.v_ix).copied().flatten() else {
-                continue;
+            let v_ix = {
+                let optional_v_ix = node_remap.get(old_link_2.v_ix).copied().flatten();
+
+                match optional_v_ix {
+                    Some(matched_v_ix) => matched_v_ix,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            let Some(w_ix) = node_remap.get(old_link.w_ix).copied().flatten() else {
-                continue;
+            let w_ix = {
+                let optional_w_ix = node_remap.get(old_link_2.w_ix).copied().flatten();
+
+                match optional_w_ix {
+                    Some(matched_w_ix) => matched_w_ix,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let new_link_ix = self.links.len();
             self.links.push(Some(DirectedLink {
                 v_ix,
                 w_ix,
-                count: old_link.count,
-                v_array_index: old_link.v_array_index,
-                w_array_index: old_link.w_array_index,
+                count: old_link_2.count,
+                v_array_index: old_link_2.v_array_index,
+                w_array_index: old_link_2.w_array_index,
                 successor_prev: None,
                 successor_next: None,
                 predecessor_prev: None,
@@ -324,14 +332,14 @@ impl DirectedNodeAdjacency {
             }));
             self.link_index.insert((v_ix, w_ix), new_link_ix);
 
-            match old_link.w_array_index {
+            match old_link_2.w_array_index {
                 Some(array_index) => {
                     self.insert_numeric_successor(v_ix, array_index, new_link_ix);
                 },
                 ::core::option::Option::None => {},
             }
 
-            match old_link.v_array_index {
+            match old_link_2.v_array_index {
                 Some(array_index) => {
                     self.insert_numeric_predecessor(w_ix, array_index, new_link_ix);
                 },
@@ -475,8 +483,8 @@ impl DirectedNodeAdjacency {
 
     fn insert_successor(&mut self, v_ix: usize, link_ix: usize, array_index: Option<u32>) {
         match array_index {
-            Some(array_index) => {
-                self.insert_numeric_successor(v_ix, array_index, link_ix);
+            Some(array_index_2) => {
+                self.insert_numeric_successor(v_ix, array_index_2, link_ix);
             },
             ::core::option::Option::None => {
                 self.append_successor(v_ix, link_ix);
@@ -486,8 +494,8 @@ impl DirectedNodeAdjacency {
 
     fn insert_predecessor(&mut self, w_ix: usize, link_ix: usize, array_index: Option<u32>) {
         match array_index {
-            Some(array_index) => {
-                self.insert_numeric_predecessor(w_ix, array_index, link_ix);
+            Some(array_index_2) => {
+                self.insert_numeric_predecessor(w_ix, array_index_2, link_ix);
             },
             ::core::option::Option::None => {
                 self.append_predecessor(w_ix, link_ix);
@@ -501,7 +509,9 @@ impl DirectedNodeAdjacency {
             .get_or_insert_with(|| Box::new(BTreeMap::new()))
             .insert(array_index, link_ix);
         debug_assert!(previous.is_none(), "node IDs are unique graph keys");
-        self.successors[v_ix].len += 1;
+
+        match (1, &mut self.successors[v_ix].len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.numeric_ordered_entry_count = self
             .numeric_ordered_entry_count
             .checked_add(1)
@@ -514,7 +524,9 @@ impl DirectedNodeAdjacency {
             .get_or_insert_with(|| Box::new(BTreeMap::new()))
             .insert(array_index, link_ix);
         debug_assert!(previous.is_none(), "node IDs are unique graph keys");
-        self.predecessors[w_ix].len += 1;
+
+        match (1, &mut self.predecessors[w_ix].len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.numeric_ordered_entry_count = self
             .numeric_ordered_entry_count
             .checked_add(1)
@@ -542,7 +554,8 @@ impl DirectedNodeAdjacency {
         link.successor_prev = tail;
         link.successor_next = None;
         self.successors[v_ix].ordinary_tail = Some(link_ix);
-        self.successors[v_ix].len += 1;
+
+        match (1, &mut self.successors[v_ix].len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn append_predecessor(&mut self, w_ix: usize, link_ix: usize) {
@@ -566,7 +579,8 @@ impl DirectedNodeAdjacency {
         link.predecessor_prev = tail;
         link.predecessor_next = None;
         self.predecessors[w_ix].ordinary_tail = Some(link_ix);
-        self.predecessors[w_ix].len += 1;
+
+        match (1, &mut self.predecessors[w_ix].len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     fn retain_bucket(
@@ -641,18 +655,18 @@ impl DirectedNodeAdjacency {
                 },
             }
 
-            let link = links[link_ix]
+            let link_2 = links[link_ix]
                 .as_mut()
                 .expect("retained adjacency link was missing");
 
             match direction {
                 LinkDirection::Successor => {
-                    link.successor_prev = retained_tail;
-                    link.successor_next = None;
+                    link_2.successor_prev = retained_tail;
+                    link_2.successor_next = None;
                 }
                 LinkDirection::Predecessor => {
-                    link.predecessor_prev = retained_tail;
-                    link.predecessor_next = None;
+                    link_2.predecessor_prev = retained_tail;
+                    link_2.predecessor_next = None;
                 }
             }
 
@@ -672,13 +686,13 @@ impl DirectedNodeAdjacency {
 
     fn unlink_successor(&mut self, v_ix: usize, link_ix: usize, array_index: Option<u32>) {
         match array_index {
-            Some(array_index) => {
+            Some(array_index_2) => {
                 let numeric = self.successors[v_ix]
                     .numeric
                     .as_deref_mut()
                     .expect("numeric successor map was missing");
                 let removed_link_ix = numeric
-                    .remove(&array_index)
+                    .remove(&array_index_2)
                     .expect("numeric successor entry was missing");
                 let numeric_is_empty = numeric.is_empty();
                 assert_eq!(
@@ -743,13 +757,13 @@ impl DirectedNodeAdjacency {
 
     fn unlink_predecessor(&mut self, w_ix: usize, link_ix: usize, array_index: Option<u32>) {
         match array_index {
-            Some(array_index) => {
+            Some(array_index_2) => {
                 let numeric = self.predecessors[w_ix]
                     .numeric
                     .as_deref_mut()
                     .expect("numeric predecessor map was missing");
                 let removed_link_ix = numeric
-                    .remove(&array_index)
+                    .remove(&array_index_2)
                     .expect("numeric predecessor entry was missing");
                 let numeric_is_empty = numeric.is_empty();
                 assert_eq!(
@@ -824,7 +838,7 @@ impl UndirectedAdjCache {
     #[must_use]
     pub(in crate::graph) fn edges(&self, v_ix: usize) -> &[usize] {
         let start = self.offsets[v_ix];
-        let end = self.offsets[v_ix + 1];
+        let end = self.offsets[(::core::num::Wrapping(v_ix) + ::core::num::Wrapping(1)).0];
         &self.edges[start..end]
     }
 }

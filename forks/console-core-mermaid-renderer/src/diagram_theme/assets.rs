@@ -178,10 +178,6 @@ impl FontCatalogSpec {
         self
     }
 
-    /// Checks custom font input under host-owned ceilings before rejecting unsupported assets.
-    ///
-    /// Embedded theme fonts are unavailable. Input limits and source validation still run first;
-    /// constructing a spec never grants a larger budget than the policy selected by the host.
     pub fn compile(self, resources: &ThemeResourcePolicy) -> Result<FontCatalog, FontCatalogError> {
         compile_font_catalog(self, resources)
     }
@@ -214,10 +210,6 @@ impl fmt::Debug for FontCatalogFingerprint {
 pub struct FontCatalog(FontCatalogFingerprint);
 
 impl FontCatalog {
-    /// Creates the asset-free catalog used when text may resolve through host system fonts.
-    ///
-    /// This does not enumerate or freeze fonts installed on the host. Its fingerprint identifies
-    /// the system-font catalog mode, not the host's installed font set or output portability.
     #[must_use]
     pub fn system_fonts() -> Self {
 
@@ -301,17 +293,16 @@ pub(super) fn detect_font_container(bytes: &[u8]) -> Option<FontContainer> {
 #[must_use]
 fn hex_bytes(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut output = String::with_capacity(bytes.len() * 2);
+    let mut output = String::with_capacity(bytes.len().wrapping_mul(2));
 
     for byte in bytes {
         output.push(<char as ::core::convert::From<::core::primitive::u8>>::from(HEX[<usize as ::core::convert::From<::core::primitive::u8>>::from(::core::primitive::u8::wrapping_shr(*(byte), 4_u32))]));
-        output.push(<char as ::core::convert::From<::core::primitive::u8>>::from(HEX[<usize as ::core::convert::From<::core::primitive::u8>>::from((byte & 0x0f))]));
+        output.push(<char as ::core::convert::From<::core::primitive::u8>>::from(HEX[<usize as ::core::convert::From<::core::primitive::u8>>::from(byte & 0x0f )]));
     }
 
     output
 }
 
-/// Font input admission failures. Embedded theme font compilation is unavailable.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FontCatalogError {

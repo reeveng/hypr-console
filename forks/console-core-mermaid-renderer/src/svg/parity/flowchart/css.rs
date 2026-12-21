@@ -2,11 +2,6 @@
 
 use super::*;
 
-/// One Flowchart CSS selector identity that preserves the operation-owned SVG ID projection.
-///
-/// Production callers pass the already normalized [`SvgDiagramId`], so every selector occurrence
-/// is formatted through its projection. Test-only raw strings retain the historical CSS escaping
-/// behavior without weakening the production boundary.
 #[derive(Clone, Copy)]
 pub(in crate::svg::parity::flowchart) struct FlowchartCssSelectorDiagramId<I>(I);
 
@@ -53,7 +48,6 @@ pub(in crate::svg::parity::flowchart) fn flowchart_classdef_css_declarations(
     )
 }
 
-/// SVG cluster labels omit inline label styles, but assigned classes still reach their tspans.
 pub(in crate::svg::parity::flowchart) fn cluster_title_class_foreground(
     class_defs: &IndexMap<String, Vec<String>>,
     classes: &[String],
@@ -141,7 +135,7 @@ where
             };
 
             f.write_str(&remaining[..offset])?;
-            let suffix = &remaining[offset + PREFIX.len()..];
+            let suffix = &remaining[(::core::num::Wrapping(offset) + ::core::num::Wrapping(PREFIX.len())).0..];
 
             if let Some(next) = suffix.strip_prefix(SMALL_SUFFIX) {
                 f.write_str("url(#")?;

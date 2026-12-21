@@ -1,11 +1,9 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A test program to plot the error of arclength approximation.
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #![allow(unused, reason = "a bunch of experiments in the code")]
-
-// TODO: make more functionality accessible from command line rather than uncommenting.
 
 use std::env;
 use std::time::Instant;
@@ -15,8 +13,6 @@ use kurbo::{ParamCurve, ParamCurveArclen, ParamCurveDeriv, QuadBez};
 
 use kurbo::common::{GAUSS_LEGENDRE_COEFFS_5, GAUSS_LEGENDRE_COEFFS_7, GAUSS_LEGENDRE_COEFFS_24};
 
-/// Calculate arclength using Gauss-Legendre quadrature using formula from Behdad
-/// in <https://github.com/Pomax/BezierInfo-2/issues/77>
 fn gauss_arclen_3(q: QuadBez) -> f64 {
     let v0 = (-0.492943519233745 * q.p0.to_vec2()
         + 0.430331482911935 * q.p1.to_vec2()
@@ -87,7 +83,6 @@ fn awesome_quad_arclen7(q: QuadBez, accuracy: f64, depth: usize, count: &mut usi
     let lc = (q.p2 - q.p0).hypot();
     let lp = (q.p1 - q.p0).hypot() + (q.p2 - q.p1).hypot();
     let est_err = 2.5e-2 * (lp - lc) * (x * x + y * y).powf(8.0).tanh();
-    // Increase depth, so we can be an accurate baseline for comparison.
     if est_err < accuracy || depth == 22 {
         *count += 1;
         gauss_arclen_7(q)
@@ -107,7 +102,6 @@ fn awesome_quad_arclen24(q: QuadBez, accuracy: f64, depth: usize, count: &mut us
     let y = 2.0 * d.cross(d1) / dhypot2;
     let lc = (q.p2 - q.p0).hypot();
     let lp = (q.p1 - q.p0).hypot() + (q.p2 - q.p1).hypot();
-    // This isn't quite right near (1.1, 0)
     let est_err = 1.0 * (lp - lc) * (0.5 * x * x + 0.1 * y * y).powf(16.0).tanh();
     if est_err < accuracy || depth == 16 {
         *count += 1;
@@ -119,7 +113,6 @@ fn awesome_quad_arclen24(q: QuadBez, accuracy: f64, depth: usize, count: &mut us
     }
 }
 
-// Based on http://www.malczak.linuxpl.com/blog/quadratic-bezier-curve-length/
 fn quad_arclen_analytical(q: QuadBez) -> f64 {
     let d2 = q.p0.to_vec2() - 2.0 * q.p1.to_vec2() + q.p2.to_vec2();
     let a = d2.hypot2();
@@ -137,17 +130,13 @@ fn quad_arclen_analytical(q: QuadBez) -> f64 {
     let ba_c2 = b * a2 + c2;
 
     let v0 = 0.25 * a2 * a2 * b * (2.0 * sabc - c2) + sabc;
-    // TODO: justify and fine-tune this exact constant.
     if ba_c2 < 1e-13 {
-        // This case happens for Béziers with a sharp kink.
         v0
     } else {
         v0 + 0.25 * a32 * (4.0 * c * a - b * b) * (((2.0 * a + b) * a2 + 2.0 * sabc) / ba_c2).ln()
     }
 }
 
-/// Calculate the L0 metric from "Adaptive subdivision and the length and
-/// energy of Bézier curves" by Jens Gravesen.
 fn calc_l0(q: QuadBez) -> f64 {
     let lc = (q.p2 - q.p0).hypot();
     let lp = (q.p1 - q.p0).hypot() + (q.p2 - q.p1).hypot();
@@ -190,7 +179,6 @@ fn run_simple() {
     }
 }
 
-/// Generate map data suitable for plotting in Gnuplot.
 fn main() {
     let mut n_subdiv = 0;
     let mut func: &dyn Fn(QuadBez) -> f64 = &gauss_arclen_3;
@@ -224,25 +212,11 @@ fn main() {
             let q = QuadBez::new((-1.0, 0.0), (x, y), (1.0, 0.0));
             let mut count = 0;
             let accurate_arclen = awesome_quad_arclen7(q, 1e-15, 0, &mut count);
-            //count = 0;
             let start_time = Instant::now();
-            //let est = awesome_quad_arclen7(q, accuracy, 0, &mut count);
             let est = quad_arclen_analytical(q);
             let elapsed = start_time.elapsed();
-            //let est = gravesen_rec(&q, calc_l0(q), accuracy, 0, &mut count);
-            //let est = with_subdiv(q, func, n_subdiv);
             let error = est - accurate_arclen;
             println!("{} {} {}", x, y, (error.abs() + 1e-18).log10());
-            //println!("{} {} {}", x, y, count);
-            //println!("{} {} {}", x, y, elapsed.subsec_nanos());
-            //let accurate_arclen = with_subdiv(q, &gauss_arclen_5, 8);
-            //let error = est - accurate_arclen;
-            /*
-            let lc = (q.p2 - q.p0).hypot();
-            let lp = (q.p1 - q.p0).hypot() + (q.p2 - q.p1).hypot();
-            let est_err = 1.0 * (lp - lc) * (0.5 * x * x + 0.1 * y * y).powf(16.0).tanh();
-            println!("{} {} {}", x, y, (est_err/error.abs() + 1e-15).log10());
-            */
         }
         println!();
     }

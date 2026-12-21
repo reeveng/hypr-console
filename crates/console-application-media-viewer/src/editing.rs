@@ -381,7 +381,7 @@ impl EditServices for LocalEdits {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn saved<Dependency: EditServices>(
   cores: console_concurrency::Cores,
   at: &Path,

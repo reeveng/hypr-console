@@ -109,7 +109,7 @@ impl ImageHrefResolver<'_> {
     reason = "Encoded raster bytes are immutable and can be reused by several image nodes"
   )
 )]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn read_local_image<Dependency: filesystem::FileSystem>(
   href: &str,
   options: &Options<'_>,

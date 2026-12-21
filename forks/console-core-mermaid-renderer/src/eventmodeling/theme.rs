@@ -65,7 +65,6 @@ struct EventModelingCorePaints {
     cluster_label: StaticSurfacePaint,
 }
 
-/// Final Event Modeling text styling shared by terminal emission and family evidence.
 #[derive(Debug)]
 pub(crate) struct EventModelingTextThemePlan {
     css_binding: super::EventModelingCssBinding,
@@ -250,7 +249,7 @@ impl EventModelingTextThemePlan {
             let occurrence_style = theme.style_with_work_meter(
                 ThemeTarget::Text,
                 ThemeVariant::Default,
-                Some(index + 1),
+                Some(index.wrapping_add(1)),
                 work_meter,
             )?;
             winner_properties.extend(

@@ -57,21 +57,21 @@ fn clip_endpoint(points: &[LayoutPoint], rect: RectBounds, at_start: bool) -> Ve
     let mut outside_index = if at_start {
         0
     } else {
-        points.len().cast_signed() - 1
+        points.len().cast_signed().wrapping_sub(1)
     };
 
     while outside_index >= 0
         && ::core::primitive::isize::cast_unsigned(outside_index) < points.len()
         && rect.contains_point(&points[::core::primitive::isize::cast_unsigned(outside_index)], INSIDE_EPSILON)
     {
-        outside_index += step;
+        match (step, &mut outside_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::isize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if outside_index < 0 || ::core::primitive::isize::cast_unsigned(outside_index) >= points.len() {
         return points.to_vec();
     }
 
-    let inside_index = outside_index - step;
+    let inside_index = (::core::num::Wrapping(outside_index) - ::core::num::Wrapping(step)).0;
 
     if inside_index < 0 || inside_index.cast_unsigned() >= points.len() {
         return points.to_vec();
@@ -84,7 +84,7 @@ fn clip_endpoint(points: &[LayoutPoint], rect: RectBounds, at_start: bool) -> Ve
     );
 
     if at_start {
-        let mut result = Vec::with_capacity(points.len() - ::core::primitive::isize::cast_unsigned(outside_index) + 1);
+        let mut result = Vec::with_capacity(points.len().wrapping_sub(::core::primitive::isize::cast_unsigned(outside_index)).wrapping_add(1));
         result.push(entry);
         result.extend_from_slice(&points[::core::primitive::isize::cast_unsigned(outside_index)..]);
         result
@@ -209,7 +209,7 @@ fn first_distinct_adjacent(
     step: isize,
 ) -> Option<LayoutPoint> {
     let endpoint = points.get(endpoint_index)?;
-    let mut index = endpoint_index.cast_signed() + step;
+    let mut index = (::core::num::Wrapping(endpoint_index.cast_signed()) + ::core::num::Wrapping(step)).0;
 
     while index >= 0 && index.cast_unsigned() < points.len() {
         let candidate = &points[index.cast_unsigned()];
@@ -218,10 +218,10 @@ fn first_distinct_adjacent(
             return Some(candidate.clone());
         }
 
-        index += step;
+        match (step, &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::isize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
-    let fallback = endpoint_index.cast_signed() + step;
+    let fallback = (::core::num::Wrapping(endpoint_index.cast_signed()) + ::core::num::Wrapping(step)).0;
     (fallback >= 0)
         .then(|| points.get(fallback.cast_unsigned()))
         .flatten()
@@ -450,7 +450,7 @@ fn move_collinear_endpoint_run(
             next[index.cast_unsigned()].x = adjusted.x;
         }
 
-        index += step;
+        match (step, &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::isize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     next
@@ -466,7 +466,7 @@ fn clear_endpoint_corner_connection(
         return points.to_vec();
     }
 
-    let endpoint_index = if at_start { 0 } else { points.len() - 1 };
+    let endpoint_index = if at_start { 0 } else { points.len().wrapping_sub(1) };
     let step = if at_start { 1 } else { -1 };
     let endpoint = &points[endpoint_index];
 
@@ -571,10 +571,10 @@ fn collapse_own_border_stub(
         return points.to_vec();
     }
 
-    let last = points.len() - 1;
+    let last = points.len().wrapping_sub(1);
 
-    if let Some(side) = border_side_for_segment(&points[last - 1], &points[last], rect)
-        && leaves_outward(side, &points[last - 1], &points[last - 2], rect)
+    if let Some(side) = border_side_for_segment(&points[last.wrapping_sub(1)], &points[last], rect)
+        && leaves_outward(side, &points[last.wrapping_sub(1)], &points[last.wrapping_sub(2)], rect)
     {
         return points[..last].to_vec();
     }
@@ -606,7 +606,7 @@ fn snap_and_collapse_endpoints(
 
     match destination_rect {
         Some(rect) => {
-            let last = next.len() - 1;
+            let last = next.len().wrapping_sub(1);
 
             match first_distinct_adjacent(&next, last, -1) {
                 Some(adjacent) => {
@@ -664,12 +664,12 @@ pub(super) fn prepare_edge_endpoints_for_renderer(layout: &mut WorkingLayout) {
             continue;
         }
 
-        let mut duplicated = Vec::with_capacity(new_points.len() + 2);
+        let mut duplicated = Vec::with_capacity(new_points.len().wrapping_add(2));
         duplicated.push(new_points[0].clone());
         duplicated.push(new_points[0].clone());
-        duplicated.extend_from_slice(&new_points[1..new_points.len() - 1]);
-        duplicated.push(new_points[new_points.len() - 1].clone());
-        duplicated.push(new_points[new_points.len() - 1].clone());
+        duplicated.extend_from_slice(&new_points[1..new_points.len().wrapping_sub(1)]);
+        duplicated.push(new_points[new_points.len().wrapping_sub(1)].clone());
+        duplicated.push(new_points[new_points.len().wrapping_sub(1)].clone());
         edge.points = duplicated;
     }
 }

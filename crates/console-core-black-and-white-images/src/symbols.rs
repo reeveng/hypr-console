@@ -195,6 +195,10 @@ struct Huffman<'a> {
   reader: Reader<'a>,
 }
 
+#[allow(
+  clippy::large_enum_variant,
+  reason = "the enclosing arithmetic decoder is already boxed and owns the integer contexts together"
+)]
 enum TextContexts {
   Uninitialized,
   Ready(Integers),

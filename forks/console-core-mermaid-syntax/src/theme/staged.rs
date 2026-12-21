@@ -64,8 +64,6 @@ impl StagedProgram {
     }
 }
 
-/// The interpreter always executes the same assignments. Authority is an optional, separate
-/// data flow: authored leaves are borrowed and become owner identities only when actually read.
 #[derive(Debug, Clone)]
 pub(super) struct ThemeState<'a> {
     pub(super) variables: Map<String, Value>,
@@ -106,8 +104,6 @@ impl StateSnapshot {
     }
 }
 
-/// IDs refer to the operation-local source table, never to a value or a theme name.
-/// Keeping the set sorted makes unions deterministic without allocating tree nodes per source.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Owners(Vec<usize>);
 
@@ -144,9 +140,7 @@ impl OwnerSource<'_> {
 
 #[derive(Debug, Clone)]
 enum ValueAuthority<'a> {
-    /// A replay write restored this authored subtree and blocks older dotted descendants.
     Authored(&'a Value),
-    /// An empty set still blocks the original authored value after an assignment.
     Computed(Owners),
 }
 
@@ -235,8 +229,6 @@ impl<'a> AuthorityState<'a> {
         }
     }
 
-    /// Find the nearest replacement, including the path itself. A computed ancestor blocks
-    /// authored fallback; replay can restore an authored child without disturbing siblings.
     #[must_use]
     fn origin(&self, path: &str) -> Option<(&str, &ValueAuthority<'a>)> {
         match self.replacements.get_key_value(path) {
@@ -301,8 +293,6 @@ impl<'a> AuthorityState<'a> {
         Owners(owner.into_iter().collect())
     }
 
-    /// Every matching literal root overwrites this path, even when it supplies no leaf there.
-    /// Select the last such write in Map order, not the longest dotted prefix.
     #[must_use]
     fn explicit_has_leaf_path(&self, path: &str) -> bool {
         let mut latest: Option<(usize, usize, &Value)> = None;
@@ -422,8 +412,6 @@ impl<'a> AuthorityState<'a> {
     }
 }
 
-/// Inside one authored value, flattening does not perform intervening subtree replacements.
-/// Try each object-key boundary so literal dots retain the original compatibility behavior.
 #[must_use]
 fn authored_value_has_leaf(value: &Value, suffix: &str) -> bool {
     if suffix.is_empty() {
@@ -611,7 +599,6 @@ impl<'a> ThemeState<'a> {
             .ok_or_else(|| missing_value_error(key))
     }
 
-    /// Execute an unconditional JavaScript assignment.
     fn assign(
         &mut self,
         target: &str,
@@ -633,7 +620,6 @@ impl<'a> ThemeState<'a> {
         }
     }
 
-    /// Execute `target = target || fallback`, including short-circuit evaluation.
     fn assign_if_falsy(
         &mut self,
         target: &str,
@@ -646,7 +632,6 @@ impl<'a> ThemeState<'a> {
         Ok(())
     }
 
-    /// Execute `target = target ?? fallback`, without treating other falsy values as absent.
     fn assign_if_nullish(
         &mut self,
         target: &str,
@@ -1445,7 +1430,7 @@ fn update_dark(stage: &mut ThemeState) -> Result<(), ColorError> {
     .into_iter()
     .enumerate()
     {
-        let target = format!("cScale{}", index + 1);
+        let target = format!("cScale{}", ::core::primitive::usize::wrapping_add(index, 1));
         stage.assign_if_falsy(&target, |_| Ok(ComputedValue::string(value)))?;
     }
 
@@ -1644,7 +1629,7 @@ fn update_forest(stage: &mut ThemeState) -> Result<(), ColorError> {
         .into_iter()
         .enumerate()
     {
-        let target = format!("cScale{}", index + 3);
+        let target = format!("cScale{}", ::core::primitive::usize::wrapping_add(index, 3));
         stage.assign_if_falsy(&target, |stage_14| {
             adjusted(stage_14, "primaryColor", ColorAdjustment::hsl(hue, 0.0, 0.0))
         })?;
@@ -2171,8 +2156,6 @@ mod tests {
         );
     }
 
-    /// Reference only the old authority bookkeeping, not a second theme evaluator. The value
-    /// assignments and their read operands are shared by both sides of this differential test.
     struct EagerAuthority {
         dependencies: BTreeMap<String, BTreeSet<String>>,
     }

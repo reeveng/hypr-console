@@ -1,0 +1,135 @@
+use super::{Left, Receiving, Why, wifi};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+
+#[derive(Default)]
+pub(super) struct State {
+  left: Left,
+  phase: Phase,
+}
+
+#[derive(Default)]
+enum Phase {
+  #[default]
+  Waiting,
+  Inspecting,
+  Joining(Option<(String, i32)>),
+}
+
+pub(super) struct Scan {
+  pub networks: Vec<wifi::Network>,
+  pub saved: Vec<String>,
+  pub link: Receiving,
+}
+
+pub(super) enum Request {
+  Scanned,
+  Observed(Scan),
+  Joined,
+  Failed,
+}
+
+pub(super) enum Work {
+  Inspect,
+  Join(wifi::Move),
+}
+
+pub(super) struct Roaming;
+
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Work::Inspect => &[Service::Process, Service::Network],
+      Work::Join(_) => &[Service::Notifications, Service::Process, Service::Network],
+    })
+  }
+}
+
+impl SingleEffectMachine for Roaming {
+  type Input = ();
+  type State = State;
+  type Request = Request;
+  type Effect = Work;
+
+  fn initialize(
+    _: &Self::Input,
+    _previous: Option<Self::State>,
+  ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
+    Ok(SingleTransition {
+      state: State::default(),
+      effect: None,
+    })
+  }
+
+  fn handle(
+    state: Self::State,
+    request: Self::Request,
+  ) -> Result<SingleTransition<Self::State, Self::Effect>, Never> {
+    let State { mut left, phase } = state;
+    let (next_phase, effect) = match (phase, request) {
+      (Phase::Waiting, Request::Scanned) => (Phase::Inspecting, Some(Work::Inspect)),
+      (Phase::Inspecting, Request::Observed(scan)) => {
+        let Ok(better) = wifi::better(&scan.networks, &scan.saved, scan.link, &left);
+
+        match better {
+          Some(chosen) => {
+            let remember = match chosen.why {
+              Why::Slow => Some((chosen.from.name.clone(), chosen.from.signal)),
+              Why::Weak | Why::Near => None,
+            };
+            (Phase::Joining(remember), Some(Work::Join(chosen)))
+          }
+          None => (Phase::Waiting, None),
+        }
+      }
+      (Phase::Joining(remember), Request::Joined) => {
+        match remember {
+          Some((name, signal)) => {
+            left.insert(name, signal);
+          }
+          None => {}
+        }
+
+        (Phase::Waiting, None)
+      }
+      (_, Request::Failed) => (Phase::Waiting, None),
+      (current, _) => (current, None),
+    };
+    let next_state = State {
+      left,
+      phase: next_phase,
+    };
+    Ok(SingleTransition {
+      state: next_state,
+      effect,
+    })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn failed_activations_do_not_change_roaming_history() {
+    let mut state = State::default();
+
+    for (reply, count) in [(Request::Failed, 0), (Request::Joined, 1)] {
+      let Ok(scan) = Roaming::handle(state, Request::Scanned);
+      let Ok(networks) = wifi::networks("yes:Here:80:5180 MHz:WPA2\nno:Other:64:2412 MHz:WPA2");
+      let Ok(join) = Roaming::handle(
+        scan.state,
+        Request::Observed(Scan {
+          networks,
+          saved: vec![String::from("Here"), String::from("Other")],
+          link: Receiving::Slowest,
+        }),
+      );
+      assert!(matches!(join.effect, Some(Work::Join(_))));
+      let Ok(done) = Roaming::handle(join.state, reply);
+      state = done.state;
+      assert_eq!(state.left.len(), count);
+    }
+  }
+}

@@ -160,7 +160,8 @@ pub(super) fn render_class_note_node<O: SvgOutput>(
     match path_bounds_start {
         Some(s) => {
             stats.path_bounds += s.elapsed();
-            stats.path_bounds_calls += 1;
+
+            match (1, &mut stats.path_bounds_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         },
         ::core::option::Option::None => {},
     }

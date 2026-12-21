@@ -22,7 +22,7 @@ pub const PULLED: Check = Check {
   bodies: &[Body::Device(pulled)],
 };
 
-const EDGE: u32 = 10;
+const EDGE: u32 = console_onscreen::CONTROL_CENTER_EDGE;
 
 fn height(seen: &mut Device) -> Result<Option<u32>, Never> {
   let Ok(open) = seen.layer(console_onscreen::CONTROL_CENTER_PANEL);
@@ -69,7 +69,7 @@ fn pulled(stage: &mut Device) -> CheckResult {
 
   let middle = 512;
 
-  stage.swipe((middle, 4), (middle, 300))?;
+  stage.swipe((middle, EDGE.saturating_div(2)), (middle, 300))?;
 
   let Ok(came) = stage.until::<Never>(opened, PATIENCE);
   let Ok(now) = height(stage);

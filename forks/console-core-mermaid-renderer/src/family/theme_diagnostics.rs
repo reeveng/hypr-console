@@ -7,12 +7,6 @@ use crate::diagram_theme::{
     ThemeTypographyProperty,
 };
 
-/// An explanation of theme work that the completed render could not verify.
-///
-/// A `rule` diagnostic describes the rule as a whole. It does not say that all its properties
-/// failed, nor identify a particular losing property. Admission remains the authority for whether
-/// an output meets the requested policy; an empty diagnostic list is not a portability guarantee.
-/// Identifiers are descriptive and may gain new values as renderer support evolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeDiagnostic {
     code: &'static str,
@@ -86,27 +80,21 @@ impl ThemeDiagnostic {
         self.target
     }
 
-    /// Present only when the report identifies a specific property, such as base typography.
     #[must_use]
     pub const fn property(&self) -> Option<&'static str> {
         self.property
     }
 
-    /// Payload to which `source_paths` are relative: `design` or `complete_spec`.
-    /// Rust-constructed themes and built-in selections have no original JSON document.
     #[must_use]
     pub const fn source_document(&self) -> Option<&'static str> {
         self.source_document
     }
 
-    /// RFC 6901 locations in the input payload, not compiled-rule indices or SVG selectors.
-    /// Generated defaults have no input location. Multiple locations may contribute to a rule.
     #[must_use]
     pub fn source_paths(&self) -> &[String] {
         &self.source_paths
     }
 
-    /// Whether this diagnostic concerns an authoring expansion rather than an authored style entry.
     #[must_use]
     pub const fn generated(&self) -> bool {
         self.generated

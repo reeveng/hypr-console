@@ -23,6 +23,14 @@ const PACKAGE_QUERY: CaptureBudget = CaptureBudget {
   stderr_bytes: 1024 * 1024,
 };
 
+#[must_use]
+pub fn system_upgrade_command() -> Result<Command, Never> {
+  let Ok(mut command) = Program::Pacman.command_from(Path::new("/usr/bin"));
+  command.args(["-Syu", "--noconfirm"]);
+
+  Ok(command)
+}
+
 pub trait PacmanService {
   type Programs: Programs;
 
@@ -71,17 +79,17 @@ impl PacmanService for LocalPacman {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed<Packages: PacmanService>() -> impl Effect<Vec<String>, Never, Packages> {
   move |pacman: &mut Packages| packages("-Qq", pacman)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn explicit<Packages: PacmanService>() -> impl Effect<Vec<String>, Never, Packages> {
   move |pacman: &mut Packages| packages("-Qeq", pacman)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn unmet_dependencies<Packages: PacmanService>(
   packages: &[&str],
 ) -> impl Effect<Vec<String>, io::Error, Packages> {
@@ -125,7 +133,7 @@ fn packages(query: &str, pacman: &mut impl PacmanService) -> Result<Vec<String>,
   Ok(said.split_whitespace().map(str::to_owned).collect())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn install<'a, Packages: PacmanService>(
   packages: impl IntoIterator<Item = &'a str>,
   mut heard: impl FnMut(&str, PacmanOutput),
@@ -177,7 +185,7 @@ pub fn install_with<'a, State, Packages: PacmanService>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn mark_explicit<'a, Packages: PacmanService>(
   packages: impl IntoIterator<Item = &'a str>,
 ) -> impl Effect<ExitStatus, io::Error, Packages> {
@@ -198,7 +206,7 @@ pub enum Removal {
   Absent,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove<Packages: PacmanService>(
   package: &str,
 ) -> impl Effect<Removal, io::Error, Packages> {
@@ -246,7 +254,7 @@ struct QueryOutput<'a> {
   stderr: &'a str,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn owner<Packages: PacmanService>(path: &Path) -> impl Effect<Ownership, Never, Packages> {
   move |pacman: &mut Packages| {
     let Ok(mut command) = Program::Pacman.command();

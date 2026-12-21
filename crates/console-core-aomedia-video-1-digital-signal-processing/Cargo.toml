@@ -10,11 +10,10 @@ description = "AV1 motion compensation and directional filtering arithmetic."
 workspace = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
-console-core-geometry.workspace = true
-console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-core-pixel-buffers.workspace = true
-console-core-single-instruction-multiple-data.workspace = true
-console-core-video-interpolation.workspace = true
-zerocopy = { version = "0.8.56", features = ["derive"] }
+console-core-aomedia-video-1-digital-signal-processing-scalar.workspace = true
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+console-core-aomedia-video-1-digital-signal-processing-x86.workspace = true
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+console-core-aomedia-video-1-digital-signal-processing-aarch64.workspace = true

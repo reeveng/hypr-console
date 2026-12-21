@@ -544,8 +544,6 @@ fn diamond_miter_stroke_is_inside_the_filter_region_even_without_blur() {
             ),
         )
         .unwrap();
-    // The polygon writer certifies the numeric source width, and the same width must bound
-    // its miter tips when a typed filter is attached.
     let source = "flowchart LR\nA{Diamond}\nstyle A stroke-width:20px";
     let rendered = render(source, &themed, "classic", true).unwrap();
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
@@ -1104,7 +1102,6 @@ fn edge_glow_theme_with_rules(rules: ThemeRuleSet, include_node_binding: bool) -
     .unwrap()
     .with_color_space(EffectColorSpace::Srgb);
     let mut effects = DiagramEffectSet::default().with_graph(graph).unwrap();
-    // Deliberately insert Node first to catch accidentally selecting another target's binding.
     if include_node_binding {
         effects = effects
             .with_binding(EffectBinding::new(ThemeTarget::Node, "edge-glow").unwrap())
@@ -1249,7 +1246,6 @@ fn edge_glow_failure_is_not_hidden_by_stroke_from_the_same_rule() {
     );
     assert!(render(source, &theme, "classic", true).is_ok());
 
-    // A source-relative width leaves the effect unbounded even when the stroke paint wins.
     let unbounded = "flowchart LR\nA --> B\nlinkStyle 0 stroke-width:2em";
     let rendered = render(unbounded, &theme, "neo", false).unwrap();
     let xml = roxmltree::Document::parse(rendered.svg()).unwrap();
@@ -1467,8 +1463,6 @@ fn html_node_glow_does_not_inherit_sibling_cluster_styles() {
         let completion = rendered.into_completion();
         let evidence = merman_render::__private::family_evidence(completion.report());
         assert_eq!(evidence.theme_residual_count(), 0, "{source}");
-        // Source typography has its own admission. Applying a shadow neither certifies
-        // nor obscures a pre-existing source-style residual on a different terminal.
         let source_residuals =
             merman_render::__private::family_evidence(baseline.report()).source_residual_count();
         assert_eq!(

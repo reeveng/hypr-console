@@ -455,8 +455,6 @@ fn state_divider_assignment_cancellation_releases_completed_grammar_documents() 
 fn state_projection_cancellation_releases_completed_inner_documents() {
     let model = model(&chain(1000));
     let control = OperationControl::new();
-    // One state-record checkpoint and one at each 128 projection steps. This reaches the
-    // ascent, where completed nested JSON values already live in managed frame collections.
     control.cancel_after_checkpoints(10);
     render_model::reset_projected_document_count();
     assert!(matches!(

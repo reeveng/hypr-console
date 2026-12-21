@@ -25,10 +25,6 @@ use console_core_checksums::fnv1a;
 const ICON_ID_SCOPE_HASH_OFFSET: u64 = fnv1a::OFFSET64;
 const ICON_ID_SCOPE_CHECKPOINT_BYTES: usize = 4 * 1024;
 
-/// Precomputed identity used to scope internal IDs in one rendered icon.
-///
-/// Callers cannot provide an arbitrary string: the scope must first pass through the controlled
-/// prefix builder, which charges and checkpoints every scanned byte before icon materialization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::svg) struct IconIdScope(u64);
 
@@ -39,10 +35,6 @@ impl IconIdScope {
     }
 }
 
-/// Incremental FNV-1a state for a family-owned icon scope prefix.
-///
-/// Reusing this value preserves the historical hash of the concatenated textual scope while
-/// avoiding a per-icon clone and rescan of the complete diagram ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::svg) struct IconIdScopePrefix(u64);
 
@@ -120,10 +112,6 @@ pub(in crate::svg) fn mermaid_unknown_icon_svg(
     )
 }
 
-/// Consuming transaction that validates borrowed IconifyJSON packs before publishing a registry.
-///
-/// `add_pack` consumes `self`: a failed pack cannot leave a partially reusable builder. A
-/// successful add owns only parsed state, so the caller may release its pack buffer immediately.
 pub struct IconRegistryBuilder {
     limits: IconRegistryBuildLimits,
     input_bytes: usize,
@@ -268,7 +256,6 @@ struct IconRegistryInner {
     prefixes: HashSet<String>,
 }
 
-/// Immutable, cheaply cloneable registry of fully validated Iconify icons and aliases.
 #[derive(Clone)]
 pub struct IconRegistry {
     inner: Arc<IconRegistryInner>,
@@ -378,9 +365,11 @@ pub(in crate::svg) fn bpmn_icon_svg(
             })
             .render_icon(request)?
     } else {
-        registry
+        let transpose = registry
             .map(|registry_2| registry_2.render_icon(request))
-            .transpose()?
+            .transpose()?;
+
+        transpose
             .flatten()
     };
     Ok(rendered.unwrap_or_else(|| {
@@ -426,7 +415,6 @@ pub(in crate::svg) struct IconRenderRequest<'a> {
     pub(in crate::svg) work_meter: &'a crate::resources::OperationWorkMeter,
 }
 
-/// Strictly scopes IDs in a trusted built-in SVG fragment without a textual parse fallback.
 #[cfg(feature = "layout-cytoscape")]
 pub(in crate::svg) fn scope_svg_internal_ids(
     body: &str,

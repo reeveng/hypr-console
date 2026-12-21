@@ -501,6 +501,20 @@ fn lines_from(said: &[(&str, &str)]) -> Result<Vec<Line>, Never> {
   )
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use std::error::Error;
@@ -767,20 +781,6 @@ special-workspace-notes = "keyboard: super + alt + u"
 
     for section in every {
       assert!(!section.title.is_empty());
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
     }
   }
 }

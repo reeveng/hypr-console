@@ -629,8 +629,6 @@ note "This is a floating note" as N1"#,
     ))
     .unwrap()
     .unwrap();
-    // Mermaid `@11.12.2` treats floating notes as a no-op in state diagrams.
-    // (See upstream `stateDiagram floating notes` specs.)
     assert!(res.model["states"].get("N1").is_none());
 }
 
@@ -1677,7 +1675,6 @@ fn parse_diagram_state_direction_does_not_hide_prior_initial_tokens() {
             "{source}"
         );
     }
-    // The STATE introducer has lower lexer priority than a whole-line direction.
     let source = "stateDiagram-v2\nstate \"direction LR\" as A\n";
     let parsed = engine
         .parse_diagram_sync(source, ParseOptions::default())
@@ -1730,7 +1727,6 @@ fn parse_diagram_state_struct_directives_precede_greedy_direction_rules() {
         assert_eq!(statement["id"], id, "{source}");
         assert_eq!(statement[field], value, "{source}");
     }
-    // NOTE remains lower priority than directions in the upstream struct lexer.
     let source = "stateDiagram-v2\nstate Outer {\nnote \"direction LR\" as N\n}\n";
     let parsed = engine
         .parse_diagram_sync(source, ParseOptions::strict())
@@ -1803,7 +1799,6 @@ fn parse_diagram_state_initial_direction_uses_raw_cursor() {
             assert_eq!(selected.span, SourceSpan::new(start, start + 2), "{source}");
         }
     }
-    // The header owns its whitespace suffix, including the first declaration's indent.
     assert!(
         engine
             .parse_diagram_sync(

@@ -24,7 +24,7 @@ pub fn project_controlled(
 
     for (index, node) in model.nodes.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -39,7 +39,7 @@ pub fn project_controlled(
 
     for (index, edge) in model.edges.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -72,7 +72,7 @@ pub fn project_controlled(
 
     for (index, node) in model.nodes.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -106,12 +106,12 @@ pub fn project_controlled(
     root.insert("rootNode".to_string(), root_node.into_unmanaged_value());
     root.insert("markers".to_string(), json!(["point"]));
     root.insert("direction".to_string(), Value::String("TB".to_string()));
-    root.insert("nodeSpacing".to_string(), Number::from(50).into());
-    root.insert("rankSpacing".to_string(), Number::from(50).into());
+    root.insert("nodeSpacing".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(50)));
+    root.insert("rankSpacing".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(50)));
     root.insert("shapes".to_string(), Value::Object(shapes));
-    let root = ManagedJson::from_value(Value::Object(root));
+    let root_2 = ManagedJson::from_value(Value::Object(root));
     control.checkpoint()?;
-    Ok(Ok(root.into_unmanaged_value()))
+    Ok(Ok(root_2.into_unmanaged_value()))
 }
 
 #[must_use]
@@ -170,13 +170,13 @@ fn mindmap_node_to_compat_json(node: &MindmapDiagramRenderNode) -> Value {
         ::core::option::Option::None => {},
     }
 
-    out.insert("level".to_string(), Number::from(node.level).into());
+    out.insert("level".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(node.level)));
     out.insert("nodeId".to_string(), Value::String(node.node_id.clone()));
-    out.insert("type".to_string(), Number::from(node.node_type).into());
+    out.insert("type".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(node.node_type)));
 
     match node.section {
         Some(section) => {
-            out.insert("section".to_string(), Number::from(section).into());
+            out.insert("section".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(section)));
         },
         ::core::option::Option::None => {},
     }
@@ -198,11 +198,11 @@ fn mindmap_edge_to_compat_json(edge: &MindmapDiagramRenderEdge) -> Value {
     );
     out.insert("look".to_string(), Value::String(edge.look.clone()));
     out.insert("classes".to_string(), Value::String(edge.classes.clone()));
-    out.insert("depth".to_string(), Number::from(edge.depth).into());
+    out.insert("depth".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(edge.depth)));
 
     match edge.section {
         Some(section) => {
-            out.insert("section".to_string(), Number::from(section).into());
+            out.insert("section".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(section)));
         },
         ::core::option::Option::None => {},
     }
@@ -219,7 +219,7 @@ pub fn root_node_controlled(
 
     for (index, node) in model.nodes.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -244,7 +244,7 @@ pub fn root_node_controlled(
 
     for (index, node) in model.nodes.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -261,7 +261,7 @@ pub fn root_node_controlled(
         }
     }
 
-    let Some(root_index) = root_index else {
+    let Some(root_index_2) = root_index else {
         return Ok(Err(invalid_mindmap_model(
             meta,
             "mindmap root node is missing",
@@ -274,7 +274,7 @@ pub fn root_node_controlled(
 
     for (index, edge) in model.edges.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -296,8 +296,8 @@ pub fn root_node_controlled(
             )));
         };
 
-        // Mermaid assigns each internal node to exactly one parent when it constructs the
-        // tree. Authored nodeId and label text may repeat; the internal id may not be shared.
+
+
         match {
             ::core::primitive::bool::then_some(std::mem::replace(&mut has_incoming[child], true), ())
         } {
@@ -315,7 +315,7 @@ pub fn root_node_controlled(
 
     let mut values = vec![None::<ManagedJson>; model.nodes.len()];
     let mut active = vec![false; model.nodes.len()];
-    let mut stack = vec![(root_index, false)];
+    let mut stack = vec![(root_index_2, false)];
     let mut processed = 0usize;
 
     while let Some((index, expanded)) = stack.pop() {
@@ -379,7 +379,7 @@ pub fn root_node_controlled(
     }
 
     control.checkpoint()?;
-    Ok(values[root_index]
+    Ok(values[root_index_2]
         .take()
         .ok_or_else(|| invalid_mindmap_model(meta, "mindmap root projection is incomplete")))
 }
@@ -396,11 +396,11 @@ fn mindmap_root_record(
         )
     })?;
     let mut out = Map::with_capacity(15);
-    out.insert("id".to_string(), Number::from(id).into());
+    out.insert("id".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(id)));
     out.insert("nodeId".to_string(), Value::String(node.node_id.clone()));
-    out.insert("level".to_string(), Number::from(node.level).into());
+    out.insert("level".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(node.level)));
     out.insert("descr".to_string(), Value::String(node.label.clone()));
-    out.insert("type".to_string(), Number::from(node.node_type).into());
+    out.insert("type".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(node.node_type)));
     out.insert(
         "children".to_string(),
         Value::Array(
@@ -418,13 +418,13 @@ fn mindmap_root_record(
 
     match node.section {
         Some(section) => {
-            out.insert("section".to_string(), Number::from(section).into());
+            out.insert("section".to_string(), <::serde_json::Value as ::core::convert::From<::serde_json::Number>>::from(Number::from(section)));
         },
         ::core::option::Option::None => {},
     }
 
     match {
-        ::core::primitive::bool::then_some(node.height != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(node.height), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             out.insert("height".to_string(), crate::json::number_value(node.height));
@@ -433,10 +433,10 @@ fn mindmap_root_record(
     }
 
     match mindmap_custom_class(node) {
-        Some(class) => {
+        ::core::result::Result::Ok(Some(class)) => {
             out.insert("class".to_string(), Value::String(class));
         },
-        ::core::option::Option::None => {},
+        ::core::result::Result::Ok(::core::option::Option::None) => {},
     }
 
     match &node.icon {
@@ -472,8 +472,7 @@ fn mindmap_root_record(
     Ok(ManagedJson::from_value(Value::Object(out)))
 }
 
-#[must_use]
-fn mindmap_custom_class(node: &MindmapDiagramRenderNode) -> Option<String> {
+fn mindmap_custom_class(node: &MindmapDiagramRenderNode) -> ::core::result::Result<Option<String>, ::core::convert::Infallible> {
     let prefix = match {
         ::core::primitive::bool::then_some(node.level == 0, ())
     } {
@@ -489,11 +488,11 @@ fn mindmap_custom_class(node: &MindmapDiagramRenderNode) -> Option<String> {
             },
         },
     };
-    node.css_classes
+    ::core::result::Result::Ok(node.css_classes
         .strip_prefix(&prefix)
         .map(str::trim)
         .filter(|class| !class.is_empty())
-        .map(str::to_string)
+        .map(str::to_string))
 }
 
 #[must_use]
@@ -501,5 +500,5 @@ fn invalid_mindmap_model(
     meta: &CompatJsonMetadata<'_>,
     message: impl Into<String>,
 ) -> CompatProjectionError {
-    CompatProjectionError::invalid_model(meta.diagram_type, message.into())
+    CompatProjectionError::invalid_model(meta.diagram_type, <_ as ::core::convert::Into<::std::string::String>>::into(message))
 }

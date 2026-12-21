@@ -4,10 +4,6 @@ use merman_model::families::block::BlockDiagramRenderModel;
 
 use super::BlockNode;
 
-/// Effective source fields shared by geometry, theme ownership and SVG emission.
-///
-/// Flat records preserve Mermaid database insertion order.
-/// Later non-empty fields replace earlier fields for repeated node IDs.
 #[derive(Debug)]
 pub(crate) struct BlockNodeSource<'a> {
     pub(crate) color_index: Option<usize>,

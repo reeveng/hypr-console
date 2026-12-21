@@ -143,7 +143,6 @@ impl ErrorSurfaceReceipt {
     }
 }
 
-/// Final inherited Error font shared by terminal CSS emission and family evidence.
 #[derive(Debug)]
 pub(crate) struct ErrorTypographyThemePlan {
     css_binding: crate::svg::PreparedCommonCss,
@@ -360,7 +359,6 @@ fn error_unsupported_routes(theme: Option<&ResolvedDiagramTheme>) -> Box<[ErrorU
         .into_boxed_slice()
 }
 
-/// Wraps the upstream error text at 75 Unicode code points and at most four lines.
 #[must_use]
 pub(crate) fn wrap_error_message(message: &str) -> Vec<String> {
     const MAX_LINE_LENGTH: usize = 75;
@@ -379,12 +377,12 @@ pub(crate) fn wrap_error_message(message: &str) -> Vec<String> {
             let word_length = word.chars().count();
             let separator_length = usize::from(!current.is_empty());
 
-            if current_length + separator_length + word_length > MAX_LINE_LENGTH {
+            if ::core::primitive::usize::wrapping_add(current_length, separator_length).wrapping_add(word_length) > MAX_LINE_LENGTH {
                 lines.push(std::mem::take(&mut current));
 
                 if lines.len() == MAX_LINES {
-                    let last = &mut lines[MAX_LINES - 1];
-                    *last = last.chars().take(MAX_LINE_LENGTH - 3).collect();
+                    let last = &mut lines[MAX_LINES.wrapping_sub(1)];
+                    *last = last.chars().take(MAX_LINE_LENGTH.wrapping_sub(3)).collect();
                     last.push_str("...");
                     return lines;
                 }
@@ -394,11 +392,12 @@ pub(crate) fn wrap_error_message(message: &str) -> Vec<String> {
 
             if !current.is_empty() {
                 current.push(' ');
-                current_length += 1;
+                current_length = ::core::primitive::usize::wrapping_add(current_length, 1);
             }
 
             current.push_str(&word);
-            current_length += word_length;
+
+            match (word_length, &mut current_length) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 

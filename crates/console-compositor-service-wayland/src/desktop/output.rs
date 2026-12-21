@@ -450,10 +450,10 @@ impl Desktop {
         .map_err(|fault| io::Error::other(format!("could not attach output: {fault:?}")))?;
     }
 
-    let cursor = self.seat.as_ref().and_then(|seat| {
+    let cursor = self.seat.as_ref().map(|seat| {
       let Ok(at) = seat.position();
       let Ok(display) = self.display_at(at);
-      Some((at, display))
+      (at, display)
     });
     let Ok(()) = self.relocate_floating_origins(&next);
     let old = core::mem::replace(&mut self.outputs, desired);
@@ -1221,6 +1221,10 @@ impl Announcements {
   }
 
   pub(super) fn forget_surface(&mut self, id: &ObjectId) -> Result<(), Never> {
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "removing the same surface from each independent output set is order independent"
+    )]
     for output in self.visible.values_mut() {
       let _removed = output.remove(id);
     }
@@ -1248,6 +1252,10 @@ impl Announcements {
   }
 
   fn refresh_fractional(&mut self, displays: &[Display], fallback: Display) -> Result<(), Never> {
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "each surface receives its own scale from the ordered display list, independently of other surfaces"
+    )]
     for (surface, subscription) in &mut self.fractional {
       let Ok(visible) = preferred_display(&self.visible, displays.iter().copied(), surface);
       let preferred = match visible.or_else(|| {
@@ -1505,6 +1513,10 @@ impl Dispatch<ZxdgOutputV1, ()> for Desktop {
   }
 
   fn destroyed(desktop: &mut Self, _: ClientId, wire: &ZxdgOutputV1, _: &()) {
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "the resource is removed independently from each binding list"
+    )]
     for resources in desktop.output_events.logical.values_mut() {
       resources.retain(|logical| logical.wire != *wire);
     }

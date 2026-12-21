@@ -13,6 +13,21 @@ pub(super) struct Target {
 }
 
 impl Target {
+  #[cfg(test)]
+  pub(super) const EXAMPLE: Self = Self {
+    logical: Size {
+      width: 640,
+      height: 480,
+    },
+    scale: Scale::ONE,
+  };
+
+  pub(super) fn current(surface: &Surface) -> Result<Option<Self>, Never> {
+    let Ok(logical) = surface.logical();
+
+    logical.map(|size| Self::at(surface, size)).transpose()
+  }
+
   pub(super) fn at(surface: &Surface, logical: Size<u32>) -> Result<Self, Never> {
     let Ok(scale) = surface.scale();
 
@@ -151,13 +166,7 @@ mod tests {
   #[test]
   fn scale_changes_request_a_new_frame_even_when_the_scene_stays_the_same() {
     let Ok(scale) = Scale::of(150);
-    let first = Target {
-      logical: Size {
-        width: 640,
-        height: 480,
-      },
-      scale: Scale::ONE,
-    };
+    let first = Target::EXAMPLE;
     let next = Target { scale, ..first };
     let Ok(opening) = Frame::initialize(&Some(first), None);
     let Ok(changed) = Frame::handle(opening.state, Request::Display(next, Scene::Same));

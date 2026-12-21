@@ -143,6 +143,30 @@ pub fn field<'a>(
   )
 }
 
+pub fn assignment(line: &str) -> Result<Option<(String, String)>, Never> {
+  let line_2 = line.trim();
+
+  Ok(match line_2.chars().next() {
+    Some('#') | None => None,
+    Some(_other) => line_2
+      .split_once('=')
+      .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
+      .filter(|(key, _)| !key.is_empty()),
+  })
+}
+
+pub fn assignments(said: &str) -> Result<Vec<(String, String)>, Never> {
+  Ok(
+    said
+      .lines()
+      .filter_map(|line| {
+        let Ok(pair) = assignment(line);
+        pair
+      })
+      .collect(),
+  )
+}
+
 #[cfg(test)]
 mod tests {
   use alloc::vec;
@@ -315,28 +339,4 @@ Name=New Window
     );
     assert_eq!(fields(held, Under("services")), Ok(BTreeMap::new()));
   }
-}
-
-pub fn assignment(line: &str) -> Result<Option<(String, String)>, Never> {
-  let line_2 = line.trim();
-
-  Ok(match line_2.chars().next() {
-    Some('#') | None => None,
-    Some(_other) => line_2
-      .split_once('=')
-      .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
-      .filter(|(key, _)| !key.is_empty()),
-  })
-}
-
-pub fn assignments(said: &str) -> Result<Vec<(String, String)>, Never> {
-  Ok(
-    said
-      .lines()
-      .filter_map(|line| {
-        let Ok(pair) = assignment(line);
-        pair
-      })
-      .collect(),
-  )
 }

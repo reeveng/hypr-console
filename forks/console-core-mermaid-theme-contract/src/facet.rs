@@ -1,64 +1,35 @@
 use serde::{Deserialize, Serialize};
 
-/// An atomic version 1 rule facet shared by typed authoring and support discovery.
-///
-/// This is a closed V1 vocabulary. Adding a new public facet requires a new contract version rather
-/// than silently changing exhaustive matches against this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemeRuleFacetV1 {
-    /// Fill paint.
     Fill,
-    /// Overall opacity.
     Opacity,
-    /// Fill-specific opacity.
     FillOpacity,
-    /// Stroke paint.
     StrokePaint,
-    /// Stroke width.
     StrokeWidth,
-    /// Stroke dash lengths.
     StrokeDasharray,
-    /// Stroke line cap.
     StrokeLineCap,
-    /// Stroke line join.
     StrokeLineJoin,
-    /// Stroke-specific opacity.
     StrokeOpacity,
-    /// Target-specific geometry radius, such as rectangle corners or chart points.
     Radius,
-    /// Content padding.
     Padding,
-    /// Font-family stack.
     FontStack,
-    /// Font size.
     FontSize,
-    /// Font weight.
     FontWeight,
-    /// Font style.
     FontStyle,
-    /// Line height.
     LineHeight,
-    /// Letter spacing.
     LetterSpacing,
-    /// Word spacing.
     WordSpacing,
-    /// Text transform.
     TextTransform,
-    /// Text decoration.
     TextDecoration,
-    /// Text alignment.
     TextAlign,
-    /// White-space behavior.
     WhiteSpace,
-    /// Text wrapping mode.
     Wrap,
-    /// Effect graph reference.
     Effect,
 }
 
 impl ThemeRuleFacetV1 {
-    /// Stable enumeration view for catalogs and contract round-trip checks.
     pub const ALL: &'static [Self] = &[
         Self::Fill,
         Self::Opacity,
@@ -86,7 +57,6 @@ impl ThemeRuleFacetV1 {
         Self::Effect,
     ];
 
-    /// Stable wire identifier for this atomic facet.
     #[must_use]
     pub const fn id(self) -> &'static str {
         match self {
@@ -117,7 +87,6 @@ impl ThemeRuleFacetV1 {
         }
     }
 
-    /// Parses one known atomic facet identifier.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|facet| facet.id() == id)

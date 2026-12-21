@@ -175,7 +175,7 @@ fn env_os(name: &str) -> Result<Option<OsString>, Never> {
   Ok(std::env::var_os(name))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn home<LocationService: Locations>() -> impl Effect<Option<PathBuf>, Never, LocationService>
 {
   |locations: &mut LocationService| {
@@ -193,19 +193,19 @@ pub fn set_home(command: &mut std::process::Command, directory: &Path) -> Result
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn login_name<LocationService: Locations>()
 -> impl Effect<Option<OsString>, Never, LocationService> {
   |locations: &mut LocationService| locations.variable("LOGNAME")
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sudo_invoker<LocationService: Locations>()
 -> impl Effect<Option<OsString>, Never, LocationService> {
   |locations: &mut LocationService| locations.variable("SUDO_UID")
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wayland_display<LocationService: Locations>()
 -> impl Effect<Option<OsString>, Never, LocationService> {
   |locations: &mut LocationService| locations.variable("WAYLAND_DISPLAY")
@@ -216,7 +216,7 @@ pub struct VideoComputePaths {
   pub shader: PathBuf,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn video_compute<LocationService: Locations>()
 -> impl Effect<Option<VideoComputePaths>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -233,7 +233,7 @@ pub fn video_compute<LocationService: Locations>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn runtime<LocationService: Locations>()
 -> impl Effect<Option<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -243,7 +243,7 @@ pub fn runtime<LocationService: Locations>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn runtime_or_user<LocationService: Locations>()
 -> impl Effect<PathBuf, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -260,7 +260,7 @@ pub fn runtime_or_user<LocationService: Locations>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn application_runtime<LocationService: Locations>()
 -> impl Effect<Option<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -286,7 +286,7 @@ impl Base {
   pub const EVERY: [Base; 4] = [Base::Configuration, Base::State, Base::Share, Base::Cache];
 
   #[doc = "Reads the configured XDG value as a filesystem path."]
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn configured<LocationService: Locations>(
     self,
   ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
@@ -311,7 +311,7 @@ impl Base {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn user<LocationService: Locations>(
     self,
   ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
@@ -324,7 +324,7 @@ impl Base {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn ours<LocationService: Locations>(
     self,
   ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
@@ -425,7 +425,7 @@ impl Folder {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn under<LocationService: Locations>(
     self,
     home: &Path,
@@ -462,7 +462,7 @@ impl Folder {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn user<LocationService: Locations>(
     self,
   ) -> impl Effect<Option<PathBuf>, Never, LocationService> {
@@ -483,7 +483,7 @@ pub fn books_under(home: &Path) -> Result<PathBuf, Never> {
   Ok(home.join(BOOKS))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn user_folders_under<LocationService: Locations>(
   home: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, LocationService> {
@@ -509,7 +509,7 @@ fn folders_under<L: Locations>(home: &Path, locations: &mut L) -> Result<Vec<Pat
   Ok(kept)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn user_folders<LocationService: Locations>()
 -> impl Effect<Vec<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -554,7 +554,7 @@ fn shared_directories<'a>(
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn shared_data<LocationService: Locations>()
 -> impl Effect<Vec<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -565,7 +565,7 @@ pub fn shared_data<LocationService: Locations>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn data<LocationService: Locations>() -> impl Effect<Vec<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
     let Ok(user) = Base::Share.user().run(locations);
@@ -575,7 +575,7 @@ pub fn data<LocationService: Locations>() -> impl Effect<Vec<PathBuf>, Never, Lo
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn configuration<LocationService: Locations>()
 -> impl Effect<Vec<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {
@@ -587,7 +587,7 @@ pub fn configuration<LocationService: Locations>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_desktop<LocationService: Locations>()
 -> impl Effect<Option<String>, Never, LocationService> {
   |locations: &mut LocationService| locations.variable_text("XDG_CURRENT_DESKTOP")
@@ -597,7 +597,7 @@ pub fn applications_under(data: &[PathBuf]) -> Result<Vec<PathBuf>, Never> {
   Ok(data.iter().map(|at| at.join(APPLICATIONS)).collect())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn applications<LocationService: Locations>()
 -> impl Effect<Vec<PathBuf>, Never, LocationService> {
   |locations: &mut LocationService| {

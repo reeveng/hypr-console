@@ -57,7 +57,7 @@ impl ServiceManager for LocalServiceManager {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn ready<Dependency: ServiceManager>() -> impl Effect<(), io::Error, Dependency> {
   |manager: &mut Dependency| notify(manager)
 }

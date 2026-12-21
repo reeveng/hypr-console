@@ -52,15 +52,24 @@ pub fn polygon_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
 ) -> Result<Vec<Line<F>>, WorkError> {
     control.charge(1)?;
     crate::renderer::validate_options(options)?;
-    let angle = options.hachure_angle.unwrap_or(0.0) + 90.0;
-    let mut gap = options.hachure_gap.unwrap_or(0.0);
+    let angle = (match options.hachure_angle {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 0.0,
+    }) + 90.0;
+    let mut gap = match options.hachure_gap {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 0.0,
+    };
 
     match {
         let _explicit_decision = ::core::primitive::bool::then_some(gap < 0.0, ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
-            gap = options.stroke_width.unwrap_or(0.0) * 4.0;
+            gap = (match options.stroke_width {
+                ::core::option::Option::Some(present) => present,
+                ::core::option::Option::None => 0.0,
+            }) * 4.0;
         },
         ::core::option::Option::None => {},
     }
@@ -71,7 +80,7 @@ pub fn polygon_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
     let center = Point2D::new(_c(0.0), _c(0.0));
 
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some(angle != 0.0, ());
+        let _explicit_decision = ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f32::classify(angle), ::core::num::FpCategory::Zero), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -83,7 +92,7 @@ pub fn polygon_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
     let mut lines = straight_hachure_lines_with_control(polygon_list, _c(gap), control)?;
 
     match {
-        let _explicit_decision = ::core::primitive::bool::then_some(angle != 0.0, ());
+        let _explicit_decision = ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f32::classify(angle), ::core::num::FpCategory::Zero), ());
         _explicit_decision
     } {
         ::core::option::Option::Some(()) => {
@@ -104,7 +113,7 @@ fn rotate_polygons<F: Float + FromPrimitive + Trig>(
 ) -> Result<(), WorkError> {
     for polygon in polygons {
         control.charge(1)?;
-        *polygon = rotate_points_with_control(polygon, center, angle, control)?;
+        *polygon = { let checked_value = rotate_points_with_control(polygon, center, angle, control)?; checked_value };
     }
 
     Ok(())
@@ -146,9 +155,9 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
     }
 
     let mut lines: Vec<Line<F>> = vec![];
-    let gap = F::max(gap, _c(0.1));
+    let gap_2 = F::max(gap, _c(0.1));
 
-    // create sorted edges table
+
     let mut edges: Vec<EdgeEntry<F>> = vec![];
 
     for vertices in polygon_list.iter().filter(|vertices| vertices.len() > 2) {
@@ -271,7 +280,7 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
     loop {
         control.charge(1)?;
 
-        while next_edge < edges.len() {
+        'inner_for_2: for _ in (::core::ops::Range { start: next_edge, end: edges.len() }) {
             control.charge(1)?;
 
             match {
@@ -279,7 +288,7 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    break;
+                    break 'inner_for_2;
                 },
                 ::core::option::Option::None => {},
             }
@@ -287,7 +296,7 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
             active_edges.push(ActiveEdgeEntry {
                 edge: edges[next_edge].clone(),
             });
-            next_edge += 1;
+            next_edge = (::core::num::Wrapping(next_edge) + ::core::num::Wrapping(1)).0;
         }
 
         let mut retained = 0;
@@ -301,7 +310,7 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
             } {
                 ::core::option::Option::Some(()) => {
                     active_edges.swap(retained, index);
-                    retained += 1;
+                    retained = ::core::primitive::usize::wrapping_add(retained, 1);
                 },
                 ::core::option::Option::None => {},
             }
@@ -354,8 +363,8 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
 
                 for ae in active_edges.as_chunks::<2>().0 {
                     control.charge(1)?;
-                    let ce = &ae[0];
-                    let ne = &ae[1];
+                    let ce = { let [_explicit_part, ..] = &*ae; _explicit_part };
+                    let ne = { let [_, _explicit_part, ..] = &*ae; _explicit_part };
                     lines.push(Line::from(&[
                         euclid::Point2D::new(ce.edge.x, y),
                         euclid::Point2D::new(ne.edge.x, y),
@@ -365,11 +374,11 @@ fn straight_hachure_lines_with_control<F: Float + FromPrimitive + Trig>(
             ::core::option::Option::None => {},
         }
 
-        y = advance(y, gap)?;
+        y = advance(y, gap_2)?;
 
         for ae in &mut active_edges {
             control.charge(1)?;
-            ae.edge.x = ae.edge.x + (gap * ae.edge.islope);
+            ae.edge.x = ae.edge.x + (gap_2 * ae.edge.islope);
             finite(&[ae.edge.x])?;
         }
 

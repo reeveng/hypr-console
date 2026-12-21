@@ -58,6 +58,10 @@ pub trait Device {
   fn discover(&mut self) -> io::Result<Vec<Source>>;
 
   fn open(&mut self, source: &Source) -> io::Result<Stream>;
+
+  fn close(&mut self, mut stream: Stream) -> Result<(), Never> {
+    stream.stop_inbox()
+  }
 }
 
 pub struct LocalCamera;
@@ -72,7 +76,7 @@ impl Device for LocalCamera {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn discover<CameraDevice: Device>() -> impl crate::Effect<Vec<Source>, io::Error, CameraDevice>
 {
   CameraDevice::discover
@@ -212,7 +216,7 @@ enum CameraRequest {
 #[derive(Debug)]
 enum Receipt {
   Frame(StridedPixels),
-  Fault(io::Error),
+  Error(io::Error),
 }
 
 impl EffectDependencies for Receipt {
@@ -249,7 +253,7 @@ impl Machine for Inbox {
       }
       CameraRequest::Take => match state.frame.take() {
         Some(frame) => Some(Receipt::Frame(frame)),
-        None => state.fault.take().map(Receipt::Fault),
+        None => state.fault.take().map(Receipt::Error),
       },
     };
 
@@ -266,11 +270,24 @@ pub struct Stream {
 }
 
 impl Stream {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<CameraDevice: Device>(
     source: &Source,
   ) -> impl crate::Effect<Self, io::Error, CameraDevice> {
     move |device: &mut CameraDevice| device.open(source)
+  }
+
+  #[doc = "Stop the frame inbox before releasing the process and its capture devices."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn close<CameraDevice: Device>(self) -> impl crate::Effect<(), Never, CameraDevice> {
+    move |device: &mut CameraDevice| device.close(self)
+  }
+
+  fn stop_inbox(&mut self) -> Result<(), Never> {
+    match self.scope.take() {
+      Some(scope) => HostWorkers::run(scope.close()),
+      None => Ok(()),
+    }
   }
 
   fn start_source(source: &Source) -> io::Result<Self> {
@@ -319,7 +336,7 @@ impl Stream {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn frame(now: Instant) -> impl crate::Effect<Option<StridedPixels>, io::Error, Self> {
     move |stream: &mut Self| stream.take_frame(now)
   }
@@ -335,7 +352,7 @@ impl Stream {
         self.last_frame = now;
         Ok(Some(frame))
       }
-      Some(Receipt::Fault(fault)) => Err(fault),
+      Some(Receipt::Error(fault)) => Err(fault),
       None => {
         let elapsed = now.saturating_duration_since(self.last_frame);
 
@@ -372,12 +389,11 @@ fn capture_frames(
 
 impl Drop for Stream {
   fn drop(&mut self) {
-    match self.scope.take() {
-      Some(scope) => {
-        let Ok(()) = HostWorkers::run(scope.close());
-      }
-      None => {}
-    }
+    let Ok(()) = console_core_state_machine::portable::run_on_drop(
+      Self::stop_inbox,
+      self,
+      "a stream abandoned before its close effect runs must still stop the inbox before releasing capture resources",
+    );
   }
 }
 
@@ -459,7 +475,7 @@ mod tests {
     }
 
     match ended.as_slice() {
-      [Receipt::Fault(fault)] => assert_eq!(fault.to_string(), "camera stream ended"),
+      [Receipt::Error(fault)] => assert_eq!(fault.to_string(), "camera stream ended"),
       _ => return Err(io::Error::other("camera fault was lost")),
     }
 

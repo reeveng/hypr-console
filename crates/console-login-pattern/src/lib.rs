@@ -472,6 +472,20 @@ fn cost(here: Point<i32>, there: Point<i32>, direction: Direction) -> Result<Opt
   })
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use alloc::boxed::Box;
@@ -956,19 +970,5 @@ mod tests {
     assert_eq!(spelled, "ab");
 
     Ok(())
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

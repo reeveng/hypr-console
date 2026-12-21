@@ -447,7 +447,7 @@ impl Window {
     let Ok(link) = index(place & WINDOW.wrapping_sub(1));
 
     Ok(match self.chain.get(link) {
-      Some(Some(before)) => match ::core::cmp::PartialOrd::partial_cmp(&(*before), &(place)) {
+      Some(Some(before)) => match ::core::cmp::PartialOrd::partial_cmp(before, &(place)) {
         Some(::core::cmp::Ordering::Less) => Some(*before),
         Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => None,
       },

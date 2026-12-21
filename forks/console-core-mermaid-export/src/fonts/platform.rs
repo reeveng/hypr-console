@@ -28,8 +28,6 @@ enum CatalogState {
 impl PlatformCatalog {
     pub fn new(control: &OperationControl) -> Result<Self, NativeFontError> {
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
-        // Native discovery may map candidate files internally. This is an explicitly
-        // authorized platform policy, not the bounded metadata discovery policy.
         let collection = platform_call(|| Collection::new(CollectionOptions::default()))?;
         control.terminal_checkpoint_at(OperationPhase::Admission)?;
         Ok(Self {
@@ -200,8 +198,6 @@ impl CatalogState {
 }
 
 fn platform_call<T>(call: impl FnOnce() -> T) -> Result<T, NativeFontError> {
-    // Native failures must reach the fallible boundary. Aborting panic profiles
-    // and native calls that do not return remain outside this containment.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
         .map_err(|_| NativeFontError::Measurement("platform font discovery panicked".to_owned()))
 }
@@ -261,8 +257,6 @@ fn matches_family(face: &FaceInfo, expected: &str) -> bool {
     {
         return true;
     }
-    // fontdb prefers typographic families, while native providers may use legacy
-    // or WWS names. Resolve these aliases from the admitted bytes, never the path.
     let Source::Binary(data) = &face.source else {
         return false;
     };
@@ -447,8 +441,6 @@ mod tests {
             + usize::from(u16::from_be_bytes(
                 bytes[name_offset + 4..name_offset + 6].try_into().unwrap(),
             ));
-        // Retag existing Unicode names without touching glyphs or font properties.
-        // The full name and unique ID have enough storage for distinct family aliases.
         for index in 0..count {
             let record = name_offset + 6 + index * 12;
             let platform = u16::from_be_bytes(bytes[record..record + 2].try_into().unwrap());

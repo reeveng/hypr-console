@@ -198,13 +198,6 @@ fn markdown_line_bbox(
     }
 }
 
-/// Operation-local geometry shared by State native-text layout and terminal SVG emission.
-///
-/// Vertical baselines are retained in SVG user-space pixels relative to the layout box's top.
-/// Start-anchored rows also retain their horizontal baseline origin relative to its left edge.
-/// Labels retain the wrapped rows and the
-/// operation-selected SVG bbox profile after their first layout measurement, so the writer does not
-/// segment the semantic label independently.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StateNativeLabelGeometry {
     width_px: f64,

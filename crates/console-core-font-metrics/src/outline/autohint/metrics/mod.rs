@@ -1,5 +1,10 @@
 //! Autohinting specific metrics.
 
+use crate::explicit_answers::{Alternatives, Flag};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use alloc::vec;
 mod blues;
 mod scale;
@@ -22,141 +27,184 @@ pub use blues::{BlueZones, ScaledBlue, UnscaledBlue};
 pub(crate) use blues::{ScaledBlues, UnscaledBlues};
 pub(crate) use scale::{compute_unscaled_style_metrics, scale_style_metrics};
 
-/// Maximum number of widths, same for Latin and CJK.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L65>
-/// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.h#L55>
-pub(crate) const MAX_WIDTHS: usize = 16;
+#[doc = " Maximum number of widths, same for Latin and CJK."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L65>"]
+#[doc = " and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.h#L55>"]
+pub(crate) const MAX_WIDTHS: u8 = 16;
 
-/// Unscaled metrics for a single axis.
-///
-/// This is the union of the Latin and CJK axis records.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L88>
-/// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.h#L73>
+#[doc = " Unscaled metrics for a single axis."]
+#[doc = ""]
+#[doc = " This is the union of the Latin and CJK axis records."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L88>"]
+#[doc = " and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/afcjk.h#L73>"]
 #[derive(Clone, Default, Debug)]
 pub struct UnscaledAxisMetrics {
-  /// The dimension of this axis.
+  #[doc = " The dimension of this axis."]
   pub dim: Dimension,
   pub(crate) widths: UnscaledWidths,
-  /// The unscaled width metrics for the axis.
+  #[doc = " The unscaled width metrics for the axis."]
   pub width_metrics: WidthMetrics,
   pub(crate) blues: UnscaledBlues,
 }
 
 impl UnscaledAxisMetrics {
-  /// Returns the set of unscaled widths.
-  pub fn widths(&self) -> &[i32] {
-    self.widths.as_slice()
+  #[doc = " Returns the set of unscaled widths."]
+  #[must_use]
+  pub fn widths(&self) -> Result<&[i32], Never> {
+    Ok(self.widths.as_slice())
   }
 
-  /// Returns the set of unscaled blues.
-  pub fn blues(&self) -> &[UnscaledBlue] {
-    self.blues.as_slice()
+  #[doc = " Returns the set of unscaled blues."]
+  #[must_use]
+  pub fn blues(&self) -> Result<&[UnscaledBlue], Never> {
+    Ok(self.blues.as_slice())
   }
 
-  /// Returns the largest width, if any.
-  pub fn max_width(&self) -> Option<i32> {
-    self.widths.last().copied()
+  #[doc = " Returns the largest width, if any."]
+  #[must_use]
+  pub fn max_width(&self) -> Result<Option<i32>, Never> {
+    Ok(self.widths.last().copied())
   }
 }
 
-/// Scaled metrics for a single axis.
+#[doc = " Scaled metrics for a single axis."]
 #[derive(Clone, Default, Debug)]
 pub struct ScaledAxisMetrics {
-  /// The dimension of this axis.
+  #[doc = " The dimension of this axis."]
   pub dim: Dimension,
-  /// Font unit to 26.6 scale in the axis direction.
+  #[doc = " Font unit to 26.6 scale in the axis direction."]
   pub scale: i32,
-  /// 1/64 pixel delta in the axis direction.
+  #[doc = " 1/64 pixel delta in the axis direction."]
   pub delta: i32,
   pub(crate) widths: ScaledWidths,
-  /// The scaled width metrics.
+  #[doc = " The scaled width metrics."]
   pub width_metrics: WidthMetrics,
   pub(crate) blues: ScaledBlues,
 }
 
 impl ScaledAxisMetrics {
-  /// Returns the set of scaled widths.
-  pub fn widths(&self) -> &[ScaledWidth] {
-    self.widths.as_slice()
+  #[doc = " Returns the set of scaled widths."]
+  #[must_use]
+  pub fn widths(&self) -> Result<&[ScaledWidth], Never> {
+    Ok(self.widths.as_slice())
   }
 
-  /// Returns the set of scaled blues.
-  pub fn blues(&self) -> &[ScaledBlue] {
-    self.blues.as_slice()
+  #[doc = " Returns the set of scaled blues."]
+  #[must_use]
+  pub fn blues(&self) -> Result<&[ScaledBlue], Never> {
+    Ok(self.blues.as_slice())
   }
 }
 
-/// Unscaled metrics for a single style and script.
-
+#[doc = " Unscaled metrics for a single style and script."]
 #[derive(Clone, Default, Debug)]
 pub struct UnscaledStyleMetrics {
-  /// Index of style class.
+  #[doc = " Index of style class."]
   pub(crate) class_ix: u16,
-  /// Monospaced digits?
+  #[doc = " Monospaced digits?"]
   pub digits_have_same_width: bool,
-  /// Per-dimension unscaled metrics.
+  #[doc = " Per-dimension unscaled metrics."]
   pub(crate) axes: [UnscaledAxisMetrics; 2],
 }
 
 impl UnscaledStyleMetrics {
-  /// Returns the associated style class.
-  pub fn style_class(&self) -> &'static StyleClass {
-    &super::style::STYLE_CLASSES[({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self.class_ix);
-      migrated_value
-    })]
+  #[doc = " Returns the associated style class."]
+  #[must_use]
+  pub fn style_class(&self) -> Result<&'static StyleClass, Never> {
+    let Ok(class) = StyleClass::from_index(self.class_ix);
+    Ok(match class {
+      Some(style) => style,
+      None => StyleClass::NONE,
+    })
   }
 
-  /// Returns unscaled metrics for the horizontal axis.
-  pub fn horizontal_metrics(&self) -> &UnscaledAxisMetrics {
-    &self.axes[0]
+  #[doc = " Returns unscaled metrics for the horizontal axis."]
+  #[must_use]
+  pub fn horizontal_metrics(&self) -> Result<&UnscaledAxisMetrics, Never> {
+    let [_explicit_part, ..] = &self.axes;
+
+    Ok(_explicit_part)
   }
 
-  /// Returns unscaled metrics for the vertical axis.
-  pub fn vertical_metrics(&self) -> &UnscaledAxisMetrics {
-    &self.axes[1]
+  #[doc = " Returns unscaled metrics for the vertical axis."]
+  #[must_use]
+  pub fn vertical_metrics(&self) -> Result<&UnscaledAxisMetrics, Never> {
+    let [_, _explicit_part, ..] = &self.axes;
+
+    Ok(_explicit_part)
   }
 }
 
-/// The set of unscaled style metrics for a single font.
-///
-/// For a variable font, this is dependent on the location in variation space.
+#[doc = " The set of unscaled style metrics for a single font."]
+#[doc = ""]
+#[doc = " For a variable font, this is dependent on the location in variation space."]
 #[derive(Clone, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit081_no_shared_ownership",
+  expect(
+    explicit081_no_shared_ownership,
+    reason = "Clones for one variation location share lazily computed metrics behind the same lock"
+  )
+)]
 pub(crate) enum UnscaledStyleMetricsSet {
+  #[cfg(any(test, not(feature = "std")))]
   Precomputed(Vec<UnscaledStyleMetrics>),
   #[cfg(feature = "std")]
   Lazy(Arc<RwLock<Vec<Option<UnscaledStyleMetrics>>>>),
 }
 
 impl UnscaledStyleMetricsSet {
-  /// Creates a precomputed style metrics set containing all metrics
-  /// required by the glyph map.
+  #[doc = " Creates a precomputed style metrics set containing all metrics"]
+  #[doc = " required by the glyph map."]
+  #[must_use]
+  #[cfg(any(test, not(feature = "std")))]
   pub fn precomputed(
     font: &FontRef,
     coords: &[F2Dot14],
     shaper_mode: ShaperMode,
     style_map: &GlyphStyleMap,
-  ) -> Self {
-    let shaper = Shaper::new(font, shaper_mode);
-    let mut vec = Vec::with_capacity(style_map.metrics_count());
-    vec.extend(style_map.metrics_styles().map(|style| {
-      compute_unscaled_style_metrics(&shaper, coords, style, QuirksMode::default())
-    }));
-    Self::Precomputed(vec)
+  ) -> Result<Self, Never> {
+    let Ok(shaper) = Shaper::new(font, shaper_mode);
+    let mut vec = Vec::new();
+    vec.extend(
+      ({
+        let Ok(explicit_value) = style_map.metrics_styles();
+        explicit_value
+      })
+      .map(|style| {
+        let Ok(explicit_value) =
+          compute_unscaled_style_metrics(&shaper, coords, style, QuirksMode::default());
+        explicit_value
+      }),
+    );
+
+    Ok(Self::Precomputed(vec))
   }
 
-  /// Creates an unscaled style metrics set where each entry will be
-  /// initialized as needed.
+  #[doc = " Creates an unscaled style metrics set where each entry will be"]
+  #[doc = " initialized as needed."]
   #[cfg(feature = "std")]
-  pub fn lazy(style_map: &GlyphStyleMap) -> Self {
-    let vec = vec![None; style_map.metrics_count()];
-    Self::Lazy(Arc::new(RwLock::new(vec)))
+  #[must_use]
+  #[cfg_attr(
+    dylint_lib = "explicit081_no_shared_ownership",
+    expect(
+      explicit081_no_shared_ownership,
+      reason = "The locked cache is shared by cloned instances to compute each unscaled style once"
+    )
+  )]
+  pub fn lazy(style_map: &GlyphStyleMap) -> Result<Self, Never> {
+    let Ok(count) = style_map.metrics_count();
+    let Ok(size) = console_core_number_conversion::index(count);
+    let vec = vec![None; size.min(super::style::STYLE_CLASSES.len())];
+
+    Ok(Self::Lazy(Arc::new(RwLock::new(vec))))
   }
 
-  /// Returns the unscaled style metrics for the given style map and glyph
-  /// identifier.
+  #[doc = " Returns the unscaled style metrics for the given style map and glyph"]
+  #[doc = " identifier."]
+  #[must_use]
   pub fn get(
     &self,
     font: &FontRef,
@@ -164,120 +212,177 @@ impl UnscaledStyleMetricsSet {
     shaper_mode: ShaperMode,
     style_map: &GlyphStyleMap,
     glyph_id: GlyphId,
-  ) -> Option<UnscaledStyleMetrics> {
-    let style = style_map.style(glyph_id)?;
-    let index = style_map.metrics_index(style)?;
-    match self {
-      Self::Precomputed(metrics) => (metrics.get(index)).cloned(),
+  ) -> Result<Option<UnscaledStyleMetrics>, Never> {
+    let style = {
+      let Ok(explicit_value) = style_map.style(glyph_id);
+
+      match explicit_value {
+        Some(parsed) => parsed,
+        None => return Ok(None),
+      }
+    };
+    let index = {
+      let Ok(explicit_value) = style_map.metrics_index(style);
+
+      match explicit_value {
+        Some(parsed) => parsed,
+        None => return Ok(None),
+      }
+    };
+
+    Ok(match self {
+      #[cfg(any(test, not(feature = "std")))]
+      Self::Precomputed(metrics) => (metrics.get({
+        let Ok(position) = console_core_number_conversion::index(index);
+        position
+      }))
+      .cloned(),
       #[cfg(feature = "std")]
       Self::Lazy(lazy) => {
-        let read = lazy.read().unwrap();
-        let entry = (read.get(index))?;
+        let read = match lazy.read() {
+          Ok(entries) => entries,
+          Err(_poisoned_cache) => return Ok(None),
+        };
+        let entry = match read.font_record(index) {
+          Ok(explicit_value) => explicit_value,
+          Err(_out_of_bounds) => return Ok(None),
+        };
+
         match &entry {
           Some(metrics) => {
-            return Some(metrics.clone());
+            return Ok(Some(metrics.clone()));
           }
           None => {}
         }
+
         core::mem::drop(read);
 
-        let shaper = Shaper::new(font, shaper_mode);
-        let style_class = style.style_class()?;
-        let metrics =
+        let Ok(shaper) = Shaper::new(font, shaper_mode);
+        let style_class = {
+          let Ok(explicit_value) = style.style_class();
+
+          match explicit_value {
+            Some(parsed) => parsed,
+            None => return Ok(None),
+          }
+        };
+        let Ok(metrics) =
           compute_unscaled_style_metrics(&shaper, coords, style_class, QuirksMode::default());
-        let mut entry = lazy.write().unwrap();
-        *entry.get_mut(index)? = Some(metrics.clone());
+        let mut write_guard = match lazy.write() {
+          Ok(entries) => entries,
+          Err(_poisoned_cache) => return Ok(Some(metrics)),
+        };
+        *(match write_guard.font_record_mut(index) {
+          Ok(explicit_value) => explicit_value,
+          Err(_out_of_bounds) => return Ok(None),
+        }) = Some(metrics.clone());
         Some(metrics)
       }
-    }
+    })
   }
 }
 
-/// Scaled metrics for a single style and script.
+#[doc = " Scaled metrics for a single style and script."]
 #[derive(Clone, Default, Debug)]
 pub struct ScaledStyleMetrics {
-  /// Multidimensional scaling factors and deltas.
+  #[doc = " Multidimensional scaling factors and deltas."]
   pub scale: Scale,
-  /// Per-dimension scaled metrics.
+  #[doc = " Per-dimension scaled metrics."]
   pub(crate) axes: [ScaledAxisMetrics; 2],
 }
 
 impl ScaledStyleMetrics {
-  /// Returns unscaled metrics for the horizontal axis.
-  pub fn horizontal_metrics(&self) -> &ScaledAxisMetrics {
-    &self.axes[0]
+  #[doc = " Returns unscaled metrics for the horizontal axis."]
+  #[must_use]
+  pub fn horizontal_metrics(&self) -> Result<&ScaledAxisMetrics, Never> {
+    let [_explicit_part, ..] = &self.axes;
+
+    Ok(_explicit_part)
   }
 
-  /// Returns unscaled metrics for the vertical axis.
-  pub fn vertical_metrics(&self) -> &ScaledAxisMetrics {
-    &self.axes[1]
+  #[doc = " Returns unscaled metrics for the vertical axis."]
+  #[must_use]
+  pub fn vertical_metrics(&self) -> Result<&ScaledAxisMetrics, Never> {
+    let [_, _explicit_part, ..] = &self.axes;
+
+    Ok(_explicit_part)
   }
 }
 
-/// Metrics for the set of stems along a single axis.
+#[doc = " Metrics for the set of stems along a single axis."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct WidthMetrics {
-  /// Used for creating edges.
+  #[doc = " Used for creating edges."]
   pub edge_distance_threshold: i32,
-  /// Default stem thickness.
+  #[doc = " Default stem thickness."]
   pub standard_width: i32,
-  /// Is standard width very light?
+  #[doc = " Is standard width very light?"]
   pub is_extra_light: bool,
 }
 
 pub(crate) type UnscaledWidths = Vec<i32>;
 
-/// A scaled stem width.
+#[doc = " A scaled stem width."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct ScaledWidth {
-  /// Width after applying scale.
+  #[doc = " Width after applying scale."]
   pub scaled: i32,
-  /// Grid-fitted width.
+  #[doc = " Grid-fitted width."]
   pub fitted: i32,
 }
 
 pub(crate) type ScaledWidths = Vec<ScaledWidth>;
 
-/// Flags that define how scaling and hinting is applied.
+#[doc = " Flags that define how scaling and hinting is applied."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct ScaleFlags(pub(crate) u32);
 
 impl ScaleFlags {
-  /// Stem width snapping.
+  #[doc = " Stem width snapping."]
   pub const HORIZONTAL_SNAP: Self = Self(1 << 0);
-  /// Stem height snapping.
+  #[doc = " Stem height snapping."]
   pub const VERTICAL_SNAP: Self = Self(1 << 1);
-  /// Stem width/height adjustment.
+  #[doc = " Stem width/height adjustment."]
   pub const STEM_ADJUST: Self = Self(1 << 2);
-  /// Monochrome rendering.
+  #[doc = " Monochrome rendering."]
   pub const MONO: Self = Self(1 << 3);
-  /// Disable horizontal hinting.
+  #[doc = " Disable horizontal hinting."]
   pub const NO_HORIZONTAL: Self = Self(1 << 4);
-  /// Disable vertical hinting.
+  #[doc = " Disable vertical hinting."]
   pub const NO_VERTICAL: Self = Self(1 << 5);
-  /// Disable advance hinting.
+  #[doc = " Disable advance hinting."]
   pub const NO_ADVANCE: Self = Self(1 << 6);
 }
 
 impl ScaleFlags {
-  /// Creates new flags, truncating the given bits to valid values.
-  pub const fn from_bits_truncate(bits: u32) -> Self {
-    Self(bits & 0b1111111)
+  #[doc = " Creates new flags, truncating the given bits to valid values."]
+  #[must_use]
+  pub const fn from_bits_truncate(bits: u32) -> Result<Self, Never> {
+    Ok(Self(bits & 0b1111111))
   }
 
-  /// Returns the underlying flag bits.
-  pub const fn to_bits(self) -> u32 {
-    self.0
+  #[doc = " Returns the underlying flag bits."]
+  #[must_use]
+  pub const fn to_bits(self) -> Result<u32, Never> {
+    Ok(self.0)
   }
 
-  /// Returns true if `self` contains all flags in `other`.
-  pub const fn contains(self, other: Self) -> bool {
-    (self.0 & other.0) == other.0
+  #[doc = " Returns true if `self` contains all flags in `other`."]
+  #[must_use]
+  pub const fn contains(self, other: Self) -> Result<crate::explicit_answers::Membership, Never> {
+    Ok(match other.0 & !self.0 {
+      0 => crate::explicit_answers::Membership::Included,
+      _ => crate::explicit_answers::Membership::Excluded,
+    })
   }
 
-  /// Returns true if `self` contains any flags in `other`.
-  pub const fn intersects(self, other: Self) -> bool {
-    (self.0 & other.0) != 0
+  #[doc = " Returns true if `self` contains any flags in `other`."]
+  #[must_use]
+  pub const fn intersects(self, other: Self) -> Result<crate::explicit_answers::Overlap, Never> {
+    Ok(match self.0 & other.0 {
+      0 => crate::explicit_answers::Overlap::Disjoint,
+      _ => crate::explicit_answers::Overlap::Overlapping,
+    })
   }
 }
 
@@ -317,49 +422,44 @@ impl core::ops::BitAndAssign for ScaleFlags {
   }
 }
 
-/// Captures scaling parameters which may be modified during metrics
-/// computation.
+#[doc = " Captures scaling parameters which may be modified during metrics"]
+#[doc = " computation."]
 #[derive(Copy, Clone, Default, Debug)]
 pub struct Scale {
-  /// Flags that determine hinting functionality.
+  #[doc = " Flags that determine hinting functionality."]
   pub flags: ScaleFlags,
-  /// Font unit to 26.6 scale in the X direction.
+  #[doc = " Font unit to 26.6 scale in the X direction."]
   pub x_scale: i32,
-  /// Font unit to 26.6 scale in the Y direction.
+  #[doc = " Font unit to 26.6 scale in the Y direction."]
   pub y_scale: i32,
-  /// In 1/64 device pixels.
+  #[doc = " In 1/64 device pixels."]
   pub x_delta: i32,
-  /// In 1/64 device pixels.
+  #[doc = " In 1/64 device pixels."]
   pub y_delta: i32,
-  /// Font size in pixels per em.
-  pub size: f32,
-  /// From the source font.
+  #[doc = " Font size in pixels per em."]
+  pub size: crate::instance::PixelsPerEm,
+  #[doc = " From the source font."]
   pub units_per_em: i32,
 }
 
 impl Scale {
-  /// Create initial scaling parameters from metrics and hinting target.
+  #[doc = " Create initial scaling parameters from metrics and hinting target."]
+  #[must_use]
   pub fn new(
-    size: f32,
+    size: crate::instance::PixelsPerEm,
     units_per_em: i32,
     font_style: Style,
     target: Target,
     group: ScriptGroup,
-  ) -> Self {
+  ) -> Result<Self, Never> {
+    let Ok(fixed_value) = Fixed::from_bits(units_per_em);
     let scale = ({
-      let Ok(value) = Fixed::from_bits(
-        ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::toward_zero_i32(f64::from((size * 64.0)));
-          migrated_value
-        }),
-      );
+      let Ok(toward_zero_i32_2) =
+        console_core_number_conversion::toward_zero_i32(f64::from(size.0 * 64.0));
+      let Ok(value) = Fixed::from_bits(toward_zero_i32_2);
       value
-    } / {
-      let Ok(value) = Fixed::from_bits(units_per_em);
-      value
-    })
-    .to_bits();
+    } / fixed_value)
+      .to_bits();
     let mut flags = ScaleFlags::default();
     let is_italic = font_style != Style::Normal;
     let is_mono = target == Target::Mono;
@@ -393,55 +493,56 @@ impl Scale {
     );
     let is_light = light_target || preserve_linear_metrics;
 
-    match is_mono || is_lcd {
-      true => {
+    match Alternatives::from(is_mono || is_lcd) {
+      Alternatives::Any => {
         flags |= ScaleFlags::HORIZONTAL_SNAP;
       }
-      false => {}
+      Alternatives::None => {}
     }
 
-    match is_mono || is_vertical_lcd {
-      true => {
+    match Alternatives::from(is_mono || is_vertical_lcd) {
+      Alternatives::Any => {
         flags |= ScaleFlags::VERTICAL_SNAP;
       }
-      false => {}
+      Alternatives::None => {}
     }
 
-    match !(is_lcd || is_light) {
-      true => {
+    match Flag::from(is_lcd || is_light) {
+      Flag::Clear => {
         flags |= ScaleFlags::STEM_ADJUST;
       }
-      false => {}
+      Flag::Set => {}
     }
-    match is_mono {
-      true => {
+
+    match Flag::from(is_mono) {
+      Flag::Set => {
         flags |= ScaleFlags::MONO;
       }
-      false => {}
+      Flag::Clear => {}
     }
-    match group == ScriptGroup::Default {
-      true => match is_lcd || is_light || is_italic {
-        true => {
+
+    match Equality::from(group == ScriptGroup::Default) {
+      Equality::Equal => match Alternatives::from(is_lcd || is_light || is_italic) {
+        Alternatives::Any => {
           flags |= ScaleFlags::NO_HORIZONTAL;
         }
-        false => {}
+        Alternatives::None => {}
       },
-      false => {
+      Equality::Unequal => {
         flags |= ScaleFlags::NO_ADVANCE;
       }
     }
 
-    match group != ScriptGroup::Default {
-      true => {
+    match Equality::from(group == ScriptGroup::Default) {
+      Equality::Unequal => {
         flags |= ScaleFlags::NO_ADVANCE;
       }
-      false => {}
+      Equality::Equal => {}
     }
-    Self {
-      x_scale: ({
-        let Ok(value) = scale;
-        value
-      }),
+
+    let Ok(scale_2) = scale;
+    Ok(Self {
+      x_scale: scale_2,
       y_scale: ({
         let Ok(value) = scale;
         value
@@ -451,128 +552,217 @@ impl Scale {
       size,
       units_per_em,
       flags,
-    }
+    })
   }
 }
 
-pub(crate) fn sort_and_quantize_widths(widths: &mut UnscaledWidths, threshold: i32) {
-  match widths.len() <= 1 {
-    true => {
-      return;
-    }
-    false => {}
+pub(crate) fn sort_and_quantize_widths(
+  widths: &mut UnscaledWidths,
+  threshold: i32,
+) -> Result<(), Never> {
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(widths.len());
+
+  match crate::explicit_answers::Maximum::from(fixed_index <= 1) {
+    crate::explicit_answers::Maximum::Within => return Ok(()),
+    crate::explicit_answers::Maximum::Outside => {}
   }
+
   widths.sort_unstable();
   let table = widths.as_mut_slice();
   let mut cur_ix = 0;
-  let mut cur_val = table[cur_ix];
-  let last_ix = table.len() - 1;
-  let mut ix = 1;
-
-  while ix < table.len() {
-    match (table[ix] - cur_val) > threshold || ix == last_ix {
-      true => {
-        let mut sum = 0;
-
-        match (table[ix] - cur_val <= threshold) && ix == last_ix {
-          true => {
-            ix += 1;
-          }
-          false => {}
-        }
-        for val in &mut table[cur_ix..ix] {
-          sum += *val;
-          *val = 0;
-        }
-        table[cur_ix] = sum
-          / ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(ix);
-            migrated_value
-          });
-        match ix < last_ix {
-          true => {
-            cur_ix = ix + 1;
-            cur_val = table[cur_ix];
-          }
-          false => {}
-        }
-      }
-      false => {}
-    }
-    ix += 1;
+  let mut cur_val = *match table.font_record(cur_ix) {
+    Ok(element) => element,
+    Err(_out_of_bounds) => return Ok(()),
+  };
+  let last_ix = {
+    let Ok(length) = console_core_number_conversion::fixed_index(table.len());
+    length
   }
+  .wrapping_sub(1);
+
+  for mut ix in 1..=last_ix {
+    match Alternatives::from(
+      i32::wrapping_sub(
+        *match table.font_record(ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        },
+        cur_val,
+      ) > threshold
+        || ix == last_ix,
+    ) {
+      Alternatives::None => continue,
+      Alternatives::Any => {}
+    }
+
+    let mut sum = 0;
+
+    match crate::explicit_answers::Requirements::from(
+      (i32::wrapping_sub(
+        *match table.font_record(ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        },
+        cur_val,
+      ) <= threshold)
+        && ix == last_ix,
+    ) {
+      crate::explicit_answers::Requirements::Met => {
+        ix = u64::wrapping_add(ix, 1);
+      }
+      crate::explicit_answers::Requirements::Unmet => {}
+    }
+
+    let Ok(indices) = console_core_number_conversion::indices(cur_ix..ix);
+
+    for val in match table.get_mut(indices) {
+      Some(element) => element,
+      None => return Ok(()),
+    } {
+      {
+        let amount = *val;
+        sum = i32::wrapping_add(sum, amount);
+      };
+
+      *val = 0;
+    }
+
+    *match table.font_record_mut(cur_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    } = match match i32::try_from(ix) {
+      Ok(value__) => Some(value__),
+      Err(_outside_integer_range) => None,
+    }
+    .and_then(|count| sum.checked_div(count))
+    {
+      Some(mean) => mean,
+      None => return Ok(()),
+    };
+
+    match crate::explicit_answers::LowerBound::from(ix < last_ix) {
+      crate::explicit_answers::LowerBound::NotBelow => continue,
+      crate::explicit_answers::LowerBound::Below => {}
+    }
+
+    cur_ix = u64::wrapping_add(ix, 1);
+    cur_val = *match table.font_record(cur_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+  }
+
   cur_ix = 1;
 
-  for ix in 1..table.len() {
-    match table[ix] != 0 {
-      true => {
-        table[cur_ix] = table[ix];
-        cur_ix += 1;
+  let Ok(ix_2_limit) = console_core_number_conversion::fixed_index(table.len());
+
+  for ix_2 in 1..ix_2_limit {
+    match Equality::from(
+      *match table.font_record(ix_2) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      } == 0,
+    ) {
+      Equality::Unequal => {
+        *match table.font_record_mut(cur_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        } = *match table.font_record(ix_2) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+        cur_ix = u64::wrapping_add(cur_ix, 1);
       }
-      false => {}
+      Equality::Equal => {}
     }
   }
-  widths.truncate(cur_ix);
+
+  widths.truncate({
+    let Ok(position) = console_core_number_conversion::index(cur_ix);
+    position
+  });
+
+  Ok(())
 }
 
-pub(crate) fn fixed_mul(a: i32, b: i32) -> i32 {
-  ({
+#[must_use]
+#[cfg_attr(
+  dylint_lib = "explicit024_no_swappable_params",
+  expect(
+    explicit024_no_swappable_params,
+    reason = "both operands are 16.16 fixed-point factors and exchanging them gives the identical product"
+  )
+)]
+pub(crate) fn fixed_mul(a: i32, b: i32) -> Result<i32, Never> {
+  let Ok(value) = ({
+    let Ok(value) = Fixed::from_bits(a);
+    value
+  } * {
+    let Ok(value) = Fixed::from_bits(b);
+    value
+  })
+  .to_bits();
+
+  Ok(value)
+}
+
+#[must_use]
+pub(crate) fn fixed_div(
+  crate::arguments::FixedQuotient {
+    numerator: a,
+    denominator: b,
+  }: crate::arguments::FixedQuotient,
+) -> Result<i32, Never> {
+  let Ok(value) = ({
+    let Ok(value) = Fixed::from_bits(a);
+    value
+  } / {
+    let Ok(value) = Fixed::from_bits(b);
+    value
+  })
+  .to_bits();
+
+  Ok(value)
+}
+
+#[must_use]
+pub(crate) fn fixed_mul_div(
+  crate::arguments::FixedScale {
+    value: a,
+    multiplier: b,
+    divisor: c,
+  }: crate::arguments::FixedScale,
+) -> Result<i32, Never> {
+  let Ok(value) = ({
     let Ok(value) = ({
       let Ok(value) = Fixed::from_bits(a);
       value
-    } * {
-      let Ok(value) = Fixed::from_bits(b);
-      value
     })
-    .to_bits();
-    value
-  })
-}
-
-pub(crate) fn fixed_div(a: i32, b: i32) -> i32 {
-  ({
-    let Ok(value) = ({
-      let Ok(value) = Fixed::from_bits(a);
-      value
-    } / {
-      let Ok(value) = Fixed::from_bits(b);
-      value
-    })
-    .to_bits();
-    value
-  })
-}
-
-pub(crate) fn fixed_mul_div(a: i32, b: i32, c: i32) -> i32 {
-  ({
-    let Ok(value) = ({
-      let Ok(value) = ({
-        let Ok(value) = Fixed::from_bits(a);
+    .mul_div(
+      {
+        let Ok(value) = Fixed::from_bits(b);
         value
-      })
-      .mul_div(
-        ({
-          let Ok(value) = Fixed::from_bits(b);
-          value
-        }),
-        ({
-          let Ok(value) = Fixed::from_bits(c);
-          value
-        }),
-      );
-      value
-    })
-    .to_bits();
+      },
+      {
+        let Ok(value) = Fixed::from_bits(c);
+        value
+      },
+    );
     value
   })
+  .to_bits();
+
+  Ok(value)
 }
 
-pub(crate) fn pix_round(a: i32) -> i32 {
-  (a + 32) & !63
+#[must_use]
+pub(crate) fn pix_round(a: i32) -> Result<i32, Never> {
+  pix_floor(a.wrapping_add(32))
 }
 
-pub(crate) fn pix_floor(a: i32) -> i32 {
-  a & !63
+#[must_use]
+pub(crate) fn pix_floor(a: i32) -> Result<i32, Never> {
+  Ok(a & !63)
 }
 
 #[cfg(test)]
@@ -588,165 +778,153 @@ mod tests {
 
   #[test]
   fn sort_widths() {
-    assert_eq!(sort_widths_helper(&[1], 10), &[1]);
-    assert_eq!(sort_widths_helper(&[1], 20), &[1]);
-    assert_eq!(sort_widths_helper(&[60, 20, 40, 35], 10), &[20, 35, 13, 60]);
-    assert_eq!(sort_widths_helper(&[60, 20, 40, 35], 20), &[31, 60]);
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = sort_widths_helper(&[1], 10);
+        explicit_value
+      }),
+      &[1]
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = sort_widths_helper(&[1], 20);
+        explicit_value
+      }),
+      &[1]
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = sort_widths_helper(&[60, 20, 40, 35], 10);
+        explicit_value
+      }),
+      &[20, 35, 13, 60]
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = sort_widths_helper(&[60, 20, 40, 35], 20);
+        explicit_value
+      }),
+      &[31, 60]
+    );
   }
 
-  fn sort_widths_helper(widths: &[i32], threshold: i32) -> Vec<i32> {
+  #[must_use]
+  fn sort_widths_helper(widths: &[i32], threshold: i32) -> Result<Vec<i32>, Never> {
     let mut widths2 = UnscaledWidths::new();
+
     for width in widths {
       widths2.push(*width);
     }
-    sort_and_quantize_widths(&mut widths2, threshold);
-    widths2.into_iter().collect()
+
+    let Ok(()) = sort_and_quantize_widths(&mut widths2, threshold);
+
+    Ok(widths2.into_iter().collect())
   }
 
   #[test]
-  fn precomputed_style_set() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
+  fn precomputed_style_set() -> Result<(), console_core_font_reading::ReadError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)?;
     let coords = &[];
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let glyph_count = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-        ({
-          let Ok(value) = font.maxp().unwrap().num_glyphs();
-          value
-        }),
-      );
-      migrated_value
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let Ok(glyph_count) = console_core_number_conversion::wrapped::<_, u32>({
+      let maxp = font.maxp()?;
+      let Ok(value) = maxp.num_glyphs();
+      value
     });
-    let style_map = GlyphStyleMap::new(glyph_count, &shaper);
-    let style_set =
+    let Ok(style_map) = GlyphStyleMap::new(glyph_count, &shaper);
+    let Ok(style_set) =
       UnscaledStyleMetricsSet::precomputed(&font, coords, ShaperMode::Nominal, &style_map);
-    let UnscaledStyleMetricsSet::Precomputed(set) = &style_set else {
-      panic!("we definitely made a precomputed style set");
+
+    let set = match &style_set {
+      UnscaledStyleMetricsSet::Precomputed(entries) => entries,
+      #[cfg(feature = "std")]
+      UnscaledStyleMetricsSet::Lazy(_) => {
+        return Err(console_core_font_reading::ReadError::MalformedData(
+          "expected precomputed style metrics",
+        ));
+      }
     };
 
+    let Ok(class_ix) = console_core_number_conversion::index({
+      let checked_value = set
+        .first()
+        .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u64>(checked_value.class_ix);
+      migrated_value
+    });
     assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(set[0].class_ix);
-        migrated_value
-      })]
-      .name,
-      "Latin"
+      STYLE_CLASSES.get(class_ix).map(|style| style.name),
+      Some("Latin")
     );
+    let Ok(set_class_ix) = console_core_number_conversion::index({
+      let checked_value_2 = set
+        .get(1)
+        .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u64>(checked_value_2.class_ix);
+      migrated_value
+    });
     assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(set[1].class_ix);
-        migrated_value
-      })]
-      .name,
-      "Hebrew"
+      STYLE_CLASSES.get(set_class_ix).map(|style| style.name),
+      Some("Hebrew")
     );
-    assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(set[2].class_ix);
-        migrated_value
-      })]
-      .name,
-      "CJKV ideographs"
-    );
-    assert_eq!(set.len(), 3);
+    let third = set
+      .get(2)
+      .ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+    let Ok(class) = third.style_class();
+
+    assert_eq!(class.name, "CJKV ideographs");
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(set.len());
+    assert_eq!(fixed_index, 3);
+    Ok(())
   }
 
   #[test]
-  fn lazy_style_set() {
-    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS).unwrap();
-    let coords = &[];
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let glyph_count = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-        ({
-          let Ok(value) = font.maxp().unwrap().num_glyphs();
-          value
-        }),
-      );
-      migrated_value
-    });
-    let style_map = GlyphStyleMap::new(glyph_count, &shaper);
-    let style_set = UnscaledStyleMetricsSet::lazy(&style_map);
-    let all_empty = lazy_set_presence(&style_set);
-
+  fn lazy_style_set() -> Result<(), StyleSetError> {
+    let font = FontRef::new(console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS)
+      .map_err(|_unreadable| StyleSetError::InvalidFixture)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let maxp = font
+      .maxp()
+      .map_err(|_missing| StyleSetError::InvalidFixture)?;
+    let Ok(count) = maxp.num_glyphs();
+    let Ok(style_map) = GlyphStyleMap::new(u32::from(count), &shaper);
+    let Ok(style_set) = UnscaledStyleMetricsSet::lazy(&style_map);
+    let all_empty = lazy_set_presence(&style_set)?;
     assert_eq!(all_empty, [false; 3]);
 
-    let metrics2 = (style_set.get(
-      &font,
-      coords,
-      ShaperMode::Nominal,
-      &style_map,
-      ({
-        let Ok(value) = GlyphId::new(0);
-        value
-      }),
-    ))
-    .unwrap();
-    assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(metrics2.class_ix);
-        migrated_value
-      })]
-      .name,
-      "CJKV ideographs"
-    );
-    let only_cjk = lazy_set_presence(&style_set);
-    assert_eq!(only_cjk, [false, false, true]);
+    for (id, name, expected) in [
+      (0, "CJKV ideographs", [false, false, true]),
+      (1, "Hebrew", [false, true, true]),
+      (15, "Latin", [true; 3]),
+    ] {
+      let Ok(glyph) = GlyphId::new(id);
+      let Ok(found) = style_set.get(&font, &[], ShaperMode::Nominal, &style_map, glyph);
+      let metrics = found.ok_or(StyleSetError::MissingMetrics)?;
+      let Ok(class) = console_core_number_conversion::index(metrics.class_ix);
+      assert_eq!(STYLE_CLASSES.get(class).map(|style| style.name), Some(name));
+      let present = lazy_set_presence(&style_set)?;
+      assert_eq!(present, expected);
+    }
 
-    let metrics1 = (style_set.get(
-      &font,
-      coords,
-      ShaperMode::Nominal,
-      &style_map,
-      ({
-        let Ok(value) = GlyphId::new(1);
-        value
-      }),
-    ))
-    .unwrap();
-    assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(metrics1.class_ix);
-        migrated_value
-      })]
-      .name,
-      "Hebrew"
-    );
-    let hebrew_and_cjk = lazy_set_presence(&style_set);
-    assert_eq!(hebrew_and_cjk, [false, true, true]);
-
-    let metrics0 = (style_set.get(
-      &font,
-      coords,
-      ShaperMode::Nominal,
-      &style_map,
-      ({
-        let Ok(value) = GlyphId::new(15);
-        value
-      }),
-    ))
-    .unwrap();
-    assert_eq!(
-      STYLE_CLASSES[({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(metrics0.class_ix);
-        migrated_value
-      })]
-      .name,
-      "Latin"
-    );
-    let all_present = lazy_set_presence(&style_set);
-    assert_eq!(all_present, [true; 3]);
+    Ok(())
   }
 
-  fn lazy_set_presence(style_set: &UnscaledStyleMetricsSet) -> Vec<bool> {
-    let UnscaledStyleMetricsSet::Lazy(set) = &style_set else {
-      panic!("we definitely made a lazy style set");
+  #[derive(Debug)]
+  enum StyleSetError {
+    InvalidFixture,
+    MissingMetrics,
+    Precomputed,
+    Poisoned,
+  }
+
+  fn lazy_set_presence(style_set: &UnscaledStyleMetricsSet) -> Result<Vec<bool>, StyleSetError> {
+    let set = match style_set {
+      UnscaledStyleMetricsSet::Lazy(entries) => entries,
+      UnscaledStyleMetricsSet::Precomputed(_) => return Err(StyleSetError::Precomputed),
     };
-    set
-      .read()
-      .unwrap()
-      .iter()
-      .map(|opt| opt.is_some())
-      .collect()
+    let entries = set.read().map_err(|_poisoned| StyleSetError::Poisoned)?;
+    Ok(entries.iter().map(Option::is_some).collect())
   }
 }

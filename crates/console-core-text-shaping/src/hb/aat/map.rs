@@ -1,24 +1,26 @@
 use crate::Feature;
+use crate::explicit_answers::Flag;
 use crate::hb::common::{HB_FEATURE_GLOBAL_END, HB_FEATURE_GLOBAL_START};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cmp::Ordering;
+use console_core_computer_concepts::Equality;
+use console_core_never::Never;
 
 use super::layout::*;
-use crate::hb::{Tag, Shaper, hb_mask_t};
+use crate::hb::{Shaper, Tag, hb_mask_t};
 
-/// HB: hb_aat_map_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L33>
+#[doc = " HB: hb_aat_map_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L33>"]
 #[doc(alias = "hb_aat_map_t")]
 #[derive(Default)]
 pub struct AatMap {
   pub chain_flags: Vec<Vec<RangeFlags>>,
 }
 
-/// HB: hb_aat_map_t::range_flags_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L38>
+#[doc = " HB: hb_aat_map_t::range_flags_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L38>"]
 #[derive(Copy, Clone)]
 pub struct RangeFlags {
   pub flags: hb_mask_t,
@@ -26,15 +28,15 @@ pub struct RangeFlags {
   pub cluster_last: u32,
 }
 
-/// HB: hb_aat_map_builder_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L49>
+#[doc = " HB: hb_aat_map_builder_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L49>"]
 #[doc(alias = "hb_aat_map_builder_t")]
 pub struct AatMapBuilder {
   pub current_features: Vec<FeatureInfo>,
   pub features: Vec<FeatureRange>,
-  pub range_first: usize,
-  pub range_last: usize,
+  pub range_first: u64,
+  pub range_last: u64,
 }
 
 impl Default for AatMapBuilder {
@@ -42,12 +44,12 @@ impl Default for AatMapBuilder {
     Self {
       range_first: ({
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped_index(HB_FEATURE_GLOBAL_START);
+          console_core_number_conversion::wrapped::<_, u64>(HB_FEATURE_GLOBAL_START);
         migrated_value
       }),
       range_last: ({
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped_index(HB_FEATURE_GLOBAL_END);
+          console_core_number_conversion::wrapped::<_, u64>(HB_FEATURE_GLOBAL_END);
         migrated_value
       }),
       current_features: Vec::default(),
@@ -57,111 +59,131 @@ impl Default for AatMapBuilder {
 }
 
 impl AatMapBuilder {
-  pub fn add_feature(&mut self, face: &Shaper, feature: &Feature) -> Option<()> {
-    let feat = face.aat_tables.feat.as_ref()?;
+  pub fn add_feature(&mut self, face: &Shaper, feature: &Feature) -> Result<Option<()>, Never> {
+    let feat = match face.aat_tables.feat.as_ref() {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
 
-    if feature.tag
-      == ({
-        let Ok(value) = Tag::new(b"aalt");
-        value
-      })
-    {
-      let exposes_feature = feat
-        .find(
-          ({
+    match Equality::from(
+      feature.tag
+        == ({
+          let Ok(value) = Tag::new(b"aalt");
+          value
+        }),
+    ) {
+      Equality::Equal => {
+        let exposes_feature = feat
+          .find({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
               FEATURE_TYPE_CHARACTER_ALTERNATIVES,
             );
             migrated_value
-          }),
-        )
-        .is_some_and(|f| {
-          let Ok(n_settings) = f.n_settings();
+          })
+          .is_some_and(|f| {
+            let Ok(n_settings) = f.n_settings();
 
-          n_settings != 0
-        });
+            n_settings != 0
+          });
 
-      match !exposes_feature {
-        true => {
-          return Some(());
-        }
-        false => {}
-      }
-
-      self.features.push(FeatureRange {
-        start: feature.start,
-        end: feature.end,
-        info: FeatureInfo {
-          kind: ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
-              FEATURE_TYPE_CHARACTER_ALTERNATIVES,
-            );
-            migrated_value
-          }),
-          setting: u16::try_from(feature.value).unwrap(),
-          is_exclusive: true,
-        },
-      });
-    }
-
-    let idx = feature_mappings
-      .binary_search_by(|map| map.ot_feature_tag.cmp(&feature.tag))
-      .ok()?;
-    let mapping = &feature_mappings[idx];
-
-    let mut feature_name = feat.find(
-      ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(mapping.aat_feature_type);
-        migrated_value
-      }),
-    );
-
-    match ({
-      let explicit_value = feature_name;
-      explicit_value
-    }) {
-      Some(feature)
-        if ({
-          let Ok(explicit_value) = feature.n_settings();
-          explicit_value
-        }) != 0 => {}
-      _ => {
-        match mapping.aat_feature_type == FEATURE_TYPE_LOWER_CASE
-          && mapping.selector_to_enable == FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS
-        {
-          true => {
-            feature_name = feat.find(
-              ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LETTER_CASE);
-                migrated_value
-              }),
-            );
+        match Flag::from(exposes_feature) {
+          Flag::Clear => {
+            return Ok(Some(()));
           }
-          false => {}
+          Flag::Set => {}
+        }
+
+        self.features.push(FeatureRange {
+          start: feature.start,
+          end: feature.end,
+          info: FeatureInfo {
+            kind: ({
+              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
+                FEATURE_TYPE_CHARACTER_ALTERNATIVES,
+              );
+              migrated_value
+            }),
+            setting: match u16::try_from(feature.value) {
+              Ok(setting) => setting,
+              Err(_unsupported_feature_value) => return Ok(None),
+            },
+            is_exclusive: true,
+          },
+        });
+      }
+      Equality::Unequal => {}
+    }
+
+    let Ok(idx) = ::console_core_number_conversion::fixed_index(
+      match Ok::<_, Never>(
+        match match feature_mappings.binary_search_by(|map| map.ot_feature_tag.cmp(&feature.tag))
+        {
+          Ok(value_) => Some(value_),
+          Err(_insertion_position) => None,
+        } {
+          Some(explicit_value) => explicit_value,
+          None => return Ok(None),
+        },
+      ) {
+        Ok(idx) => idx,
+      },
+    );
+    let mapping = match feature_mappings.get({
+      let Ok(position) = console_core_number_conversion::index({
+        let Ok(native_position) = console_core_number_conversion::fitted::<_, u64>(
+          match ::console_core_number_conversion::index(idx) {
+            Ok(native_position_) => native_position_,
+          },
+        );
+        native_position
+      });
+      position
+    }) {
+      Some(element) => element,
+      None => return Ok(None),
+    };
+
+    let mut feature_name = feat.find({
+      let Ok(migrated_value) =
+        console_core_number_conversion::wrapped::<_, u16>(mapping.aat_feature_type);
+      migrated_value
+    });
+
+    feature_name = feature_name.filter(|feature_record| {
+      let Ok(count) = feature_record.n_settings();
+      count != 0
+    });
+
+    match feature_name {
+      Some(_available) => {}
+      None => {
+        match crate::explicit_answers::Requirements::from(
+          mapping.aat_feature_type == FEATURE_TYPE_LOWER_CASE
+            && mapping.selector_to_enable == FEATURE_SELECTOR_LOWER_CASE_SMALL_CAPS,
+        ) {
+          crate::explicit_answers::Requirements::Met => {
+            feature_name = feat.find({
+              let Ok(migrated_value) =
+                console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LETTER_CASE);
+              migrated_value
+            });
+          }
+          crate::explicit_answers::Requirements::Unmet => {}
         }
       }
     }
 
-    match ({
-      let explicit_value = feature_name;
-      explicit_value
+    match feature_name.filter(|record| {
+      let Ok(count) = record.n_settings();
+      count != 0
     }) {
-      Some(feature_name)
-        if ({
-          let Ok(explicit_value) = feature_name.n_settings();
-          explicit_value
-        }) != 0 =>
-      {
-        let setting = ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u16>(match feature.value != 0 {
-              true => mapping.selector_to_enable,
-              false => mapping.selector_to_disable,
-            });
-          migrated_value
-        });
+      Some(feature_name_2) => {
+        let Ok(setting) = console_core_number_conversion::wrapped::<_, u16>(
+          match Equality::from(feature.value == 0) {
+            Equality::Unequal => mapping.selector_to_enable,
+            Equality::Equal => mapping.selector_to_disable,
+          },
+        );
 
         self.features.push(FeatureRange {
           start: feature.start,
@@ -173,29 +195,29 @@ impl AatMapBuilder {
               migrated_value
             }),
             setting,
-            is_exclusive: feature_name.is_exclusive(),
+            is_exclusive: feature_name_2.is_exclusive(),
           },
         });
       }
-      _ => {}
+      None => {}
     }
 
-    Some(())
+    Ok(Some(()))
   }
 
-  pub fn compile(&mut self, face: &Shaper, m: &mut AatMap) {
+  pub fn compile(&mut self, face: &Shaper, m: &mut AatMap) -> Result<(), Never> {
     let mut feature_events = vec![];
+
     for feature in &self.features {
-      match feature.start == feature.end {
-        true => {
-          continue;
-        }
-        false => {}
+      match Equality::from(feature.start == feature.end) {
+        Equality::Equal => continue,
+        Equality::Unequal => {}
       }
 
       feature_events.push(FeatureEvent {
         index: ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(feature.start);
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u64>(feature.start);
           migrated_value
         }),
         start: true,
@@ -204,7 +226,7 @@ impl AatMapBuilder {
 
       feature_events.push(FeatureEvent {
         index: ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(feature.end);
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(feature.end);
           migrated_value
         }),
         start: false,
@@ -212,11 +234,11 @@ impl AatMapBuilder {
       });
     }
 
-    feature_events.sort();
+    feature_events.sort_by_key(|event| (event.index, event.start));
 
     feature_events.push(FeatureEvent {
       index: ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u32::MAX);
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(u32::MAX);
         migrated_value
       }),
       start: false,
@@ -227,52 +249,43 @@ impl AatMapBuilder {
     let mut last_index = 0;
 
     for event in &feature_events {
-      match event.index != last_index {
-        true => {
+      match Equality::from(event.index == last_index) {
+        Equality::Unequal => {
           self.current_features.clone_from(&active_features);
           self.range_first = last_index;
           self.range_last = event.index.wrapping_sub(1);
 
-          match !self.current_features.is_empty() {
-            true => {
-              self.current_features.sort();
-              let mut j = 0;
-              for i in 1..self.current_features.len() {
-                let non_exclusive = !self.current_features[i].is_exclusive
-                  && (self.current_features[i].setting & !1)
-                    != (self.current_features[j].setting & !1);
+          match crate::explicit_answers::Emptiness::from(self.current_features.is_empty()) {
+            crate::explicit_answers::Emptiness::NonEmpty => {
+              let feature_key = |feature: &FeatureInfo| {
+                let selector = match Flag::from(feature.is_exclusive) {
+                  Flag::Set => 0,
+                  Flag::Clear => feature.setting & !1,
+                };
 
-                match self.current_features[i].kind != self.current_features[j].kind
-                  || non_exclusive
-                {
-                  true => {
-                    j += 1;
-                    self.current_features[j] = self.current_features[i];
-                  }
-                  false => {}
-                }
-              }
-              self.current_features.truncate(j + 1);
+                (feature.kind, selector)
+              };
+              self.current_features.sort_by_key(feature_key);
+              self
+                .current_features
+                .dedup_by_key(|feature| feature_key(feature));
             }
-            false => {}
+            crate::explicit_answers::Emptiness::Empty => {}
           }
 
-          super::layout_morx_table::compile_flags(face, self, m);
+          let Ok(_flags) = super::layout_morx_table::compile_flags(face, self, m);
           last_index = event.index;
         }
-        false => {}
+        Equality::Equal => {}
       }
 
-      match event.start {
-        true => {
+      match Flag::from(event.start) {
+        Flag::Set => {
           active_features.push(event.feature);
         }
-        false => match active_features.iter().position(|&f| f == event.feature) {
-          Some(index) => {
-            active_features.remove(index);
-          }
-          None => {}
-        },
+        Flag::Clear => {
+          let Ok(()) = expire_feature(&mut active_features, event.feature);
+        }
       }
     }
 
@@ -284,12 +297,14 @@ impl AatMapBuilder {
         None => {}
       }
     }
+
+    Ok(())
   }
 }
 
-/// HB: hb_aat_map_builder_t::feature_info_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L63>
+#[doc = " HB: hb_aat_map_builder_t::feature_info_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L63>"]
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
 pub struct FeatureInfo {
   pub kind: u16,
@@ -297,27 +312,9 @@ pub struct FeatureInfo {
   pub is_exclusive: bool,
 }
 
-impl Ord for FeatureInfo {
-  fn cmp(&self, other: &Self) -> Ordering {
-    self.partial_cmp(other).unwrap()
-  }
-}
-
-impl PartialOrd for FeatureInfo {
-  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-    match self.kind != other.kind {
-      true => Some(self.kind.cmp(&other.kind)),
-      false => match !self.is_exclusive && (self.setting & !1) != (other.setting & !1) {
-        true => Some(self.setting.cmp(&other.setting)),
-        false => Some(Ordering::Equal),
-      },
-    }
-  }
-}
-
-/// HB: hb_aat_map_builder_t::feature_range_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L88>
+#[doc = " HB: hb_aat_map_builder_t::feature_range_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L88>"]
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub struct FeatureRange {
   pub info: FeatureInfo,
@@ -325,30 +322,28 @@ pub struct FeatureRange {
   pub end: u32,
 }
 
-/// HB: hb_aat_map_builder_t::feature_event_t
-///
-/// See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L96>
+#[doc = " HB: hb_aat_map_builder_t::feature_event_t"]
+#[doc = ""]
+#[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-map.hh#L96>"]
 #[derive(Copy, Clone, Eq, PartialEq)]
 struct FeatureEvent {
-  pub index: usize,
+  pub index: u64,
   pub start: bool,
   pub feature: FeatureInfo,
 }
 
-impl Ord for FeatureEvent {
-  fn cmp(&self, other: &Self) -> Ordering {
-    self.partial_cmp(other).unwrap()
-  }
-}
+fn expire_feature(active: &mut Vec<FeatureInfo>, expired: FeatureInfo) -> Result<(), Never> {
+  let mut tail = active.iter_mut().skip_while(|current| **current != expired);
+  let mut previous = match tail.next() {
+    Some(first) => first,
+    None => return Ok(()),
+  };
 
-impl PartialOrd for FeatureEvent {
-  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-    match self.index != other.index {
-      true => Some(self.index.cmp(&other.index)),
-      false => match self.start != other.start {
-        true => Some(self.start.cmp(&other.start)),
-        false => Some(Ordering::Equal),
-      },
-    }
+  for next in tail {
+    core::mem::swap(previous, next);
+    previous = next;
   }
+
+  let _expired_feature = active.pop();
+  Ok(())
 }

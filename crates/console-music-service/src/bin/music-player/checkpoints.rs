@@ -1,0 +1,77 @@
+use super::{CHECKPOINT_SECONDS, Completion, SECOND};
+use console_core_state_machine::{EffectDependencies, Machine, Never, Queue, Service};
+
+pub(super) struct Checkpoints;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Work {
+  Advance,
+  Save,
+  NotifyChange,
+  Moved,
+}
+
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Advance => &[
+        Service::MediaPlayer,
+        Service::FileSystem,
+        Service::Audio,
+        Service::Clock,
+      ],
+      Self::Save => &[Service::FileSystem, Service::MediaPlayer],
+      Self::NotifyChange | Self::Moved => &[Service::Events],
+    })
+  }
+}
+
+impl Machine for Checkpoints {
+  type State = u8;
+  type Request = (Completion, [u8; 1]);
+  type Effect = Work;
+  type Input = ();
+
+  fn initialize(_: &(), _: Option<u8>, _: &mut Queue<Work>) -> Result<u8, Never> {
+    Ok(0)
+  }
+
+  fn handle(seconds: u8, request: Self::Request, effects: &mut Queue<Work>) -> Result<u8, Never> {
+    match request {
+      (Completion::Ended, _) => {
+        effects.offer_all([Work::Advance, Work::NotifyChange])?;
+        Ok(0)
+      }
+      (Completion::Pending, [SECOND]) => {
+        let elapsed = seconds.saturating_add(1);
+
+        match elapsed.cmp(&CHECKPOINT_SECONDS) {
+          std::cmp::Ordering::Less => {
+            effects.offer(Work::Moved)?;
+            Ok(elapsed)
+          }
+          std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => {
+            effects.offer_all([Work::Save, Work::Moved])?;
+            Ok(0)
+          }
+        }
+      }
+      (Completion::Pending, _) => Ok(seconds),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn completion_takes_priority_over_a_checkpoint() {
+    let due = CHECKPOINT_SECONDS.saturating_sub(1);
+    let Ok(saved) = Checkpoints::transition(due, (Completion::Pending, [SECOND]));
+    assert_eq!(saved.effects, [Work::Save, Work::Moved]);
+    let Ok(ended) = Checkpoints::transition(due, (Completion::Ended, [SECOND]));
+    assert_eq!(ended.effects, [Work::Advance, Work::NotifyChange]);
+    assert_eq!(ended.state, 0);
+  }
+}

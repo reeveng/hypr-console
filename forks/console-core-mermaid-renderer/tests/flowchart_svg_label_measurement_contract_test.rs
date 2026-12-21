@@ -111,8 +111,6 @@ fn valid_measurement(
     request: HostTextMeasurementRequest<'_>,
     ordinal: usize,
 ) -> HostTextMeasurement {
-    // Make callback order observable without materially changing the fixture geometry. If a
-    // cache ever suppresses or reorders host requests, every subsequent result will diverge.
     let state_delta = (ordinal % 7) as f64 / 32.0;
     let raw_width = request
         .text
@@ -378,9 +376,6 @@ end
                 "alpha beta gamma delta epsilon zeta eta theta",
                 "{context}: row measurement must preserve the complete title"
             );
-            // FlowDB keeps an ordinary empty subgraph as isGroup=true for ELK; createGraph's
-            // unwrapGroupLabels therefore applies. Dagre renders the empty group as a node,
-            // and an explicitly collapsed ELK group is also a leaf: both retain configured wrapping.
             assert_eq!(
                 rows.len() > 1,
                 wrapped,
@@ -600,7 +595,6 @@ fn typed_label_weights_reach_layout_and_writer_measurements() {
                             .iter()
                             .filter(|request| request.text.contains(label))
                             .collect();
-                        // HTML writers can reuse layout bounds without requesting a second measurement.
                         if phase == "layout" || !html {
                             assert!(
                                 !matching.is_empty(),
@@ -780,7 +774,6 @@ fn node_minimum_width_matches_html_and_svg_labels_for_each_layout_backend() {
                 .as_array()
                 .unwrap();
             let node = nodes.iter().find(|node| node["id"] == "A").unwrap();
-            // A process rectangle adds horizontal padding four times to its label box.
             assert_eq!(
                 node["width"].as_f64(),
                 Some(160.0),

@@ -48,10 +48,6 @@ fn remap_semantic_source_positions(
     control.checkpoint()
 }
 
-/// Parses diagram meaning without requiring theme resolution, layout, or SVG rendering.
-///
-/// Enabled families publish their canonical parser through the family catalog.
-/// Recognized families omitted from the build return [`Error::UnsupportedDiagram`].
 #[derive(Debug, Clone)]
 pub struct SemanticParser {
     site_config: MermaidConfig,
@@ -100,20 +96,17 @@ impl Default for SemanticParser {
 }
 
 impl SemanticParser {
-    /// Creates a parser with Mermaid defaults and Merman's hardened source-config policy.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Replaces the runtime policy used to begin future parse operations.
     #[must_use]
     pub fn with_runtime_policy(mut self, policy: merman_model::runtime::RuntimePolicy) -> Self {
         self.runtime_policy = policy;
         self
     }
 
-    /// Replays a frozen runtime context without consulting system state.
     #[must_use]
     pub fn with_operation_context(self, context: merman_model::runtime::OperationContext) -> Self {
         self.with_runtime_policy(
@@ -126,7 +119,6 @@ impl SemanticParser {
         &self.runtime_policy
     }
 
-    /// Returns the cumulative host overrides applied before source-config admission.
     #[must_use]
     pub fn site_config_overrides(&self) -> &MermaidConfig {
         &self.site_config_overrides
@@ -141,14 +133,12 @@ impl SemanticParser {
         self.runtime_policy.begin_operation()
     }
 
-    /// Captures canonical meaning and parser recovery facts without resolving presentation.
     #[cfg(feature = "editor-facts")]
     pub fn capture_diagram_snapshot_sync(&self, input: &str) -> SemanticSnapshotCapture {
         self.capture_diagram_snapshot_controlled_sync(input, &OperationControl::new())
             .expect("a private semantic snapshot control cannot be cancelled")
     }
 
-    /// Captures a semantic snapshot; cooperative cancellation remains the outer error channel.
     #[cfg(feature = "editor-facts")]
     pub fn capture_diagram_snapshot_controlled_sync(
         &self,
@@ -163,11 +153,6 @@ impl SemanticParser {
         )
     }
 
-    /// Captures canonical meaning and every parser diagnostic without editor navigation facts.
-    ///
-    /// The family is constructed once, using the same recovery, source mapping, runtime, and
-    /// cancellation contract as a rich snapshot. Symbols, directive prefixes, and expected syntax
-    /// are omitted from the returned editor facts.
     #[cfg(feature = "editor-facts")]
     pub fn capture_diagram_recovery_snapshot_controlled_sync(
         &self,
@@ -182,7 +167,6 @@ impl SemanticParser {
         )
     }
 
-    /// Captures a semantic snapshot for a known built-in diagram type.
     #[cfg(feature = "editor-facts")]
     pub fn capture_diagram_snapshot_with_type_sync(
         &self,
@@ -197,7 +181,6 @@ impl SemanticParser {
         .expect("a private semantic snapshot control cannot be cancelled")
     }
 
-    /// Known-type capture with the same cancellation and recovery contract as detection capture.
     #[cfg(feature = "editor-facts")]
     pub fn capture_diagram_snapshot_with_type_controlled_sync(
         &self,
@@ -362,11 +345,6 @@ impl SemanticParser {
         result
     }
 
-    /// Accumulates host config using Mermaid merge semantics, including ignored type mismatches.
-    ///
-    /// Effective config is rebuilt from hardened defaults and this cumulative host layer after
-    /// each update. An explicit `secure` array replaces earlier host policies and the hardened
-    /// defaults, matching the full parser's site-policy behavior.
     #[must_use]
     pub fn with_site_config(mut self, mut overrides: MermaidConfig) -> Self {
         if overrides.is_empty_object() {
@@ -411,14 +389,12 @@ impl SemanticParser {
         self
     }
 
-    /// Detects and parses a built-in family supported by the semantic facade.
     pub fn parse_diagram_sync(&self, input: &str) -> Result<ParsedSemanticDiagram> {
         let control = OperationControl::new();
         self.parse_diagram_controlled_sync(input, &control)
             .expect("a private semantic parse control cannot be cancelled")
     }
 
-    /// Controlled variant for callers that need to cancel detection or semantic parsing.
     pub fn parse_diagram_controlled_sync(
         &self,
         input: &str,
@@ -427,12 +403,6 @@ impl SemanticParser {
         self.parse_input_controlled(input, None, control)
     }
 
-    /// Parses canonical meaning with the shared strict or lenient model contract.
-    ///
-    /// The caller supplies the runtime context shared by parsing and downstream targets. This
-    /// method never begins a replacement operation or consults the parser's runtime policy.
-    /// Detection failures produce no diagram in lenient mode; preprocessing failures remain
-    /// errors, and detected family failures become canonical `error` diagram models.
     pub fn parse_diagram_with_options_controlled_in_context_sync(
         &self,
         input: &str,
@@ -466,21 +436,23 @@ impl SemanticParser {
                 return Ok(Err(Error::MalformedFrontMatter));
             }
 
+            let detect_builtin_precleaned_controlled = crate::detect::detect_builtin_precleaned_controlled(pre.code(), &control_2)?;
             let diagram_type =
-                match crate::detect::detect_builtin_precleaned_controlled(pre.code(), &control_2)? {
+                match detect_builtin_precleaned_controlled {
                     Ok(fact) => fact.id,
                     Err(Error::DetectType(_)) if options.suppress_errors => return Ok(Ok(None)),
                     Err(error) => return Ok(Err(error)),
                 };
-            Ok(self
-                .parse_preprocessed_controlled(diagram_type, pre, options, &control_2)?
+            let preprocessed_controlled = self
+                .parse_preprocessed_controlled(diagram_type, pre, options, &control_2)?;
+
+            Ok(preprocessed_controlled
                 .map(Some))
         });
         timing.log();
         result
     }
 
-    /// Parses a diagram when its Mermaid type is already known and supported by this facade.
     pub fn parse_diagram_with_type_sync(
         &self,
         diagram_type: &str,
@@ -491,7 +463,6 @@ impl SemanticParser {
             .expect("a private semantic parse control cannot be cancelled")
     }
 
-    /// Controlled variant for callers that need to cancel semantic parsing.
     pub fn parse_diagram_with_type_controlled_sync(
         &self,
         diagram_type: &str,
@@ -521,7 +492,9 @@ impl SemanticParser {
             let diagram_type_3 = match diagram_type {
                 Some(diagram_type_2) => diagram_type_2,
                 None => {
-                    match crate::detect::detect_builtin_precleaned_controlled(pre.code(), control)?
+                    let detect_builtin_precleaned_controlled = crate::detect::detect_builtin_precleaned_controlled(pre.code(), control)?;
+
+                    match detect_builtin_precleaned_controlled
                     {
                         Ok(fact) => fact.id,
                         Err(error) => return Ok(Err(error)),

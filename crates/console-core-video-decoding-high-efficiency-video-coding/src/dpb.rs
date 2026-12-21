@@ -512,24 +512,12 @@ pub fn build_ref_lists(sh: &SliceHeader, rps: &RefPicSet) -> Result<[Vec<RefPic>
   match sh.slice_type {
     SliceType::I => Ok([Vec::new(), Vec::new()]),
     SliceType::P => Ok([
-      {
-        let checked_value =
-          reference_list(rps, ListOrder::Forward, front_count, front_order.as_deref())?;
-        checked_value
-      },
+      { reference_list(rps, ListOrder::Forward, front_count, front_order.as_deref())? },
       Vec::new(),
     ]),
     SliceType::B => Ok([
-      {
-        let checked_value_2 =
-          reference_list(rps, ListOrder::Forward, front_count, front_order.as_deref())?;
-        checked_value_2
-      },
-      {
-        let checked_value_3 =
-          reference_list(rps, ListOrder::Backward, back_count, back_order.as_deref())?;
-        checked_value_3
-      },
+      { reference_list(rps, ListOrder::Forward, front_count, front_order.as_deref())? },
+      { reference_list(rps, ListOrder::Backward, back_count, back_order.as_deref())? },
     ]),
   }
 }

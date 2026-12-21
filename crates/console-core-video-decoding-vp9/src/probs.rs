@@ -121,6 +121,8 @@ impl Default for FrameContext {
   }
 }
 
+type CoefficientCounts<CountsByToken> = [[[[[CountsByToken; 6]; 6]; 2]; 2]; 4];
+
 #[derive(Clone, Default)]
 pub struct Counts {
   pub intra_mode: [[u32; 10]; 4],
@@ -143,8 +145,8 @@ pub struct Counts {
   pub mv_bits: [[[u32; 2]; 10]; 2],
   pub mv_fr: [[u32; 4]; 2],
   pub mv_hp: [[u32; 2]; 2],
-  pub token: [[[[[[u32; 3]; 6]; 6]; 2]; 2]; 4],
-  pub more_coefs: [[[[[[u32; 2]; 6]; 6]; 2]; 2]; 4],
+  pub token: CoefficientCounts<[u32; 3]>,
+  pub more_coefs: CoefficientCounts<[u32; 2]>,
 }
 
 fn summed(into: &mut [u32], from: &[u32]) -> Result<(), Never> {

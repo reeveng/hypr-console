@@ -90,7 +90,7 @@ fn only_focused_clients_can_claim_and_read_current_offers() -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("nested-primary"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch(Some(&socket))?;
+  let mut nested = Server::borderless(Some(&socket))?;
   let mut app = Client::connect(&nested)?;
   let window = app.window("select")?;
   let handle = app.queue.handle();
@@ -163,9 +163,16 @@ fn check_transfer(
   reader.roundtrip()?;
   app.roundtrip()?;
 
-  match (app.events.primary.writes.as_slice(), app.events.primary.cancelled.as_slice()) {
+  match (
+    app.events.primary.writes.as_slice(),
+    app.events.primary.cancelled.as_slice(),
+  ) {
     ([], [_]) => {}
-    _ => return Err(Failure::from("invalid request changed the primary selection")),
+    _ => {
+      return Err(Failure::from(
+        "invalid request changed the primary selection",
+      ));
+    }
   }
 
   let current = reader.events.primary.current.as_ref().ok_or("lost offer")?;

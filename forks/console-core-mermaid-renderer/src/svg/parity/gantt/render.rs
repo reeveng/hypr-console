@@ -10,7 +10,7 @@ fn gantt_scale_time_round(ms: i64, min_ms: i64, max_ms: i64, range: f64) -> f64 
         return (range / 2.0).round();
     }
 
-    let t = (ms - min_ms) as f64 / (max_ms - min_ms) as f64;
+    let t = ::core::primitive::i64::wrapping_sub(ms, min_ms) as f64 / ::core::primitive::i64::wrapping_sub(max_ms, min_ms) as f64;
     (t * range).round()
 }
 
@@ -43,7 +43,7 @@ fn gantt_insert_before_width(base: &str, insert: &str) -> String {
     match idx {
         Some(i) => {
             for (off, p) in insert_parts.iter().enumerate() {
-                parts.insert(i + off, p);
+                parts.insert((::core::num::Wrapping(i) + ::core::num::Wrapping(off)).0, p);
             }
         }
         None => parts.extend(insert_parts),
@@ -248,7 +248,7 @@ pub(crate) fn render_gantt_diagram_svg_model(
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => min_ms,
     };
-    let min_in_day_offset_ms = (min_ms - min_day_start_ms).max(0);
+    let min_in_day_offset_ms = ::core::primitive::i64::wrapping_sub(min_ms, min_day_start_ms).max(0);
 
 
     if layout.has_excludes_layer {

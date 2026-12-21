@@ -9,6 +9,10 @@
 
 extern crate alloc;
 
+#[cfg(kani)]
+#[path = "../proofs/pointer_constraint.rs"]
+mod pointer_constraint;
+
 pub mod floating;
 pub mod frame;
 pub mod input;

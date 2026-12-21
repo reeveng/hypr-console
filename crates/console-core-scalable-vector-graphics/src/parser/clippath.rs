@@ -40,12 +40,13 @@ pub(crate) fn convert(
     Equality::Equal => {}
   }
 
-  let mut transform = match {
+  let mut transform = {
     let Ok(explicit_value) = resolve_clip_path_transform(node, state);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(attribute) = node.attribute(AId::ClipPathUnits);

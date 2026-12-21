@@ -15,7 +15,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 use super::{ClassRelationThemePlan, ClassThemeOutcomeSummary, ClassThemeOutcomes};
 
-/// Theme outcomes recorded by successful Class writers.
 #[derive(Debug)]
 pub(crate) struct ClassThemeEvidenceRecorder {
     expected_relation_paths: usize,

@@ -10,7 +10,7 @@ use console_core_effect::{Cause, LiveClock};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_reconnect::Round;
 use console_operating_system_file_watching::FileInvalidation;
-use console_operating_system_file_watching_local::{Listening, TreeWatch, WatchRound};
+use console_operating_system_file_watching_local::{TreeWatch, WatchControl, WatchRound};
 use console_operating_system_linux::files::file_paths;
 use console_operating_system_linux::latch::{Ready, wait};
 use console_program_contract::{Change, EventGroup};
@@ -20,7 +20,7 @@ use crate::sources::{self, Worker};
 
 const PUBLICATION_RETRY: Duration = Duration::from_millis(10);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn watch<Dependency: console_operating_system_linux::latch::Wakeups>(
   clock: LiveClock,
   folder: PathBuf,
@@ -33,7 +33,7 @@ pub(crate) fn watch<Dependency: console_operating_system_linux::latch::Wakeups>(
   sources::start(clock, move |stop| {
     let watch = TreeWatch::watch(stop.as_fd(), |invalidation| {
       let path: &std::path::Path = match &invalidation {
-        FileInvalidation::Changed(changed) => {
+        FileInvalidation::Modified(changed) => {
           let Ok(decoded) = file_paths::decode(changed);
 
           decoded
@@ -60,18 +60,18 @@ pub(crate) fn watch<Dependency: console_operating_system_linux::latch::Wakeups>(
   })
 }
 
-fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Result<Listening> {
+fn publish(say: &Publisher, stopped: BorrowedFd<'_>, change: Change) -> io::Result<WatchControl> {
   let result = iterate(change, |notification| {
     Ok(match say.try_send(notification) {
-      Ok(()) => Step::Halt(Ok(Listening::Continue)),
-      Err(TrySendError::Disconnected(_change)) => Step::Halt(Ok(Listening::Stop)),
+      Ok(()) => Step::Halt(Ok(WatchControl::Continue)),
+      Err(TrySendError::Disconnected(_change)) => Step::Halt(Ok(WatchControl::Stop)),
       Err(TrySendError::Full(pending)) => {
         match console_operating_system_linux::latch::LocalWakeups::run(wait(
           stopped,
           None,
           Some(PUBLICATION_RETRY),
         )) {
-          Ok(Ready::Stopped) => Step::Halt(Ok(Listening::Interrupted)),
+          Ok(Ready::Stopped) => Step::Halt(Ok(WatchControl::Interrupted)),
           Ok(Ready::Elapsed | Ready::Readable) => Step::Again(pending),
           Err(fault) => Step::Halt(Err(fault)),
         }
@@ -109,7 +109,7 @@ mod tests {
         Err(TrySendError::Full(pending)) => {
           drop(stop.saying);
           let outcome = publish(&say, stop.waiting.as_fd(), pending)?;
-          assert_eq!(outcome, Listening::Interrupted);
+          assert_eq!(outcome, WatchControl::Interrupted);
 
           return Ok(());
         }

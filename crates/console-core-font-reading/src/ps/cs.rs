@@ -820,7 +820,7 @@ where
   fn handle_seac(&mut self, mode: SeacMode, nesting_depth: u32) -> Result<(), Error> {
     (!(self.composition == CompositionState::DrawingComponents))
       .then_some(())
-      .ok_or_else(|| Error::CharstringNestingDepthLimitExceeded)?;
+      .ok_or(Error::CharstringNestingDepthLimitExceeded)?;
 
     self.composition = CompositionState::DrawingComponents;
     let accent_code = self.stack.pop_i32()?;
@@ -830,10 +830,7 @@ where
     let dy = self.stack.pop_fixed()?;
     let dx = self.stack.pop_fixed()?;
     let sb = match self.kind {
-      CharstringKind::Type1 => {
-        let side_bearing = self.stack.pop_fixed()?;
-        side_bearing
-      }
+      CharstringKind::Type1 => self.stack.pop_fixed()?,
       CharstringKind::Type2 => {
         let supplied = match self.stack.is_empty() {
           crate::Emptiness::NonEmpty => Presence::Present,
@@ -991,7 +988,7 @@ where
 
     (!(num_args != ::core::primitive::u64::wrapping_mul(num_points, value_24)))
       .then_some(())
-      .ok_or_else(|| {
+      .ok_or({
         Error::Read(crate::ReadError::MalformedData(
           "incorrect number of multiple masters arguments",
         ))
@@ -1010,10 +1007,7 @@ where
         .get_fixed(::core::primitive::u64::wrapping_add(stack_base, i))?;
 
       for &weight in weight_vector.iter().skip(1) {
-        blended_operand += {
-          let checked_value = self.stack.get_fixed(delta_idx)?;
-          checked_value
-        } * weight;
+        blended_operand += { self.stack.get_fixed(delta_idx)? } * weight;
         delta_idx = ::core::primitive::u64::wrapping_add(delta_idx, 1);
       }
 
@@ -1832,7 +1826,6 @@ pub(crate) mod test_helpers {
   }
 
   impl CaptureCommandSink {
-    #[must_use]
     pub fn to_svg(&self) -> Result<String, core::fmt::Error> {
       use core::fmt::Write;
       let mut svg = String::new();
@@ -1878,24 +1871,22 @@ pub(crate) mod test_helpers {
 
   impl CommandSink for CharstringCommandCounter {
     fn move_to(&mut self, _x: Fixed, _y: Fixed) {
-      match (1, &mut self.0) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.0);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
     fn line_to(&mut self, _x: Fixed, _y: Fixed) {
-      match (1, &mut self.0) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.0);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -1908,24 +1899,22 @@ pub(crate) mod test_helpers {
       _x: Fixed,
       _y: Fixed,
     ) {
-      match (1, &mut self.0) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.0);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
     fn close(&mut self) {
-      match (1, &mut self.0) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.0);
+        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
   }
@@ -2099,12 +2088,9 @@ mod tests {
     })?;
     eval.stack.push(2)?;
     eval.evaluate_operator(Operator::Div, &mut cursor, 0)?;
+    let sample = eval.stack.pop_fixed()?;
     assert_eq!(
-      match eval.stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(512.5 / 2.0);
         explicit_value
@@ -2129,12 +2115,9 @@ mod tests {
     eval.stack.push(32001)?;
     eval.stack.push(2)?;
     eval.evaluate_operator(Operator::Div, &mut cursor, 0)?;
+    let sample = eval.stack.pop_fixed()?;
     assert_eq!(
-      match eval.stack.pop_fixed() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      },
+      sample,
       ({
         let Ok(explicit_value) = Fixed::from_f64(32001.0 / 2.0);
         explicit_value

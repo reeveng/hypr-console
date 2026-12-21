@@ -82,7 +82,6 @@ struct PieTerminalEvidence {
     text: Option<PieTextReceipt>,
 }
 
-/// Resolves Pie theme surfaces once for layout, SVG emission, and terminal evidence.
 #[derive(Debug)]
 pub(crate) struct PieThemePlan {
     css: PieCssBinding,
@@ -227,7 +226,7 @@ impl PieThemePlan {
                     let style = theme.style_with_work_meter(
                         ThemeTarget::PieSlice,
                         ThemeVariant::Default,
-                        Some(index + 1),
+                        Some(index.wrapping_add(1)),
                         work_meter,
                     )?;
 
@@ -235,7 +234,7 @@ impl PieThemePlan {
                         continue;
                     }
 
-                    let Some(color) = theme.series_color(ThemeTarget::PieSlice, index + 1) else {
+                    let Some(color) = theme.series_color(ThemeTarget::PieSlice, index.wrapping_add(1)) else {
                         missing_typed_color = true;
                         continue;
                     };
@@ -305,7 +304,7 @@ impl PieThemePlan {
                 let style = theme.style_with_work_meter(
                     ThemeTarget::PieSlice,
                     ThemeVariant::Default,
-                    Some(index + 1),
+                    Some(index.wrapping_add(1)),
                     work_meter,
                 )?;
                 occurrence_winner_properties.extend(
@@ -628,7 +627,6 @@ impl PieThemePlan {
     }
 }
 
-/// Writer-owned proof that Pie slice, legend, and typed stroke CSS reached their terminal seams.
 #[derive(Debug)]
 pub(crate) struct PieThemeReceipt {
     expected_slice_paints: Vec<Option<usize>>,
@@ -884,7 +882,8 @@ fn record_terminal_paint(
         return (false, None);
     }
 
-    *next_index += 1;
+    match (1, &mut *next_index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
     let Some(paint_index) = expected_paints[emitted_index] else {
         return (false, None);
     };
@@ -962,7 +961,6 @@ fn typed_static_stroke(
     })
 }
 
-/// Reuses static winners unless ordinal rules require resolution at real Pie occurrences.
 fn pie_occurrence_winner_properties(
     theme: &ResolvedDiagramTheme,
     target: ThemeTarget,

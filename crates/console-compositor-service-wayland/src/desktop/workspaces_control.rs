@@ -183,7 +183,7 @@ impl Desktop {
           .get_data::<crate::Peer>()
           .ok_or(ActionError::UnknownWindow)?;
         run_shared(
-          unix_stream::shutdown(std::net::Shutdown::Both),
+          unix_stream::close_direction(std::net::Shutdown::Both),
           &peer.connection,
         )
         .map_err(|_| ActionError::UnknownWindow)?;
@@ -200,11 +200,10 @@ impl Desktop {
             self.floating_request(window, area)?
           }
           None => {
-            let Ok(focused) = self.focused_window();
-            (focused == Some(window))
-              .then_some(())
-              .ok_or(ActionError::NoFocusedWindow)?;
-            let Ok(()) = self.adjust_branch(BranchChange::ResizeWindow { x, y });
+            let Ok(display) = self.window_display(window);
+            let Ok(area) = self.work_area_on(display);
+            let Ok(()) =
+              self.adjust_branch_in(Some(window), BranchChange::ResizeWindow { x, y }, area);
             return Ok(());
           }
         }

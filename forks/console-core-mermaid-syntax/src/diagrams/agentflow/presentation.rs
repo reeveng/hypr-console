@@ -105,7 +105,7 @@ impl Parser<'_> {
                 error.message,
                 match (error
                     .span
-                    .map(|span| SourceSpan::new(start + span.start, start + span.end)), SourceSpan::new(start, start + source.len())) {
+                    .map(|span| SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(span.start)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(span.end)).0)), SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(source.len())).0)) {
                     (::core::option::Option::Some(option_value), _) => option_value,
                     (::core::option::Option::None, alternate) => alternate,
                 },
@@ -115,7 +115,7 @@ impl Parser<'_> {
         if !source[end..].trim().is_empty() {
             return Err(self.failure(
                 "unexpected content after presentation directive",
-                SourceSpan::new(start + end, start + source.len()),
+                SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(source.len())).0),
             ));
         }
 
@@ -123,17 +123,17 @@ impl Parser<'_> {
             Tok::StyleStmt(style) => {
                 if style.styles.is_empty() || !super::is_style_identifier(&style.target) {
                     return Err(
-                        self.failure("expected style value", SourceSpan::new(start, start + end))
+                        self.failure("expected style value", SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0))
                     );
                 }
 
                 let Some(target_span) = style.target_span else {
                     return Err(
-                        self.failure("expected style target", SourceSpan::new(start, start + end))
+                        self.failure("expected style target", SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0))
                     );
                 };
 
-                let id_span = SourceSpan::new(start + target_span.start, start + target_span.end);
+                let id_span = SourceSpan::new((::core::num::Wrapping(start) + ::core::num::Wrapping(target_span.start)).0, (::core::num::Wrapping(start) + ::core::num::Wrapping(target_span.end)).0);
 
 
                 if !self
@@ -180,7 +180,7 @@ impl Parser<'_> {
                 {
                     return Err(self.failure(
                         "expected class style value",
-                        SourceSpan::new(start, start + end),
+                        SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0),
                     ));
                 }
 
@@ -223,7 +223,7 @@ impl Parser<'_> {
                 {
                     return Err(self.failure(
                         "invalid class identifier",
-                        SourceSpan::new(start, start + end),
+                        SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0),
                     ));
                 }
 
@@ -319,7 +319,7 @@ impl Parser<'_> {
                 if style.styles.is_empty() && style.interpolate.is_none() {
                     return Err(self.failure(
                         "expected link style value",
-                        SourceSpan::new(start, start + end),
+                        SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0),
                     ));
                 }
 
@@ -349,7 +349,7 @@ impl Parser<'_> {
 
                                 match optional_edge {
                                     Some(matched_edge) => matched_edge,
-                                    ::core::option::Option::None => return Err(self.failure(format!("The index {index} for linkStyle is out of bounds. Valid indices for linkStyle are between 0 and {}. (Help: Ensure that the index is within the range of existing edges.)", self.edges.len() as i128 - 1), SourceSpan::new(start, start + end))),
+                                    ::core::option::Option::None => return Err(self.failure(format!("The index {index} for linkStyle is out of bounds. Valid indices for linkStyle are between 0 and {}. (Help: Ensure that the index is within the range of existing edges.)", ::core::primitive::i128::wrapping_sub(self.edges.len() as i128, 1)), SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(end)).0))),
                                 }
                             };
 

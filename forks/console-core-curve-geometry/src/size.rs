@@ -1,7 +1,7 @@
-// Copyright 2019 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A 2D size.
+//!
+//! Copyright 2019 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 #[cfg(feature = "schemars")]
 use alloc::string::String;
@@ -14,9 +14,6 @@ use crate::{Axis, Rect, RoundedRect, RoundedRectRadii, Vec2};
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A 2D size with operations for curves and rectangles.
-///
-/// Construct it with [`Size::new`] or convert it from a [`console_core_geometry::Size<f64>`].
 #[repr(transparent)]
 #[derive(Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -49,7 +46,6 @@ impl From<Size> for console_core_geometry::Size<f64> {
     }
 }
 
-/// A 2D size.
 #[cfg(any(feature = "serde", feature = "schemars"))]
 #[cfg_attr(
     feature = "schemars",
@@ -62,9 +58,7 @@ impl From<Size> for console_core_geometry::Size<f64> {
     serde(rename = "Size")
 )]
 struct SizeFields {
-    /// The width.
     width: f64,
-    /// The height.
     height: f64,
 }
 
@@ -97,72 +91,43 @@ impl schemars::JsonSchema for Size {
 }
 
 impl Size {
-    /// A size with zero width or height.
     pub const ZERO: Size = Size::new(0., 0.);
 
-    /// A size with width and height set to `f64::INFINITY`.
     pub const INFINITY: Size = Size::new(f64::INFINITY, f64::INFINITY);
 
-    /// Create a new `Size` with the provided `width` and `height`.
     #[inline(always)]
+    #[must_use]
     pub const fn new(width: f64, height: f64) -> Self {
         Self(console_core_geometry::Size { width, height })
     }
 
-    /// Returns the max of `width` and `height`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size = Size::new(-10.5, 42.0);
-    /// assert_eq!(size.max_side(), 42.0);
-    /// ```
+    #[must_use]
     pub const fn max_side(self) -> f64 {
         let Ok(answer) = self.0.max_side();
         answer
     }
 
-    /// Returns the min of `width` and `height`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size = Size::new(-10.5, 42.0);
-    /// assert_eq!(size.min_side(), -10.5);
-    /// ```
+    #[must_use]
     pub const fn min_side(self) -> f64 {
         let Ok(answer) = self.0.min_side();
         answer
     }
 
-    /// The area covered by this size.
     #[inline]
+    #[must_use]
     pub const fn area(self) -> f64 {
         let Ok(answer) = self.0.area();
         answer
     }
 
-    /// Whether this size has zero area.
     #[doc(alias = "is_empty")]
     #[inline]
+    #[must_use]
     pub const fn is_zero_area(self) -> bool {
-        self.area() == 0.0
+        ::core::matches!(::core::primitive::f64::classify(self.area()), ::core::num::FpCategory::Zero)
     }
 
-    /// Returns the component-wise minimum of `self` and `other`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    ///
-    /// let this = Size::new(0., 100.);
-    /// let other = Size::new(10., 10.);
-    ///
-    /// assert_eq!(this.min(other), Size::new(0., 10.));
-    /// ```
+    #[must_use]
     pub const fn min(self, other: Size) -> Self {
         Self::new(
             self.0.width.min(other.0.width),
@@ -170,18 +135,7 @@ impl Size {
         )
     }
 
-    /// Returns the component-wise maximum of `self` and `other`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    ///
-    /// let this = Size::new(0., 100.);
-    /// let other = Size::new(10., 10.);
-    ///
-    /// assert_eq!(this.max(other), Size::new(10., 100.));
-    /// ```
+    #[must_use]
     pub const fn max(self, other: Size) -> Self {
         Self::new(
             self.0.width.max(other.0.width),
@@ -189,202 +143,94 @@ impl Size {
         )
     }
 
-    /// Returns a new size bounded by `min` and `max.`
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    ///
-    /// let this = Size::new(0., 100.);
-    /// let min = Size::new(10., 10.,);
-    /// let max = Size::new(50., 50.);
-    /// assert_eq!(this.clamp(min, max), Size::new(10., 50.))
-    /// ```
+    #[must_use]
     pub const fn clamp(self, min: Size, max: Size) -> Self {
         self.max(min).min(max)
     }
 
-    /// Convert this size into a [`Vec2`], with `width` mapped to `x` and `height`
-    /// mapped to `y`.
     #[inline(always)]
+    #[must_use]
     pub const fn to_vec2(self) -> Vec2 {
         Vec2::new(self.0.width, self.0.height)
     }
 
-    /// Returns a new `Size`,
-    /// with `width` and `height` [rounded] to the nearest integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size_pos = Size::new(3.3, 3.6).round();
-    /// assert_eq!(size_pos.width, 3.0);
-    /// assert_eq!(size_pos.height, 4.0);
-    /// let size_neg = Size::new(-3.3, -3.6).round();
-    /// assert_eq!(size_neg.width, -3.0);
-    /// assert_eq!(size_neg.height, -4.0);
-    /// ```
-    ///
-    /// [rounded]: f64::round
     #[inline]
+    #[must_use]
     pub fn round(self) -> Size {
         Size::new(self.0.width.round(), self.0.height.round())
     }
 
-    /// Returns a new `Size`,
-    /// with `width` and `height` [rounded up] to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size_pos = Size::new(3.3, 3.6).ceil();
-    /// assert_eq!(size_pos.width, 4.0);
-    /// assert_eq!(size_pos.height, 4.0);
-    /// let size_neg = Size::new(-3.3, -3.6).ceil();
-    /// assert_eq!(size_neg.width, -3.0);
-    /// assert_eq!(size_neg.height, -3.0);
-    /// ```
-    ///
-    /// [rounded up]: f64::ceil
     #[inline]
+    #[must_use]
     pub fn ceil(self) -> Size {
         Size::new(self.0.width.ceil(), self.0.height.ceil())
     }
 
-    /// Returns a new `Size`,
-    /// with `width` and `height` [rounded down] to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size_pos = Size::new(3.3, 3.6).floor();
-    /// assert_eq!(size_pos.width, 3.0);
-    /// assert_eq!(size_pos.height, 3.0);
-    /// let size_neg = Size::new(-3.3, -3.6).floor();
-    /// assert_eq!(size_neg.width, -4.0);
-    /// assert_eq!(size_neg.height, -4.0);
-    /// ```
-    ///
-    /// [rounded down]: f64::floor
     #[inline]
+    #[must_use]
     pub fn floor(self) -> Size {
         Size::new(self.0.width.floor(), self.0.height.floor())
     }
 
-    /// Returns a new `Size`,
-    /// with `width` and `height` [rounded away] from zero to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size_pos = Size::new(3.3, 3.6).expand();
-    /// assert_eq!(size_pos.width, 4.0);
-    /// assert_eq!(size_pos.height, 4.0);
-    /// let size_neg = Size::new(-3.3, -3.6).expand();
-    /// assert_eq!(size_neg.width, -4.0);
-    /// assert_eq!(size_neg.height, -4.0);
-    /// ```
-    ///
-    /// [rounded away]: FloatExt::expand
     #[inline]
+    #[must_use]
     pub fn expand(self) -> Size {
         Size::new(self.0.width.expand(), self.0.height.expand())
     }
 
-    /// Returns a new `Size`,
-    /// with `width` and `height` [rounded towards] zero to the nearest integer,
-    /// unless they are already an integer.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use kurbo::Size;
-    /// let size_pos = Size::new(3.3, 3.6).trunc();
-    /// assert_eq!(size_pos.width, 3.0);
-    /// assert_eq!(size_pos.height, 3.0);
-    /// let size_neg = Size::new(-3.3, -3.6).trunc();
-    /// assert_eq!(size_neg.width, -3.0);
-    /// assert_eq!(size_neg.height, -3.0);
-    /// ```
-    ///
-    /// [rounded towards]: f64::trunc
     #[inline]
+    #[must_use]
     pub fn trunc(self) -> Size {
         Size::new(self.0.width.trunc(), self.0.height.trunc())
     }
 
-    /// Returns the aspect ratio of a rectangle with this size.
-    ///
-    /// The aspect ratio is the ratio of the width to the height.
-    ///
-    /// If the height is `0`, the output will be `sign(self.0.width) * infinity`. If the width and
-    /// height are both `0`, then the output will be `NaN`.
     #[inline]
+    #[must_use]
     pub const fn aspect_ratio_width(self) -> f64 {
-        // ratio is determined by width / height
-        // https://en.wikipedia.org/wiki/Aspect_ratio_(image)
-        // https://en.wikipedia.org/wiki/Ratio
+
+
+
         self.0.width / self.0.height
     }
 
-    /// Returns **the inverse** of the aspect ratio of a rectangle with this size.
-    ///
-    /// Aspect ratios are usually defined as the ratio of the width to the height, but
-    /// this method incorrectly returns the ratio of height to width.
-    /// You should generally prefer [`aspect_ratio_width`](Self::aspect_ratio_width).
-    ///
-    /// If the width is `0`, the output will be `sign(self.0.height) * infinity`. If the width and
-    /// height are both `0`, then the output will be `NaN`.
     #[deprecated(
         note = "You should use `aspect_ratio_width` instead, as this method returns a potentially unexpected value.",
         since = "0.12.0"
     )]
     #[inline]
-    // TODO: When we remove this, we should also work out what to do with aspect_ratio_width
-    // The tentatitive plan is to rename `aspect_ratio_width` back to this name
+
+
+    #[must_use]
     pub const fn aspect_ratio(self) -> f64 {
         self.0.height / self.0.width
     }
 
-    /// Convert this `Size` into a [`Rect`] with origin `(0.0, 0.0)`.
     #[inline(always)]
+    #[must_use]
     pub const fn to_rect(self) -> Rect {
         Rect::new(0., 0., self.0.width, self.0.height)
     }
 
-    /// Convert this `Size` into a [`RoundedRect`] with origin `(0.0, 0.0)` and
-    /// the provided corner radius.
     #[inline]
+    #[must_use]
     pub fn to_rounded_rect(self, radii: impl Into<RoundedRectRadii>) -> RoundedRect {
         self.to_rect().to_rounded_rect(radii)
     }
 
-    /// Is this size [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(self) -> bool {
         self.0.width.is_finite() && self.0.height.is_finite()
     }
 
-    /// Is this size [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(self) -> bool {
         self.0.width.is_nan() || self.0.height.is_nan()
     }
 
-    /// Get the member matching the given axis.
     #[inline]
+    #[must_use]
     pub const fn get_coord(self, axis: Axis) -> f64 {
         match axis {
             Axis::Horizontal => self.0.width,
@@ -392,7 +238,6 @@ impl Size {
         }
     }
 
-    /// Get a mutable reference to the member matching the given axis.
     #[inline]
     pub const fn get_coord_mut(&mut self, axis: Axis) -> &mut f64 {
         match axis {
@@ -401,7 +246,6 @@ impl Size {
         }
     }
 
-    /// Set the member matching the given axis to the given value.
     #[inline]
     pub const fn set_coord(&mut self, axis: Axis, value: f64) {
         match axis {
@@ -470,6 +314,7 @@ impl Div<f64> for Size {
 
 impl Add<Size> for Size {
     type Output = Size;
+
     #[inline]
     fn add(self, other: Size) -> Size {
         Self::new(self.width + other.width, self.height + other.height)
@@ -485,6 +330,7 @@ impl AddAssign<Size> for Size {
 
 impl Sub<Size> for Size {
     type Output = Size;
+
     #[inline]
     fn sub(self, other: Size) -> Size {
         Self::new(self.width - other.width, self.height - other.height)
@@ -556,10 +402,10 @@ mod tests {
         let s = Size::new(1.0, 1.0);
         assert!((s.aspect_ratio_width() - 1.0).abs() < 1e-6);
 
-        // 3:2 film (mm)
+
         let s = Size::new(36.0, 24.0);
         assert!((s.aspect_ratio_width() - 1.5).abs() < 1e-6);
-        // 4k screen
+
         let s = Size::new(3840.0, 2160.0);
         assert!((s.aspect_ratio_width() - (16. / 9.)).abs() < 1e-6);
     }

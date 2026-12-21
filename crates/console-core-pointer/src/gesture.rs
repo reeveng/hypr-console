@@ -127,7 +127,7 @@ pub enum Gesture {
 enum Press {
   Pending { since: Duration },
   Moved,
-  Held,
+  Prolonged,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +150,7 @@ impl Contact {
           Travel::Outside | Travel::Unknown => self.press = Press::Moved,
         }
       }
-      Press::Moved | Press::Held => {}
+      Press::Moved | Press::Prolonged => {}
     }
 
     Ok(())
@@ -185,7 +185,7 @@ impl PressRecognizer {
         .hold_after
         .saturating_sub(now.saturating_sub(since)),
       Some(Contact {
-        press: Press::Moved | Press::Held,
+        press: Press::Moved | Press::Prolonged,
         ..
       })
       | None => return Ok(None),
@@ -199,7 +199,7 @@ impl PressRecognizer {
 
     Ok(match (remaining, &mut self.contact) {
       (Some(Duration::ZERO), Some(contact)) => {
-        contact.press = Press::Held;
+        contact.press = Press::Prolonged;
         Some(Gesture::Hold { at: contact.from })
       }
       (Some(_) | None, _) => None,
@@ -236,7 +236,7 @@ impl PressRecognizer {
         match (self.contact.take(), hold) {
           (Some(contact), None) => Some(match contact.press {
             Press::Pending { .. } => Gesture::Tap { at: contact.from },
-            Press::Moved | Press::Held => Gesture::Released {
+            Press::Moved | Press::Prolonged => Gesture::Released {
               from: contact.from,
               at: contact.at,
             },

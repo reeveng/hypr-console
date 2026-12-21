@@ -4,9 +4,9 @@ use std::fmt;
 use console_core_controls::Switch;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_default_applications::keyboard::{Automatic, AutomaticAction, LocalDefaults};
+use console_default_applications::keyboard::{Automatic, AutomaticAction};
 use console_input_alphabets::Alphabet;
-use console_input_language::LocalLanguage;
+
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing};
 
 use console_application_settings_controls::rows::Chosen;
@@ -14,6 +14,16 @@ use console_application_settings_controls::words::Word;
 use console_application_settings_navigation::choosing::KeyboardMenu;
 
 pub fn rows(
+  menu: KeyboardMenu,
+  installed: &[&'static Alphabet],
+  active: &Alphabet,
+  back: impl Chosen,
+  open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
+) -> Result<Vec<Row>, Never> {
+  rows_with::<console_application_settings_controls::Linux>(menu, installed, active, back, open)
+}
+
+pub fn rows_with<P: crate::LanguageSettings>(
   menu: KeyboardMenu,
   installed: &[&'static Alphabet],
   active: &Alphabet,
@@ -47,27 +57,27 @@ pub fn rows(
 
       match menu {
         KeyboardMenu::Open => {
-          let Ok(available) = installed_rows(installed, active, open.clone());
+          let Ok(available) = installed_rows::<P>(installed, active, open.clone());
           rows.extend(available);
         }
         KeyboardMenu::Closed | KeyboardMenu::Install | KeyboardMenu::Remove => {}
       }
 
       for action in [AutomaticAction::Open, AutomaticAction::Close] {
-        let Ok(automatic) = automatic_keyboard(action, menu, open.clone());
+        let Ok(automatic) = automatic_keyboard::<P>(action, menu, open.clone());
         rows.push(automatic);
       }
     }
     KeyboardMenu::Install | KeyboardMenu::Remove => {
       for alphabet in &console_input_alphabets::EVERY {
         let present = installed.iter().any(|other| other.key == alphabet.key);
-        let action = match (
+        let action: fn(&Alphabet) -> Result<(), LayoutFault> = match (
           menu,
           present,
           alphabet.key == console_input_alphabets::LATIN,
         ) {
-          (KeyboardMenu::Install, false, _) => install,
-          (KeyboardMenu::Remove, true, false) => remove,
+          (KeyboardMenu::Install, false, _) => P::install,
+          (KeyboardMenu::Remove, true, false) => P::remove,
           _unavailable => continue,
         };
         let close = open.clone();
@@ -83,18 +93,18 @@ pub fn rows(
   Ok(rows)
 }
 
-fn automatic_keyboard(
+fn automatic_keyboard<P: crate::LanguageSettings>(
   action: AutomaticAction,
   menu: KeyboardMenu,
   open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
 ) -> Result<Row, Never> {
-  let Ok(automatic) = LocalDefaults::run(action.setting());
+  let Ok(automatic) = P::automatic(action);
   let (state, next) = match automatic {
     Automatic::On => (Switch::On, Automatic::Off),
     Automatic::Off => (Switch::Off, Automatic::On),
   };
   let Ok(change) = Handler::and_stay(move |showing| {
-    let Ok(()) = LocalDefaults::run(action.choose(next));
+    let Ok(()) = P::set_automatic(action, next);
     open(menu, showing);
   });
   let label = match action {
@@ -105,7 +115,7 @@ fn automatic_keyboard(
   row.switched(state)
 }
 
-fn installed_rows(
+fn installed_rows<P: crate::LanguageSettings>(
   installed: &[&'static Alphabet],
   active: &Alphabet,
   open: impl Fn(KeyboardMenu, &dyn Showing) + Clone + Send + Sync + 'static,
@@ -119,8 +129,7 @@ fn installed_rows(
       Equality::Unequal => "",
     };
     let Ok(choose) = Handler::and_stay(move |showing| {
-      let selected =
-        LocalLanguage::run(console_input_language::select(alphabet)).map_err(LayoutFault::Select);
+      let selected = P::select(alphabet);
       let Ok(()) = finish(selected, showing, &close);
     });
     let Ok(row) = Row::new(alphabet.says, Aside(mark), choose);
@@ -175,7 +184,7 @@ fn opening(
   Handler::and_stay(move |showing| open(menu, showing))
 }
 
-enum LayoutFault {
+pub enum LayoutFault {
   Select(console_input_language::SelectError),
   Save,
 }
@@ -208,57 +217,6 @@ fn finish(
   }
 
   Ok(())
-}
-
-fn install(alphabet: &Alphabet) -> Result<(), LayoutFault> {
-  save_installation(alphabet, Installation::Present)?;
-
-  LocalLanguage::run(console_input_language::select(alphabet)).map_err(LayoutFault::Select)
-}
-
-fn remove(alphabet: &Alphabet) -> Result<(), LayoutFault> {
-  let Ok(active) = LocalLanguage::run(console_input_language::active());
-  let selected = match Equality::from(active.key == alphabet.key) {
-    Equality::Equal => {
-      let Ok(latin) = console_input_alphabets::latin();
-
-      latin
-    }
-    Equality::Unequal => active,
-  };
-
-  LocalLanguage::run(console_input_language::select(selected)).map_err(LayoutFault::Select)?;
-  save_installation(alphabet, Installation::Absent)?;
-  let Ok(()) = LocalLanguage::run(console_input_language::reload_screen());
-
-  Ok(())
-}
-
-enum Installation {
-  Present,
-  Absent,
-}
-
-fn save_installation(alphabet: &Alphabet, installation: Installation) -> Result<(), LayoutFault> {
-  let install = matches!(installation, Installation::Present);
-  let Ok(installed) = LocalDefaults::run(console_input_alphabets::current());
-  let present = installed.iter().any(|other| other.key == alphabet.key);
-
-  match Equality::from(present == install) {
-    Equality::Equal => {
-      return Ok(());
-    }
-    Equality::Unequal => {}
-  }
-
-  let Ok(keys) = console_input_alphabets::toggle(&installed, alphabet.key);
-  let Ok(()) = LocalDefaults::run(console_input_alphabets::choose(&keys));
-  let Ok(updated) = LocalDefaults::run(console_input_alphabets::current());
-
-  match Equality::from(updated.iter().any(|other| other.key == alphabet.key) == install) {
-    Equality::Equal => Ok(()),
-    Equality::Unequal => Err(LayoutFault::Save),
-  }
 }
 
 #[cfg(test)]

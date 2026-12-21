@@ -394,7 +394,6 @@ fn verify_result(
                     | (Family::Sequence, RenderSemanticModel::Sequence(_))
                     | (Family::State, RenderSemanticModel::State(_))
             ));
-            // This temporary compatibility projection is dropped before the result-drop sample.
             let json = parsed
                 .compatibility_json()
                 .map_err(|error| error.to_string())?;
@@ -478,8 +477,6 @@ fn execute_probe() -> Result<ProbeResponse, String> {
         .with_runtime_policy(RuntimePolicy::deterministic().with_fixed_seed(request.seed));
     let operation = matches!(request.mode, Mode::Operation);
 
-    // Zero mode constructs inputs and an engine but never enters detection or any parser.
-    // The real route is warmed outside the allocation window for reused-engine evidence.
     let diagram_type = if operation {
         let metadata = engine
             .parse_metadata_sync(&source)
@@ -500,8 +497,6 @@ fn execute_probe() -> Result<ProbeResponse, String> {
     };
     let metrics = ALLOCATOR.finish_measurement(snapshot_live_bytes);
 
-    // Semantic validation and compatibility materialization are outside the allocation window.
-    // All validation temporaries must drop before sampling retained bytes after result drop.
     if let Some(result) = &result {
         verify_result(result, family, request.scale, request.seed, &source)?;
     }
@@ -510,7 +505,6 @@ fn execute_probe() -> Result<ProbeResponse, String> {
     ALLOCATOR.stop_measurement();
 
     let snapshot_requested = operation && matches!(route, Route::Snapshot);
-    // Malformed input is characterized separately, after both allocation checkpoints.
     if snapshot_requested {
         characterize_recovery(&engine, family)?;
     }
@@ -527,8 +521,6 @@ fn execute_probe() -> Result<ProbeResponse, String> {
         result_alive_at_checkpoint: operation,
         recovery_characterized: snapshot_requested,
     };
-    // Protocol v3 hashes the fixed, verified semantic projection. Exact full-output identities
-    // belong to the separate parser latency preflight; seeds and scale change this input's text.
     let output_sha256 = if operation {
         sha256_bytes(&serde_json::to_vec(&projection).map_err(|error| error.to_string())?)
     } else {

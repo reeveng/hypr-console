@@ -4,15 +4,15 @@ use console_core_checksums::fnv1a;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_kernel::document_store::{Commit, Document, OperationIdentifier, Store};
-use console_kernel_paravirtual_devices::block::Slot;
-use console_kernel_paravirtual_devices::block::split_queue::{
+use console_kernel::paravirtual_devices::block::Slot;
+use console_kernel::paravirtual_devices::block::split_queue::{
   AVAILABLE, AVAILABLE_INDEX, DmaBase, PAGE_BYTES, QUEUE_SIZE, SectorData, SlotLayout, Transfer,
   USED_INDEX,
 };
 use core::sync::atomic::{Ordering, fence};
 
 use super::{
-  Completion, Device, Error, Fault, Media, READ_POLLS, Register, dma_base, select_device,
+  BlockError, Completion, Device, Error, Media, READ_POLLS, Register, dma_base, select_device,
 };
 
 const FLUSH: u32 = 1 << 9;
@@ -170,7 +170,7 @@ impl Disk {
                 .check_completion(written, status)
                 .map_err(Error::Read)?;
             }
-            Equality::Unequal => return Err(Error::Read(Fault::Completion)),
+            Equality::Unequal => return Err(Error::Read(BlockError::Completion)),
           };
           self.index = next;
           let Ok(payload) =
@@ -178,11 +178,11 @@ impl Disk {
           return Ok(payload);
         }
         (true, false) => core::hint::spin_loop(),
-        (false, false) => return Err(Error::Read(Fault::Completion)),
+        (false, false) => return Err(Error::Read(BlockError::Completion)),
       }
     }
 
-    Err(Error::Read(Fault::Timeout))
+    Err(Error::Read(BlockError::Timeout))
   }
 }
 

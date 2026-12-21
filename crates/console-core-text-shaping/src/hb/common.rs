@@ -1,4 +1,5 @@
-use alloc::vec::Vec;
+use crate::explicit_answers::{CursorEnd, Emptiness, Flow, Orientation, Requirements};
+use console_core_never::Never;
 use core::{
   ops::{Bound, RangeBounds},
   str::FromStr,
@@ -11,67 +12,83 @@ use super::text_parser::TextParser;
 pub const HB_FEATURE_GLOBAL_START: u32 = 0;
 pub const HB_FEATURE_GLOBAL_END: u32 = u32::MAX;
 
-/// Defines the direction in which text is to be read.
+#[doc = " Defines the direction in which text is to be read."]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Direction {
-  /// Initial, unset direction.
+  #[doc = " Initial, unset direction."]
   Invalid,
-  /// Text is set horizontally from left to right.
+  #[doc = " Text is set horizontally from left to right."]
   LeftToRight,
-  /// Text is set horizontally from right to left.
+  #[doc = " Text is set horizontally from right to left."]
   RightToLeft,
-  /// Text is set vertically from top to bottom.
+  #[doc = " Text is set vertically from top to bottom."]
   TopToBottom,
-  /// Text is set vertically from bottom to top.
+  #[doc = " Text is set vertically from bottom to top."]
   BottomToTop,
 }
 
 impl Direction {
   #[inline]
-  pub(crate) fn is_horizontal(self) -> bool {
-    match self {
+  #[must_use]
+  pub(crate) fn is_horizontal(self) -> Result<Orientation, Never> {
+    Ok(Orientation::from(match self {
       Direction::Invalid => false,
       Direction::LeftToRight => true,
       Direction::RightToLeft => true,
       Direction::TopToBottom => false,
       Direction::BottomToTop => false,
-    }
+    }))
   }
 
   #[inline]
-  pub(crate) fn is_vertical(self) -> bool {
-    !self.is_horizontal()
+  #[must_use]
+  pub(crate) fn is_vertical(self) -> Result<Orientation, Never> {
+    let Ok(is_horizontal) = self.is_horizontal();
+
+    Ok(match is_horizontal {
+      Orientation::Vertical => Orientation::Vertical,
+      Orientation::Horizontal => Orientation::Horizontal,
+    })
   }
 
   #[inline]
-  pub(crate) fn is_forward(self) -> bool {
-    match self {
+  #[must_use]
+  pub(crate) fn is_forward(self) -> Result<Flow, Never> {
+    Ok(Flow::from(match self {
       Direction::Invalid => false,
       Direction::LeftToRight => true,
       Direction::RightToLeft => false,
       Direction::TopToBottom => true,
       Direction::BottomToTop => false,
-    }
+    }))
   }
 
   #[inline]
-  pub(crate) fn is_backward(self) -> bool {
-    !self.is_forward()
+  #[must_use]
+  pub(crate) fn is_backward(self) -> Result<Flow, Never> {
+    let Ok(is_forward) = self.is_forward();
+
+    Ok(match is_forward {
+      Flow::Backward => Flow::Backward,
+      Flow::Forward => Flow::Forward,
+    })
   }
 
   #[inline]
-  pub(crate) fn reverse(self) -> Self {
-    match self {
+  #[must_use]
+  pub(crate) fn reverse(self) -> Result<Self, Never> {
+    Ok(match self {
       Direction::Invalid => Direction::Invalid,
       Direction::LeftToRight => Direction::RightToLeft,
       Direction::RightToLeft => Direction::LeftToRight,
       Direction::TopToBottom => Direction::BottomToTop,
       Direction::BottomToTop => Direction::TopToBottom,
-    }
+    })
   }
 
-  pub(crate) fn from_script(script: Script) -> Option<Self> {
-    match script {
+  #[must_use]
+  pub(crate) fn from_script(script: Script) -> Result<Option<Self>, Never> {
+    Ok(match script {
       script::ARABIC
       | script::HEBREW
       | script::SYRIAC
@@ -112,7 +129,7 @@ impl Direction {
       script::OLD_HUNGARIAN | script::OLD_ITALIC | script::RUNIC | script::TIFINAGH => None,
 
       _ => Some(Direction::LeftToRight),
-    }
+    })
   }
 }
 
@@ -127,14 +144,12 @@ impl FromStr for Direction {
   type Err = &'static str;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    match s.is_empty() {
-      true => {
-        return Err("invalid direction");
-      }
-      false => {}
-    }
+    let first = match s.as_bytes().first() {
+      Some(byte) => byte,
+      None => return Err("invalid direction"),
+    };
 
-    match s.as_bytes()[0].to_ascii_lowercase() {
+    match first.to_ascii_lowercase() {
       b'l' => Ok(Direction::LeftToRight),
       b'r' => Ok(Direction::RightToLeft),
       b't' => Ok(Direction::TopToBottom),
@@ -144,53 +159,59 @@ impl FromStr for Direction {
   }
 }
 
-/// A language tag.
+#[doc = " A language tag."]
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Language(console_core_bytes::Bytes);
 
 impl Language {
-  /// Creates a new language from the given bytes.
+  #[doc = " Creates a new language from the given bytes."]
   #[inline]
-  pub fn new(bytes: impl AsRef<[u8]>) -> Option<Self> {
-    let bytes = bytes.as_ref();
-    (!bytes.is_empty()).then(|| Language::from_bytes(bytes))
+  #[must_use]
+  pub fn new(bytes: impl AsRef<[u8]>) -> Result<Option<Self>, Never> {
+    let bytes_2 = bytes.as_ref();
+
+    Ok((!bytes_2.is_empty()).then(|| {
+      let Ok(explicit_value) = Language::from_bytes(bytes_2);
+      explicit_value
+    }))
   }
 
-  /// Returns the language as bytes.
+  #[doc = " Returns the language as bytes."]
   #[inline]
-  pub fn as_bytes(&self) -> &[u8] {
-    &self.0
+  #[must_use]
+  pub fn as_bytes(&self) -> Result<&[u8], Never> {
+    Ok(&self.0)
   }
 
-  /// Returns the language as a string.
+  #[doc = " Returns the language as a string."]
   #[inline]
-  pub fn as_str(&self) -> &str {
-    core::str::from_utf8(&self.0).unwrap_or_default()
+  #[must_use]
+  pub fn as_str(&self) -> Result<&str, Never> {
+    Ok(match core::str::from_utf8(&self.0) {
+      Ok(value) => value,
+      Err(_invalid_utf8) => Default::default(),
+    })
   }
 
-  fn from_bytes(bytes: &[u8]) -> Self {
-    match bytes.is_empty() {
-      true => Language(console_core_bytes::Bytes::default()),
-      false => {
-        let mut bytes = bytes.to_vec();
+  #[must_use]
+  fn from_bytes(bytes: &[u8]) -> Result<Self, Never> {
+    Ok(match bytes {
+      [] => Language(console_core_bytes::Bytes::default()),
+      [_, ..] => {
+        let mut bytes_2 = bytes.to_vec();
 
-        for b in &mut bytes.iter_mut() {
-          match b.is_ascii_uppercase() {
-            true => {
-              *b = b.to_ascii_lowercase();
-            }
-            false => match *b == b'_' {
-              true => {
-                *b = b'-';
-              }
-              false => {}
-            },
+        bytes_2.make_ascii_lowercase();
+
+        for byte in &mut bytes_2 {
+          match byte {
+            b'_' => *byte = b'-',
+            _ => {}
           }
         }
 
-        Language(console_core_bytes::Bytes::from(bytes))
+        Language(console_core_bytes::Bytes::from(bytes_2))
       }
-    }
+    })
   }
 }
 
@@ -198,11 +219,126 @@ impl FromStr for Language {
   type Err = &'static str;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    match !s.is_empty() {
-      true => Ok(Language::from_bytes(s.as_bytes())),
-      false => Err("invalid language"),
+    match Emptiness::from(s.is_empty()) {
+      Emptiness::NonEmpty => Ok({
+        let Ok(explicit_value) = Language::from_bytes(s.as_bytes());
+        explicit_value
+      }),
+      Emptiness::Empty => Err("invalid language"),
     }
   }
+}
+
+fn parse_feature_settings(
+  p: &mut TextParser,
+  tag: Tag,
+  mut value: u32,
+) -> Result<Option<Feature>, Never> {
+  let (start, end) = match crate::explicit_answers::Presence::from(
+    ({
+      let Ok(explicit_value) = p.consume_byte(b'[');
+      explicit_value
+    })
+    .is_some(),
+  ) {
+    crate::explicit_answers::Presence::Present => {
+      let Ok(range) = feature_range(p);
+
+      match range {
+        Some(bounds) => bounds,
+        None => return Ok(None),
+      }
+    }
+    crate::explicit_answers::Presence::Absent => (0, u32::MAX),
+  };
+
+  let had_equal = ({
+    let Ok(explicit_value) = p.consume_byte(b'=');
+    explicit_value
+  })
+  .is_some();
+  let Ok(number) = p.consume_i32();
+  let value1 = match number {
+    Some(parsed) => Some(parsed),
+    None => {
+      let Ok(setting) = p.consume_switch();
+      setting
+    }
+  };
+
+  match Requirements::from(had_equal && value1.is_none()) {
+    Requirements::Met => return Ok(None),
+    Requirements::Unmet => {}
+  }
+
+  match value1 {
+    Some(parsed_value) => {
+      let Ok(value1_u32) = console_core_number_conversion::wrapped::<_, u32>(parsed_value);
+      value = value1_u32;
+    }
+    None => {}
+  }
+
+  let Ok(()) = p.skip_spaces();
+
+  let Ok(at_end) = p.at_end();
+
+  match at_end {
+    CursorEnd::BeforeEnd => return Ok(None),
+    CursorEnd::End => {}
+  }
+
+  Ok(Some(Feature {
+    tag,
+    value,
+    start,
+    end,
+  }))
+}
+
+fn parse_feature_end(p: &mut TextParser) -> Result<u32, console_core_never::Never> {
+  let Ok(()) = p.advance(1);
+  let Ok(parsed) = p.consume_i32();
+  let end = match parsed {
+    Some(value) => value,
+    None => -1,
+  };
+  let Ok(limit) = console_core_number_conversion::wrapped::<_, u32>(end);
+  Ok(limit)
+}
+
+fn feature_range(p: &mut TextParser) -> Result<Option<(u32, u32)>, console_core_never::Never> {
+  let Ok(start_opt) = p.consume_i32();
+  let Ok(start) = console_core_number_conversion::wrapped::<_, u32>(match start_opt {
+    Some(present) => present,
+    None => 0,
+  });
+
+  let end = match crate::explicit_answers::PatternMatch::from(matches!(
+    {
+      let Ok(explicit_value) = p.curr_byte();
+      explicit_value
+    },
+    Some(b':' | b';')
+  )) {
+    crate::explicit_answers::PatternMatch::Matched => {
+      let Ok(limit) = parse_feature_end(p);
+      limit
+    }
+    crate::explicit_answers::PatternMatch::Mismatched => {
+      match Requirements::from(start_opt.is_some() && start != HB_FEATURE_GLOBAL_END) {
+        Requirements::Met => u32::wrapping_add(start, 1),
+        Requirements::Unmet => u32::MAX,
+      }
+    }
+  };
+
+  (match p.consume_byte(b']') {
+    Ok(Some(explicit_value)) => explicit_value,
+    Ok(None) => return Ok(None),
+  });
+
+  Ok(Some((start, end)))
 }
 
 #[cfg(test)]
@@ -213,117 +349,278 @@ mod tests_language {
 
   #[test]
   fn new_empty() {
-    assert_eq!(Language::new(""), None);
-  }
-
-  #[test]
-  fn new_basic() {
-    let lang = Language::new("en").unwrap();
-    assert_eq!(lang.as_str(), "en");
-    assert_eq!(lang.as_bytes(), b"en");
-  }
-
-  #[test]
-  fn new_lowercases() {
-    let lang = Language::new("EN-US").unwrap();
-    assert_eq!(lang.as_str(), "en-us");
-    assert_eq!(lang.as_bytes(), b"en-us");
-  }
-
-  #[test]
-  fn new_replaces_underscore() {
-    let lang = Language::new("en_US").unwrap();
-    assert_eq!(lang.as_str(), "en-us");
-    assert_eq!(lang.as_bytes(), b"en-us");
-  }
-
-  #[test]
-  fn new_accepts_str() {
-    let lang = Language::new("zh-Hant").unwrap();
-    assert_eq!(lang.as_str(), "zh-hant");
-  }
-
-  #[test]
-  fn new_accepts_byte_slice() {
-    let lang = Language::new(b"zh-Hant" as &[u8]).unwrap();
-    assert_eq!(lang.as_str(), "zh-hant");
-  }
-
-  #[test]
-  fn new_accepts_byte_array() {
-    let lang = Language::new(*b"zh-Hant").unwrap();
-    assert_eq!(lang.as_str(), "zh-hant");
-  }
-
-  #[test]
-  fn new_accepts_string() {
-    let lang = Language::new(String::from("zh-Hant")).unwrap();
-    assert_eq!(lang.as_str(), "zh-hant");
-  }
-
-  #[test]
-  fn new_accepts_vec() {
-    let lang = Language::new(Vec::from(b"zh-Hant" as &[u8])).unwrap();
-    assert_eq!(lang.as_str(), "zh-hant");
-  }
-
-  #[test]
-  fn new_matches_from_str() {
     assert_eq!(
-      Language::new("en-US"),
-      Some(Language::from_str("en-US").unwrap())
+      ({
+        let Ok(explicit_value) = Language::new("");
+        explicit_value
+      }),
+      None
+    );
+  }
+
+  #[test]
+  fn new_basic() -> Result<(), &'static str> {
+    let lang = match Language::new("en") {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "en"
     );
     assert_eq!(
-      Language::new("zh_Hant_TW"),
-      Some(Language::from_str("zh_Hant_TW").unwrap())
+      ({
+        let Ok(explicit_value) = lang.as_bytes();
+        explicit_value
+      }),
+      b"en"
     );
+    Ok(())
+  }
+
+  #[test]
+  fn new_lowercases() -> Result<(), &'static str> {
+    let lang = match Language::new("EN-US") {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "en-us"
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_bytes();
+        explicit_value
+      }),
+      b"en-us"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_replaces_underscore() -> Result<(), &'static str> {
+    let lang = match Language::new("en_US") {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "en-us"
+    );
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_bytes();
+        explicit_value
+      }),
+      b"en-us"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_accepts_str() -> Result<(), &'static str> {
+    let lang = match Language::new("zh-Hant") {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "zh-hant"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_accepts_byte_slice() -> Result<(), &'static str> {
+    let lang = match Language::new(b"zh-Hant".as_slice()) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "zh-hant"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_accepts_byte_array() -> Result<(), &'static str> {
+    let lang = match Language::new(*b"zh-Hant") {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "zh-hant"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_accepts_string() -> Result<(), &'static str> {
+    let lang = match Language::new(String::from("zh-Hant")) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "zh-hant"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_accepts_vec() -> Result<(), &'static str> {
+    let lang = match Language::new(Vec::from(b"zh-Hant".as_slice())) {
+      Ok(Some(read_value)) => read_value,
+      Ok(None) => {
+        return Err(::core::concat!(
+          ::core::file!(),
+          ":",
+          ::core::line!(),
+          ": expected Some, found None"
+        ));
+      }
+    };
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = lang.as_str();
+        explicit_value
+      }),
+      "zh-hant"
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn new_matches_from_str() -> Result<(), &'static str> {
+    for tag in ["en-US", "zh_Hant_TW"] {
+      let parsed = Language::from_str(tag)?;
+      assert_eq!(Language::new(tag), Ok(Some(parsed)));
+    }
+
+    Ok(())
   }
 
   #[test]
   fn new_empty_matches_from_str() {
-    assert_eq!(Language::new(""), None);
-    assert!(Language::from_str("").is_err());
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = Language::new("");
+        explicit_value
+      }),
+      None
+    );
+    assert_eq!(Language::from_str(""), Err("invalid language"));
   }
 }
 
-/// A text script.
-#[allow(missing_docs)]
+#[doc = " A text script."]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Script(pub(crate) Tag);
 
 impl Script {
   #[inline]
-  pub(crate) const fn from_bytes(bytes: &[u8; 4]) -> Self {
-    Script({
+  #[must_use]
+  pub(crate) const fn from_bytes(bytes: &[u8; 4]) -> Result<Self, Never> {
+    Ok(Script({
       let Ok(value) = Tag::new(bytes);
       value
-    })
+    }))
   }
 
-  /// Converts an ISO 15924 script tag to a corresponding `Script`.
-  pub const fn from_iso15924_tag(tag: Tag) -> Option<Script> {
-    let tag = u32::from_be_bytes({
+  #[doc = " Converts an ISO 15924 script tag to a corresponding `Script`."]
+  #[must_use]
+  pub const fn from_iso15924_tag(tag: Tag) -> Result<Option<Script>, Never> {
+    let tag_2 = u32::from_be_bytes({
       let Ok(value) = tag.to_be_bytes();
       value
     });
 
-    match tag == 0 {
-      true => {
-        return None;
-      }
-      false => {}
+    match tag_2 {
+      0 => return Ok(None),
+      _ => {}
     }
 
-    let tag = (tag & 0xDFDF_DFDF) | 0x0020_2020;
+    let tag_3 = (tag_2 & 0xDFDF_DFDF) | 0x0020_2020;
 
-    match tag & 0xE0E0_E0E0 != 0x4060_6060 {
-      true => {
-        return Some(script::UNKNOWN);
-      }
-      false => {}
+    match tag_3 & 0xE0E0_E0E0 {
+      0x4060_6060 => {}
+      _ => return Ok(Some(script::UNKNOWN)),
     }
 
-    Some(match &tag.to_be_bytes() {
+    Ok(Some(match &tag_3.to_be_bytes() {
       b"Qaai" => script::INHERITED,
       b"Qaac" => script::COPTIC,
 
@@ -338,13 +635,14 @@ impl Script {
         let Ok(value) = Tag::from_be_bytes(t);
         value
       }),
-    })
+    }))
   }
 
-  /// Returns script's tag.
+  #[doc = " Returns script's tag."]
   #[inline]
-  pub fn tag(&self) -> Tag {
-    self.0
+  #[must_use]
+  pub fn tag(&self) -> Result<Tag, Never> {
+    Ok(self.0)
   }
 }
 
@@ -353,224 +651,772 @@ impl FromStr for Script {
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
     let tag = Tag::from_bytes_lossy(s.as_bytes());
-    Script::from_iso15924_tag(tag).ok_or("invalid script")
+    ({
+      let Ok(explicit_value) = Script::from_iso15924_tag(tag);
+      explicit_value
+    })
+    .ok_or("invalid script")
   }
 }
 
-/// Predefined scripts.
+#[doc = " Predefined scripts."]
 pub mod script {
-  #![allow(missing_docs)]
+  #![expect(
+    missing_docs,
+    reason = "the registered script tags are identified by their ISO codes"
+  )]
 
   use crate::Script;
 
-  pub const COMMON: Script = Script::from_bytes(b"Zyyy");
-  pub const INHERITED: Script = Script::from_bytes(b"Zinh");
-  pub const ARABIC: Script = Script::from_bytes(b"Arab");
-  pub const ARMENIAN: Script = Script::from_bytes(b"Armn");
-  pub const BENGALI: Script = Script::from_bytes(b"Beng");
-  pub const CYRILLIC: Script = Script::from_bytes(b"Cyrl");
-  pub const DEVANAGARI: Script = Script::from_bytes(b"Deva");
-  pub const GEORGIAN: Script = Script::from_bytes(b"Geor");
-  pub const GREEK: Script = Script::from_bytes(b"Grek");
-  pub const GUJARATI: Script = Script::from_bytes(b"Gujr");
-  pub const GURMUKHI: Script = Script::from_bytes(b"Guru");
-  pub const HANGUL: Script = Script::from_bytes(b"Hang");
-  pub const HAN: Script = Script::from_bytes(b"Hani");
-  pub const HEBREW: Script = Script::from_bytes(b"Hebr");
-  pub const HIRAGANA: Script = Script::from_bytes(b"Hira");
-  pub const KANNADA: Script = Script::from_bytes(b"Knda");
-  pub const KATAKANA: Script = Script::from_bytes(b"Kana");
-  pub const LAO: Script = Script::from_bytes(b"Laoo");
-  pub const LATIN: Script = Script::from_bytes(b"Latn");
-  pub const MALAYALAM: Script = Script::from_bytes(b"Mlym");
-  pub const ORIYA: Script = Script::from_bytes(b"Orya");
-  pub const TAMIL: Script = Script::from_bytes(b"Taml");
-  pub const TELUGU: Script = Script::from_bytes(b"Telu");
-  pub const THAI: Script = Script::from_bytes(b"Thai");
+  pub const COMMON: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Zyyy");
+    explicit_value
+  };
+  pub const INHERITED: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Zinh");
+    explicit_value
+  };
+  pub const ARABIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Arab");
+    explicit_value
+  };
+  pub const ARMENIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Armn");
+    explicit_value
+  };
+  pub const BENGALI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Beng");
+    explicit_value
+  };
+  pub const CYRILLIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cyrl");
+    explicit_value
+  };
+  pub const DEVANAGARI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Deva");
+    explicit_value
+  };
+  pub const GEORGIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Geor");
+    explicit_value
+  };
+  pub const GREEK: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Grek");
+    explicit_value
+  };
+  pub const GUJARATI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gujr");
+    explicit_value
+  };
+  pub const GURMUKHI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Guru");
+    explicit_value
+  };
+  pub const HANGUL: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hang");
+    explicit_value
+  };
+  pub const HAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hani");
+    explicit_value
+  };
+  pub const HEBREW: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hebr");
+    explicit_value
+  };
+  pub const HIRAGANA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hira");
+    explicit_value
+  };
+  pub const KANNADA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Knda");
+    explicit_value
+  };
+  pub const KATAKANA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Kana");
+    explicit_value
+  };
+  pub const LAO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Laoo");
+    explicit_value
+  };
+  pub const LATIN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Latn");
+    explicit_value
+  };
+  pub const MALAYALAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mlym");
+    explicit_value
+  };
+  pub const ORIYA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Orya");
+    explicit_value
+  };
+  pub const TAMIL: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Taml");
+    explicit_value
+  };
+  pub const TELUGU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Telu");
+    explicit_value
+  };
+  pub const THAI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Thai");
+    explicit_value
+  };
 
-  pub const TIBETAN: Script = Script::from_bytes(b"Tibt");
+  pub const TIBETAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tibt");
+    explicit_value
+  };
 
-  pub const BOPOMOFO: Script = Script::from_bytes(b"Bopo");
-  pub const BRAILLE: Script = Script::from_bytes(b"Brai");
-  pub const CANADIAN_SYLLABICS: Script = Script::from_bytes(b"Cans");
-  pub const CHEROKEE: Script = Script::from_bytes(b"Cher");
-  pub const ETHIOPIC: Script = Script::from_bytes(b"Ethi");
-  pub const KHMER: Script = Script::from_bytes(b"Khmr");
-  pub const MONGOLIAN: Script = Script::from_bytes(b"Mong");
-  pub const MYANMAR: Script = Script::from_bytes(b"Mymr");
-  pub const OGHAM: Script = Script::from_bytes(b"Ogam");
-  pub const RUNIC: Script = Script::from_bytes(b"Runr");
-  pub const SINHALA: Script = Script::from_bytes(b"Sinh");
-  pub const SYRIAC: Script = Script::from_bytes(b"Syrc");
-  pub const THAANA: Script = Script::from_bytes(b"Thaa");
-  pub const YI: Script = Script::from_bytes(b"Yiii");
+  pub const BOPOMOFO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bopo");
+    explicit_value
+  };
+  pub const BRAILLE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Brai");
+    explicit_value
+  };
+  pub const CANADIAN_SYLLABICS: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cans");
+    explicit_value
+  };
+  pub const CHEROKEE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cher");
+    explicit_value
+  };
+  pub const ETHIOPIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ethi");
+    explicit_value
+  };
+  pub const KHMER: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Khmr");
+    explicit_value
+  };
+  pub const MONGOLIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mong");
+    explicit_value
+  };
+  pub const MYANMAR: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mymr");
+    explicit_value
+  };
+  pub const OGHAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ogam");
+    explicit_value
+  };
+  pub const RUNIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Runr");
+    explicit_value
+  };
+  pub const SINHALA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sinh");
+    explicit_value
+  };
+  pub const SYRIAC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Syrc");
+    explicit_value
+  };
+  pub const THAANA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Thaa");
+    explicit_value
+  };
+  pub const YI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Yiii");
+    explicit_value
+  };
 
-  pub const DESERET: Script = Script::from_bytes(b"Dsrt");
-  pub const GOTHIC: Script = Script::from_bytes(b"Goth");
-  pub const OLD_ITALIC: Script = Script::from_bytes(b"Ital");
+  pub const DESERET: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Dsrt");
+    explicit_value
+  };
+  pub const GOTHIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Goth");
+    explicit_value
+  };
+  pub const OLD_ITALIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ital");
+    explicit_value
+  };
 
-  pub const BUHID: Script = Script::from_bytes(b"Buhd");
-  pub const HANUNOO: Script = Script::from_bytes(b"Hano");
-  pub const TAGALOG: Script = Script::from_bytes(b"Tglg");
-  pub const TAGBANWA: Script = Script::from_bytes(b"Tagb");
+  pub const BUHID: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Buhd");
+    explicit_value
+  };
+  pub const HANUNOO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hano");
+    explicit_value
+  };
+  pub const TAGALOG: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tglg");
+    explicit_value
+  };
+  pub const TAGBANWA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tagb");
+    explicit_value
+  };
 
-  pub const CYPRIOT: Script = Script::from_bytes(b"Cprt");
-  pub const LIMBU: Script = Script::from_bytes(b"Limb");
-  pub const LINEAR_B: Script = Script::from_bytes(b"Linb");
-  pub const OSMANYA: Script = Script::from_bytes(b"Osma");
-  pub const SHAVIAN: Script = Script::from_bytes(b"Shaw");
-  pub const TAI_LE: Script = Script::from_bytes(b"Tale");
-  pub const UGARITIC: Script = Script::from_bytes(b"Ugar");
+  pub const CYPRIOT: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cprt");
+    explicit_value
+  };
+  pub const LIMBU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Limb");
+    explicit_value
+  };
+  pub const LINEAR_B: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Linb");
+    explicit_value
+  };
+  pub const OSMANYA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Osma");
+    explicit_value
+  };
+  pub const SHAVIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Shaw");
+    explicit_value
+  };
+  pub const TAI_LE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tale");
+    explicit_value
+  };
+  pub const UGARITIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ugar");
+    explicit_value
+  };
 
-  pub const BUGINESE: Script = Script::from_bytes(b"Bugi");
-  pub const COPTIC: Script = Script::from_bytes(b"Copt");
-  pub const GLAGOLITIC: Script = Script::from_bytes(b"Glag");
-  pub const KHAROSHTHI: Script = Script::from_bytes(b"Khar");
-  pub const NEW_TAI_LUE: Script = Script::from_bytes(b"Talu");
-  pub const OLD_PERSIAN: Script = Script::from_bytes(b"Xpeo");
-  pub const SYLOTI_NAGRI: Script = Script::from_bytes(b"Sylo");
-  pub const TIFINAGH: Script = Script::from_bytes(b"Tfng");
+  pub const BUGINESE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bugi");
+    explicit_value
+  };
+  pub const COPTIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Copt");
+    explicit_value
+  };
+  pub const GLAGOLITIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Glag");
+    explicit_value
+  };
+  pub const KHAROSHTHI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Khar");
+    explicit_value
+  };
+  pub const NEW_TAI_LUE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Talu");
+    explicit_value
+  };
+  pub const OLD_PERSIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Xpeo");
+    explicit_value
+  };
+  pub const SYLOTI_NAGRI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sylo");
+    explicit_value
+  };
+  pub const TIFINAGH: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tfng");
+    explicit_value
+  };
 
-  pub const UNKNOWN: Script = Script::from_bytes(b"Zzzz");
-  pub const BALINESE: Script = Script::from_bytes(b"Bali");
-  pub const CUNEIFORM: Script = Script::from_bytes(b"Xsux");
-  pub const NKO: Script = Script::from_bytes(b"Nkoo");
-  pub const PHAGS_PA: Script = Script::from_bytes(b"Phag");
-  pub const PHOENICIAN: Script = Script::from_bytes(b"Phnx");
+  pub const UNKNOWN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Zzzz");
+    explicit_value
+  };
+  pub const BALINESE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bali");
+    explicit_value
+  };
+  pub const CUNEIFORM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Xsux");
+    explicit_value
+  };
+  pub const NKO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Nkoo");
+    explicit_value
+  };
+  pub const PHAGS_PA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Phag");
+    explicit_value
+  };
+  pub const PHOENICIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Phnx");
+    explicit_value
+  };
 
-  pub const CARIAN: Script = Script::from_bytes(b"Cari");
-  pub const CHAM: Script = Script::from_bytes(b"Cham");
-  pub const KAYAH_LI: Script = Script::from_bytes(b"Kali");
-  pub const LEPCHA: Script = Script::from_bytes(b"Lepc");
-  pub const LYCIAN: Script = Script::from_bytes(b"Lyci");
-  pub const LYDIAN: Script = Script::from_bytes(b"Lydi");
-  pub const OL_CHIKI: Script = Script::from_bytes(b"Olck");
-  pub const REJANG: Script = Script::from_bytes(b"Rjng");
-  pub const SAURASHTRA: Script = Script::from_bytes(b"Saur");
-  pub const SUNDANESE: Script = Script::from_bytes(b"Sund");
-  pub const VAI: Script = Script::from_bytes(b"Vaii");
+  pub const CARIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cari");
+    explicit_value
+  };
+  pub const CHAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cham");
+    explicit_value
+  };
+  pub const KAYAH_LI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Kali");
+    explicit_value
+  };
+  pub const LEPCHA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lepc");
+    explicit_value
+  };
+  pub const LYCIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lyci");
+    explicit_value
+  };
+  pub const LYDIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lydi");
+    explicit_value
+  };
+  pub const OL_CHIKI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Olck");
+    explicit_value
+  };
+  pub const REJANG: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Rjng");
+    explicit_value
+  };
+  pub const SAURASHTRA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Saur");
+    explicit_value
+  };
+  pub const SUNDANESE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sund");
+    explicit_value
+  };
+  pub const VAI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Vaii");
+    explicit_value
+  };
 
-  pub const AVESTAN: Script = Script::from_bytes(b"Avst");
-  pub const BAMUM: Script = Script::from_bytes(b"Bamu");
-  pub const EGYPTIAN_HIEROGLYPHS: Script = Script::from_bytes(b"Egyp");
-  pub const IMPERIAL_ARAMAIC: Script = Script::from_bytes(b"Armi");
-  pub const INSCRIPTIONAL_PAHLAVI: Script = Script::from_bytes(b"Phli");
-  pub const INSCRIPTIONAL_PARTHIAN: Script = Script::from_bytes(b"Prti");
-  pub const JAVANESE: Script = Script::from_bytes(b"Java");
-  pub const KAITHI: Script = Script::from_bytes(b"Kthi");
-  pub const LISU: Script = Script::from_bytes(b"Lisu");
-  pub const MEETEI_MAYEK: Script = Script::from_bytes(b"Mtei");
-  pub const OLD_SOUTH_ARABIAN: Script = Script::from_bytes(b"Sarb");
-  pub const OLD_TURKIC: Script = Script::from_bytes(b"Orkh");
-  pub const SAMARITAN: Script = Script::from_bytes(b"Samr");
-  pub const TAI_THAM: Script = Script::from_bytes(b"Lana");
-  pub const TAI_VIET: Script = Script::from_bytes(b"Tavt");
+  pub const AVESTAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Avst");
+    explicit_value
+  };
+  pub const BAMUM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bamu");
+    explicit_value
+  };
+  pub const EGYPTIAN_HIEROGLYPHS: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Egyp");
+    explicit_value
+  };
+  pub const IMPERIAL_ARAMAIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Armi");
+    explicit_value
+  };
+  pub const INSCRIPTIONAL_PAHLAVI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Phli");
+    explicit_value
+  };
+  pub const INSCRIPTIONAL_PARTHIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Prti");
+    explicit_value
+  };
+  pub const JAVANESE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Java");
+    explicit_value
+  };
+  pub const KAITHI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Kthi");
+    explicit_value
+  };
+  pub const LISU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lisu");
+    explicit_value
+  };
+  pub const MEETEI_MAYEK: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mtei");
+    explicit_value
+  };
+  pub const OLD_SOUTH_ARABIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sarb");
+    explicit_value
+  };
+  pub const OLD_TURKIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Orkh");
+    explicit_value
+  };
+  pub const SAMARITAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Samr");
+    explicit_value
+  };
+  pub const TAI_THAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lana");
+    explicit_value
+  };
+  pub const TAI_VIET: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tavt");
+    explicit_value
+  };
 
-  pub const BATAK: Script = Script::from_bytes(b"Batk");
-  pub const BRAHMI: Script = Script::from_bytes(b"Brah");
-  pub const MANDAIC: Script = Script::from_bytes(b"Mand");
+  pub const BATAK: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Batk");
+    explicit_value
+  };
+  pub const BRAHMI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Brah");
+    explicit_value
+  };
+  pub const MANDAIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mand");
+    explicit_value
+  };
 
-  pub const CHAKMA: Script = Script::from_bytes(b"Cakm");
-  pub const MEROITIC_CURSIVE: Script = Script::from_bytes(b"Merc");
-  pub const MEROITIC_HIEROGLYPHS: Script = Script::from_bytes(b"Mero");
-  pub const MIAO: Script = Script::from_bytes(b"Plrd");
-  pub const SHARADA: Script = Script::from_bytes(b"Shrd");
-  pub const SORA_SOMPENG: Script = Script::from_bytes(b"Sora");
-  pub const TAKRI: Script = Script::from_bytes(b"Takr");
+  pub const CHAKMA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cakm");
+    explicit_value
+  };
+  pub const MEROITIC_CURSIVE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Merc");
+    explicit_value
+  };
+  pub const MEROITIC_HIEROGLYPHS: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mero");
+    explicit_value
+  };
+  pub const MIAO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Plrd");
+    explicit_value
+  };
+  pub const SHARADA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Shrd");
+    explicit_value
+  };
+  pub const SORA_SOMPENG: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sora");
+    explicit_value
+  };
+  pub const TAKRI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Takr");
+    explicit_value
+  };
 
-  pub const BASSA_VAH: Script = Script::from_bytes(b"Bass");
-  pub const CAUCASIAN_ALBANIAN: Script = Script::from_bytes(b"Aghb");
-  pub const DUPLOYAN: Script = Script::from_bytes(b"Dupl");
-  pub const ELBASAN: Script = Script::from_bytes(b"Elba");
-  pub const GRANTHA: Script = Script::from_bytes(b"Gran");
-  pub const KHOJKI: Script = Script::from_bytes(b"Khoj");
-  pub const KHUDAWADI: Script = Script::from_bytes(b"Sind");
-  pub const LINEAR_A: Script = Script::from_bytes(b"Lina");
-  pub const MAHAJANI: Script = Script::from_bytes(b"Mahj");
-  pub const MANICHAEAN: Script = Script::from_bytes(b"Mani");
-  pub const MENDE_KIKAKUI: Script = Script::from_bytes(b"Mend");
-  pub const MODI: Script = Script::from_bytes(b"Modi");
-  pub const MRO: Script = Script::from_bytes(b"Mroo");
-  pub const NABATAEAN: Script = Script::from_bytes(b"Nbat");
-  pub const OLD_NORTH_ARABIAN: Script = Script::from_bytes(b"Narb");
-  pub const OLD_PERMIC: Script = Script::from_bytes(b"Perm");
-  pub const PAHAWH_HMONG: Script = Script::from_bytes(b"Hmng");
-  pub const PALMYRENE: Script = Script::from_bytes(b"Palm");
-  pub const PAU_CIN_HAU: Script = Script::from_bytes(b"Pauc");
-  pub const PSALTER_PAHLAVI: Script = Script::from_bytes(b"Phlp");
-  pub const SIDDHAM: Script = Script::from_bytes(b"Sidd");
-  pub const TIRHUTA: Script = Script::from_bytes(b"Tirh");
-  pub const WARANG_CITI: Script = Script::from_bytes(b"Wara");
+  pub const BASSA_VAH: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bass");
+    explicit_value
+  };
+  pub const CAUCASIAN_ALBANIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Aghb");
+    explicit_value
+  };
+  pub const DUPLOYAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Dupl");
+    explicit_value
+  };
+  pub const ELBASAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Elba");
+    explicit_value
+  };
+  pub const GRANTHA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gran");
+    explicit_value
+  };
+  pub const KHOJKI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Khoj");
+    explicit_value
+  };
+  pub const KHUDAWADI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sind");
+    explicit_value
+  };
+  pub const LINEAR_A: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Lina");
+    explicit_value
+  };
+  pub const MAHAJANI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mahj");
+    explicit_value
+  };
+  pub const MANICHAEAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mani");
+    explicit_value
+  };
+  pub const MENDE_KIKAKUI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mend");
+    explicit_value
+  };
+  pub const MODI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Modi");
+    explicit_value
+  };
+  pub const MRO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mroo");
+    explicit_value
+  };
+  pub const NABATAEAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Nbat");
+    explicit_value
+  };
+  pub const OLD_NORTH_ARABIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Narb");
+    explicit_value
+  };
+  pub const OLD_PERMIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Perm");
+    explicit_value
+  };
+  pub const PAHAWH_HMONG: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hmng");
+    explicit_value
+  };
+  pub const PALMYRENE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Palm");
+    explicit_value
+  };
+  pub const PAU_CIN_HAU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Pauc");
+    explicit_value
+  };
+  pub const PSALTER_PAHLAVI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Phlp");
+    explicit_value
+  };
+  pub const SIDDHAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sidd");
+    explicit_value
+  };
+  pub const TIRHUTA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tirh");
+    explicit_value
+  };
+  pub const WARANG_CITI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Wara");
+    explicit_value
+  };
 
-  pub const AHOM: Script = Script::from_bytes(b"Ahom");
-  pub const ANATOLIAN_HIEROGLYPHS: Script = Script::from_bytes(b"Hluw");
-  pub const HATRAN: Script = Script::from_bytes(b"Hatr");
-  pub const MULTANI: Script = Script::from_bytes(b"Mult");
-  pub const OLD_HUNGARIAN: Script = Script::from_bytes(b"Hung");
-  pub const SIGNWRITING: Script = Script::from_bytes(b"Sgnw");
+  pub const AHOM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ahom");
+    explicit_value
+  };
+  pub const ANATOLIAN_HIEROGLYPHS: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hluw");
+    explicit_value
+  };
+  pub const HATRAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hatr");
+    explicit_value
+  };
+  pub const MULTANI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Mult");
+    explicit_value
+  };
+  pub const OLD_HUNGARIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hung");
+    explicit_value
+  };
+  pub const SIGNWRITING: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sgnw");
+    explicit_value
+  };
 
-  pub const ADLAM: Script = Script::from_bytes(b"Adlm");
-  pub const BHAIKSUKI: Script = Script::from_bytes(b"Bhks");
-  pub const MARCHEN: Script = Script::from_bytes(b"Marc");
-  pub const OSAGE: Script = Script::from_bytes(b"Osge");
-  pub const TANGUT: Script = Script::from_bytes(b"Tang");
-  pub const NEWA: Script = Script::from_bytes(b"Newa");
+  pub const ADLAM: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Adlm");
+    explicit_value
+  };
+  pub const BHAIKSUKI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Bhks");
+    explicit_value
+  };
+  pub const MARCHEN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Marc");
+    explicit_value
+  };
+  pub const OSAGE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Osge");
+    explicit_value
+  };
+  pub const TANGUT: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tang");
+    explicit_value
+  };
+  pub const NEWA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Newa");
+    explicit_value
+  };
 
-  pub const MASARAM_GONDI: Script = Script::from_bytes(b"Gonm");
-  pub const NUSHU: Script = Script::from_bytes(b"Nshu");
-  pub const SOYOMBO: Script = Script::from_bytes(b"Soyo");
-  pub const ZANABAZAR_SQUARE: Script = Script::from_bytes(b"Zanb");
+  pub const MASARAM_GONDI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gonm");
+    explicit_value
+  };
+  pub const NUSHU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Nshu");
+    explicit_value
+  };
+  pub const SOYOMBO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Soyo");
+    explicit_value
+  };
+  pub const ZANABAZAR_SQUARE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Zanb");
+    explicit_value
+  };
 
-  pub const DOGRA: Script = Script::from_bytes(b"Dogr");
-  pub const GUNJALA_GONDI: Script = Script::from_bytes(b"Gong");
-  pub const HANIFI_ROHINGYA: Script = Script::from_bytes(b"Rohg");
-  pub const MAKASAR: Script = Script::from_bytes(b"Maka");
-  pub const MEDEFAIDRIN: Script = Script::from_bytes(b"Medf");
-  pub const OLD_SOGDIAN: Script = Script::from_bytes(b"Sogo");
-  pub const SOGDIAN: Script = Script::from_bytes(b"Sogd");
+  pub const DOGRA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Dogr");
+    explicit_value
+  };
+  pub const GUNJALA_GONDI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gong");
+    explicit_value
+  };
+  pub const HANIFI_ROHINGYA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Rohg");
+    explicit_value
+  };
+  pub const MAKASAR: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Maka");
+    explicit_value
+  };
+  pub const MEDEFAIDRIN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Medf");
+    explicit_value
+  };
+  pub const OLD_SOGDIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sogo");
+    explicit_value
+  };
+  pub const SOGDIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sogd");
+    explicit_value
+  };
 
-  pub const ELYMAIC: Script = Script::from_bytes(b"Elym");
-  pub const NANDINAGARI: Script = Script::from_bytes(b"Nand");
-  pub const NYIAKENG_PUACHUE_HMONG: Script = Script::from_bytes(b"Hmnp");
-  pub const WANCHO: Script = Script::from_bytes(b"Wcho");
+  pub const ELYMAIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Elym");
+    explicit_value
+  };
+  pub const NANDINAGARI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Nand");
+    explicit_value
+  };
+  pub const NYIAKENG_PUACHUE_HMONG: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Hmnp");
+    explicit_value
+  };
+  pub const WANCHO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Wcho");
+    explicit_value
+  };
 
-  pub const CHORASMIAN: Script = Script::from_bytes(b"Chrs");
-  pub const DIVES_AKURU: Script = Script::from_bytes(b"Diak");
-  pub const KHITAN_SMALL_SCRIPT: Script = Script::from_bytes(b"Kits");
-  pub const YEZIDI: Script = Script::from_bytes(b"Yezi");
+  pub const CHORASMIAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Chrs");
+    explicit_value
+  };
+  pub const DIVES_AKURU: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Diak");
+    explicit_value
+  };
+  pub const KHITAN_SMALL_SCRIPT: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Kits");
+    explicit_value
+  };
+  pub const YEZIDI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Yezi");
+    explicit_value
+  };
 
-  pub const CYPRO_MINOAN: Script = Script::from_bytes(b"Cpmn");
-  pub const OLD_UYGHUR: Script = Script::from_bytes(b"Ougr");
-  pub const TANGSA: Script = Script::from_bytes(b"Tnsa");
-  pub const TOTO: Script = Script::from_bytes(b"Toto");
-  pub const VITHKUQI: Script = Script::from_bytes(b"Vith");
+  pub const CYPRO_MINOAN: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Cpmn");
+    explicit_value
+  };
+  pub const OLD_UYGHUR: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Ougr");
+    explicit_value
+  };
+  pub const TANGSA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tnsa");
+    explicit_value
+  };
+  pub const TOTO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Toto");
+    explicit_value
+  };
+  pub const VITHKUQI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Vith");
+    explicit_value
+  };
 
-  pub const KAWI: Script = Script::from_bytes(b"Kawi");
-  pub const NAG_MUNDARI: Script = Script::from_bytes(b"Nagm");
+  pub const KAWI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Kawi");
+    explicit_value
+  };
+  pub const NAG_MUNDARI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Nagm");
+    explicit_value
+  };
 
-  pub const GARAY: Script = Script::from_bytes(b"Gara");
-  pub const GURUNG_KHEMA: Script = Script::from_bytes(b"Gukh");
-  pub const KIRAT_RAI: Script = Script::from_bytes(b"Krai");
-  pub const OL_ONAL: Script = Script::from_bytes(b"Onao");
-  pub const SUNUWAR: Script = Script::from_bytes(b"Sunu");
-  pub const TODHRI: Script = Script::from_bytes(b"Todr");
-  pub const TULU_TIGALARI: Script = Script::from_bytes(b"Tutg");
+  pub const GARAY: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gara");
+    explicit_value
+  };
+  pub const GURUNG_KHEMA: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Gukh");
+    explicit_value
+  };
+  pub const KIRAT_RAI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Krai");
+    explicit_value
+  };
+  pub const OL_ONAL: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Onao");
+    explicit_value
+  };
+  pub const SUNUWAR: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sunu");
+    explicit_value
+  };
+  pub const TODHRI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Todr");
+    explicit_value
+  };
+  pub const TULU_TIGALARI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tutg");
+    explicit_value
+  };
 
-  pub const BERIA_ERFE: Script = Script::from_bytes(b"Berf");
-  pub const SIDETIC: Script = Script::from_bytes(b"Sidt");
-  pub const TAI_YO: Script = Script::from_bytes(b"Tayo");
-  pub const TOLONG_SIKI: Script = Script::from_bytes(b"Tols");
+  pub const BERIA_ERFE: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Berf");
+    explicit_value
+  };
+  pub const SIDETIC: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Sidt");
+    explicit_value
+  };
+  pub const TAI_YO: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tayo");
+    explicit_value
+  };
+  pub const TOLONG_SIKI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Tols");
+    explicit_value
+  };
 
-  pub const MATH: Script = Script::from_bytes(b"Zmth");
+  pub const MATH: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Zmth");
+    explicit_value
+  };
 
-  pub const MYANMAR_ZAWGYI: Script = Script::from_bytes(b"Qaag");
+  pub const MYANMAR_ZAWGYI: Script = {
+    let Ok(explicit_value) = Script::from_bytes(b"Qaag");
+    explicit_value
+  };
 }
 
-/// A feature tag with an accompanying range specifying on which subslice of
-/// `shape`s input it should be applied.
+#[doc = " A feature tag with an accompanying range specifying on which subslice of"]
+#[doc = " `shape`s input it should be applied."]
 #[repr(C)]
-#[allow(missing_docs)]
+#[expect(
+  missing_docs,
+  reason = "the registered script tags are identified by their ISO codes"
+)]
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit065_checked_constructors",
+  expect(
+    explicit065_checked_constructors,
+    reason = "The parser validates text syntax while every numeric tag, value and cluster range can be supplied directly"
+  )
+)]
 pub struct Feature {
   pub tag: Tag,
   pub value: u32,
@@ -579,196 +1425,150 @@ pub struct Feature {
 }
 
 impl Feature {
-  /// Create a new `Feature` struct.
-  pub fn new(tag: Tag, value: u32, range: impl RangeBounds<usize>) -> Feature {
-    let max = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(u32::MAX);
-      migrated_value
-    });
+  #[doc = " Create a new `Feature` struct."]
+  #[must_use]
+  pub fn new(
+    tag: Tag,
+    value: u32,
+    range: impl RangeBounds<
+      ::console_core_application_programming_interface_compatibility::NativeSize,
+    >,
+  ) -> Result<Feature, Never> {
+    let Ok(max) = console_core_number_conversion::index(u32::MAX);
     let start = match range.start_bound() {
       Bound::Included(&included) => {
-        ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u32>(included.min(max));
-          migrated_value
-        })
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, u32>(included.min(max));
+        migrated_value
       }
-      Bound::Excluded(&excluded) => {
-        ({
+      Bound::Excluded(&excluded) => u32::wrapping_add(
+        {
           let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u32>(excluded.min(max - 1));
+            console_core_number_conversion::wrapped::<_, u32>(excluded.min(max.wrapping_sub(1)));
           migrated_value
-        }) + 1
-      }
+        },
+        1,
+      ),
       Bound::Unbounded => 0,
     };
     let end = match range.end_bound() {
       Bound::Included(&included) => {
-        ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u32>(included.min(max));
-          migrated_value
-        })
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, u32>(included.min(max));
+        migrated_value
       }
       Bound::Excluded(&excluded) => {
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-            excluded.saturating_sub(1).min(max),
-          );
-          migrated_value
-        })
+        let Ok(migrated_value) =
+          console_core_number_conversion::wrapped::<_, u32>(excluded.saturating_sub(1).min(max));
+        migrated_value
       }
       Bound::Unbounded => {
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(max);
-          migrated_value
-        })
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(max);
+        migrated_value
       }
     };
 
-    Feature {
+    Ok(Feature {
       tag,
       value,
       start,
       end,
-    }
+    })
   }
 
-  pub(crate) fn is_global(&self) -> bool {
-    self.start == 0 && self.end == u32::MAX
+  #[must_use]
+  pub(crate) fn is_global(&self) -> Result<crate::explicit_answers::Scope, Never> {
+    Ok(crate::explicit_answers::Scope::from(
+      self.start == 0 && self.end == HB_FEATURE_GLOBAL_END,
+    ))
   }
 }
 
 impl FromStr for Feature {
   type Err = &'static str;
 
-  /// Parses a `Feature` form a string.
-  ///
-  /// Possible values:
-  ///
-  /// - `kern` -> kern .. 1
-  /// - `+kern` -> kern .. 1
-  /// - `-kern` -> kern .. 0
-  /// - `kern=0` -> kern .. 0
-  /// - `kern=1` -> kern .. 1
-  /// - `aalt=2` -> altr .. 2
-  /// - `kern[]` -> kern .. 1
-  /// - `kern[:]` -> kern .. 1
-  /// - `kern[5:]` -> kern 5.. 1
-  /// - `kern[:5]` -> kern ..=5 1
-  /// - `kern[3:5]` -> kern 3..=5 1
-  /// - `kern[3]` -> kern 3..=4 1
-  /// - `aalt[3:5]=2` -> kern 3..=5 1
+  #[doc = " Parses a `Feature` form a string."]
+  #[doc = ""]
+  #[doc = " Possible values:"]
+  #[doc = ""]
+  #[doc = " - `kern` -> kern .. 1"]
+  #[doc = " - `+kern` -> kern .. 1"]
+  #[doc = " - `-kern` -> kern .. 0"]
+  #[doc = " - `kern=0` -> kern .. 0"]
+  #[doc = " - `kern=1` -> kern .. 1"]
+  #[doc = " - `aalt=2` -> altr .. 2"]
+  #[doc = " - `kern[]` -> kern .. 1"]
+  #[doc = " - `kern[:]` -> kern .. 1"]
+  #[doc = " - `kern[5:]` -> kern 5.. 1"]
+  #[doc = " - `kern[:5]` -> kern ..=5 1"]
+  #[doc = " - `kern[3:5]` -> kern 3..=5 1"]
+  #[doc = " - `kern[3]` -> kern 3..=4 1"]
+  #[doc = " - `aalt[3:5]=2` -> kern 3..=5 1"]
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    fn parse(s: &str) -> Option<Feature> {
-      match s.is_empty() {
-        true => {
-          return None;
-        }
-        false => {}
+    #[must_use]
+    fn parse(s: &str) -> Result<Option<Feature>, Never> {
+      match Emptiness::from(s.is_empty()) {
+        Emptiness::Empty => return Ok(None),
+        Emptiness::NonEmpty => {}
       }
 
-      let mut p = TextParser::new(s);
+      let Ok(mut p) = TextParser::new(s);
 
       let mut value = 1;
-      match p.curr_byte()? {
+
+      let checked_value = {
+        let Ok(explicit_value) = p.curr_byte();
+
+        match explicit_value {
+          Some(parsed) => parsed,
+          None => return Ok(None),
+        }
+      };
+
+      match checked_value {
         b'-' => {
           value = 0;
-          p.advance(1);
+          let Ok(()) = p.advance(1);
         }
         b'+' => {
           value = 1;
-          p.advance(1);
+          let Ok(()) = p.advance(1);
         }
         _ => {}
       }
 
-      p.skip_spaces();
-      let quote = p.consume_quote();
+      let Ok(()) = p.skip_spaces();
+      let Ok(quote) = p.consume_quote();
 
-      let tag = p.consume_tag()?;
+      let tag = {
+        let Ok(explicit_value) = p.consume_tag();
 
-      match quote {
-        Some(quote) => {
-          p.consume_byte(quote)?;
+        match explicit_value {
+          Some(parsed) => parsed,
+          None => return Ok(None),
         }
-        None => {}
-      }
-
-      p.skip_spaces();
-
-      let (start, end) = match p.consume_byte(b'[').is_some() {
-        true => {
-          let start_opt = p.consume_i32();
-          let start = ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>(start_opt.unwrap_or(0));
-            migrated_value
-          });
-
-          let end = match matches!(p.curr_byte(), Some(b':' | b';')) {
-            true => {
-              p.advance(1);
-              ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                  p.consume_i32().unwrap_or(-1),
-                );
-                migrated_value
-              })
-            }
-            false => match start_opt.is_some() && start != u32::MAX {
-              true => start + 1,
-              false => u32::MAX,
-            },
-          };
-
-          p.consume_byte(b']')?;
-
-          (start, end)
-        }
-        false => (0, u32::MAX),
       };
 
-      let had_equal = p.consume_byte(b'=').is_some();
-      let value1 = p
-        .consume_i32()
-        .or_else(|| p.consume_bool().map(|b| i32::from(b)));
-
-      match had_equal && value1.is_none() {
-        true => {
-          return None;
-        }
-        false => {}
-      }
-
-      match value1 {
-        Some(value1) => {
-          value = ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value1);
-            migrated_value
+      match quote {
+        Some(delimiter) => {
+          (match p.consume_byte(delimiter) {
+            Ok(Some(explicit_value)) => explicit_value,
+            Ok(None) => return Ok(None),
           });
         }
         None => {}
       }
 
-      p.skip_spaces();
+      let Ok(()) = p.skip_spaces();
 
-      match !p.at_end() {
-        true => {
-          return None;
-        }
-        false => {}
-      }
-
-      Some(Feature {
-        tag,
-        value,
-        start,
-        end,
-      })
+      parse_feature_settings(&mut p, tag, value)
     }
 
-    parse(s).ok_or("invalid feature")
+    ({
+      let Ok(explicit_value) = parse(s);
+      explicit_value
+    })
+    .ok_or("invalid feature")
   }
 }
 
@@ -777,20 +1577,30 @@ mod tests_features {
   use super::*;
   use core::str::FromStr;
 
+  #[cfg_attr(
+    dylint_lib = "explicit080_macro_budget",
+    expect(
+      explicit080_macro_budget,
+      reason = "Each of 20 feature strings uses the same parsing and range assertions with a different expected record"
+    )
+  )]
   macro_rules! test {
     ($name:ident, $text:expr, $tag:expr, $value:expr, $range:expr) => {
       #[test]
       fn $name() {
         assert_eq!(
-          Feature::from_str($text).unwrap(),
-          Feature::new(
-            ({
-              let Ok(value) = Tag::new($tag);
-              value
-            }),
-            $value,
-            $range
-          )
+          Feature::from_str($text),
+          Ok({
+            let Ok(feature) = Feature::new(
+              ({
+                let Ok(value) = Tag::new($tag);
+                value
+              }),
+              $value,
+              $range,
+            );
+            feature
+          })
         );
       }
     };
@@ -811,17 +1621,46 @@ mod tests_features {
   test!(parse_13, "kern[3:5]=2", b"kern", 2, 3..=5);
   test!(parse_14, "kern[3;5]=2", b"kern", 2, 3..=5);
   test!(parse_15, "kern[:-1]", b"kern", 1, ..);
-  test!(parse_16, "kern[-1]", b"kern", 1, u32::MAX as usize..);
+  test!(
+    parse_16,
+    "kern[-1]",
+    b"kern",
+    1,
+    match console_core_number_conversion::indices_from(
+      match console_core_number_conversion::index(u32::MAX) {
+        Ok(converted_position) => converted_position,
+      }..
+    ) {
+      Ok(range) => range,
+    }
+  );
   test!(parse_17, "kern=on", b"kern", 1, ..);
   test!(parse_18, "kern=off", b"kern", 0, ..);
   test!(parse_19, "kern=oN", b"kern", 1, ..);
   test!(parse_20, "kern=oFf", b"kern", 0, ..);
 }
 
-/// A font variation.
+#[doc = " A font variation."]
 #[repr(C)]
-#[allow(missing_docs)]
+#[expect(
+  missing_docs,
+  reason = "the registered script tags are identified by their ISO codes"
+)]
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit065_checked_constructors",
+  expect(
+    explicit065_checked_constructors,
+    reason = "Parsing validates the spelling of an axis setting while the font determines its accepted range"
+  )
+)]
+#[cfg_attr(
+  dylint_lib = "explicit067_no_unit_less_quantity",
+  expect(
+    explicit067_no_unit_less_quantity,
+    reason = "The tag supplies the axis specific numeric domain for this variation coordinate"
+  )
+)]
 pub struct Variation {
   pub tag: Tag,
   pub value: f32,
@@ -831,43 +1670,66 @@ impl FromStr for Variation {
   type Err = &'static str;
 
   fn from_str(s: &str) -> Result<Self, Self::Err> {
-    fn parse(s: &str) -> Option<Variation> {
-      match s.is_empty() {
-        true => {
-          return None;
-        }
-        false => {}
+    #[must_use]
+    fn parse(s: &str) -> Result<Option<Variation>, Never> {
+      match Emptiness::from(s.is_empty()) {
+        Emptiness::Empty => return Ok(None),
+        Emptiness::NonEmpty => {}
       }
 
-      let mut p = TextParser::new(s);
+      let Ok(mut p) = TextParser::new(s);
 
-      p.skip_spaces();
-      let quote = p.consume_quote();
+      let Ok(()) = p.skip_spaces();
+      let Ok(quote) = p.consume_quote();
 
-      let tag = p.consume_tag()?;
+      let tag = {
+        let Ok(explicit_value) = p.consume_tag();
+
+        match explicit_value {
+          Some(parsed) => parsed,
+          None => return Ok(None),
+        }
+      };
 
       match quote {
-        Some(quote) => {
-          p.consume_byte(quote)?;
+        Some(delimiter) => {
+          (match p.consume_byte(delimiter) {
+            Ok(Some(explicit_value)) => explicit_value,
+            Ok(None) => return Ok(None),
+          });
         }
         None => {}
       }
 
-      let _ = p.consume_byte(b'=');
-      let value = p.consume_f32()?;
-      p.skip_spaces();
+      let _ = {
+        let Ok(explicit_value) = p.consume_byte(b'=');
+        explicit_value
+      };
+      let value = {
+        let Ok(explicit_value) = p.consume_f32();
 
-      match !p.at_end() {
-        true => {
-          return None;
+        match explicit_value {
+          Some(parsed) => parsed,
+          None => return Ok(None),
         }
-        false => {}
+      };
+      let Ok(()) = p.skip_spaces();
+
+      let Ok(at_end) = p.at_end();
+
+      match at_end {
+        CursorEnd::BeforeEnd => return Ok(None),
+        CursorEnd::End => {}
       }
 
-      Some(Variation { tag, value })
+      Ok(Some(Variation { tag, value }))
     }
 
-    parse(s).ok_or("invalid variation")
+    ({
+      let Ok(explicit_value) = parse(s);
+      explicit_value
+    })
+    .ok_or("invalid variation")
   }
 }
 
@@ -880,7 +1742,10 @@ impl From<&Variation> for Variation {
 impl From<(&str, f32)> for Variation {
   fn from(value: (&str, f32)) -> Self {
     Self {
-      tag: Tag::from_str(value.0).unwrap_or_default(),
+      tag: match Tag::from_str(value.0) {
+        Ok(value_2) => value_2,
+        Err(_invalid_tag) => Default::default(),
+      },
       value: value.1,
     }
   }
@@ -888,7 +1753,7 @@ impl From<(&str, f32)> for Variation {
 
 impl From<&(&str, f32)> for Variation {
   fn from(value: &(&str, f32)) -> Self {
-    (*value).into()
+    <crate::hb::common::Variation as ::core::convert::From<(&str, f32)>>::from(*value)
   }
 }
 
@@ -903,123 +1768,88 @@ impl From<(Tag, f32)> for Variation {
 
 impl From<&(Tag, f32)> for Variation {
   fn from(value: &(Tag, f32)) -> Self {
-    (*value).into()
+    <crate::hb::common::Variation as ::core::convert::From<(
+      ::console_core_font_reading::types::Tag,
+      f32,
+    )>>::from(*value)
   }
 }
 
 pub trait TagExt {
   fn from_bytes_lossy(bytes: &[u8]) -> Self;
-  fn as_u32(self) -> u32;
-  fn is_null(self) -> bool;
+
+  fn as_u32(&self) -> u32;
+
+  fn is_null(&self) -> crate::explicit_answers::NullTag;
+
   fn default_script() -> Self;
+
   fn default_language() -> Self;
+
   #[cfg(test)]
   fn to_lowercase(&self) -> Self;
+
   fn to_uppercase(&self) -> Self;
 }
 
 impl TagExt for Tag {
   fn from_bytes_lossy(bytes: &[u8]) -> Self {
     let mut array = [b' '; 4];
+
     for (src, dest) in bytes.iter().zip(&mut array) {
       *dest = *src;
     }
-    ({
+
+    {
       let Ok(value) = Tag::new(&array);
       value
-    })
+    }
   }
 
-  fn as_u32(self) -> u32 {
+  fn as_u32(&self) -> u32 {
     u32::from_be_bytes({
       let Ok(value) = self.to_be_bytes();
       value
     })
   }
 
-  fn is_null(self) -> bool {
-    ({
-      let Ok(bytes) = self.to_be_bytes();
-      bytes
-    }) == [0, 0, 0, 0]
+  fn is_null(&self) -> crate::explicit_answers::NullTag {
+    crate::explicit_answers::NullTag::from(
+      ({
+        let Ok(bytes) = self.to_be_bytes();
+        bytes
+      }) == [0, 0, 0, 0],
+    )
   }
 
   #[inline]
   fn default_script() -> Self {
-    ({
-      let Ok(value) = Tag::new(b"DFLT");
-      value
-    })
+    let Ok(value) = Tag::new(b"DFLT");
+    value
   }
 
   #[inline]
   fn default_language() -> Self {
-    ({
-      let Ok(value) = Tag::new(b"dflt");
-      value
-    })
+    let Ok(value) = Tag::new(b"dflt");
+    value
   }
 
-  /// Converts tag to lowercase.
+  #[doc = " Converts tag to lowercase."]
   #[cfg(test)]
   #[inline]
   fn to_lowercase(&self) -> Self {
-    let b = self.to_be_bytes();
-    ({
-      let Ok(value) = Tag::new(&[
-        ({
-          let Ok(value) = b;
-          value
-        })[0]
-          .to_ascii_lowercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[1]
-          .to_ascii_lowercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[2]
-          .to_ascii_lowercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[3]
-          .to_ascii_lowercase(),
-      ]);
-      value
-    })
+    let Ok(bytes) = self.to_be_bytes();
+    let Ok(tag) = Tag::new(&bytes.map(|byte| byte.to_ascii_lowercase()));
+
+    tag
   }
 
-  /// Converts tag to uppercase.
+  #[doc = " Converts tag to uppercase."]
   #[inline]
   fn to_uppercase(&self) -> Self {
-    let b = self.to_be_bytes();
-    {
-      let Ok(value) = Tag::new(&[
-        ({
-          let Ok(value) = b;
-          value
-        })[0]
-          .to_ascii_uppercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[1]
-          .to_ascii_uppercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[2]
-          .to_ascii_uppercase(),
-        ({
-          let Ok(value) = b;
-          value
-        })[3]
-          .to_ascii_uppercase(),
-      ]);
-      value
-    }
+    let Ok(bytes) = self.to_be_bytes();
+    let Ok(tag) = Tag::new(&bytes.map(|byte| byte.to_ascii_uppercase()));
+
+    tag
   }
 }

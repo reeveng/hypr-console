@@ -21,7 +21,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-// These fixtures exercise the classic terminal contract; Mermaid 12 defaults are tested separately.
 fn classic_engine() -> MermaidEngine {
     MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
@@ -620,7 +619,6 @@ fn requirement_title_static_fill_and_clear_override_text_fallback() {
                 }
                 styles = styles.with_rule(rule);
             }
-            // A later Text fallback must not take ownership from an explicit title role.
             styles = styles.with_rule(ThemeRule::new(
                 ThemeTarget::Text,
                 ThemeStylePatch::default().with_fill(CanvasPaint::solid("#224466").unwrap()),
@@ -3078,7 +3076,6 @@ fn requirement_explicit_palette_arrays_own_only_valid_paint_channels() {
                 ("fill", owned_fill, "#123456"),
                 ("stroke", owned_stroke, "#654321"),
             ] {
-                // Mermaid rejects palette arrays in init directives before paint ownership.
                 let owner = if origin == "directive" { None } else { owner };
                 let terminal = if property == "fill" {
                     terminal_fill_for(&document, "requirement-theme-req1")
@@ -3270,7 +3267,6 @@ fn requirement_border_color_array_owns_stroke_without_hiding_typed_fill() {
     let document =
         roxmltree::Document::parse(rendered.svg()).expect("valid borderColorArray Requirement SVG");
 
-    // borderColorArray only owns the stroke surface; the sibling fill remains typed-owned.
     assert_eq!(
         terminal_fill_for(&document, "requirement-theme-req1"),
         "#123456"
@@ -3318,8 +3314,6 @@ fn requirement_color_arrays_own_fill_and_stroke_without_false_applied_evidence()
     let document =
         roxmltree::Document::parse(rendered.svg()).expect("valid Requirement color-array SVG");
 
-    // The paired Mermaid arrays own both terminal paints. The typed values must not be emitted
-    // as inline winners, otherwise the CSS palette would be visually and evidentially bypassed.
     assert_eq!(
         terminal_fill_for(&document, "requirement-theme-req1"),
         "#ECECFF"

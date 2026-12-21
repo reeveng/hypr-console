@@ -70,13 +70,6 @@ impl SequenceMessageOwner {
     }
 }
 
-/// Private operation sidecar keyed by immutable Sequence message owner.
-///
-/// The semantic model and sidecar remain paired in one private family artifact. The model's stable
-/// message allocation and each view's exact owner/message check bind the original text, wrap,
-/// note, and math context without copying source strings. The binding proves the same style and
-/// built-in operation route. Host and custom measurers cannot construct the carrier and retain
-/// every callback.
 #[derive(Debug)]
 pub(super) struct SequenceMessageMetricSidecar {
     model_messages_identity: usize,

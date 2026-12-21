@@ -6,17 +6,33 @@ rust-version.workspace = true
 license.workspace = true
 description = "Packet and frame interface for the video decoders."
 
+[features]
+default = ["decoders"]
+decoders = [
+  "dep:console-core-geometry",
+  "dep:console-core-iteration",
+  "dep:console-core-never",
+  "dep:console-core-number-conversion",
+  "dep:console-core-parallel-execution",
+  "dep:console-core-video-decoding-advanced-video-coding",
+  "dep:console-core-video-decoding-aomedia-video-1",
+  "dep:console-core-video-decoding-high-efficiency-video-coding",
+  "dep:console-core-video-planes",
+]
+
 [dependencies]
-console-core-geometry.workspace = true
-console-core-iteration.workspace = true
-console-core-never.workspace = true
-console-core-number-conversion.workspace = true
-console-core-parallel-execution.workspace = true
-console-core-video-decoding-advanced-video-coding.workspace = true
-console-core-video-decoding-aomedia-video-1.workspace = true
-console-core-video-decoding-high-efficiency-video-coding.workspace = true
+console-core-video-decoding-matroska-container.workspace = true
+console-core-video-decoding-base-media-container.workspace = true
+console-core-geometry = { workspace = true, optional = true }
+console-core-iteration = { workspace = true, optional = true }
+console-core-never = { workspace = true, optional = true }
+console-core-number-conversion = { workspace = true, optional = true }
+console-core-parallel-execution = { workspace = true, optional = true }
+console-core-video-decoding-advanced-video-coding = { workspace = true, optional = true }
+console-core-video-decoding-aomedia-video-1 = { workspace = true, optional = true }
+console-core-video-decoding-high-efficiency-video-coding = { workspace = true, optional = true }
 console-core-video-decoding-vp9.workspace = true
-console-core-video-planes.workspace = true
+console-core-video-planes = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-pixel-buffers.workspace = true

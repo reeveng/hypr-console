@@ -98,7 +98,7 @@ enum Draining {
 #[derive(Debug, Default)]
 enum AfterResume {
   #[default]
-  Listening,
+  Waiting,
   Settling {
     until: Seconds,
   },
@@ -119,11 +119,11 @@ impl AfterResume {
     };
 
     match self {
-      Self::Listening => Ok(Draining::AwaitingInput),
+      Self::Waiting => Ok(Draining::AwaitingInput),
       Self::Settling { until } => match now.partial_cmp(until) {
         Some(Ordering::Less) => Ok(Draining::Settling),
         Some(Ordering::Equal | Ordering::Greater) | None => {
-          *self = Self::Listening;
+          *self = Self::Waiting;
           Ok(Draining::AwaitingInput)
         }
       },
@@ -139,7 +139,7 @@ pub struct Turning {
   hunted: BTreeMap<From, Seconds>,
   gone: BTreeMap<From, Seconds>,
   last: Option<Instant>,
-  resume: AfterResume,
+  after_resume: AfterResume,
 }
 
 impl Turning {
@@ -172,7 +172,7 @@ impl Turning {
 
     let now = when.since_boot;
     self.last = Some(when);
-    let Ok(draining) = self.resume.observe(when, Seconds(slept));
+    let Ok(draining) = self.after_resume.observe(when, Seconds(slept));
 
     let Ok(found) = self.find(machine, now);
 

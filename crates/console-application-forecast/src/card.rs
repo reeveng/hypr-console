@@ -226,7 +226,7 @@ fn location_row(says: &str, zone: Option<String>, chosen: Option<&str>) -> Resul
   Row::new(says, Aside(mark), chooses)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn choose_location<Settings: Store, Places: Locations, ForecastCache: Cache>(
   zone: Option<Zone<'_>>,
 ) -> impl Effect<(), Never, (Settings, (Places, ForecastCache))> {

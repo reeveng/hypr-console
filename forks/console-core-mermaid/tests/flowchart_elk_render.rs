@@ -60,7 +60,6 @@ fn renderer_keeps_flowchart_elk_stadium_departure_straight() {
     );
 
     let d = edge_path_attr(&svg, "L_A_B_0", "d");
-    // Mermaid 12 removes the polygon intersection bias that created a terminal jog.
     assert!(
         d.contains('L') && !d.contains(['Q', 'C']),
         "expected a straight departure from the stadium endpoint: {d}"

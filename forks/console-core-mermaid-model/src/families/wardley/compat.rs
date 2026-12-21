@@ -32,7 +32,7 @@ pub fn project_controlled(
 
     for (pipeline_index, pipeline) in model.pipelines.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(pipeline_index % 128 == 0, ())
+            ::core::primitive::bool::then_some(pipeline_index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -44,7 +44,7 @@ pub fn project_controlled(
 
         for (component_index, component_id) in pipeline.component_ids.iter().enumerate() {
             match {
-                ::core::primitive::bool::then_some(component_index % 128 == 0, ())
+                ::core::primitive::bool::then_some(component_index.wrapping_rem(128) == 0, ())
             } {
                 ::core::option::Option::Some(()) => {
                     control.checkpoint()?;
@@ -97,7 +97,7 @@ pub fn project_controlled(
 
             for (index, boundary) in model.axes.stage_boundaries.iter().enumerate() {
                 match {
-                    ::core::primitive::bool::then_some(index % 128 == 0, ())
+                    ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
                 } {
                     ::core::option::Option::Some(()) => {
                         control.checkpoint()?;
@@ -144,7 +144,7 @@ fn serialize_wardley_items_controlled<T: Serialize>(
 
     for (index, item) in items.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -166,7 +166,7 @@ fn strings_to_json_controlled(
 
     for (index, value) in strings.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;

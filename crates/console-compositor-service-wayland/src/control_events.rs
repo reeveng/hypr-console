@@ -50,7 +50,7 @@ struct WatchList {
 
 #[derive(PartialEq, Eq)]
 enum Connection {
-  Listening,
+  Open,
   Closed,
 }
 
@@ -114,7 +114,7 @@ impl<Files: FileSystem> Events<Files> {
       let Ok(connection) = notify(&stream);
 
       match connection {
-        Connection::Listening => {
+        Connection::Open => {
           let Ok(()) = self.subscribers.add(stream, desktop);
         }
         Connection::Closed => {}
@@ -179,7 +179,7 @@ impl WatchList {
   ) -> Result<Subscribers, Never> {
     self
       .peers
-      .retain(|stream| check(stream) == Ok(Connection::Listening));
+      .retain(|stream| check(stream) == Ok(Connection::Open));
 
     Ok(match self.peers.as_slice() {
       [] => Subscribers::Empty,
@@ -221,7 +221,7 @@ fn open(stream: &UnixStream) -> Result<Connection, Never> {
         fault.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted,
       )) {
-        Equality::Equal => Connection::Listening,
+        Equality::Equal => Connection::Open,
         Equality::Unequal => Connection::Closed,
       },
     },
@@ -231,9 +231,9 @@ fn open(stream: &UnixStream) -> Result<Connection, Never> {
 fn notify(stream: &UnixStream) -> Result<Connection, Never> {
   Ok(
     match run_shared(unix_stream::write_available(SHELL_CHANGED_V1), stream) {
-      Ok(()) => Connection::Listening,
+      Ok(()) => Connection::Open,
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
-        Ordering::Equal => Connection::Listening,
+        Ordering::Equal => Connection::Open,
         Ordering::Less | Ordering::Greater => Connection::Closed,
       },
     },

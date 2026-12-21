@@ -9,7 +9,6 @@ use super::{
 };
 
 impl SourcePresentationConfig {
-    /// Freezes surviving raw inputs and source-selected palette authority for final paint.
     pub(crate) fn freeze_family_paint_inputs(
         &mut self,
         family: &str,

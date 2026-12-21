@@ -54,7 +54,7 @@ pub enum QueryPlan {
   Separate,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_with<CompositorConnection: socket::Connection>(
   plan: QueryPlan,
 ) -> impl Effect<Snapshot, Error, CompositorConnection> {
@@ -80,7 +80,7 @@ pub fn capture_with<CompositorConnection: socket::Connection>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_at<CompositorConnection: socket::Connection>(
   at: &Path,
   plan: QueryPlan,
@@ -89,7 +89,7 @@ pub fn capture_at<CompositorConnection: socket::Connection>(
 }
 
 #[doc = "Capture a snapshot and measure each exchange and decode using the supplied clock."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn capture_at_with_clock<CompositorConnection: socket::Connection>(
   at: &Path,
   plan: QueryPlan,

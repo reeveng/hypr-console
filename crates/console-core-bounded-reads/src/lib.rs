@@ -250,7 +250,7 @@ pub fn run<Reader: Read, Value, Failure>(
   effect.run(&mut reader)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn bytes<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Vec<u8>, ReadError, Reader> {
   move |reader: &mut Reader| {
     let data = payload(limit).run(reader)?;
@@ -260,7 +260,7 @@ pub fn bytes<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Vec<u8>, ReadErro
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn payload<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Bytes, ReadError, Reader> {
   move |reader: &mut Reader| read_payload(reader, limit)
 }
@@ -289,7 +289,7 @@ fn read_payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn text<Reader: Read + ?Sized>(limit: u32) -> impl Effect<String, ReadError, Reader> {
   move |reader: &mut Reader| {
     let buffer = payload(limit).run(reader)?;

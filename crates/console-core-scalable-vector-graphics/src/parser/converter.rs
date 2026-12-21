@@ -331,12 +331,13 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
   ) -> core::result::Result<f32, console_core_never::Never> {
     Ok({
       let Ok(explicit_value) = units::convert_length(
-        match {
+        {
           let Ok(explicit_value) = self.attribute(aid);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => def,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => def,
+          }
         },
         *self,
         aid,
@@ -362,12 +363,13 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
   pub fn parse_viewbox(
     &self,
   ) -> core::result::Result<Option<NonZeroRect>, console_core_never::Never> {
-    let vb: console_core_scalable_vector_graphics_values::ViewBox = match {
+    let vb: console_core_scalable_vector_graphics_values::ViewBox = {
       let Ok(explicit_value) = self.attribute(AId::ViewBox);
-      explicit_value
-    } {
-      Some(value) => value,
-      None => return Ok(None),
+
+      match explicit_value {
+        Some(value) => value,
+        None => return Ok(None),
+      }
     };
 
     Ok({
@@ -429,12 +431,13 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
   ) -> core::result::Result<Option<f32>, console_core_never::Never> {
     Ok(Some({
       let Ok(explicit_value) = units::convert_length(
-        match {
+        {
           let Ok(explicit_value) = self.attribute(aid);
-          explicit_value
-        } {
-          Some(value) => value,
-          None => return Ok(None),
+
+          match explicit_value {
+            Some(value) => value,
+            None => return Ok(None),
+          }
         },
         *self,
         aid,
@@ -488,15 +491,14 @@ impl<'a, 'input: 'a> SvgNode<'a, 'input> {
       explicit_value
     };
 
-    Ok(
-      match {
-        let Ok(explicit_value) = ts_2.is_valid();
-        explicit_value
-      } {
+    Ok({
+      let Ok(explicit_value) = ts_2.is_valid();
+
+      match explicit_value {
         console_core_paths::IsValidAnswer::Yes => crate::HasValidTransformAnswer::Yes,
         console_core_paths::IsValidAnswer::No => crate::HasValidTransformAnswer::No,
-      },
-    )
+      }
+    })
   }
 
   pub fn is_visible_element(
@@ -809,12 +811,13 @@ fn background_path(
     ..Default::default()
   };
 
-  let mut path_2 = match {
+  let mut path_2 = {
     let Ok(explicit_value) = Path::new_simple(Arc::new(path));
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
   path_2.fill = Some(fill);
 
@@ -937,7 +940,7 @@ fn calculate_svg_bbox(tree: &mut Tree) -> core::result::Result<(), console_core_
     explicit_value
   };
 
-  match {
+  {
     let Ok(explicit_value) = Size::from_wh(
       {
         let Ok(explicit_value) = bbox.right();
@@ -948,12 +951,13 @@ fn calculate_svg_bbox(tree: &mut Tree) -> core::result::Result<(), console_core_
         explicit_value
       },
     );
-    explicit_value
-  } {
-    Some(size) => {
-      tree.size = size;
+
+    match explicit_value {
+      Some(size) => {
+        tree.size = size;
+      }
+      None => {}
     }
-    None => {}
   }
 
   Ok(())
@@ -1019,14 +1023,15 @@ pub(crate) fn convert_element(
     (crate::IsGraphicAnswer::No, _) => return Ok(()),
   }
 
-  match {
+  {
     let Ok(explicit_value) = node.is_visible_element(state.opt);
-    explicit_value
-  } {
-    crate::IsVisibleElementAnswer::No => {
-      return Ok(());
+
+    match explicit_value {
+      crate::IsVisibleElementAnswer::No => {
+        return Ok(());
+      }
+      crate::IsVisibleElementAnswer::Yes => {}
     }
-    crate::IsVisibleElementAnswer::Yes => {}
   }
 
   match Equality::from(tag_name == EId::Use) {
@@ -1058,7 +1063,7 @@ pub(crate) fn convert_element(
     (_, _) => {}
   }
 
-  match {
+  {
     let Ok(explicit_value) = convert_group(
       node,
       state,
@@ -1072,12 +1077,13 @@ pub(crate) fn convert_element(
         });
       },
     );
-    explicit_value
-  } {
-    Some(g) => {
-      parent.children.push(Node::Group(Box::new(g)));
+
+    match explicit_value {
+      Some(g) => {
+        parent.children.push(Node::Group(Box::new(g)));
+      }
+      None => {}
     }
-    None => {}
   }
 
   Ok(())
@@ -1113,15 +1119,11 @@ fn convert_element_impl(
     | EId::Polyline
     | EId::Polygon
     | EId::Path => {
-      match {
-        let Ok(explicit_value) = super::shapes::convert(node, state);
-        explicit_value
-      } {
+      let Ok(explicit_value) = super::shapes::convert(node, state);
+
+      match explicit_value {
         Some(path) => {
-          ({
-            let Ok(explicit_value) = convert_path(node, path, state, cache, parent);
-            explicit_value
-          });
+          let Ok(()) = convert_path(node, path, state, cache, parent);
         }
         None => {}
       }
@@ -1179,32 +1181,35 @@ pub(crate) fn convert_clip_path_elements(
     let Ok(explicit_value) = clip_node.children();
     explicit_value
   } {
-    let tag_name = match {
+    let tag_name = {
       let Ok(explicit_value) = node.tag_name();
-      explicit_value
-    } {
-      Some(v) => v,
-      None => continue,
+
+      match explicit_value {
+        Some(v) => v,
+        None => continue,
+      }
     };
 
-    match {
+    {
       let Ok(explicit_value) = tag_name.is_graphic();
-      explicit_value
-    } {
-      crate::IsGraphicAnswer::No => {
-        continue;
+
+      match explicit_value {
+        crate::IsGraphicAnswer::No => {
+          continue;
+        }
+        crate::IsGraphicAnswer::Yes => {}
       }
-      crate::IsGraphicAnswer::Yes => {}
     }
 
-    match {
+    {
       let Ok(explicit_value) = node.is_visible_element(state.opt);
-      explicit_value
-    } {
-      crate::IsVisibleElementAnswer::No => {
-        continue;
+
+      match explicit_value {
+        crate::IsVisibleElementAnswer::No => {
+          continue;
+        }
+        crate::IsVisibleElementAnswer::Yes => {}
       }
-      crate::IsVisibleElementAnswer::Yes => {}
     }
 
     match Equality::from(tag_name == EId::Use) {
@@ -1218,7 +1223,7 @@ pub(crate) fn convert_clip_path_elements(
       Equality::Unequal => {}
     }
 
-    match {
+    {
       let Ok(explicit_value) = convert_group(
         node,
         state,
@@ -1233,12 +1238,13 @@ pub(crate) fn convert_clip_path_elements(
           });
         },
       );
-      explicit_value
-    } {
-      Some(g) => {
-        parent.children.push(Node::Group(Box::new(g)));
+
+      match explicit_value {
+        Some(g) => {
+          parent.children.push(Node::Group(Box::new(g)));
+        }
+        None => {}
       }
-      None => {}
     }
   }
 
@@ -1269,15 +1275,11 @@ fn convert_clip_path_elements_impl(
 ) -> core::result::Result<(), console_core_never::Never> {
   match tag_name {
     EId::Rectangle | EId::Circle | EId::Ellipse | EId::Polyline | EId::Polygon | EId::Path => {
-      match {
-        let Ok(explicit_value) = super::shapes::convert(node, state);
-        explicit_value
-      } {
+      let Ok(explicit_value) = super::shapes::convert(node, state);
+
+      match explicit_value {
         Some(path) => {
-          ({
-            let Ok(explicit_value) = convert_path(node, path, state, cache, parent);
-            explicit_value
-          });
+          let Ok(()) = convert_path(node, path, state, cache, parent);
         }
         None => {}
       }

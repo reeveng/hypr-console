@@ -25,7 +25,7 @@ pub struct Login {
 }
 
 impl Login {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn connect<Dependency: Connector>() -> impl Effect<(Self, Inhibition), Failure, Dependency>
   {
     |connector: &mut Dependency| Self::connect_with(connector)
@@ -182,7 +182,7 @@ pub struct ScreenSaver {
 }
 
 impl ScreenSaver {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn connect<Dependency: Connector>() -> impl Effect<Option<Self>, Failure, Dependency> {
     |connector: &mut Dependency| Self::connect_with(connector)
   }
@@ -260,7 +260,10 @@ impl Inhibitors {
     let before = self.cookies.is_empty();
     let Ok(reply) = self.reply(message, session);
     let request = match (before, self.cookies.is_empty()) {
-      (true, false) => Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Held)),
+      (true, false) => Some(Request::Inhibit(
+        Inhibitor::ScreenSaver,
+        Inhibition::Acquired,
+      )),
       (false, true) => Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Clear)),
       (false, false) | (true, true) => None,
     };
@@ -443,7 +446,10 @@ mod tests {
     let Ok(added) = state.handle(&second, Session::Unlocked);
     assert!(matches!(
       opened.request,
-      Some(Request::Inhibit(Inhibitor::ScreenSaver, Inhibition::Held))
+      Some(Request::Inhibit(
+        Inhibitor::ScreenSaver,
+        Inhibition::Acquired
+      ))
     ));
     assert_eq!(
       opened.reply.map(|message| message.values),

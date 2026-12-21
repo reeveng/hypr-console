@@ -20,7 +20,6 @@ pub(crate) use appearance::{AppearanceDecision, MaterializationPlan};
 pub(crate) use appearance_selection::resolve_semantic_appearance;
 pub(crate) use source_presentation::is_presentation_field;
 
-/// Test-only observations of actual JSON copy-on-write and operation appearance work.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConfigWork {

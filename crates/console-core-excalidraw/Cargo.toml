@@ -1,0 +1,21 @@
+[package]
+name = "console-core-excalidraw"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+bridge = []
+mermaid = ["dep:console-core-excalidraw-mermaid"]
+
+[dependencies]
+console-core-excalidraw-mermaid = { path = "../console-core-excalidraw-mermaid", optional = true }
+console-core-geometry = { workspace = true, features = ["serde"] }
+console-core-state-machine.workspace = true
+console-core-number-conversion.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[lints]
+workspace = true

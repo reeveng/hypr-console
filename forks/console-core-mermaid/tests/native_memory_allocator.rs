@@ -71,8 +71,6 @@ fn counter_damage_is_checked_and_sticky_across_measurement_reset() {
     }
 
     let underflowed = CountingSystemAllocator::new();
-    // Allocate directly through System so the counting allocator legitimately observes a
-    // deallocation whose setup allocation was not charged to its live counter.
     // SAFETY: the pointer and layout are passed unchanged to the matching System deallocator.
     unsafe {
         let pointer = System.alloc(layout);

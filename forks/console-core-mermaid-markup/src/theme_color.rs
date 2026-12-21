@@ -8,12 +8,9 @@ use ryu_js::Buffer;
 use std::error::Error as StdError;
 use std::fmt;
 
-/// A Khroma-compatible color operation failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColorError {
-    /// The input is not one of the color formats accepted by Khroma 2.1.0.
     UnsupportedFormat { input: String },
-    /// A single adjustment attempted to modify RGB and HSL channels together.
     MixedColorSpaces,
 }
 
@@ -32,7 +29,6 @@ impl fmt::Display for ColorError {
 
 impl StdError for ColorError {}
 
-/// The syntax family which produced a parsed color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorSourceFormat {
     Hex,
@@ -42,7 +38,6 @@ pub enum ColorSourceFormat {
     ConstructedRgb,
 }
 
-/// A typed color channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorChannel {
     Red,
@@ -54,7 +49,6 @@ pub enum ColorChannel {
     Alpha,
 }
 
-/// RGBA evidence in Khroma's native units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RgbaChannels {
     pub red: f64,
@@ -63,7 +57,6 @@ pub struct RgbaChannels {
     pub alpha: f64,
 }
 
-/// HSLA evidence in Khroma's native units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HslaChannels {
     pub hue_degrees: f64,
@@ -72,7 +65,6 @@ pub struct HslaChannels {
     pub alpha: f64,
 }
 
-/// A typed equivalent of the channel object passed to `khroma.adjust`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ColorAdjustment {
     pub red: Option<f64>,
@@ -118,7 +110,6 @@ enum ColorSpace {
     Hsl,
 }
 
-/// Parsed Khroma color state, including source and mutation evidence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThemeColor {
     raw_input: Option<String>,
@@ -132,7 +123,6 @@ pub struct ThemeColor {
 }
 
 impl ThemeColor {
-    /// Parse a color accepted by Khroma 2.1.0.
     pub fn parse(input: &str) -> Result<Self, ColorError> {
         parse_hex(input)
             .or_else(|| parse_rgb(input))
@@ -143,7 +133,6 @@ impl ThemeColor {
             })
     }
 
-    /// Original caller input. Constructed colors have no raw input.
     #[must_use]
     pub fn raw(&self) -> Option<&str> {
         self.raw_input.as_deref()
@@ -169,13 +158,11 @@ impl ThemeColor {
         self.changed
     }
 
-    /// Read a channel rounded the same way as `khroma.channel`.
     #[must_use]
     pub fn channel(&self, channel: ColorChannel) -> f64 {
         round_1e10(self.channel_unrounded(channel))
     }
 
-    /// Serialize according to Khroma's raw-preservation and changed-space rules.
     #[must_use]
     pub fn stringify(&self) -> String {
         if !self.changed
@@ -239,17 +226,17 @@ impl ThemeColor {
     }
 
     fn set_channel(&mut self, channel: ColorChannel, value: f64) -> Result<(), ColorError> {
-        let value = clamp_channel(channel, value);
+        let value_2 = clamp_channel(channel, value);
 
         match channel {
             ColorChannel::Red | ColorChannel::Green | ColorChannel::Blue => {
                 self.select_mutation_space(ColorSpace::Rgb)?;
 
                 match channel {
-                    ColorChannel::Red => self.rgba.red = value,
-                    ColorChannel::Green => self.rgba.green = value,
-                    ColorChannel::Blue => self.rgba.blue = value,
-                    _ => unreachable!(),
+                    ColorChannel::Red => self.rgba.red = value_2,
+                    ColorChannel::Green => self.rgba.green = value_2,
+                    ColorChannel::Blue => self.rgba.blue = value_2,
+                    ColorChannel::Hue | ColorChannel::Saturation | ColorChannel::Lightness | ColorChannel::Alpha => unreachable!(),
                 }
 
                 self.hsla = rgb_to_hsl(self.rgba);
@@ -258,17 +245,17 @@ impl ThemeColor {
                 self.select_mutation_space(ColorSpace::Hsl)?;
 
                 match channel {
-                    ColorChannel::Hue => self.hsla.hue_degrees = value,
-                    ColorChannel::Saturation => self.hsla.saturation_percent = value,
-                    ColorChannel::Lightness => self.hsla.lightness_percent = value,
-                    _ => unreachable!(),
+                    ColorChannel::Hue => self.hsla.hue_degrees = value_2,
+                    ColorChannel::Saturation => self.hsla.saturation_percent = value_2,
+                    ColorChannel::Lightness => self.hsla.lightness_percent = value_2,
+                    ColorChannel::Red | ColorChannel::Green | ColorChannel::Blue | ColorChannel::Alpha => unreachable!(),
                 }
 
                 self.rgba = hsl_to_rgb(self.hsla);
             }
             ColorChannel::Alpha => {
-                self.rgba.alpha = value;
-                self.hsla.alpha = value;
+                self.rgba.alpha = value_2;
+                self.hsla.alpha = value_2;
             }
         }
 
@@ -281,7 +268,7 @@ impl ThemeColor {
         let next = clamp_channel(channel, current + amount);
 
         match {
-            ::core::primitive::bool::then_some(current != next, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&current, &next) != ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 self.set_channel(channel, next)?;
@@ -304,12 +291,12 @@ impl ThemeColor {
     }
 }
 
-/// Return one rounded channel from a parsed color.
 pub fn channel(input: &str, color_channel: ColorChannel) -> Result<f64, ColorError> {
-    Ok(ThemeColor::parse(input)?.channel(color_channel))
+    let parse = ThemeColor::parse(input)?;
+
+    Ok(parse.channel(color_channel))
 }
 
-/// Construct and stringify an RGBA color using Khroma's clamp and format selection rules.
 pub fn rgba(red: f64, green: f64, blue: f64, alpha: f64) -> Result<String, ColorError> {
     let color = ThemeColor::constructed_rgba(RgbaChannels {
         red: clamp_channel(ColorChannel::Red, red),
@@ -320,17 +307,15 @@ pub fn rgba(red: f64, green: f64, blue: f64, alpha: f64) -> Result<String, Color
     Ok(color.stringify())
 }
 
-/// Replace a color's alpha channel, equivalent to Khroma's color overload of `rgba`.
 pub fn with_alpha(input: &str, alpha: f64) -> Result<String, ColorError> {
     let mut color = ThemeColor::parse(input)?;
     color.set_channel(ColorChannel::Alpha, alpha)?;
     Ok(color.stringify())
 }
 
-/// Apply typed channel deltas with Khroma's `adjust` semantics.
 pub fn adjust(input: &str, adjustment: ColorAdjustment) -> Result<String, ColorError> {
-    // Khroma parses before it inspects the adjustment object, so an invalid color wins over a
-    // later mixed-space setter failure.
+
+
     let mut color = ThemeColor::parse(input)?;
     let rgb_changed = [adjustment.red, adjustment.green, adjustment.blue]
         .into_iter()
@@ -442,14 +427,13 @@ pub fn transparentize(input: &str, amount: f64) -> Result<String, ColorError> {
     Ok(color.stringify())
 }
 
-/// Invert a color at Khroma's default 100 percent weight.
 pub fn invert(input: &str) -> Result<String, ColorError> {
     invert_weighted(input, 100.0)
 }
 
-/// Invert a color with Khroma's Sass-compatible weighted mixing behavior.
 pub fn invert_weighted(input: &str, weight: f64) -> Result<String, ColorError> {
-    let original = ThemeColor::parse(input)?.rgba;
+    let parse = ThemeColor::parse(input)?;
+    let original = parse.rgba;
     let inverse = RgbaChannels {
         red: 255.0 - original.red,
         green: 255.0 - original.green,
@@ -460,7 +444,7 @@ pub fn invert_weighted(input: &str, weight: f64) -> Result<String, ColorError> {
     let weight_normalized = weight_scale * 2.0 - 1.0;
     let alpha_delta = inverse.alpha - original.alpha;
     let combined = match {
-        ::core::primitive::bool::then_some(weight_normalized * alpha_delta == -1.0, ())
+        ::core::primitive::bool::then_some(::core::primitive::f64::to_bits(weight_normalized * alpha_delta) == ::core::primitive::f64::to_bits(-1.0), ())
     } {
         ::core::option::Option::Some(()) => {
             weight_normalized
@@ -480,7 +464,8 @@ pub fn invert_weighted(input: &str, weight: f64) -> Result<String, ColorError> {
 }
 
 pub fn is_dark(input: &str) -> Result<bool, ColorError> {
-    let rgba = ThemeColor::parse(input)?.rgba;
+    let parse = ThemeColor::parse(input)?;
+    let rgba = parse.rgba;
     let luminance = 0.2126 * to_linear(rgba.red)
         + 0.7152 * to_linear(rgba.green)
         + 0.0722 * to_linear(rgba.blue);
@@ -515,21 +500,22 @@ fn parse_hex_with_evidence(
     let component = |index: usize| -> Option<u8> {
         match ::core::primitive::bool::then_some(short, ()) {
             ::core::option::Option::Some(()) => {
-                let value = u8::from_str_radix(&hex[index..index + 1], 16).ok()?;
-                Some(value * 17)
+                let value = match u8::from_str_radix(&hex[index..index.wrapping_add(1)], 16) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
+                Some(::core::primitive::u8::wrapping_mul(value, 17))
             },
             ::core::option::Option::None => {
-                u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()
+                match u8::from_str_radix(&hex[index.wrapping_mul(2)..index.wrapping_mul(2).wrapping_add(2)], 16) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }
             },
         }
     };
     let rgba = RgbaChannels {
-        red: f64::from(component(0)?),
-        green: f64::from(component(1)?),
-        blue: f64::from(component(2)?),
+        red: f64::from({ let checked_value = component(0)?; checked_value }),
+        green: f64::from({ let checked_value_2 = component(1)?; checked_value_2 }),
+        blue: f64::from({ let checked_value_3 = component(2)?; checked_value_3 }),
         alpha: match ::core::primitive::bool::then_some(has_alpha, ()) {
             ::core::option::Option::Some(()) => {
-                f64::from(component(3)?) / 255.0
+                let checked_value_4 = component(3)?;
+                f64::from(checked_value_4) / 255.0
             },
             ::core::option::Option::None => {
                 1.0
@@ -590,7 +576,10 @@ fn parse_rgb(input: &str) -> Option<ThemeColor> {
             ::core::option::Option::Some(()) => { blue * 2.55 },
             ::core::option::Option::None => { blue },
         }),
-        alpha: clamp_alpha(alpha.unwrap_or(1.0)),
+        alpha: clamp_alpha(match alpha {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }),
     };
     Some(ThemeColor {
         raw_input: Some(input.to_string()),
@@ -662,7 +651,10 @@ fn parse_hsl(input: &str) -> Option<ThemeColor> {
         hue_degrees: clamp_hue(hue),
         saturation_percent: clamp_percent(saturation),
         lightness_percent: clamp_percent(lightness),
-        alpha: clamp_alpha(alpha.unwrap_or(1.0)),
+        alpha: clamp_alpha(match alpha {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 1.0,
+        }),
     };
     Some(ThemeColor {
         raw_input: Some(input.to_string()),
@@ -697,7 +689,7 @@ fn function_body<'a>(input: &'a str, short: &str, long: &str) -> Option<&'a str>
     }
 
     input
-        .get(open + 1..input.len().checked_sub(1)?)
+        .get(::core::primitive::usize::wrapping_add(open, 1)..input.len().checked_sub(1)?)
         .filter(|_| input.ends_with(')'))
 }
 
@@ -781,7 +773,7 @@ impl<'a> ComponentCursor<'a> {
             ::core::option::Option::None => {},
         }
 
-        self.source[start..self.offset].parse().ok()
+        match self.source[start..self.offset].parse() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }
     }
 
     fn component_separator(&mut self) -> Option<()> {
@@ -839,10 +831,10 @@ impl<'a> ComponentCursor<'a> {
             .get(self.offset)
             .is_some_and(u8::is_ascii_digit)
         {
-            self.offset += 1;
+            match (1, &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
-        self.offset - start
+        self.offset.wrapping_sub(start)
     }
 
     fn take_char(&mut self, expected: char) -> bool {
@@ -850,7 +842,8 @@ impl<'a> ComponentCursor<'a> {
             ::core::primitive::bool::then_some(self.source[self.offset..].starts_with(expected), ())
         } {
             ::core::option::Option::Some(()) => {
-                self.offset += expected.len_utf8();
+                match (expected.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 true
             },
             ::core::option::Option::None => {
@@ -861,8 +854,13 @@ impl<'a> ComponentCursor<'a> {
 
     fn hue_unit(&mut self) -> Option<HueUnit> {
         for expected in ["grad", "turn", "rad", "deg"] {
-            let Some(candidate) = self.source.get(self.offset..self.offset + expected.len()) else {
-                continue;
+            let candidate = {
+                let optional_candidate = self.source.get(self.offset..self.offset.wrapping_add(expected.len()));
+
+                match optional_candidate {
+                    Some(matched_candidate) => matched_candidate,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             match {
@@ -874,7 +872,8 @@ impl<'a> ComponentCursor<'a> {
                 ::core::option::Option::None => {},
             }
 
-            self.offset += expected.len();
+            match (expected.len(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(match candidate {
                 "grad" => HueUnit::Grad,
                 "rad" => HueUnit::Rad,
@@ -897,7 +896,7 @@ impl<'a> ComponentCursor<'a> {
                 ::core::option::Option::None => {},
             }
 
-            self.offset += character.len_utf8();
+            match (character.len_utf8(), &mut self.offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 }
@@ -912,7 +911,7 @@ fn rgb_to_hsl(rgba: RgbaChannels) -> HslaChannels {
     let lightness = (max + min) / 2.0;
 
     match {
-        ::core::primitive::bool::then_some(max == min, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&max, &min) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             return HslaChannels {
@@ -937,7 +936,7 @@ fn rgb_to_hsl(rgba: RgbaChannels) -> HslaChannels {
         },
     };
     let hue = match {
-        ::core::primitive::bool::then_some(max == red, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&max, &red) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             ((green - blue) / delta + match {
@@ -948,7 +947,7 @@ fn rgb_to_hsl(rgba: RgbaChannels) -> HslaChannels {
             }) * 60.0
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(max == green, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&max, &green) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 ((blue - red) / delta + 2.0) * 60.0
@@ -969,7 +968,7 @@ fn rgb_to_hsl(rgba: RgbaChannels) -> HslaChannels {
 #[must_use]
 fn hsl_to_rgb(hsla: HslaChannels) -> RgbaChannels {
     match {
-        ::core::primitive::bool::then_some(hsla.saturation_percent == 0.0, ())
+        ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(hsla.saturation_percent), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             let channel = hsla.lightness_percent * 2.55;
@@ -1135,7 +1134,7 @@ fn round_1e10(value: f64) -> f64 {
 #[must_use]
 fn js_round(value: f64) -> f64 {
     match {
-        ::core::primitive::bool::then_some(!value.is_finite() || value.fract() == 0.0, ())
+        ::core::primitive::bool::then_some(!value.is_finite() || ::core::matches!(::core::primitive::f64::classify(value.fract()), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             return value;
@@ -1163,19 +1162,19 @@ impl fmt::Display for JsNumber {
                 Some("NaN")
             },
             ::core::option::Option::None => match {
-                ::core::primitive::bool::then_some(value == f64::INFINITY, ())
+                ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&value, &f64::INFINITY) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
             } {
                 ::core::option::Option::Some(()) => {
                     Some("Infinity")
                 },
                 ::core::option::Option::None => match {
-                    ::core::primitive::bool::then_some(value == f64::NEG_INFINITY, ())
+                    ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&value, &f64::NEG_INFINITY) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         Some("-Infinity")
                     },
                     ::core::option::Option::None => match {
-                        ::core::primitive::bool::then_some(value == 0.0, ())
+                        ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(value), ::core::num::FpCategory::Zero), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             Some("0")
@@ -1189,8 +1188,8 @@ impl fmt::Display for JsNumber {
         };
 
         match special {
-            Some(special) => {
-                return formatter.write_str(special);
+            Some(special_2) => {
+                return formatter.write_str(special_2);
             },
             ::core::option::Option::None => {},
         }
@@ -1231,12 +1230,12 @@ fn clamp_alpha(value: f64) -> f64 {
 
 #[must_use]
 fn is_integer(value: f64) -> bool {
-    value.is_finite() && value.fract() == 0.0
+    value.is_finite() && ::core::matches!(::core::primitive::f64::classify(value.fract()), ::core::num::FpCategory::Zero)
 }
 
 #[must_use]
 fn is_truthy_number(value: f64) -> bool {
-    value != 0.0 && !value.is_nan()
+    !::core::matches!(::core::primitive::f64::classify(value), ::core::num::FpCategory::Zero) && !value.is_nan()
 }
 
 #[must_use]

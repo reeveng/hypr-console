@@ -103,6 +103,24 @@ impl IntRectExt for IntRect {
   }
 }
 
+pub(crate) fn visible_rect(size: IntSize, rect: &IntRect) -> Result<Option<IntRect>, Never> {
+  let Ok(bounds) = size.to_int_rect(0, 0);
+
+  match bounds {
+    Some(base) => base.intersect(rect),
+    None => Ok(None),
+  }
+}
+
+pub(crate) fn offset_in_rect(width: u32, rect: &IntRect) -> Result<u64, Never> {
+  let Ok(left) = rect.left();
+  let Ok(top) = rect.top();
+  let Ok(column) = console_core_number_conversion::fitted::<_, u64>(left);
+  let Ok(row) = console_core_number_conversion::fitted::<_, u64>(top);
+
+  Ok(row.saturating_mul(u64::from(width)).saturating_add(column))
+}
+
 #[cfg(test)]
 mod screen_int_rect_tests {
   use super::*;
@@ -148,22 +166,4 @@ mod screen_int_rect_tests {
 
     Ok(())
   }
-}
-
-pub(crate) fn visible_rect(size: IntSize, rect: &IntRect) -> Result<Option<IntRect>, Never> {
-  let Ok(bounds) = size.to_int_rect(0, 0);
-
-  match bounds {
-    Some(base) => base.intersect(rect),
-    None => Ok(None),
-  }
-}
-
-pub(crate) fn offset_in_rect(width: u32, rect: &IntRect) -> Result<u64, Never> {
-  let Ok(left) = rect.left();
-  let Ok(top) = rect.top();
-  let Ok(column) = console_core_number_conversion::fitted::<_, u64>(left);
-  let Ok(row) = console_core_number_conversion::fitted::<_, u64>(top);
-
-  Ok(row.saturating_mul(u64::from(width)).saturating_add(column))
 }

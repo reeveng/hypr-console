@@ -13,12 +13,12 @@ use core::sync::atomic::{Ordering, fence};
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_state_machine::portable::Effect;
 use console_core_state_machine::{Never, SingleEffectMachine};
-use console_kernel_paravirtual_devices::block::split_queue::{
+use console_kernel::paravirtual_devices::block::split_queue::{
   AVAILABLE, AVAILABLE_INDEX, AVAILABLE_READS, DMA_BYTES, DescriptorHead, DmaBase, PAGE_BYTES,
   QUEUE_SIZE, SectorData, SlotLayout, USED_INDEX, UsedReads,
 };
-use console_kernel_paravirtual_devices::block::{
-  Batch, Fault, Read, Request, Sectors, Slot, State,
+use console_kernel::paravirtual_devices::block::{
+  Batch, BlockError, Read, Request, Sectors, Slot, State,
 };
 
 use crate::amd_vi;
@@ -64,7 +64,7 @@ pub(super) enum Error {
   Image(console_kernel::hibernation::Invalid),
   SubmissionBudget,
   Allocation(amd_vi::Error),
-  Read(Fault),
+  Read(BlockError),
   Content,
   Userspace(userspace::Error),
 }
@@ -95,9 +95,11 @@ impl fmt::Display for Error {
       Self::Image(reason) => write!(out, "invalid hibernation image ({reason:?})"),
       Self::SubmissionBudget => out.write_str("VirtIO block submission left a pending effect"),
       Self::Allocation(error) => write!(out, "could not reserve block DMA pages: {error}"),
-      Self::Read(Fault::Completion) => out.write_str("invalid VirtIO block completion"),
-      Self::Read(Fault::Device) => out.write_str("VirtIO block device reported a read error"),
-      Self::Read(Fault::Timeout) => out.write_str("VirtIO block reads timed out"),
+      Self::Read(BlockError::Completion) => out.write_str("invalid VirtIO block completion"),
+      Self::Read(BlockError::Device) => {
+        out.write_str("VirtIO block device reported a read error")
+      }
+      Self::Read(BlockError::Timeout) => out.write_str("VirtIO block reads timed out"),
       Self::Content => out.write_str("VirtIO block read the wrong sector contents"),
       Self::Userspace(error) => write!(out, "user tasks failed: {error}"),
     }
@@ -366,7 +368,7 @@ impl Pending {
       }
     }
 
-    Err(Error::Read(Fault::Timeout))
+    Err(Error::Read(BlockError::Timeout))
   }
 
   fn finish_polling(&mut self) -> Result<u32, Error> {
@@ -379,12 +381,12 @@ impl Pending {
       }
     }
 
-    let Ok(timed_out) = Batch::handle(self.state, Request::Failed(Fault::Timeout));
+    let Ok(timed_out) = Batch::handle(self.state, Request::Failed(BlockError::Timeout));
 
     match timed_out.state {
       State::Failed(fault) => Err(Error::Read(fault)),
       State::Submitting | State::Reading(_) | State::Complete => {
-        Err(Error::Read(Fault::Completion))
+        Err(Error::Read(BlockError::Completion))
       }
     }
   }
@@ -414,7 +416,7 @@ impl Pending {
       };
     }
 
-    Err(Error::Read(Fault::Completion))
+    Err(Error::Read(BlockError::Completion))
   }
 }
 
@@ -551,7 +553,7 @@ impl Device {
     LocalDeviceAccess::run(self.dma.write(layout.available, chain.head))
   }
 
-  fn poll(&self, used: UsedReads) -> Result<Option<Slot>, Fault> {
+  fn poll(&self, used: UsedReads) -> Result<Option<Slot>, BlockError> {
     let Ok(produced) = LocalDeviceAccess::run(self.dma.read::<u16, _>(USED_INDEX));
 
     let next = used.next_entry(produced)?;

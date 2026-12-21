@@ -55,7 +55,7 @@ impl FlowchartBuildState {
                     }
 
                     for (segment_index, edges) in edge_groups.iter().enumerate() {
-                        match node_groups.get(segment_index + 1) {
+                        match node_groups.get(segment_index.wrapping_add(1)) {
                             Some(next_group) => {
                                 self.upsert_group(next_group, true, control)?;
                             },
@@ -240,7 +240,7 @@ impl FlowchartBuildState {
             ::core::option::Option::None => {
                 let counter = match existing {
                     0 => { 0 },
-                    _ => { existing + 1 },
+                    _ => { ::core::primitive::usize::wrapping_add(existing, 1) },
                 };
                 final_id = Some(format!("L_{}_{}_{}", e.from, e.to, counter));
 
@@ -256,7 +256,7 @@ impl FlowchartBuildState {
             ::core::option::Option::Some(_) => {},
         }
 
-        self.edge_pair_counts.insert(key, existing + 1);
+        self.edge_pair_counts.insert(key, ::core::primitive::usize::wrapping_add(existing, 1));
 
         e.id = final_id;
         e.is_user_defined_id = is_user_defined_id;

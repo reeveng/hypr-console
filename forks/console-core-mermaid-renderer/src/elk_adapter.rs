@@ -9,9 +9,6 @@ use crate::layout_work::OperationLayoutWorkControl;
 use merman_layout_elk as elk;
 use std::collections::HashMap;
 
-/// Pin the true entry of each source-less weak component in its direct parent scope.
-/// Callers own the configuration switch and supply final node and edge declaration order.
-/// Work rejection leaves all node constraints unchanged.
 pub(crate) fn apply_cyclic_entry_constraints<'a>(
     nodes: &mut [elk::Node],
     edges: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
@@ -60,7 +57,6 @@ pub(crate) fn apply_cyclic_entry_constraints<'a>(
             has_source[current_component] |= indegree[node] == 0;
             for &next in &neighbors[node] {
                 if component[next] == usize::MAX {
-                    // Mark on insertion so parallel edges cannot duplicate pending work.
                     component[next] = current_component;
                     stack.push(next);
                 }
@@ -125,8 +121,6 @@ pub(crate) fn apply_cyclic_entry_constraints<'a>(
     Ok(())
 }
 
-/// Resolve a node's own direction, then its nearest ancestor's, then the diagram default.
-/// The input is independent of measured ELK nodes because shapes need direction during sizing.
 pub(crate) fn resolved_node_directions<'a>(
     nodes: impl Iterator<Item = (&'a str, Option<&'a str>, Option<elk::Direction>)> + Clone,
     item_capacity: usize,
@@ -154,7 +148,6 @@ pub(crate) fn resolved_node_directions<'a>(
     Ok(resolved)
 }
 
-/// Stable Mermaid paint order: groups by ascending depth, followed by leaves in model order.
 pub(crate) fn parent_first_order(
     nodes: &[elk::Node],
     work: &mut Option<&mut OperationLayoutWorkControl>,
@@ -166,8 +159,6 @@ pub(crate) fn parent_first_order(
         nodes.len(),
         work,
     )?;
-    // Depth cannot exceed the number of nodes. Counting buckets preserves sibling model order
-    // without a comparator that repeatedly walks ancestors or adds a comparison-sort budget.
     charge_adapter_work(work, checked_adapter_mul(work, nodes.len(), 3)?)?;
     let mut groups_by_depth = vec![Vec::new(); nodes.len()];
     let mut leaves = Vec::new();
@@ -186,8 +177,6 @@ pub(crate) fn parent_first_order(
     Ok(order)
 }
 
-/// A painted group rectangle, expressed as center coordinates in the provider's absolute space.
-/// This is a projection only: provider node origins and routed edge points remain immutable.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GroupFrame {
     pub(crate) x: f64,
@@ -245,14 +234,6 @@ fn include_bounds(bounds: &mut Option<Bounds>, addition: Bounds) {
     }
 }
 
-/// Mermaid's evenGroupFrames pass, after provider positions and before edge/shape projection.
-/// `title_width` includes the painted title's total horizontal padding, or zero for an untitled
-/// frame (for example State noteGroup). Its result must agree with the provider's title minimum.
-///
-/// Provider routes have already been flattened to absolute coordinates. Keep them untouched and
-/// return only drawn rectangles so a shifted frame never changes an edge owner's routing origin.
-/// Internal lane bounds accumulate at the lowest strict common ancestor and propagate bottom-up;
-/// this avoids rescanning every edge or materializing every descendant set for every container.
 pub(crate) fn drawing_group_frames<'a>(
     graph: &'a elk::Graph,
     provider: &elk::LayoutResult,
@@ -320,8 +301,6 @@ pub(crate) fn drawing_group_frames<'a>(
             include_bounds(&mut terminals[target], Bounds::point(point));
         }
         let mut owner = hierarchy.common_ancestor_index(&edge.source, &edge.target, work)?;
-        // A group is not its own descendant. Full lanes enter its frame only when both
-        // endpoints are strictly inside; a group endpoint contributes only its terminal above.
         if owner == Some(source) || owner == Some(target) {
             owner = owner.and_then(|owner| hierarchy.parent_index(owner));
         }
@@ -337,7 +316,6 @@ pub(crate) fn drawing_group_frames<'a>(
     let mut frames: HashMap<&str, GroupFrame> = HashMap::new();
     for &node in hierarchy.parent_first_indices().iter().rev() {
         charge_adapter_work(work, checked_adapter_add(work, children[node].len(), 1)?)?;
-        // Propagate provider lane extents, never a drawing frame's shifted origin.
         if let Some(parent) = hierarchy.parent_index(node)
             && let Some(lane) = internal_lanes[node]
         {
@@ -360,7 +338,6 @@ pub(crate) fn drawing_group_frames<'a>(
                 include_bounds(&mut bounds, Bounds::frame(frame));
             }
         }
-        // Empty groups retain the exact provider rectangle, including their label geometry.
         let Some(mut bounds) = bounds else {
             continue;
         };

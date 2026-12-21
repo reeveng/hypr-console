@@ -84,14 +84,16 @@ impl<'a> SequenceControlPaint<'a> {
                 .work_meter()
                 .charge(effect.stages().len().saturating_mul(3))?;
 
-            if let Some(shadow) = effect.materialize_user_space(
+            let materialize_user_space = effect.materialize_user_space(
                 &self.options.theme_resource_policy(),
                 bounds.min_x,
                 bounds.min_y,
                 bounds.max_x,
                 bounds.max_y,
                 crate::diagram_theme::EffectOutsets::default(),
-            )? {
+            )?;
+
+            if let Some(shadow) = materialize_user_space {
                 let region = shadow.region();
                 let [x, y, w, h] = region.as_array().map(f64::from);
                 bounds = Bounds {

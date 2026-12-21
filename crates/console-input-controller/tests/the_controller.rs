@@ -7,6 +7,7 @@
 //! here is a statement about the profile as much as about the daemon.
 
 mod harness;
+mod workspace;
 
 use console_core_geometry::Point;
 use std::collections::BTreeMap;

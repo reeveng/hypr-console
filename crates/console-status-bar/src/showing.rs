@@ -59,14 +59,17 @@
 //! measured and this places against it. That is what lets the whole arrangement
 //! -- where each slab lands, what a thumb hits, whether lighting one moves the
 //! rest -- be asserted with no screen anywhere near it.
+//!
+//! The highlight is inset on every side. The input target occupies the full
+//! slot and ends where the next control's slot begins.
 
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, find_color};
 use console_core_fonts::{EM, Font, ICONS, TextStyle};
-use console_core_geometry::{Point, Size};
+use console_core_geometry::{Bounds, Containment, Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_shapes::{Covers, Edge, Panel, Round, Shape, Text, Weight, hover_indicator};
+use console_core_shapes::{Edge, Panel, Round, Shape, Text, Weight, hover_indicator};
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -304,6 +307,7 @@ pub struct Bar {
 pub struct HitRegion {
   pub action: BarAction,
   pub panel: Panel,
+  target: Bounds<i32>,
 }
 
 impl HitRegion {
@@ -1134,7 +1138,21 @@ fn draw_slot(
   }
 
   match measured.slot.action {
-    Some(action) => touching.push(HitRegion { action, panel }),
+    Some(action) => {
+      let Ok(bounds) = panel.bounds();
+      let Ok(margin) = fitted::<u32, i32>(fitting.margin);
+      let target = Bounds {
+        x0: bounds.x0.saturating_sub(margin),
+        y0: bounds.y0.saturating_sub(margin),
+        x1: bounds.x1.saturating_add(margin),
+        y1: bounds.y1.saturating_add(margin),
+      };
+      touching.push(HitRegion {
+        action,
+        panel,
+        target,
+      });
+    }
     None => {}
   }
 
@@ -1235,7 +1253,7 @@ impl Rendered {
       self
         .touching
         .iter()
-        .find(|hit| hit.panel.covers(point) == Ok(Covers::Yes))
+        .find(|hit| hit.target.contains(point) == Ok(Containment::Inside))
     }))
   }
 
@@ -1888,6 +1906,47 @@ mod tests {
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
     assert_eq!(selected.pressed(Keysym::Right, &actions), Ok(None));
     assert_eq!(selected.pressed(Keysym::Return, &actions), Ok(found));
+
+    Ok(())
+  }
+
+  #[test]
+  fn every_reachable_point_in_a_settings_slot_opens_its_own_tab() -> Result<(), Box<dyn Error>> {
+    let tabs = [
+      SettingsTab::Sound,
+      SettingsTab::Bluetooth,
+      SettingsTab::Wifi,
+      SettingsTab::Battery,
+    ];
+    let slots = tabs.map(|tab| {
+      let Ok(slot) = icon("x", Some(BarAction::Settings(tab)));
+      slot
+    });
+    let Ok(bar) = bar(vec![], vec![], slots.to_vec());
+    let wearing = sample_palette()?;
+    let Ok(edge) = fitted::<u32, i32>(console_onscreen::CONTROL_CENTER_EDGE);
+
+    for thickness in Thickness::EVERY {
+      let Ok(fitting) = Fitting::for_thickness(thickness);
+      let Ok(margin) = fitted::<u32, i32>(fitting.margin);
+      let Ok(depth) = fitted::<u32, i32>(fitting.deep);
+      let Ok(drawn) = draw_along(&bar, &wearing, 1000, Placement::Top, fitting);
+      assert!(
+        edge <= margin,
+        "Control Center intercepts the painted button"
+      );
+      assert_eq!(drawn.touching.len(), tabs.len());
+
+      for (hit, tab) in drawn.touching.iter().zip(tabs) {
+        let Ok(bounds) = hit.panel.bounds();
+
+        for x in bounds.x0.saturating_sub(margin)..bounds.x1.saturating_add(margin) {
+          for y in edge..depth {
+            assert_eq!(drawn.on(Point { x, y }), Ok(Some(BarAction::Settings(tab))));
+          }
+        }
+      }
+    }
 
     Ok(())
   }

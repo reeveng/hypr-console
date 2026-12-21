@@ -18,12 +18,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Parser used by a custom semantic JSON registry overlay.
-///
-/// Implementations must call [`OperationControl::checkpoint`] inside potentially long-running loops.
-/// The outer [`OperationControlResult`] reports cooperative cancellation; the inner [`Result`]
-/// reports Mermaid detection or parse failures. Non-cancellable `MermaidEngine` snapshot and model APIs
-/// surface an unexpected outer cancellation as [`crate::Error::OperationCancelled`].
 #[cfg(feature = "compat-json")]
 pub type DiagramSemanticParser = fn(
     code: &str,
@@ -31,7 +25,6 @@ pub type DiagramSemanticParser = fn(
     control: &OperationControl,
 ) -> OperationControlResult<Result<Value>>;
 
-/// Parser used by the pinned built-in semantic JSON path.
 #[cfg(feature = "compat-json")]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BuiltInDiagramSemanticParser {
@@ -79,7 +72,6 @@ impl BuiltInDiagramSemanticParser {
     }
 }
 
-/// Parser used by the built-in typed render-model path for one Mermaid diagram family.
 pub(crate) type BuiltInRenderSemanticParser =
     fn(
         code: &str,
@@ -87,17 +79,12 @@ pub(crate) type BuiltInRenderSemanticParser =
         control: &OperationControl,
     ) -> OperationControlResult<Result<RenderSemanticParseOutput>>;
 
-/// Parser used by a custom render-model registry overlay.
-///
-/// Custom adapters intentionally return only a named JSON model. Built-in typed variants are
-/// reserved for the pinned family catalog and cannot be manufactured through this interface.
 pub type CustomJsonRenderParser = fn(
     code: &str,
     meta: &SourcePresentationMetadata,
     control: &OperationControl,
 ) -> OperationControlResult<Result<CustomJsonRenderModel>>;
 
-/// Ownership of a parser resolved from a built-in registry plus its custom overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(all(feature = "compat-json", feature = "editor-facts"))]
 pub(crate) enum RegistryOwner {
@@ -122,7 +109,6 @@ impl ResolvedSemanticParser {
     }
 }
 
-/// Registry for semantic JSON parsers keyed by Mermaid diagram type id.
 #[derive(Debug, Clone)]
 #[cfg(feature = "compat-json")]
 pub struct DiagramRegistry {
@@ -139,7 +125,6 @@ impl Default for DiagramRegistry {
 
 #[cfg(feature = "compat-json")]
 impl DiagramRegistry {
-    /// Creates an empty registry.
     pub fn new() -> Self {
         Self {
             builtins: Arc::new(HashMap::new()),
@@ -147,11 +132,6 @@ impl DiagramRegistry {
         }
     }
 
-    /// Registers or replaces the parser for a Mermaid diagram type id.
-    ///
-    /// The parser participates in the owning operation's cancellation lifecycle. It must preserve
-    /// the outer-cancellation/inner-parse-error distinction documented by
-    /// [`DiagramSemanticParser`].
     pub fn insert(&mut self, diagram_type: &'static str, parser: DiagramSemanticParser) {
         Arc::make_mut(&mut self.overlays).insert(diagram_type, parser);
     }
@@ -166,7 +146,6 @@ impl DiagramRegistry {
             .map(ResolvedSemanticParser::BuiltIn)
     }
 
-    /// Builds the semantic parser registry for the repository's pinned Mermaid baseline.
     pub fn pinned_mermaid_baseline() -> Self {
         let mut reg = Self::new();
         for fact in crate::family::semantic_parser_facts() {
@@ -189,13 +168,10 @@ impl DiagramRegistry {
     }
 }
 
-/// Parsed diagram metadata plus the Mermaid-compatible semantic JSON model.
 #[derive(Debug, Clone)]
 #[cfg(feature = "compat-json")]
 pub struct ParsedDiagram {
-    /// Diagram type and effective configuration extracted during preprocessing.
     pub meta: PresentationMetadata,
-    /// Semantic JSON model matching Mermaid's parser/database output shape where possible.
     pub model: ManagedSemanticJson,
 }
 
@@ -203,26 +179,21 @@ pub struct ParsedDiagram {
 #[cfg(feature = "editor-facts")]
 pub use crate::editor::ParsedEditorFacts;
 
-/// Semantic result retained by one editor-facing diagram parse operation.
 #[derive(Debug)]
 #[cfg(feature = "compat-json")]
 #[cfg(feature = "editor-facts")]
 pub enum DiagramParseOutcome {
     Parsed {
-        /// Mermaid-compatible semantic JSON retained for existing projections.
         model: ManagedSemanticJson,
-        /// Parser-owned warning facts after preprocessing spans have been remapped once.
         warning_facts: Vec<DiagramWarningFact>,
     },
     Failed(Error),
-    /// Family construction panicked after preprocessing produced valid metadata.
     Panicked(String),
 }
 
 #[cfg(feature = "compat-json")]
 #[cfg(feature = "editor-facts")]
 impl DiagramParseOutcome {
-    /// Returns the semantic model when family construction succeeded.
     pub fn parsed_model(&self) -> Option<&ManagedSemanticJson> {
         match self {
             Self::Parsed { model, .. } => Some(model),
@@ -231,11 +202,6 @@ impl DiagramParseOutcome {
     }
 }
 
-/// One preprocessing, detection, and family-construction operation for editor consumers.
-///
-/// Metadata, semantic output or its original error, typed warnings, and recovery facts are
-/// retained together so downstream analysis cannot reconstruct parser state from compatibility
-/// JSON or by parsing the source again.
 #[derive(Debug)]
 #[cfg(feature = "compat-json")]
 #[cfg(feature = "editor-facts")]
@@ -266,12 +232,10 @@ impl DiagramParseSnapshot {
         }
     }
 
-    /// Consumes the closed snapshot into its three operation-owned projections.
     pub fn into_parts(self) -> (PresentationMetadata, DiagramParseOutcome, ParsedEditorFacts) {
         (self.meta, self.outcome, self.editor_facts)
     }
 
-    /// Consumes the snapshot while retaining source-configuration evidence from preprocessing.
     pub fn into_parts_with_source_config(
         self,
     ) -> (
@@ -288,34 +252,26 @@ impl DiagramParseSnapshot {
         )
     }
 
-    /// Returns metadata produced by this preprocessing and detection operation.
     pub fn metadata(&self) -> &PresentationMetadata {
         &self.meta
     }
 
-    /// Returns the semantic success or original family-construction error.
     pub fn outcome(&self) -> &DiagramParseOutcome {
         &self.outcome
     }
 
-    /// Returns parser-backed editor facts retained by this operation.
     pub fn editor_facts(&self) -> &ParsedEditorFacts {
         &self.editor_facts
     }
 
-    /// Source-backed frontmatter and directive evidence from the outer preprocessing pass.
     pub fn source_config(&self) -> &SourceConfigEvidence {
         &self.source_config
     }
 
-    /// Whether editor preprocessing recovered an unterminated directive line.
     pub const fn recovered_incomplete_directive(&self) -> bool {
         self.recovered_incomplete_directive
     }
 }
-
-/// Non-cancellation result of one editor snapshot capture operation.
-
 
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
@@ -327,9 +283,6 @@ pub enum DiagramSnapshotCapture {
         error: Error,
         source_config: SourceConfigEvidence,
     },
-    /// Detection or metadata finalization panicked after preprocessing evidence was captured.
-    ///
-    /// No diagram metadata is attached because automatic detection did not complete.
     Panicked {
         panic: CapturedPanic,
         source_config: SourceConfigEvidence,
@@ -491,7 +444,6 @@ impl RenderSemanticParseOutput {
     }
 }
 
-/// Applies Mermaid common DB sanitization to family-owned typed fields.
 pub(crate) fn sanitize_common_db_fields(model: &mut RenderSemanticModel, config: &MermaidConfig) {
     #[allow(
         unreachable_patterns,
@@ -688,7 +640,6 @@ fn remap_json_warning_fact_spans(
     );
 }
 
-/// Registry for typed render-model parsers keyed by Mermaid diagram type id.
 #[derive(Debug, Clone)]
 pub struct RenderDiagramRegistry {
     builtins: Arc<HashMap<&'static str, BuiltInRenderSemanticParser>>,
@@ -708,7 +659,6 @@ impl Default for RenderDiagramRegistry {
 }
 
 impl RenderDiagramRegistry {
-    /// Creates an empty registry.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -717,12 +667,10 @@ impl RenderDiagramRegistry {
         }
     }
 
-    /// Registers or replaces a custom JSON render-model parser for a diagram type id.
     pub fn insert(&mut self, diagram_type: &'static str, parser: CustomJsonRenderParser) {
         Arc::make_mut(&mut self.overlays).insert(diagram_type, parser);
     }
 
-    /// Returns whether a built-in or custom render-model parser is registered for the id.
     #[must_use]
     pub fn contains(&self, diagram_type: &str) -> bool {
         self.resolve(diagram_type).is_some()
@@ -753,7 +701,6 @@ impl RenderDiagramRegistry {
                 .is_some()
     }
 
-    /// Builds the typed render parser registry for the repository's pinned Mermaid baseline.
     #[must_use]
     pub fn pinned_mermaid_baseline() -> Self {
         let mut reg = Self::new();
@@ -778,10 +725,6 @@ impl RenderDiagramRegistry {
     }
 }
 
-/// A successful source operation with its checked immutable presentation data.
-///
-/// Construction stays private to the source pipeline. A caller-authored `PresentationDiagram`
-/// describes data relationships; only this wrapper records successful source construction.
 #[derive(Debug, Clone)]
 pub struct ParsedDiagramRender {
 
@@ -806,37 +749,38 @@ impl ParsedDiagramRender {
                 .effective_config
                 .frozen_parts()
                 .with_family_paint_inputs(None);
-            meta.effective_config = match merman_model::presentation::PresentationConfig::try_from_frozen_parts_controlled(
+            let from_frozen_parts_controlled = merman_model::presentation::PresentationConfig::try_from_frozen_parts_controlled(
                 parts,
                 &crate::config::presentation::source_config_construction_policy(),
                 control,
-            )? {
+            )?;
+            meta.effective_config = match from_frozen_parts_controlled {
                 Ok(config) => config,
                 Err(error) => return Ok(Err(crate::Error::diagram_parse_fallback(&meta.diagram_type, error.to_string()))),
             };
         }
 
         let diagram_type = meta.diagram_type.clone();
-        Ok(PresentationDiagram::try_from_frozen(
+        let from_frozen = PresentationDiagram::try_from_frozen(
             meta,
             model,
             context,
             &crate::config::presentation::source_config_construction_policy(),
             control,
-        )?
+        )?;
+
+        Ok(from_frozen
         .map(|presentation| Self {
             presentation: Box::new(presentation),
         })
         .map_err(|error| crate::Error::diagram_parse_fallback(diagram_type, error.to_string())))
     }
 
-    /// Borrows the complete immutable input accepted by output consumers.
     #[must_use]
     pub fn presentation(&self) -> &PresentationDiagram {
         &self.presentation
     }
 
-    /// Consumes the source guarantee and retains all presentation data and context.
     #[must_use]
     pub fn into_presentation(self) -> PresentationDiagram {
         *self.presentation
@@ -857,7 +801,6 @@ impl ParsedDiagramRender {
         self.presentation.family_id()
     }
 
-    /// Extracts metadata and model, deliberately omitting output context.
     #[must_use]
     pub fn into_parts(self) -> (PresentationMetadata, RenderSemanticModel) {
         let (metadata, model, _) = (*self.presentation).into_parts();
@@ -908,7 +851,6 @@ impl ParsedDiagramRender {
     }
 }
 
-/// Parses with a registry entry while preserving the caller-owned parse control.
 #[cfg(feature = "compat-json")]
 pub(crate) fn parse_or_unsupported_controlled(
     registry: &DiagramRegistry,

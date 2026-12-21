@@ -11,10 +11,6 @@ use super::resolved::ThemeTypographyProperty;
 use super::semantic::{OrdinalSelector, ThemeRule, ThemeTarget, ThemeVariant};
 use super::typography::{Specified, TextStyle};
 
-/// Static owner of one family-local theme mechanism.
-///
-/// This classification routes work. It never claims that a concrete document applied a
-/// mechanism; only the selected family consumer can produce runtime evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FamilyThemeDisposition {
     TypedAdapter,
@@ -529,10 +525,6 @@ fn classify_ordinal_palette(
     }
 }
 
-/// Projects the private route domain into the coarse facts used by public support discovery.
-///
-/// This deliberately returns only aggregate disposition presence. Selectors, paint classes, route
-/// identities, and writer evidence remain private implementation details.
 #[must_use]
 pub(super) fn summarize_theme_support(
     family: DiagramFamilyId,
@@ -575,10 +567,6 @@ pub(super) fn summarize_theme_support(
     summary
 }
 
-/// Projects the family-wide base typography classifier into public V1 discovery facts.
-///
-/// The property match is only a contract-to-renderer vocabulary translation. Route ownership
-/// remains exclusively defined by `classify_base_typography`.
 #[must_use]
 pub(super) fn summarize_base_typography_support(
     family: DiagramFamilyId,
@@ -856,7 +844,6 @@ fn classify_font_size(family: DiagramFamilyId) -> FamilyThemeDisposition {
     FamilyThemeDisposition::Unsupported
 }
 
-/// State's possible terminal consumers, before source ownership and value-dependent admission.
 #[must_use]
 fn classify_state_rule_facet(
     target: ThemeTarget,

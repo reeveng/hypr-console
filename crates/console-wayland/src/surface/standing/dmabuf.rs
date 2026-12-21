@@ -241,7 +241,7 @@ impl Surface {
       );
       layer
     });
-    let Ok(position) = layer.position(part.at);
+    let Ok(position) = layer.position(part.at, super::ChildPixels::New);
     let Ok(across) = console_core_number_conversion::fitted(part.size.width);
     let Ok(down) = console_core_number_conversion::fitted(part.size.height);
     layer.surface.attach(Some(&buffer), 0, 0);

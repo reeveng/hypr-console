@@ -55,7 +55,7 @@ fn main() -> ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<Capture: screen_capture::Service, Sharing: ScreenshotSharing>(
   arguments: &[OsString],
 ) -> impl Effect<(), io::Error, (Capture, Sharing)> {

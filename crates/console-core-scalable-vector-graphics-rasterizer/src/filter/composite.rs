@@ -33,7 +33,7 @@ pub(super) fn arithmetic(
 
   (size == alternate && size == output)
     .then_some(())
-    .ok_or_else(|| Error::InvalidRegion)?;
+    .ok_or(Error::InvalidRegion)?;
 
   for ((&[left_r, left_g, left_b, left_a], &[right_r, right_g, right_b, right_a]), pixel) in
     first.data.iter().zip(second.data).zip(destination.data)

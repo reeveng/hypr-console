@@ -9,7 +9,7 @@ pub use console_operating_system_linux::events::place::SOCKET;
 
 use crate::Unserved;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<LocationService: Locations>() -> impl Effect<PathBuf, Unserved, LocationService> {
   |locations: &mut LocationService| {
     place::socket()

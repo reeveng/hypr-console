@@ -99,7 +99,7 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_rounded_rect(
             {
                 common.write_rectangle_radii(out, numeric_radius);
             } else if let Some(radius_2) = radius {
-                let radius_3 = radius_text(radius_2);
+                let ::core::result::Result::Ok(radius_3) = radius_text(radius_2);
                 let _ = write!(
                     out,
                     r#" rx="{}" ry="{}""#,
@@ -115,9 +115,8 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_rounded_rect(
     }
 }
 
-#[must_use]
-fn radius_text(radius: &serde_json::Value) -> String {
-    match radius {
+fn radius_text(radius: &serde_json::Value) -> ::core::result::Result<String, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(match radius {
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Number(number) => {
             fmt_display(match number.as_f64() {
@@ -126,7 +125,7 @@ fn radius_text(radius: &serde_json::Value) -> String {
             }).to_string()
         }
         _ => radius.to_string(),
-    }
+    })
 }
 
 #[must_use]
@@ -145,7 +144,7 @@ fn rounded_rect_path_data(RoundedRectPathDataArguments { width, height }: Rounde
         Some(text) => format!("{}{text}", fmt_display(coordinate)),
         None => fmt_display(coordinate + numeric_radius).to_string(),
     };
-    let radius_2 = radius_text(radius);
+    let ::core::result::Result::Ok(radius_2) = radius_text(radius);
     format!(
         "M {} {} H {} A {} {} 0 0 1 {} {} V {} A {} {} 0 0 1 {} {} H {} A {} {} 0 0 1 {} {} V {} A {} {} 0 0 1 {} {} Z",
         add_radius(x),

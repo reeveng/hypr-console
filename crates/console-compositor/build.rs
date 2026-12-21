@@ -97,10 +97,7 @@ fn build_with_local_sdk(compiler: OsString, output: &Path) -> io::Result<()> {
     },
   };
   let flags = match found.status.code() {
-    Some(0) => {
-      let flags = String::from_utf8(found.stdout).map_err(io::Error::other)?;
-      flags
-    }
+    Some(0) => String::from_utf8(found.stdout).map_err(io::Error::other)?,
     Some(_) | None => return omit_plugin(output),
   };
   let version = sdk(&["--atleast-version=0.57", "hyprland"])?;

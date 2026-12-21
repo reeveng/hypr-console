@@ -9,7 +9,9 @@ use console_application_downloads::standing::{
 };
 use console_application_downloads::store::Kind;
 use console_core_never::Never;
-use console_core_state_machine::{interleavings, run, run_from};
+use console_core_state_machine::{
+  EffectDependencies, Observation, Service, interleavings, run, run_from, verify,
+};
 use console_program_contract::{Effect, Event};
 
 fn typed(tab: u32, word: &str) -> Result<Event<DownloadsEvent>, Never> {
@@ -34,6 +36,137 @@ fn landed(tab: u32, id: SearchId, asked: &str) -> Result<Event<DownloadsEvent>, 
   }))
 }
 
+#[derive(Debug)]
+enum Violation {
+  UnexpectedRequest,
+  UnexpectedEffects,
+  WrongServices,
+  ReusedIdentity,
+  MissingSearch,
+  StaleChange,
+  WrongResult,
+}
+
+fn search_contract(turn: Observation<'_, Downloads>) -> Result<(), Violation> {
+  let (before, event, after, effects) = match turn {
+    Observation::Initialized { effects, .. } => {
+      return effects
+        .is_empty()
+        .then_some(())
+        .ok_or(Violation::UnexpectedEffects);
+    }
+    Observation::Handled {
+      before,
+      request,
+      after,
+      effects,
+    } => (before, request, after, effects),
+  };
+  let expected = match event {
+    Event::Custom(DownloadsEvent::Landed { tab, id, result }) => {
+      let Ok(prior) = before.at(*tab);
+      let Ok(current) = after.at(*tab);
+
+      match prior.asking.filter(|pending| pending.id == *id) {
+        Some(query) => {
+          current
+            .asking
+            .is_none()
+            .then_some(())
+            .ok_or(Violation::WrongResult)?;
+          let stored = current.result.ok_or(Violation::WrongResult)?;
+          (stored.asked == query.word)
+            .then_some(())
+            .ok_or(Violation::WrongResult)?;
+
+          completion(result, stored)?
+        }
+        None => {
+          (before == after)
+            .then_some(())
+            .ok_or(Violation::StaleChange)?;
+          Vec::new()
+        }
+      }
+    }
+    Event::Custom(DownloadsEvent::LookFor { tab, kind }) => {
+      let Ok(prior) = before.at(*tab);
+      let Ok(current) = after.at(*tab);
+      let query = current.asking.ok_or(Violation::MissingSearch)?;
+      let mut launches = vec![Effect::Custom(DownloadsEffect::Refresh)];
+
+      match prior.asking {
+        Some(previous) => {
+          (previous.id != query.id)
+            .then_some(())
+            .ok_or(Violation::ReusedIdentity)?;
+          launches.push(Effect::Custom(DownloadsEffect::Cancel {
+            tab: *tab,
+            id: previous.id,
+          }));
+        }
+        None => {}
+      }
+
+      let launch = DownloadsEffect::Search {
+        tab: *tab,
+        kind: *kind,
+        query,
+      };
+      let Ok(services) = launch.services();
+      (services == [Service::Process, Service::Panels])
+        .then_some(())
+        .ok_or(Violation::WrongServices)?;
+      launches.push(Effect::Custom(launch));
+      launches
+    }
+    Event::Custom(DownloadsEvent::Typed { .. }) => {
+      vec![Effect::Custom(DownloadsEffect::Replace(0))]
+    }
+    Event::Custom(
+      DownloadsEvent::Offered { .. } | DownloadsEvent::Chose { .. } | DownloadsEvent::Back { .. },
+    )
+    | Event::Opened
+    | Event::Modified(_)
+    | Event::Tick(_, _)
+    | Event::Replied(_)
+    | Event::Written(_)
+    | Event::Chosen(_)
+    | Event::Stopping => return Err(Violation::UnexpectedRequest),
+  };
+
+  (effects == expected)
+    .then_some(())
+    .ok_or(Violation::UnexpectedEffects)
+}
+
+fn completion(
+  result: &Result<Looked, SearchFailure>,
+  stored: Looked,
+) -> Result<Vec<Effect<DownloadsEffect>>, Violation> {
+  let refresh = Effect::Custom(DownloadsEffect::Refresh);
+
+  match result {
+    Ok(looked) => {
+      (&stored == looked)
+        .then_some(())
+        .ok_or(Violation::WrongResult)?;
+      let retained = DownloadsEffect::Retain(looked.clone());
+      let Ok(services) = retained.services();
+      (services == [Service::FileSystem])
+        .then_some(())
+        .ok_or(Violation::WrongServices)?;
+      Ok(vec![Effect::Custom(retained), refresh])
+    }
+    Err(fault) => {
+      (stored.fault == fault.to_string())
+        .then_some(())
+        .ok_or(Violation::WrongResult)?;
+      Ok(vec![refresh])
+    }
+  }
+}
+
 #[test]
 fn independent_tabs_keep_their_results_under_every_delivery_order() -> Result<(), Box<dyn Error>>
 {
@@ -50,9 +183,10 @@ fn independent_tabs_keep_their_results_under_every_delivery_order() -> Result<()
   assert_eq!(schedules.len(), 20);
 
   for requests in schedules {
-    let trace = run::<Downloads>(&(), &requests)?;
-    let song = trace.state.at(0)?;
-    let film = trace.state.at(1)?;
+    let state = verify::<Downloads, _>(&(), &requests, search_contract)
+      .map_err(|fault| format!("{fault:?} during {requests:?}"))?;
+    let song = state.at(0)?;
+    let film = state.at(1)?;
 
     assert_eq!(song.asking, None, "{requests:?}");
     assert_eq!(film.asking, None, "{requests:?}");
@@ -64,6 +198,35 @@ fn independent_tabs_keep_their_results_under_every_delivery_order() -> Result<()
       film.result.as_ref().map(|result| result.asked.as_str()),
       Some("a film")
     );
+  }
+
+  Ok(())
+}
+
+#[test]
+fn stale_duplicate_and_failed_completions_cannot_write_the_cache() -> Result<(), Box<dyn Error>> {
+  let start = search(0, Kind::Sound)?;
+  let old = landed(0, SearchId(1), "song")?;
+  let current = landed(0, SearchId(2), "song")?;
+  let failed = Event::Custom(DownloadsEvent::Landed {
+    tab: 0,
+    id: SearchId(2),
+    result: Err(SearchFailure::InvalidReply),
+  });
+  let stale = [old.clone(), old];
+  let input = typed(0, "song")?;
+
+  for replies in [[current.clone(), failed.clone()], [failed, current]] {
+    let schedules = interleavings(&[&stale, &replies], 6)?;
+
+    for delivery in schedules {
+      let mut requests = vec![input.clone(), start.clone(), start.clone()];
+      requests.extend(delivery);
+      let state = verify::<Downloads, _>(&(), &requests, search_contract)
+        .map_err(|fault| format!("{fault:?} during {requests:?}"))?;
+      let tab = state.at(0)?;
+      assert_eq!(tab.asking, None);
+    }
   }
 
   Ok(())
@@ -83,7 +246,7 @@ fn a_stale_attempt_cannot_complete_or_replace_a_repeated_search() -> Result<(), 
     id: SearchId(1)
   })));
 
-  let late = run_from::<Downloads>(started.state, &[stale.clone()])?;
+  let late = run_from::<Downloads>(started.state, std::slice::from_ref(&stale))?;
   let tab = late.state.at(0)?;
   assert_eq!(tab.asking.map(|query| query.id), Some(SearchId(2)));
   assert_eq!(tab.result, None);

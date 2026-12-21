@@ -144,26 +144,48 @@ impl Position {
 
     match self.skipped.cmp(&underflow_bits) {
       Ordering::Less => {
-        for (channel, spectrum) in granule.channels.iter().zip(samples.iter_mut()).take(channels) {
+        for (channel, spectrum) in granule
+          .channels
+          .iter()
+          .zip(samples.iter_mut())
+          .take(channels)
+        {
           let Ok(()) = requantize::zero(spectrum);
-          self.skipped = self.skipped.saturating_add(u32::from(channel.part2_3_length));
+          self.skipped = self
+            .skipped
+            .saturating_add(u32::from(channel.part2_3_length));
         }
 
         self.begin = self.skipped.saturating_sub(underflow_bits);
       }
       Ordering::Equal | Ordering::Greater => {
         let Ok(intensity) = intensity_coded(header);
-        let lanes = granule.channels.iter_mut().zip(samples.iter_mut())
-          .zip(self.shared).zip(self.previous).zip([Switch::Off, intensity]);
+        let lanes = granule
+          .channels
+          .iter_mut()
+          .zip(samples.iter_mut())
+          .zip(self.shared)
+          .zip(self.previous)
+          .zip([Switch::Off, intensity]);
 
-        for ((((channel, spectrum), shared), previous), channel_intensity) in lanes.take(channels) {
-          let lane = Lane { channel, spectrum, shared, previous, intensity: channel_intensity };
+        for ((((channel, spectrum), shared), previous), channel_intensity) in lanes.take(channels)
+        {
+          let lane = Lane {
+            channel,
+            spectrum,
+            shared,
+            previous,
+            intensity: channel_intensity,
+          };
           read_channel(sources, header, &mut self.begin, lane)?;
         }
       }
     }
 
-    self.previous = granule.channels.each_ref().map(|channel| Some(channel.scalefacs));
+    self.previous = granule
+      .channels
+      .each_ref()
+      .map(|channel| Some(channel.scalefacs));
 
     Ok(())
   }

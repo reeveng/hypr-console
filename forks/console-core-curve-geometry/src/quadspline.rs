@@ -1,33 +1,30 @@
-// Copyright 2021 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Quadratic Bézier splines.
+//!
+//! Copyright 2021 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 use crate::Point;
 
 use crate::QuadBez;
 use alloc::vec::Vec;
 
-/// A quadratic Bézier spline in [B-spline](https://en.wikipedia.org/wiki/B-spline) format.
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadSpline(Vec<Point>);
 
 impl QuadSpline {
-    /// Construct a new `QuadSpline` from an array of [`Point`]s.
     #[inline(always)]
+    #[must_use]
     pub fn new(points: Vec<Point>) -> Self {
         Self(points)
     }
 
-    /// Return the spline's control [`Point`]s.
     #[inline(always)]
+    #[must_use]
     pub fn points(&self) -> &[Point] {
         &self.0
     }
 
-    /// Return an iterator over the implied [`QuadBez`] sequence.
-    ///
-    /// The returned quads are guaranteed to be G1 continuous.
     #[inline(always)]
+    #[must_use]
     pub fn to_quads(&self) -> impl Iterator<Item = QuadBez> + '_ {
         ToQuadBez {
             idx: 0,
@@ -45,17 +42,22 @@ impl Iterator for ToQuadBez<'_> {
     type Item = QuadBez;
 
     fn next(&mut self) -> Option<Self::Item> {
+        let checked_value = self.points.get(self.idx..=self.idx.wrapping_add(2))?;
         let [mut p0, p1, mut p2]: [Point; 3] =
-            self.points.get(self.idx..=self.idx + 2)?.try_into().ok()?;
+            match checked_value.try_into() { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_wrong_slice_length) => ::core::option::Option::None }?;
 
-        if self.idx != 0 {
-            p0 = p0.midpoint(p1);
+        match self.idx {
+            0 => {},
+            _ => {
+                p0 = p0.midpoint(p1);
+            },
         }
-        if self.idx + 2 < self.points.len() - 1 {
+
+        if self.idx.wrapping_add(2) < self.points.len().wrapping_sub(1) {
             p2 = p1.midpoint(p2);
         }
 
-        self.idx += 1;
+        match (1, &mut self.idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         Some(QuadBez { p0, p1, p2 })
     }

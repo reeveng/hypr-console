@@ -317,7 +317,9 @@ fn construct_packet_semantic_source_controlled(
                     push_langium_common_editor_fact(facts, &parsed.fact, "packet");
                 }
                 common.push(parsed.fact);
-                offset += parsed.consumed;
+
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -719,8 +721,8 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
         return None;
     }
 
-    let leading = stripped.len() - trimmed.len();
-    let base = line_start + leading;
+    let leading = stripped.len().wrapping_sub(trimmed.len());
+    let base = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(leading)).0;
     let bytes = trimmed.as_bytes();
     let mut idx = 0usize;
 
@@ -728,13 +730,13 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
         idx = 1;
 
         while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
-            idx += 1;
+            idx = idx.wrapping_add(1);
         }
 
         let digits_start = idx;
 
         while match <[_]>::get(&*bytes, idx) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-            idx += 1;
+            idx = idx.wrapping_add(1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(idx), &::core::convert::identity(digits_start)); _explicit_ordering } {
@@ -745,13 +747,13 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
         }
 
         let bits = parse_packet_integer(&trimmed[digits_start..idx])?;
-        let bits_span = SourceSpan::new(base + digits_start, base + idx);
+        let bits_span = SourceSpan::new((::core::num::Wrapping(base) + ::core::num::Wrapping(digits_start)).0, (::core::num::Wrapping(base) + ::core::num::Wrapping(idx)).0);
         (None, None, Some(bits), bits_span)
     } else {
         let digits_start = idx;
 
         while match <[_]>::get(&*bytes, idx) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-            idx += 1;
+            idx = idx.wrapping_add(1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(idx), &::core::convert::identity(digits_start)); _explicit_ordering } {
@@ -762,23 +764,23 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
         }
 
         let start = parse_packet_integer(&trimmed[digits_start..idx])?;
-        let start_span = SourceSpan::new(base + digits_start, base + idx);
+        let start_span = SourceSpan::new((::core::num::Wrapping(base) + ::core::num::Wrapping(digits_start)).0, (::core::num::Wrapping(base) + ::core::num::Wrapping(idx)).0);
 
         while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
-            idx += 1;
+            idx = idx.wrapping_add(1);
         }
 
         if match <[_]>::get(&*bytes, idx) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
-            idx += 1;
+            idx = idx.wrapping_add(1);
 
             while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t') {
-                idx += 1;
+                idx = idx.wrapping_add(1);
             }
 
             let end_digits_start = idx;
 
             while match <[_]>::get(&*bytes, idx) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_digit(), ::core::option::Option::None => false } {
-                idx += 1;
+                idx = idx.wrapping_add(1);
             }
 
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(idx), &::core::convert::identity(end_digits_start)); _explicit_ordering } {
@@ -793,7 +795,7 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
                 Some(start),
                 Some(end),
                 None,
-                SourceSpan::new(start_span.start, base + idx),
+                SourceSpan::new(start_span.start, (::core::num::Wrapping(base) + ::core::num::Wrapping(idx)).0),
             )
         } else {
             (Some(start), None, None, start_span)
@@ -802,19 +804,19 @@ fn parse_packet_block_spanned(line: &str, line_start: usize) -> Option<PacketBlo
 
     let mut rest = &trimmed[idx..];
     let rest_trimmed = rest.trim_start();
-    let ws1 = rest.len() - rest_trimmed.len();
+    let ws1 = rest.len().wrapping_sub(rest_trimmed.len());
     rest = rest_trimmed;
 
     if !rest.starts_with(':') {
         return None;
     }
 
-    let after_colon_base = base + idx + ws1 + 1;
+    let after_colon_base = (::core::num::Wrapping(base) + ::core::num::Wrapping(idx)).0.wrapping_add(ws1).wrapping_add(1);
     rest = &rest[1..];
     let rest_trimmed = rest.trim_start();
-    let ws2 = rest.len() - rest_trimmed.len();
+    let ws2 = rest.len().wrapping_sub(rest_trimmed.len());
     rest = rest_trimmed;
-    let label_base = after_colon_base + ws2;
+    let label_base = after_colon_base.wrapping_add(ws2);
     let (_label, decoded_label, tail) = parse_quoted_string_spanned(rest, label_base)?;
 
     if !tail.trim().is_empty() {
@@ -909,7 +911,7 @@ fn packet_body_start_controlled(
             continue;
         }
 
-        let leading = visible.len() - trimmed.len();
+        let leading = visible.len().wrapping_sub(trimmed.len());
 
         let Some(header_len) = packet_header_token_len(trimmed) else {
             return Ok(Err(Error::diagram_parse_fallback(
@@ -918,7 +920,7 @@ fn packet_body_start_controlled(
             )));
         };
 
-        let body_start = offset + leading + header_len;
+        let body_start = offset.wrapping_add(leading).wrapping_add(header_len);
         return Ok(Ok(Some(PacketBodyStart {
             offset: body_start,
             header_line_end: next_offset,
@@ -936,7 +938,7 @@ fn physical_line(source: &str, offset: usize) -> (&str, usize) {
         let line = rest[..newline]
             .strip_suffix('\r')
             .unwrap_or(&rest[..newline]);
-        (line, offset + newline + 1)
+        (line, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(newline)).0, 1))
     } else {
         (rest, source.len())
     }

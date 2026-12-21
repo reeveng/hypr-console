@@ -285,7 +285,7 @@ pub fn meaning(key: Keysym, driving: Driving) -> Result<Meaning, Never> {
 
 fn sought(key: Keysym) -> Result<Meaning, Never> {
   Ok(match key {
-    Keysym::Escape => Meaning::Close,
+    Keysym::Escape => Meaning::Abandon,
     Keysym::KP_Enter | Keysym::Return => Meaning::Choose,
     Keysym::Down => Meaning::Step(1),
     Keysym::Up => Meaning::Step(-1),
@@ -300,7 +300,8 @@ fn sought(key: Keysym) -> Result<Meaning, Never> {
 
 fn driven(key: Keysym) -> Result<Meaning, Never> {
   Ok(match key {
-    Keysym::BackSpace | Keysym::Escape => Meaning::Close,
+    Keysym::Escape => Meaning::Abandon,
+    Keysym::BackSpace => Meaning::Close,
     Keysym::KP_Enter | Keysym::Return | Keysym::space => Meaning::Choose,
     Keysym::Down => Meaning::Step(1),
     Keysym::Up => Meaning::Step(-1),
@@ -313,6 +314,20 @@ fn driven(key: Keysym) -> Result<Meaning, Never> {
       Membership::Excluded => Meaning::None,
     },
   })
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -452,8 +467,11 @@ mod tests {
   }
 
   #[test]
-  fn b_closes_a_panel_by_either_of_the_two_names_it_arrives_under() {
-    assert_eq!(meaning(Keysym::Escape, Driving::Panel), Ok(Meaning::Close));
+  fn escape_cancels_and_backspace_keeps_its_panel_action() {
+    assert_eq!(
+      meaning(Keysym::Escape, Driving::Panel),
+      Ok(Meaning::Abandon)
+    );
     assert_eq!(
       meaning(Keysym::BackSpace, Driving::Panel),
       Ok(Meaning::Close)
@@ -543,7 +561,10 @@ mod tests {
       meaning(Keysym::Return, Driving::Search),
       Ok(Meaning::Choose)
     );
-    assert_eq!(meaning(Keysym::Escape, Driving::Search), Ok(Meaning::Close));
+    assert_eq!(
+      meaning(Keysym::Escape, Driving::Search),
+      Ok(Meaning::Abandon)
+    );
 
     for key in [
       Keysym::BackSpace,
@@ -626,19 +647,5 @@ mod tests {
   fn a_key_the_panel_has_no_use_for_belongs_to_whatever_else_is_listening() {
     assert_eq!(meaning(Keysym::a, Driving::Panel), Ok(Meaning::None));
     assert_eq!(meaning(Keysym::F1, Driving::Panel), Ok(Meaning::None));
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

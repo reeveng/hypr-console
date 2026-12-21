@@ -39,9 +39,9 @@ pub fn code_units(literal: &str) -> Result<Vec<u16>, serde_json::Error> {
                 _ => (u32::from(first & 0x07), 4),
             };
 
-            // serde_json validates escapes and supplies valid UTF-8 or WTF-8 here.
-            for byte in &bytes[index + 1..index + length] {
-                point = (point << 6) | u32::from(byte & 0x3f);
+
+            for byte in &bytes[::core::primitive::usize::wrapping_add(index, 1)..::core::primitive::usize::wrapping_add(index, length)] {
+                point = ::core::primitive::u32::wrapping_shl(point, 6_u32) | u32::from(byte & 0x3f);
             }
 
             match {
@@ -51,13 +51,13 @@ pub fn code_units(literal: &str) -> Result<Vec<u16>, serde_json::Error> {
                     units.push(point as u16);
                 },
                 ::core::option::Option::None => {
-                    point -= 0x10000;
-                    units.push(0xd800 | (point >> 10) as u16);
+                    point = ::core::primitive::u32::wrapping_sub(point, 0x10000);
+                    units.push(0xd800 | ::core::primitive::u32::wrapping_shr(point, 10_u32) as u16);
                     units.push(0xdc00 | (point & 0x3ff) as u16);
                 },
             }
 
-            index += length;
+            match (length, &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         units
@@ -77,7 +77,6 @@ pub fn canonical(literal: &str) -> Result<String, serde_json::Error> {
     Ok(output)
 }
 
-/// Reports whether one complete JSON string literal contains unpaired UTF-16 surrogates.
 pub fn has_unpaired_surrogates(literal: &str) -> Result<bool, serde_json::Error> {
     with_bytes(literal, |bytes| match &(std::str::from_utf8(bytes)) { ::core::result::Result::Ok(_) => false, ::core::result::Result::Err(_invalid_utf8) => true })
 }

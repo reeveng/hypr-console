@@ -12,7 +12,6 @@ struct BpmnOptions<'a> {
     annotation_right: bool,
 }
 
-/// Only declarations selected by the prepared typed lane may reach these extra terminals.
 #[derive(Default)]
 struct BpmnTerminalStyle<'a> {
     fill: Option<&'a str>,
@@ -130,10 +129,11 @@ pub(in crate::svg::parity::flowchart::render::node) fn render_bpmn(
                         common.node_id
                     ),
                 })?;
-            let id_scope = crate::svg::icon_registry::IconIdScopePrefix::from_parts(
+            let icon_id_scope_prefix = crate::svg::icon_registry::IconIdScopePrefix::from_parts(
                 &[scope.as_str()],
                 ctx.work_meter,
-            )?
+            )?;
+            let id_scope = icon_id_scope_prefix
             .scope_parts(&["-bpmn-", &index.to_string()], ctx.work_meter)?;
             crate::svg::icon_registry::bpmn_icon_svg(
                 ctx.icon_registry,
@@ -283,7 +283,7 @@ fn write_shape(
                 );
 
                 for (index, marker) in options.markers.iter().enumerate() {
-                    let svg = glyph(marker, step, index + 1)?;
+                    let svg = glyph(marker, step, index.wrapping_add(1))?;
                     let _ = write!(
                         out,
                         r#"<g transform="translate({}, 0)"><g>{svg}</g></g>"#,

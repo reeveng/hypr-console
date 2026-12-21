@@ -193,7 +193,7 @@ impl Article {
       width != self.width || family != self.font.family || text_size != self.font.height;
 
     match ReaderLayout::from(changed) {
-      ReaderLayout::Changed => {
+      ReaderLayout::Modified => {
         self.width = width;
         self.font.family = family.to_owned();
         self.font.height = text_size;
@@ -352,14 +352,14 @@ impl From<bool> for FontSetting {
 }
 
 enum ReaderLayout {
-  Changed,
+  Modified,
   Current,
 }
 
 impl From<bool> for ReaderLayout {
   fn from(value: bool) -> Self {
     match value {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Current,
     }
   }

@@ -54,13 +54,18 @@ impl Operation {
         #[cfg(feature = "svg")] theme: Option<DiagramTheme>,
     ) -> Result<Self, RenderError> {
         checkpoint(&control, OperationPhase::Admission)?;
-        if let Err(error) = resources.check_source_byte_count(source_bytes) {
-            return Err(terminate_input_resource_error(
-                &control,
-                OperationPhase::Admission,
-                error,
-            ));
+
+        match resources.check_source_byte_count(source_bytes) {
+            Err(error) => {
+                return Err(terminate_input_resource_error(
+                    &control,
+                    OperationPhase::Admission,
+                    error,
+                ));
+            },
+            ::core::result::Result::Ok(_) => {},
         }
+
         let context = runtime.begin_operation().map_err(RenderError::from)?;
         checkpoint(&control, OperationPhase::Admission)?;
         Ok(Self {
@@ -79,23 +84,27 @@ impl Operation {
         options: ParseOptions,
     ) -> Result<Option<SemanticArtifact>, RenderError> {
         checkpoint(&self.control, OperationPhase::Parse)?;
-        let parsed = parser
+        let map_err = parser
             .parse_diagram_with_options_controlled_in_context_sync(
                 source,
                 options,
                 &self.control,
                 &self.context,
             )
-            .map_err(RenderError::Cancelled)?
+            .map_err(RenderError::Cancelled)?;
+        let parsed = map_err
             .map_err(RenderError::from)?;
-        let Some(parsed) = parsed else {
-            return Ok(None);
+
+        let parsed_2 = match parsed {
+            Some(matched_parsed) => matched_parsed,
+            ::core::option::Option::None => return Ok(None),
         };
+
         self.admit_model(
-            merman_model::resources::model_complexity_from_semantic_model(&parsed.model),
+            merman_model::resources::model_complexity_from_semantic_model(&parsed_2.model),
         )?;
         Ok(Some(SemanticArtifact {
-            parsed: Box::new(parsed),
+            parsed: Box::new(parsed_2),
             operation: self.into_execution(),
         }))
     }
@@ -130,18 +139,22 @@ impl Operation {
         parse_options: ParseOptions,
     ) -> Result<Option<PresentationArtifact>, RenderError> {
         checkpoint(&self.control, OperationPhase::Parse)?;
-        let parsed = engine
+        let map_err = engine
             .parse_diagram_for_render_model_controlled_in_context_sync(
                 source,
                 parse_options,
                 &self.control,
                 &self.context,
             )
-            .map_err(RenderError::Cancelled)?
+            .map_err(RenderError::Cancelled)?;
+        let parsed = map_err
             .map_err(RenderError::from)?;
-        let Some(parsed) = parsed else {
-            return Ok(None);
+
+        let parsed = match parsed {
+            Some(matched_parsed) => matched_parsed,
+            ::core::option::Option::None => return Ok(None),
         };
+
         let complexity =
             merman_model::resources::model_complexity_from_presentation(parsed.presentation());
         self.admit_model(complexity)?;
@@ -162,17 +175,23 @@ impl Operation {
 
     fn admit_model(&self, complexity: ModelComplexity) -> Result<(), RenderError> {
         checkpoint(&self.control, OperationPhase::Semantic)?;
-        if let Err(error) = self.resources.check_model_complexity(complexity) {
-            checkpoint(&self.control, OperationPhase::Semantic)?;
-            return Err(terminate_input_resource_error(
-                &self.control,
-                OperationPhase::Semantic,
-                error,
-            ));
+
+        match self.resources.check_model_complexity(complexity) {
+            Err(error) => {
+                checkpoint(&self.control, OperationPhase::Semantic)?;
+                return Err(terminate_input_resource_error(
+                    &self.control,
+                    OperationPhase::Semantic,
+                    error,
+                ));
+            },
+            ::core::result::Result::Ok(_) => {},
         }
+
         checkpoint(&self.control, OperationPhase::Semantic)
     }
 
+    #[must_use]
     fn into_execution(self) -> OperationExecution {
         OperationExecution {
             control: self.control,
@@ -193,6 +212,7 @@ pub(crate) fn checkpoint(
         .map_err(operation_terminal_error)
 }
 
+#[must_use]
 fn terminate_input_resource_error(
     control: &OperationControl,
     phase: OperationPhase,
@@ -219,23 +239,26 @@ fn terminate_input_resource_error(
         ),
     };
     let terminal = control.terminate_resource_limit(operation_error.clone());
+
     if terminal == OperationLedgerError::ResourceLimitExceeded(operation_error) {
         return RenderError::ResourceLimitExceeded(projected);
     }
+
     operation_terminal_error(terminal)
 }
 
+#[must_use]
 pub(crate) fn operation_terminal_error(error: OperationLedgerError) -> RenderError {
     match error {
-        OperationLedgerError::Cancelled(error) => RenderError::Cancelled(error),
-        OperationLedgerError::ResourceLimitExceeded(error) => {
+        OperationLedgerError::Cancelled(error_2) => RenderError::Cancelled(error_2),
+        OperationLedgerError::ResourceLimitExceeded(error_3) => {
             RenderError::ResourceLimitExceeded(ResourceLimitExceeded {
-                id: error.id,
-                phase: error.resource_phase,
-                actual: error.consumed.saturating_add(error.requested),
-                maximum: error.limit,
+                id: error_3.id,
+                phase: error_3.resource_phase,
+                actual: error_3.consumed.saturating_add(error_3.requested),
+                maximum: error_3.limit,
                 cause: ResourceLimitCause::Ceiling,
-                provenance: Some(error.provenance),
+                provenance: Some(error_3.provenance),
             })
         }
         OperationLedgerError::ArithmeticOverflow {
@@ -256,11 +279,11 @@ pub(crate) fn operation_terminal_error(error: OperationLedgerError) -> RenderErr
     }
 }
 
+#[must_use]
 fn saturating_u64(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-/// Operation state that remains relevant after parsing has completed.
 #[derive(Debug)]
 pub(crate) struct OperationExecution {
     pub(crate) control: OperationControl,
@@ -270,9 +293,6 @@ pub(crate) struct OperationExecution {
     pub(crate) theme: Option<DiagramTheme>,
 }
 
-/// Canonical diagram meaning paired with the operation that admitted it.
-///
-/// This artifact has no presentation context, compatibility JSON, or graphical promotion API.
 #[derive(Debug)]
 pub struct SemanticArtifact {
     parsed: Box<ParsedSemanticDiagram>,
@@ -280,37 +300,43 @@ pub struct SemanticArtifact {
 }
 
 impl SemanticArtifact {
+    #[must_use]
     pub fn metadata(&self) -> &SemanticMetadata {
         &self.parsed.metadata
     }
 
+    #[must_use]
     pub fn model(&self) -> &SemanticDiagramModel {
         &self.parsed.model
     }
 
+    #[must_use]
     pub fn diagram_type(&self) -> &str {
         &self.metadata().diagram_type
     }
+
+    #[must_use]
     pub fn semantic_kind(&self) -> &'static str {
         merman_model::family::diagram_type_render_model_kind(self.diagram_type())
             .unwrap_or("unknown")
     }
+
+    #[must_use]
     pub fn family_id(&self) -> Option<merman_model::family::DiagramFamilyId> {
         merman_model::family::diagram_type_family_id(self.diagram_type())
     }
+
+    #[must_use]
     pub(crate) fn control(&self) -> &OperationControl {
         &self.operation.control
     }
+
     #[cfg(feature = "ascii")]
     pub(crate) fn into_parts(self) -> (ParsedSemanticDiagram, OperationExecution) {
         (*self.parsed, self.operation)
     }
 }
 
-/// A full Mermaid presentation artifact paired with its original operation.
-///
-/// This artifact retains the admitted theme/configuration and can be handed off to a reusable
-/// full source. It cannot be created by promoting an already parsed semantic artifact.
 #[derive(Debug)]
 #[cfg(feature = "presentation")]
 pub struct PresentationArtifact {
@@ -326,40 +352,42 @@ struct PresentationArtifactState {
 
 #[cfg(feature = "presentation")]
 impl PresentationArtifact {
-    /// Returns metadata captured by the controlled parse operation.
+    #[must_use]
     pub fn metadata(&self) -> &PresentationMetadata {
         self.state.prepared.metadata()
     }
 
-    /// Returns the stable family/model kind selected by the semantic parser.
+    #[must_use]
     pub fn semantic_kind(&self) -> &'static str {
         self.state.prepared.semantic_kind()
     }
 
-    /// Returns the typed Mermaid diagram id selected during preprocessing.
+    #[must_use]
     pub fn diagram_type(&self) -> &str {
         &self.metadata().diagram_type
     }
 
-    /// Returns the catalog-owned family selected after detection defaults and configuration
-    /// effects were applied for this canonical operation.
+    #[must_use]
     pub fn family_id(&self) -> Option<merman_model::family::DiagramFamilyId> {
         self.state.prepared.family_id()
     }
 
+    #[must_use]
     pub(crate) fn parsed(&self) -> &PresentationDiagram {
         self.state.prepared.parsed()
     }
 
+    #[must_use]
     pub(crate) fn control(&self) -> &OperationControl {
         &self.state.operation.control
     }
 
-    /// Retains this successful parse without retaining its control, ledger, or output state.
+    #[must_use]
     pub fn into_prepared_source(self) -> PreparedSource {
         self.state.prepared
     }
 
+    #[must_use]
     pub(crate) fn from_prepared(prepared: PreparedSource, operation: OperationExecution) -> Self {
         Self {
             state: Box::new(PresentationArtifactState {
@@ -370,6 +398,7 @@ impl PresentationArtifact {
     }
 
     #[cfg(any(feature = "svg", feature = "ascii"))]
+    #[must_use]
     pub(crate) fn into_parts(self) -> (PreparedSource, OperationExecution) {
         let PresentationArtifactState {
             prepared,

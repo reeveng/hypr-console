@@ -132,7 +132,7 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
     ("migration-move-home", [old, new]) => migration_files::move_home(HomeMove { old, new })
       .run(&mut (LocalPlaces, LocalFiles, LocalCommands))
       .map(|outcome| match outcome {
-        Move::Done => println!("  {old} -> {new}"),
+        Move::Finished => println!("  {old} -> {new}"),
         Move::Skipped => {}
       }),
     ("migration-move-pictures", [old, new]) => migration_files::move_pictures(MovePaths {
@@ -343,7 +343,7 @@ fn single_name(path: &Path) -> io::Result<RelativePath<'_>> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn read_program<Dependency: Programs>(
   command: &mut Command,
 ) -> impl Effect<String, io::Error, Dependency> {
@@ -404,7 +404,7 @@ fn boot_menu() -> io::Result<()> {
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn input_holders<Dependency: filesystem::FileSystem>()
 -> impl Effect<BTreeSet<(String, PathBuf)>, io::Error, Dependency> {
   move |files: &mut Dependency| holders_with(files)
@@ -570,7 +570,7 @@ fn source_paths(reply: &Message) -> io::Result<&[Value]> {
   }
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn controller_nodes(devices: &str) -> Result<impl Iterator<Item = &str>, Never> {
   Ok(
     devices
@@ -745,7 +745,7 @@ impl IconWalk {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn repeat_chord<ConnectorService: Connector>(
   count: u32,
   capabilities: &[&str],

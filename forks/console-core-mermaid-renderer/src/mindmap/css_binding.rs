@@ -221,7 +221,7 @@ impl MindmapCssBinding {
                         } else {
                             section
                         };
-                        match usize::try_from(section_2 + 1) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
+                        match usize::try_from(::core::primitive::i32::wrapping_add(section_2, 1)) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
                             .filter(|slot| *slot < self.sections.len())
                     })
                     .max()

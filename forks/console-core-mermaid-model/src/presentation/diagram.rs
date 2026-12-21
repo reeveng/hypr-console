@@ -4,20 +4,14 @@ use crate::ManagedJson as ManagedSemanticJson;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Declared producer path for a named custom JSON value.
-///
-/// This declaration does not certify source parsing or allow a custom value to use a built-in handler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CustomJsonProvenance {
-    /// Produced by a custom semantic JSON parser because no custom render parser was registered.
     #[cfg(feature = "compat-json")]
     SemanticRegistryOverlay,
-    /// Produced by an explicitly registered custom render-model parser.
     RenderRegistryOverlay,
 }
 
-/// Explicit non-built-in JSON model boundary for custom parser adapters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CustomJsonRenderModel {
     model_name: String,
@@ -26,17 +20,15 @@ pub struct CustomJsonRenderModel {
 }
 
 impl CustomJsonRenderModel {
-    /// Creates named JSON data with a declared render-overlay producer path.
     #[must_use]
     pub fn new(model_name: impl Into<String>, value: impl Into<ManagedSemanticJson>) -> Self {
         Self {
-            model_name: model_name.into(),
+            model_name: <_ as ::core::convert::Into<::std::string::String>>::into(model_name),
             value: value.into(),
             provenance: CustomJsonProvenance::RenderRegistryOverlay,
         }
     }
 
-    /// Constructs named JSON with an explicit producer declaration, without source authority.
     #[must_use]
     pub fn with_provenance(
         model_name: impl Into<String>,
@@ -44,62 +36,47 @@ impl CustomJsonRenderModel {
         provenance: CustomJsonProvenance,
     ) -> Self {
         Self {
-            model_name: model_name.into(),
+            model_name: <_ as ::core::convert::Into<::std::string::String>>::into(model_name),
             value: value.into(),
             provenance,
         }
     }
 
-    /// Returns the adapter-defined model name.
     #[must_use]
     pub fn model_name(&self) -> &str {
         &self.model_name
     }
 
-    /// Returns the custom JSON payload.
     #[must_use]
     pub fn value(&self) -> &Value {
         &self.value
     }
 
-    /// Borrows the managed payload for iterative cloning and export.
     #[must_use]
     pub fn json(&self) -> &ManagedSemanticJson {
         &self.value
     }
 
-    /// Borrows mutable custom data while preserving its controlled JSON lifecycle owner.
     pub fn json_mut(&mut self) -> &mut ManagedSemanticJson {
         &mut self.value
     }
 
-    /// Consumes the adapter while retaining managed ownership.
     #[must_use]
     pub fn into_json(self) -> ManagedSemanticJson {
         self.value
     }
 
-    /// Extracts raw JSON; subsequent deep lifecycle operations are the caller's responsibility.
     #[must_use]
     pub fn into_unmanaged_value(self) -> Value {
         self.value.into_unmanaged_value()
     }
 
-    /// Returns which custom registry path produced the model.
     #[must_use]
     pub fn provenance(&self) -> CustomJsonProvenance {
         self.provenance
     }
 }
 
-/// Typed semantic model used by the headless renderer.
-///
-/// Retains family-owned typed data for headless rendering without a JSON round trip.
-///
-/// Family variants and their payload modules are compiled only when the owning `diagram-*`
-/// feature is enabled. `Flowchart` is shared by `diagram-flowchart` and `diagram-swimlane`;
-/// sharing that payload does not enable the other language. `Error` and `CustomJson` remain
-/// available in infrastructure-only builds.
 #[derive(Debug, Clone)]
 #[allow(
     clippy::large_enum_variant,
@@ -181,7 +158,6 @@ pub enum RenderSemanticModel {
 }
 
 impl RenderSemanticModel {
-    /// Returns a stable family label for diagnostics and timing output.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -260,7 +236,6 @@ impl RenderSemanticModel {
         }
     }
 
-    /// Checks the pinned data association without querying parser or output availability.
     #[must_use]
     pub fn matches_diagram_type(&self, diagram_type: &str) -> bool {
         match self {

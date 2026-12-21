@@ -23,10 +23,6 @@ enum FlowchartNodeDocumentId {
     Subgraph(usize),
 }
 
-/// Allocation-free view of one generated id.
-///
-/// `scope` is produced by `SvgRenderOptions::normalized()` and local fragments are fixed ASCII,
-/// so the display form is already valid in XML id attributes and CSS URL fragments.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::svg::parity::flowchart) struct FlowchartDocumentId<'a> {
     scope: &'a str,
@@ -79,7 +75,7 @@ impl FlowchartDocumentIds {
         request: FlowchartDocumentIdRequest<'_, '_>,
     ) -> Self {
         let mut scope =
-            String::with_capacity(request.diagram_id.len() + 1 + DOCUMENT_NAMESPACE.len());
+            String::with_capacity(request.diagram_id.len().wrapping_add(1).wrapping_add(DOCUMENT_NAMESPACE.len()));
         scope.push_str(request.diagram_id);
         scope.push('-');
         scope.push_str(DOCUMENT_NAMESPACE);
@@ -87,7 +83,7 @@ impl FlowchartDocumentIds {
         let edge_ids = request.edge_order.iter().map(|edge| edge.key).collect();
 
         let mut node_ids = FixedMap::default();
-        node_ids.reserve(request.node_dom_index.len() + request.subgraph_index_by_id.len());
+        node_ids.reserve(request.node_dom_index.len().wrapping_add(request.subgraph_index_by_id.len()));
 
         for (&raw_id, &dom_index) in request.node_dom_index {
             node_ids.insert(raw_id.to_owned(), FlowchartNodeDocumentId::Node(dom_index));
@@ -119,7 +115,7 @@ impl FlowchartDocumentIds {
 
         let mut synthetic_label_ids = FixedMap::default();
         let swimlane_node_count = request.swimlane_nodes.map_or(0, |nodes| nodes.len());
-        synthetic_label_ids.reserve(request.layout_nodes.len() + swimlane_node_count);
+        synthetic_label_ids.reserve(request.layout_nodes.len().wrapping_add(swimlane_node_count));
 
         for (layout_index, node) in request.layout_nodes.iter().enumerate() {
             if !node_ids.contains_key(node.id.as_str()) {
@@ -135,7 +131,7 @@ impl FlowchartDocumentIds {
             if node.is_edge_label && !node_ids.contains_key(node.id.as_str()) {
                 synthetic_label_ids
                     .entry(node.id.clone())
-                    .or_insert(swimlane_offset + swimlane_index);
+                    .or_insert(swimlane_offset.wrapping_add(swimlane_index));
             }
         }
 

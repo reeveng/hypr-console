@@ -35,7 +35,7 @@ pub fn project_controlled(
         .enumerate()
     {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -49,14 +49,14 @@ pub fn project_controlled(
             .and_then(|width| width.as_str().and_then(project_js_integer))
             .and_then(serde_json::Number::from_f64)
             .map_or(Value::Null, Value::Number);
-        object.insert("width".into(), width);
+        object.insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("width"), width);
     }
 
     projected
         .as_value_mut()
         .as_object_mut()
         .unwrap()
-        .insert("type".into(), json!(meta.diagram_type));
+        .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("type"), json!(meta.diagram_type));
     control.checkpoint()?;
     Ok(Ok(projected.into_unmanaged_value()))
 }
@@ -64,5 +64,5 @@ pub fn project_controlled(
 #[must_use]
 fn project_js_integer(source: &str) -> Option<f64> {
     let parsed = match source.parse::<f64>() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }?;
-    (parsed != 0.0).then_some(parsed)
+    (!::core::matches!(::core::primitive::f64::classify(parsed), ::core::num::FpCategory::Zero)).then_some(parsed)
 }

@@ -15,9 +15,8 @@ pub(super) struct EndLinkSemantics {
     pub length: usize,
 }
 
-#[must_use]
-fn count_char(ch: char, s: &str) -> usize {
-    s.chars().filter(|&c| c == ch).count()
+fn count_char(ch: char, s: &str) -> ::core::result::Result<usize, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(s.chars().filter(|&c| c == ch).count())
 }
 
 #[must_use]
@@ -102,7 +101,7 @@ fn destruct_end_link_with_source_marker(
 
 
 
-    let mut stroke = &line[..line.len() - 1];
+    let mut stroke = &line[..line.len().wrapping_sub(1)];
 
     if start_marker != FlowEdgeMarker::None {
         stroke = &stroke[1..];
@@ -119,7 +118,7 @@ fn destruct_end_link_with_source_marker(
         FlowEdgeStroke::Normal
     };
     let mut length = stroke.len().saturating_sub(1);
-    let dots = count_char('.', stroke);
+    let ::core::result::Result::Ok(dots) = count_char('.', stroke);
 
     if dots > 0 {
         stroke_kind = FlowEdgeStroke::Dotted;

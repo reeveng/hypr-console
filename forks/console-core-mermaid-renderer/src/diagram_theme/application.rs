@@ -9,7 +9,6 @@ use super::{
     CanvasSpec, DiagramTheme, DiagramThemeSpec, Specified, ThemeTarget, ThemeTypographyProperty,
 };
 
-/// Recipe-local identity of one applicable root mechanism.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub(crate) enum RootThemeMechanismKey {
@@ -28,11 +27,6 @@ pub(crate) enum RootThemeMechanismKey {
     },
 }
 
-/// Recipe-local identity of one family-scoped semantic mechanism.
-///
-/// This remains renderer-private until family adapters preserve facet-level identity end to end.
-/// The current rule-level shape is sufficient for internal accounting, but is not a stable public
-/// contract because one rule can mix supported and unsupported facets.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FamilyThemeMechanismKey {
     Typography(ThemeTypographyProperty),
@@ -79,7 +73,6 @@ impl std::fmt::Display for RootThemeMechanismKey {
     }
 }
 
-/// Why a root-level mechanism remains outside the renderer's proof boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub(crate) enum RootThemeResidualReason {
@@ -97,7 +90,6 @@ impl RootThemeResidualReason {
     }
 }
 
-/// Requested and emitted capabilities for one root mechanism.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RootThemeMechanismOutcome {
     key: RootThemeMechanismKey,
@@ -105,7 +97,6 @@ struct RootThemeMechanismOutcome {
     applied_capabilities: BTreeSet<ThemeCapability>,
 }
 
-/// Frozen root outcomes recorded by the SVG writer, with terminal counts and capability union.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootThemeReport {
     mechanisms: Vec<RootThemeMechanismOutcome>,
@@ -115,10 +106,6 @@ pub(crate) struct RootThemeReport {
     output_mutated: bool,
 }
 
-/// Recipe-local root work retained until the operation-owned SVG root has completed assembly.
-///
-/// A plan is deliberately not a report: parsing a theme can identify applicable mechanisms, but
-/// only the root consumer may freeze applied or residual evidence.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct RootThemePlan {
     requirements: Vec<RootThemeRequirement>,
@@ -156,7 +143,6 @@ impl RootThemePlan {
         &self.canvas
     }
 
-    /// A family backdrop must not cover an explicit root canvas unless authored config owns it.
     #[must_use]
     pub(crate) fn replaces_default_family_background(
         &self,
@@ -181,18 +167,12 @@ impl RootThemePlan {
     }
 }
 
-/// Mutable, operation-local evidence builder owned by the actual SVG root consumer.
 #[derive(Debug)]
 pub(crate) struct RootThemeApplication {
     mechanisms: Vec<RootThemeMechanismOutcome>,
 }
 
 impl RootThemeApplication {
-    /// Records the capabilities that the root consumer emitted for one mechanism.
-    ///
-    /// A consumer must report its actual emission rather than obtaining blanket credit for every
-    /// capability required by the recipe. Any required capability omitted from `applied` remains a
-    /// residual and keeps strict portability fail-closed.
     pub(crate) fn mark_applied(
         &mut self,
         key: &RootThemeMechanismKey,
@@ -223,14 +203,14 @@ impl RootThemeApplication {
 
         for mechanism in &self.mechanisms {
             if mechanism.applied_capabilities == mechanism.required_capabilities {
-                applied_count += 1;
+                applied_count = ::core::primitive::usize::wrapping_add(applied_count, 1);
             }
 
             applied_capabilities.extend(mechanism.applied_capabilities.iter().copied());
         }
 
         RootThemeReport {
-            residual_count: self.mechanisms.len() - applied_count,
+            residual_count: self.mechanisms.len().wrapping_sub(applied_count),
             mechanisms: self.mechanisms,
             applied_count,
             applied_capabilities,
@@ -294,11 +274,6 @@ impl RootThemeReport {
         }
     }
 
-    /// Invalidates positive root evidence after an untrusted SVG transformation.
-    ///
-    /// The transformation may have changed a typed canvas/effect node without exposing a
-    /// machine-checkable proof of preservation. Keeping the original `Verified` state would make
-    /// downstream document admission claim more than the final SVG proves.
     #[must_use]
     pub(crate) fn invalidate_for_output_mutation(mut self) -> Self {
         if self.mechanisms.is_empty() {
@@ -317,7 +292,6 @@ impl RootThemeReport {
     }
 }
 
-/// Terminal interpretation of root-level theme evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RootThemeVerification {

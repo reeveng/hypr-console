@@ -1,6 +1,7 @@
 //! Read SQLite using the desktop's existing system tool. A private snapshot
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
@@ -116,7 +117,7 @@ impl HistoryServices for LocalHistory {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn counts<'history, Dependency: HistoryServices>(
   sqlite: &'history OsStr,
   profile: &'history Profile,
@@ -135,10 +136,11 @@ fn read_counts(
 
   match run(sqlite, &profile.database, &sql, &["-readonly"], services) {
     Err(Failure::Locked) => {
-      let snapshot = Snapshot::new(&profile.database, services)?;
-      let Ok(database) = snapshot.database();
+      let snapshot = Snapshot::empty(services)?;
+      let result = snapshot.query(sqlite, &profile.database, &sql, services);
+      let Ok(()) = snapshot.0.cleanup().run(services.files());
 
-      run(sqlite, &database, &sql, &[], services)
+      result
     }
     Ok(rows) => Ok(rows),
     Err(fault @ (Failure::Io(_) | Failure::Query | Failure::RowTooLarge | Failure::Data(_))) => {
@@ -240,24 +242,43 @@ fn decode(row: &[u8]) -> Result<Count, Failure> {
   }
 }
 
-struct Snapshot(PathBuf);
+struct Snapshot(TemporaryPath);
 
 impl Snapshot {
   fn empty(services: &mut impl HistoryServices) -> io::Result<Self> {
-    services.snapshot_directory().map(Self)
+    let path = services.snapshot_directory()?;
+    let Ok(snapshot) = TemporaryPath::directory(path, |_, fault| {
+      console_core_logging::warn!("removing private history snapshot: {fault}")
+    });
+
+    Ok(Self(snapshot))
   }
 
-  fn new(source: &Path, services: &mut impl HistoryServices) -> io::Result<Self> {
-    let snapshot = Self::empty(services)?;
-    let Ok(database) = snapshot.database();
+  fn query(
+    &self,
+    sqlite: &OsStr,
+    source: &Path,
+    sql: &str,
+    services: &mut impl HistoryServices,
+  ) -> Result<Vec<Count>, Failure> {
+    let Ok(database) = self.database();
+    Self::copy_from(source, &database, services.files())?;
+
+    run(sqlite, &database, sql, &[], services)
+  }
+
+  fn copy_from(
+    source: &Path,
+    database: &Path,
+    filesystem: &mut impl FileSystem,
+  ) -> io::Result<()> {
     let files = ["", "-wal", "-journal"].map(|suffix| {
       let Ok(from) = sidecar(source, suffix);
-      let Ok(to) = sidecar(&database, suffix);
+      let Ok(to) = sidecar(database, suffix);
 
       (from, to)
     });
     let [main, wal, journal] = &files;
-    let filesystem = services.files();
     let before_main = stamp(&main.0, filesystem)?;
     let before_wal = stamp(&wal.0, filesystem)?;
     let before_journal = stamp(&journal.0, filesystem)?;
@@ -268,7 +289,7 @@ impl Snapshot {
         SnapshotFile::Present(_) => {
           let _copied = filesystem::copy(from, to).run(filesystem)?;
         }
-        SnapshotFile::Missing => {}
+        SnapshotFile::Absent => {}
       }
     }
 
@@ -283,22 +304,11 @@ impl Snapshot {
       }
     }
 
-    Ok(snapshot)
+    Ok(())
   }
 
   fn database(&self) -> Result<PathBuf, Never> {
     Ok(self.0.join("history.sqlite"))
-  }
-}
-
-impl Drop for Snapshot {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
-      Ok(()) => {}
-      Err(fault) => {
-        console_core_logging::warn!("Habits could not remove a private history snapshot: {fault}")
-      }
-    }
   }
 }
 
@@ -332,14 +342,14 @@ impl From<Metadata> for Stamp {
 #[derive(PartialEq, Eq)]
 enum SnapshotFile {
   Present(Stamp),
-  Missing,
+  Absent,
 }
 
 fn stamp(path: &Path, files: &mut impl FileSystem) -> io::Result<SnapshotFile> {
   match filesystem::metadata(path).run(files) {
     Ok(file) => Ok(SnapshotFile::Present(Stamp::from(file))),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
-      ::core::cmp::Ordering::Equal => Ok(SnapshotFile::Missing),
+      ::core::cmp::Ordering::Equal => Ok(SnapshotFile::Absent),
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
     },
   }

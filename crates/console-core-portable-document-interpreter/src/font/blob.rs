@@ -1,10 +1,5 @@
 use crate::font::outline::OutlinePath;
 use crate::font::{FontData, UNITS_PER_EM, owned_font_data, retained_font_data};
-use console_core_font_metrics::instance::{LocationRef, Size};
-use console_core_font_metrics::metrics::GlyphMetrics;
-use console_core_font_metrics::outline::{
-  DrawSettings, Engine, HintingInstance, HintingOptions, Target,
-};
 use console_core_font_metrics::console_core_font_reading::FontRead;
 use console_core_font_metrics::console_core_font_reading::TableProvider;
 use console_core_font_metrics::console_core_font_reading::ps::cff::{
@@ -12,7 +7,14 @@ use console_core_font_metrics::console_core_font_reading::ps::cff::{
 };
 use console_core_font_metrics::console_core_font_reading::ps::string::Sid;
 use console_core_font_metrics::console_core_font_reading::ps::type1::Type1Font;
-use console_core_font_metrics::console_core_font_reading::tables::post::{DEFAULT_GLYPH_NAMES, Post};
+use console_core_font_metrics::console_core_font_reading::tables::post::{
+  DEFAULT_GLYPH_NAMES, Post,
+};
+use console_core_font_metrics::instance::{LocationRef, Size};
+use console_core_font_metrics::metrics::GlyphMetrics;
+use console_core_font_metrics::outline::{
+  DrawSettings, Engine, HintingInstance, HintingOptions, Target,
+};
 use console_core_font_metrics::{FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection};
 use kurbo::BezPath;
 use std::collections::HashMap;
@@ -83,7 +85,8 @@ impl CffFontBlob {
       let bytes = cart.as_ref();
       let font =
         CffFontRef::new(bytes, 0, None).map_err(|_invalid_ref| FontDataFault::CffFace)?;
-      let Ok(font_data) = console_core_font_metrics::console_core_font_reading::FontData::new(bytes);
+      let Ok(font_data) =
+        console_core_font_metrics::console_core_font_reading::FontData::new(bytes);
       let cff = Cff::read(font_data).map_err(|_invalid_data| FontDataFault::CffTable)?;
       let charset = font.charset();
       let mut subfonts = Vec::new();
@@ -356,12 +359,28 @@ impl OpenTypeFontBlob {
     let Ok(mut path) = OutlinePath::new();
 
     let draw_settings = match self.0.yoke.get().hinting_instance.as_ref() {
-      Some(instance) => DrawSettings::hinted(instance, false),
-      None => DrawSettings::unhinted(Size::new(UNITS_PER_EM), LocationRef::default()),
+      Some(instance) => {
+        let Ok(explicit_value) = DrawSettings::hinted(
+          instance,
+          console_core_font_metrics::explicit_answers::HintValidation::Lenient,
+        );
+        explicit_value
+      }
+      None => {
+        let Ok(explicit_value) = DrawSettings::unhinted(
+          {
+            let Ok(explicit_value) = Size::new(UNITS_PER_EM);
+            explicit_value
+          },
+          LocationRef::default(),
+        );
+        explicit_value
+      }
     };
 
     let Ok(outline_glyphs) = self.outline_glyphs();
-    let outline = match outline_glyphs.get(glyph) {
+    let Ok(found) = outline_glyphs.get(glyph);
+    let outline = match found {
       Some(outline) => outline,
       None => {
         return Ok(BezPath::new());
@@ -453,9 +472,18 @@ fn parse_opentype(bytes: &[u8], index: u32) -> Result<OTFYoke<'_>, FontDataFault
     engine: Engine::Interpreter,
     target: Target::Mono,
   };
-  let size = Size::new(UNITS_PER_EM);
+  let size = {
+    let Ok(explicit_value) = Size::new(UNITS_PER_EM);
+    explicit_value
+  };
   let location = LocationRef::default();
-  let hinting_instance = match HintingRequirement::from(outline_glyphs.require_interpreter()) {
+  let hinting_instance = match HintingRequirement::from(matches!(
+    {
+      let Ok(explicit_value) = outline_glyphs.require_interpreter();
+      explicit_value
+    },
+    console_core_font_metrics::explicit_answers::HintRequirement::Required
+  )) {
     HintingRequirement::Required => {
       match HintingInstance::new(&outline_glyphs, size, location, options) {
         Ok(hinting) => Some(hinting),

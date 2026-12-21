@@ -95,7 +95,7 @@ fn socket_path(paths: &Paths) -> core::result::Result<PathBuf, Never> {
 }
 
 impl Sites {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn bind<Files: FileSystem, Sockets: unix_datagram::Datagrams>(
     paths: &Paths,
   ) -> impl Effect<Self, Failure, (Files, Sockets)> {
@@ -121,7 +121,7 @@ impl Sites {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_for_signal<Dependency: InputWait>(
     &mut self,
   ) -> impl Effect<(), Failure, Dependency> {
@@ -285,10 +285,13 @@ fn owns_window(check: ProcessLineage) -> core::result::Result<Ownership, Never> 
   Ok(Ownership::OutsideLineage)
 }
 
-fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
-  let socket = console_operating_system_linux::unix_datagram::LocalDatagrams::run(
-    console_operating_system_linux::unix_datagram::unbound(),
-  )?;
+fn relay(
+  paths: &Paths,
+  parent: u32,
+  message: Message,
+  sockets: &mut impl unix_datagram::Datagrams,
+) -> Result<()> {
+  let socket = unix_datagram::unbound().run(sockets)?;
   run_shared(unix_datagram::nonblocking(), &socket)?;
 
   let Ok(path) = socket_path(paths);
@@ -356,31 +359,35 @@ fn relay(paths: &Paths, parent: u32, message: Message) -> Result<()> {
   }
 }
 
-pub fn host(paths: &Paths) -> Result<()> {
-  let parent =
-    match rustix::process::getppid().map(|process| i32::cast_unsigned(process.as_raw_pid())) {
-      Some(present) => present,
-      None => 0,
-    };
-  let input = io::stdin();
-  let fd = input.as_fd();
-  let flags = fcntl_getfl(fd)?;
-  fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
-  let outcome = iterate((), |()| {
-    Ok(match next_message(fd) {
-      Ok(Some(message)) => {
-        match relay(paths, parent, message) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!("Browser companion: {fault}"),
-        }
+#[must_use = "this effect does nothing until it is run"]
+pub fn host<Input: AsFd, Sockets: unix_datagram::Datagrams>(
+  paths: &Paths,
+) -> impl Effect<(), Failure, (Input, Sockets)> {
+  move |(input, sockets): &mut (Input, Sockets)| {
+    let parent =
+      match rustix::process::getppid().map(|process| i32::cast_unsigned(process.as_raw_pid())) {
+        Some(present) => present,
+        None => 0,
+      };
+    let fd = input.as_fd();
+    let flags = fcntl_getfl(fd)?;
+    fcntl_setfl(fd, flags | OFlags::NONBLOCK)?;
 
-        Step::Again(())
-      }
-      Ok(None) => Step::Halt(Ok(())),
-      Err(fault) => Step::Halt(Err(fault)),
-    })
-  })?;
-  outcome
+    iterate(sockets, |transport| {
+      Ok(match next_message(fd) {
+        Ok(Some(message)) => {
+          match relay(paths, parent, message, transport) {
+            Ok(()) => {}
+            Err(fault) => console_core_logging::warn!("Browser companion: {fault}"),
+          }
+
+          Step::Again(transport)
+        }
+        Ok(None) => Step::Halt(Ok(())),
+        Err(fault) => Step::Halt(Err(fault)),
+      })
+    })?
+  }
 }
 
 fn next_message(fd: BorrowedFd<'_>) -> Result<Option<Message>> {
@@ -423,7 +430,7 @@ enum NativeRead {
 }
 
 fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
-  let outcome = iterate(bytes, |remaining| {
+  iterate(bytes, |remaining| {
     match Emptiness::from(remaining.is_empty()) {
       Emptiness::Empty => return Ok(Step::Halt(Ok(NativeRead::Complete))),
       Emptiness::Nonempty => {}
@@ -455,8 +462,7 @@ fn read_native(fd: BorrowedFd<'_>, bytes: &mut [u8]) -> Result<NativeRead> {
       }
       Err(fault) => Step::Halt(Err(Box::from(fault))),
     })
-  })?;
-  outcome
+  })?
 }
 
 #[derive(Clone, Copy)]
@@ -649,6 +655,20 @@ pub fn setup(paths: &Paths, name: &str) -> Result<()> {
   Ok(())
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -669,20 +689,6 @@ mod tests {
       "a b",
     ] {
       assert_eq!(normalized_domain(invalid), Ok(None));
-    }
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
     }
   }
 }

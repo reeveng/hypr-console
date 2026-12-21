@@ -3,14 +3,12 @@
 //! These checks remain independent of `cssparser`. SVG compatibility values additionally use
 //! the stricter token-aware policy owned by `merman-render::mermaid_style`.
 
-/// Parses one Mermaid CSS declaration after applying the structural policy used by source-style
-/// evidence.
 #[must_use]
 pub fn parse_safe_style_decl(s: &str) -> Option<(&str, &str)> {
-    let s = s.trim().trim_end_matches(';').trim();
+    let s_2 = s.trim().trim_end_matches(';').trim();
 
     match {
-        ::core::primitive::bool::then_some(s.is_empty(), ())
+        ::core::primitive::bool::then_some(s_2.is_empty(), ())
     } {
         ::core::option::Option::Some(()) => {
             return None;
@@ -18,12 +16,12 @@ pub fn parse_safe_style_decl(s: &str) -> Option<(&str, &str)> {
         ::core::option::Option::None => {},
     }
 
-    let (key, value) = s.split_once(':')?;
-    let key = key.trim();
-    let value = value.trim();
+    let (key, value) = s_2.split_once(':')?;
+    let key_2 = key.trim();
+    let value_2 = value.trim();
 
     match {
-        ::core::primitive::bool::then_some(!is_safe_css_property_name(key) || !is_safe_css_declaration_value(value), ())
+        ::core::primitive::bool::then_some(!is_safe_css_property_name(key_2) || !is_safe_css_declaration_value(value_2), ())
     } {
         ::core::option::Option::Some(()) => {
             return None;
@@ -31,20 +29,23 @@ pub fn parse_safe_style_decl(s: &str) -> Option<(&str, &str)> {
         ::core::option::Option::None => {},
     }
 
-    Some((key, value))
+    Some((key_2, value_2))
 }
 
-/// Returns whether a font-family value is structurally safe for Mermaid's source-style lane.
 #[must_use]
 pub fn is_safe_css_font_family_value(value: &str) -> bool {
     is_safe_css_declaration_value(value) && !value.contains(':')
 }
 
-/// Returns whether a declaration belongs to the paint-only subset used by source-style evidence.
 #[must_use]
 pub fn is_safe_paint_declaration(s: &str) -> bool {
-    let Some((property, _)) = parse_safe_style_decl(s) else {
-        return false;
+    let property = {
+        let optional_property = parse_safe_style_decl(s);
+
+        match optional_property {
+            Some((matched_property, _)) => matched_property,
+            ::core::option::Option::None => return false,
+        }
     };
 
     matches!(
@@ -62,11 +63,15 @@ pub fn is_safe_paint_declaration(s: &str) -> bool {
     )
 }
 
-/// Returns whether a declaration belongs to the layout-affecting typography subset.
 #[must_use]
 pub fn is_safe_typography_declaration(s: &str) -> bool {
-    let Some((property, _)) = parse_safe_style_decl(s) else {
-        return false;
+    let property = {
+        let optional_property = parse_safe_style_decl(s);
+
+        match optional_property {
+            Some((matched_property, _)) => matched_property,
+            ::core::option::Option::None => return false,
+        }
     };
 
     matches!(
@@ -88,15 +93,12 @@ fn is_safe_css_property_name(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// Returns whether a value satisfies Mermaid's source-style structural policy.
-///
-/// This checks the value without parsing a property name or normalizing trailing delimiters.
 #[must_use]
 pub fn is_safe_css_declaration_value(value: &str) -> bool {
-    let value = value.trim();
+    let value_2 = value.trim();
 
     match {
-        ::core::primitive::bool::then_some(value.is_empty(), ())
+        ::core::primitive::bool::then_some(value_2.is_empty(), ())
     } {
         ::core::option::Option::Some(()) => {
             return false;
@@ -104,7 +106,7 @@ pub fn is_safe_css_declaration_value(value: &str) -> bool {
         ::core::option::Option::None => {},
     }
 
-    let lower = value.to_ascii_lowercase();
+    let lower = value_2.to_ascii_lowercase();
 
     match {
         ::core::primitive::bool::then_some(lower.contains("url(") || lower.contains("expression("), ())
@@ -115,7 +117,7 @@ pub fn is_safe_css_declaration_value(value: &str) -> bool {
         ::core::option::Option::None => {},
     }
 
-    value
+    value_2
         .chars()
         .all(|ch| !ch.is_control() && !matches!(ch, '<' | '>' | '{' | '}' | ';' | '@'))
 }

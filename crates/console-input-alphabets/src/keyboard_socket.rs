@@ -47,7 +47,7 @@ impl AsRef<Path> for SocketName {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn socket<LocationService: Locations>() -> impl Effect<Option<PathBuf>, Never, LocationService>
 {
   |locations: &mut LocationService| {
@@ -103,17 +103,17 @@ impl Connection for LocalKeyboardSocket {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn reload<SocketService: Connection>() -> impl Effect<(), io::Error, SocketService> {
   send(RELOAD_LAYOUTS)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn toggle<SocketService: Connection>() -> impl Effect<(), io::Error, SocketService> {
   send(TOGGLE)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn send<SocketService: Connection>(word: &str) -> impl Effect<(), io::Error, SocketService> {
   move |connection: &mut SocketService| {
     let Ok(configured) = socket().run(connection.locations());

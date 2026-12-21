@@ -95,7 +95,7 @@ impl Atom for MdiaAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
     let mut mdhd = None;
-    let mut handler = Required::Missing;
+    let mut handler = Required::Absent;
     let mut minf = None;
     let Ok(limit) = iter.atoms_at_most();
 
@@ -144,7 +144,7 @@ pub struct TrakAtom {
 impl Atom for TrakAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
-    let mut track_header = Required::Missing;
+    let mut track_header = Required::Absent;
     let mut mdia = None;
     let Ok(limit) = iter.atoms_at_most();
 

@@ -289,7 +289,9 @@ fn construct_ishikawa_semantic_source_controlled(
     for segment in code.split_inclusive('\n') {
         control.checkpoint()?;
         let line_start = offset;
-        offset += segment.len();
+
+        match (segment.len(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let line = strip_line_ending(segment);
 
         if is_space_or_comment_line(line) {
@@ -309,7 +311,7 @@ fn construct_ishikawa_semantic_source_controlled(
                     }
                 }
                 Err(error) => {
-                    let span = SourceSpan::new(line_start, line_start + line.len());
+                    let span = SourceSpan::new(line_start, line_start.wrapping_add(line.len()));
                     first_error.get_or_insert((error, span));
                 }
             }
@@ -320,7 +322,7 @@ fn construct_ishikawa_semantic_source_controlled(
         match parse_ishikawa_node_line(line, line_start, diagram_type) {
             Ok(node) => nodes.push(node),
             Err(error) => {
-                let span = SourceSpan::new(line_start, line_start + line.len());
+                let span = SourceSpan::new(line_start, line_start.wrapping_add(line.len()));
                 first_error.get_or_insert((error, span));
             }
         }
@@ -429,7 +431,7 @@ fn parse_ishikawa_header_line(
     Err(Error::diagram_parse_exact(
         diagram_type.to_string(),
         "expected ishikawa",
-        SourceSpan::new(line_start, line_start + line.len()),
+        SourceSpan::new(line_start, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0),
     ))
 }
 
@@ -445,7 +447,7 @@ fn parse_ishikawa_node_line(line: &str, line_start: usize, diagram_type: &str) -
         return Err(Error::diagram_parse_exact(
             diagram_type.to_string(),
             "expected ishikawa node",
-            SourceSpan::new(line_start, line_start + line.len()),
+            SourceSpan::new(line_start, (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0),
         ));
     }
 
@@ -510,7 +512,7 @@ fn nodes_to_semantic_model_controlled(
     for flat in iter {
         control.checkpoint()?;
         let base = *base_level.get_or_insert(flat.raw_level);
-        let level = flat.raw_level.saturating_sub(base) + 1;
+        let level = flat.raw_level.saturating_sub(base).wrapping_add(1);
 
         while stack.len() > 1
             && stack

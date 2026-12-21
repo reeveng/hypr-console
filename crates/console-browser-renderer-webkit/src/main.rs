@@ -181,33 +181,33 @@ fn message(session: &Session<'_>) -> io::Result<Option<Request>> {
   }
 }
 
-fn run(socket: BorrowedFd<'_>) -> io::Result<()> {
-  let session = Session {
-    socket,
-    frames: RefCell::default(),
-  };
-  let resize = message(&session)?;
-  let size = match resize {
-    Some(Request::Resize(size)) => size,
-    Some(_) | None => return Err(invalid("set the WebKit viewport first")),
-  };
-  let open = message(&session)?;
-  let address = match open {
-    Some(Request::Open(address)) => address,
-    Some(_) | None => return Err(invalid("send a WebKit address next")),
-  };
-  let address_c_string = CString::new(address).map_err(io::Error::other)?;
-  wpe::run(&session, size, &address_c_string)
+#[must_use]
+fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, Channel> {
+  move |channel: &mut Channel| {
+    let socket = channel.as_fd();
+    let session = Session {
+      socket,
+      frames: RefCell::default(),
+    };
+    let resize = message(&session)?;
+    let size = match resize {
+      Some(Request::Resize(size)) => size,
+      Some(_) | None => return Err(invalid("set the WebKit viewport first")),
+    };
+    let open = message(&session)?;
+    let address = match open {
+      Some(Request::Open(address)) => address,
+      Some(_) | None => return Err(invalid("send a WebKit address next")),
+    };
+    let address_c_string = CString::new(address).map_err(io::Error::other)?;
+    wpe::run(&session, size, &address_c_string)
+  }
 }
 
 fn main() -> ExitCode {
-  match run(std::io::stdin().as_fd()) {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(error) => {
-      console_core_logging::error!("WebKit renderer: {error}");
-      ExitCode::FAILURE
-    }
-  }
+  let result = console_browser_renderer::Effect::run(run(), &mut std::io::stdin());
+  let Ok(exit) = console_browser_renderer::worker_exit("WebKit", result);
+  exit
 }
 
 #[cfg(test)]
@@ -240,7 +240,10 @@ mod tests {
 
   #[test]
   fn invalid_strided_frame_preserves_the_queued_pixels() {
-    let size = Size { width: 1, height: 2 };
+    let size = Size {
+      width: 1,
+      height: 2,
+    };
     let mut packed = vec![10, 20, 30, 255];
     let short = [0; 11];
 

@@ -2285,7 +2285,6 @@ fn gantt_label_placement_uses_the_resolved_container_edges() {
 
 #[test]
 fn gantt_layout_stops_at_the_maximum_utc_date_without_panicking() {
-    // The raw model boundary case lives beside the private layout entry point.
 }
 
 fn render_gantt_svg_from_text(text: &str) -> String {

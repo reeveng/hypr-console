@@ -46,8 +46,8 @@ impl SequenceComplexity {
             .fold(0usize, |total, value| total.saturating_add(value.len()));
         let mut arbitrary_json = JsonValueComplexity::default();
         let actor_text_bytes = model.actors.iter().fold(0usize, |total, (key, actor)| {
-            let links = json_map_complexity(&actor.links, ACTOR_PROPERTY_VALUE_DEPTH);
-            let properties = json_map_complexity(&actor.properties, ACTOR_PROPERTY_VALUE_DEPTH);
+            let ::core::result::Result::Ok(links) = json_map_complexity(&actor.links, ACTOR_PROPERTY_VALUE_DEPTH);
+            let ::core::result::Result::Ok(properties) = json_map_complexity(&actor.properties, ACTOR_PROPERTY_VALUE_DEPTH);
             arbitrary_json.merge(links);
             arbitrary_json.merge(properties);
             total
@@ -112,11 +112,10 @@ impl SequenceComplexity {
     }
 }
 
-#[must_use]
 fn json_map_complexity(
     map: &serde_json::Map<String, serde_json::Value>,
     value_depth: usize,
-) -> JsonValueComplexity {
+) -> ::core::result::Result<JsonValueComplexity, ::core::convert::Infallible> {
     let mut complexity = JsonValueComplexity {
         items: map.len(),
         text_bytes: map
@@ -130,5 +129,5 @@ fn json_map_complexity(
         complexity.merge(json_value_complexity(value, value_depth));
     }
 
-    complexity
+    ::core::result::Result::Ok(complexity)
 }

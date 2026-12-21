@@ -2311,15 +2311,16 @@ fn check_quad_linear(
     (No, No) => {}
   }
 
-  match {
+  {
     let Ok(explicit_value) = quad_in_line(quad);
-    explicit_value
-  } {
-    crate::QuadInLineAnswer::No => {
-      let Ok(zero) = Point::zero();
-      return Ok((zero, ReductionType::Quad));
+
+    match explicit_value {
+      crate::QuadInLineAnswer::No => {
+        let Ok(zero) = Point::zero();
+        return Ok((zero, ReductionType::Quad));
+      }
+      crate::QuadInLineAnswer::Yes => {}
     }
-    crate::QuadInLineAnswer::Yes => {}
   }
 
   let Ok(t) = path_geometry::find_quad_max_curvature(quad);
@@ -2733,6 +2734,20 @@ fn verify_cubic_controls(probes: &[LineProbe<'_>]) -> Result<crate::CubicInLineA
   Ok(crate::CubicInLineAnswer::from(all_on_line))
 }
 
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -2931,19 +2946,5 @@ mod tests {
     assert!(stroke_path.is_some());
 
     Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

@@ -36,6 +36,7 @@ pub(super) enum Check {
 pub(super) enum Rollback {
   Checking,
   Available(PreviousRelease),
+  Resume(String),
   Absent,
   Pending,
   Unavailable,

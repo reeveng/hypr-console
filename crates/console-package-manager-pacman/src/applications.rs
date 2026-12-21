@@ -12,7 +12,7 @@ use crate::{Effect, PacmanService};
 
 const SYSTEM_BIN: &str = "/usr/bin";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn availability<Packages: PacmanService>() -> impl Effect<Installed, Never, Packages> {
   move |manager: &mut Packages| {
     let Ok(pacman) = Program::Pacman.command_from(Path::new(SYSTEM_BIN));
@@ -26,7 +26,7 @@ pub fn availability<Packages: PacmanService>() -> impl Effect<Installed, Never, 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn can_change<Packages: PacmanService>() -> impl Effect<Installed, Never, Packages> {
   move |manager: &mut Packages| {
     let Ok(pacman) = availability().run(manager);
@@ -65,7 +65,7 @@ pub struct PackageSizes {
   pub download: Option<String>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn estimate<Packages: PacmanService>(
   package: &str,
 ) -> impl Effect<PackageSizes, io::Error, Packages> {
@@ -80,7 +80,7 @@ pub fn estimate<Packages: PacmanService>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_size<Packages: PacmanService>(
   package: &str,
 ) -> impl Effect<String, io::Error, Packages> {
@@ -109,7 +109,7 @@ fn size_field(text: &str, field: SizeField) -> io::Result<String> {
     .ok_or_else(|| io::Error::other(format!("Pacman did not report {label}")))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_versions<Packages: PacmanService>()
 -> impl Effect<BTreeMap<String, String>, io::Error, Packages> {
   move |manager: &mut Packages| {
@@ -128,7 +128,7 @@ pub fn installed_versions<Packages: PacmanService>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn desktop_entries<Packages: PacmanService>()
 -> impl Effect<Vec<(String, PathBuf)>, io::Error, Packages> {
   move |manager: &mut Packages| {
@@ -153,7 +153,7 @@ pub fn desktop_entries<Packages: PacmanService>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn repository_versions<Packages: PacmanService>()
 -> impl Effect<BTreeMap<String, String>, io::Error, Packages> {
   move |manager: &mut Packages| {
@@ -183,7 +183,7 @@ pub enum Change {
   Remove,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn change<Packages: PacmanService>(
   package: &str,
   operation: Change,
@@ -218,7 +218,7 @@ pub fn change<Packages: PacmanService>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn aur_search<Packages: PacmanService>(
   words: &[&str],
 ) -> impl Effect<Vec<String>, io::Error, Packages> {
@@ -262,7 +262,7 @@ pub fn aur_search<Packages: PacmanService>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn aur_availability<Packages: PacmanService>() -> impl Effect<Installed, Never, Packages> {
   move |manager: &mut Packages| {
     let Ok(pacman) = availability().run(manager);
@@ -279,7 +279,7 @@ pub fn aur_availability<Packages: PacmanService>() -> impl Effect<Installed, Nev
 }
 
 #[doc = "Install from the AUR in a terminal so the caller can review the build and authenticate."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn aur_install<Packages: PacmanService>(
   package: &str,
   mut terminal: Command,
@@ -305,20 +305,7 @@ pub fn aur_install<Packages: PacmanService>(
 }
 
 fn checked(output: Output) -> io::Result<String> {
-  match output.status.code() {
-    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    Some(_) | None => {
-      let detail = match std::str::from_utf8(&output.stderr) {
-        Ok(message) => message.trim().to_owned(),
-        Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
-      };
-
-      Err(io::Error::other(format!(
-        "Package command exited with {}. {detail}",
-        output.status
-      )))
-    }
-  }
+  console_core_external_programs::checked_text("Package command", output)
 }
 
 enum RegularFile {

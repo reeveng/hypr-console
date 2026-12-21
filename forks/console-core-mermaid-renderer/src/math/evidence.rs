@@ -13,9 +13,6 @@ pub(crate) const PREPARED_MATH_NATIVE_CLASS: &str = "merman-prepared-math-native
 #[cfg(test)]
 const PREPARED_MATH_NATIVE_CLASS_ATTRIBUTE: &str = r#"class="merman-prepared-math-native""#;
 
-/// Renderer-owned identity for one semantic math-label occurrence.
-///
-/// The value is safe to emit as an XML attribute and is never recovered from user-authored SVG.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct PreparedMathOccurrenceId(Arc<str>);
 
@@ -58,11 +55,6 @@ impl PreparedMathProjectionFingerprint {
     }
 }
 
-/// Style facts the prepared-math backend can independently attest for one browser emission.
-///
-/// The compiled RaTeX backend owns both the wrapper and the default glyph paint, so it can attest
-/// the requested foreground and font size. Compatibility HTML backends return opaque markup and
-/// therefore remain unverified even though Merman still wraps their result in the requested CSS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreparedMathStyleAssurance {
     requested_foreground: Arc<str>,
@@ -162,7 +154,6 @@ impl PreparedMathExpectation {
     }
 }
 
-/// Immutable renderer-owned expectations and native payloads for one rendered family artifact.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PreparedMathEvidenceLease {
     entries: Arc<[PreparedMathExpectation]>,
@@ -334,7 +325,7 @@ impl PreparedMathTerminalReceipt {
                     .or_else(|| node.attribute("href"))
                     .and_then(|href| svgtypes::IRI::from_str(href).ok().map(|iri| iri.0))
             {
-                *references.entry(target).or_default() += 1;
+                match (1, &mut *references.entry(target).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -356,8 +347,9 @@ impl PreparedMathTerminalReceipt {
                 }
             };
 
+            let evidence_expectation = evidence.expectation(occurrence_id)?;
             let (expected_index, expected) =
-                evidence.expectation(occurrence_id)?.ok_or_else(|| {
+                evidence_expectation.ok_or_else(|| {
                     format!("prepared-math terminal emitted unknown occurrence `{occurrence_id}`")
                 })?;
 

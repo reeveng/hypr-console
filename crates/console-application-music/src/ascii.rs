@@ -253,6 +253,20 @@ fn laid_out(picture: &Pixels, grid: Grid) -> Result<Cover, Never> {
   })
 }
 
+enum ColorRun {
+  Continues,
+  Changes,
+}
+
+impl From<bool> for ColorRun {
+  fn from(same: bool) -> Self {
+    match same {
+      true => Self::Continues,
+      false => Self::Changes,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -331,19 +345,5 @@ mod tests {
     assert_eq!(empty.plain(), Ok(String::new()));
     assert_eq!(large.rows, MAX_ROWS);
     assert_eq!(large.cells.len(), 163_840);
-  }
-}
-
-enum ColorRun {
-  Continues,
-  Changes,
-}
-
-impl From<bool> for ColorRun {
-  fn from(same: bool) -> Self {
-    match same {
-      true => Self::Continues,
-      false => Self::Changes,
-    }
   }
 }

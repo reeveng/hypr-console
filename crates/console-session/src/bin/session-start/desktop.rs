@@ -1,5 +1,6 @@
 //! Own the active graphical login and replace its compositor on request.
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs::TryLockError;
@@ -27,6 +28,9 @@ use console_session::switching_compositor;
 use console_signals::Signal;
 use console_waiting::clock::LiveClock;
 
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 type Failure = Box<dyn std::error::Error>;
 
 const USAGE: &str =
@@ -103,28 +107,19 @@ impl<'options> Login<'options> {
   }
 }
 
-struct Runtime(PathBuf);
-
-impl Drop for Runtime {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("removing graphical login directory: {fault}"),
-    }
-  }
-}
-
 struct Switch {
   listener: UnixListener,
   path: PathBuf,
-  _directory: Runtime,
+  _directory: TemporaryPath,
 }
 
 impl Switch {
   fn bind(root: &Path) -> Result<Self, Failure> {
     let location = LocalTemporaryDirectories::run(private_under(root, "s"))?;
-    let directory = Runtime(location);
-    let path = directory.0.join("s");
+    let Ok(directory) = TemporaryPath::directory(location, |_, fault| {
+      console_core_logging::warn!("removing graphical login directory: {fault}")
+    });
+    let path = directory.join("s");
     let listener = LocalSocket::run(unix_stream::bind(&path))?;
     LocalSocket::run(unix_stream::listener_mode(
       &listener,
@@ -170,10 +165,12 @@ impl CardName {
       None => return Ok(None),
     };
 
-    Ok(match (digits, digits.bytes().find(|byte| !byte.is_ascii_digit())) {
-      ("", _) | (_, Some(_)) => None,
-      (_, None) => Some(Self(name)),
-    })
+    Ok(
+      match (digits, digits.bytes().find(|byte| !byte.is_ascii_digit())) {
+        ("", _) | (_, Some(_)) => None,
+        (_, None) => Some(Self(name)),
+      },
+    )
   }
 }
 
@@ -227,7 +224,12 @@ fn fallback_card(requested: Option<&Path>) -> io::Result<Option<PathBuf>> {
   sole_card(entries.map(|entry| entry.map(|held| held.file_name())))
 }
 
-pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
+#[must_use = "this effect does nothing until it is run"]
+pub(super) fn start(options: &[OsString]) -> impl Effect<(), Failure, LocalPlaces> {
+  move |places: &mut LocalPlaces| start_with(options, places)
+}
+
+fn start_with(options: &[OsString], places: &mut LocalPlaces) -> Result<(), Failure> {
   let mut login = Login::read(options)?;
   let fallback = match fallback_card(login.card) {
     Ok(card) => card,
@@ -248,7 +250,7 @@ pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
     }
   }
 
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime) = console_core_places::runtime().run(places);
   let root = runtime.ok_or("XDG_RUNTIME_DIR must be an absolute path for the graphical login")?;
   let lock = LocalFiles::run(open_nonblocking_lock_file(
     &root.join("console-desktop-login.lock"),
@@ -263,7 +265,7 @@ pub(super) fn start(options: &[OsString]) -> Result<(), Failure> {
   }
 
   let stop = console_signals::stop_pipe()?;
-  let result = supervise(&login, &root, stop.as_fd());
+  let result = boot(&login, &root, stop.as_fd());
   let cleared = manager(&["unset-environment", switching_compositor::SOCKET]);
 
   result.and(cleared)
@@ -284,34 +286,100 @@ enum Activation {
   ReadyOrUnknown,
 }
 
-enum Next {
+enum Session {
+  Active(Backend),
+  Finished(Result<(), Failure>),
+}
+
+enum Launch {
   Start(Backend),
   RecoverAfterExit(ExitStatus),
   RecoverAfterFailure(io::Error),
-  Finish(Result<(), Failure>),
 }
 
 impl Backend {
-  fn after(self, ended: SessionEnd) -> Result<Next, console_core_never::Never> {
-    Ok(match (self, ended) {
-      (Self::Hyprland, SessionEnd::Switch) => Next::Start(Self::Console),
-      (Self::Console, SessionEnd::Switch) => Next::Start(Self::Hyprland),
-      (_, SessionEnd::Logout) => Next::Finish(Ok(())),
+  fn after(self, ended: SessionEnd) -> Result<SingleTransition<Session, Launch>, Never> {
+    match (self, ended) {
+      (Self::Hyprland, SessionEnd::Switch) => Session::start(Self::Console),
+      (Self::Console, SessionEnd::Switch) => Session::start(Self::Hyprland),
+      (_, SessionEnd::Logout) => Session::finish(Ok(())),
       (current, SessionEnd::Exited { status, activation }) => match status.code() {
-        Some(0) => Next::Finish(Ok(())),
+        Some(0) => Session::finish(Ok(())),
         Some(_) | None => match (current, activation) {
           (Self::Hyprland, _) => {
-            Next::Finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
+            Session::finish(Err(Failure::from(format!("Hyprland exited ({status})"))))
           }
-          (Self::Console, Activation::Starting) => Next::RecoverAfterExit(status),
-          (Self::Console, Activation::ReadyOrUnknown) => Next::Finish(Err(Failure::from(
+          (Self::Console, Activation::Starting) => {
+            Session::recover(Launch::RecoverAfterExit(status))
+          }
+          (Self::Console, Activation::ReadyOrUnknown) => Session::finish(Err(Failure::from(
             format!("the Console compositor exited ({status})"),
           ))),
         },
       },
-      (Self::Hyprland, SessionEnd::Unavailable(fault)) => Next::Finish(Err(Failure::from(fault))),
-      (Self::Console, SessionEnd::Unavailable(fault)) => Next::RecoverAfterFailure(fault),
+      (Self::Hyprland, SessionEnd::Unavailable(fault)) => {
+        Session::finish(Err(Failure::from(fault)))
+      }
+      (Self::Console, SessionEnd::Unavailable(fault)) => {
+        Session::recover(Launch::RecoverAfterFailure(fault))
+      }
+    }
+  }
+}
+
+impl Session {
+  fn start(backend: Backend) -> Result<SingleTransition<Self, Launch>, Never> {
+    Ok(SingleTransition {
+      state: Self::Active(backend),
+      effect: Some(Launch::Start(backend)),
     })
+  }
+
+  fn recover(reason: Launch) -> Result<SingleTransition<Self, Launch>, Never> {
+    Ok(SingleTransition {
+      state: Self::Active(Backend::Hyprland),
+      effect: Some(reason),
+    })
+  }
+
+  fn finish(result: Result<(), Failure>) -> Result<SingleTransition<Self, Launch>, Never> {
+    Ok(SingleTransition {
+      state: Self::Finished(result),
+      effect: None,
+    })
+  }
+}
+
+impl EffectDependencies for Launch {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[
+      Service::Session,
+      Service::Process,
+      Service::Compositor,
+      Service::FileSystem,
+      Service::Clock,
+    ])
+  }
+}
+
+impl SingleEffectMachine for Session {
+  type Input = Backend;
+  type State = Self;
+  type Request = SessionEnd;
+  type Effect = Launch;
+
+  fn initialize(
+    backend: &Backend,
+    _: Option<Self>,
+  ) -> Result<SingleTransition<Self, Launch>, Never> {
+    Self::start(*backend)
+  }
+
+  fn handle(state: Self, ended: SessionEnd) -> Result<SingleTransition<Self, Launch>, Never> {
+    match state {
+      Self::Finished(result) => Self::finish(result),
+      Self::Active(backend) => backend.after(ended),
+    }
   }
 }
 
@@ -319,29 +387,35 @@ impl Backend {
   dylint_lib = "explicit054_no_loop",
   expect(
     explicit054_no_loop,
-    reason = "each compositor waits for an explicit switch, logout signal, or child exit"
+    reason = "each turn waits for logout, a compositor switch, or a child exit"
   )
 )]
-fn supervise(login: &Login<'_>, runtime: &Path, stop: BorrowedFd<'_>) -> Result<(), Failure> {
-  let mut backend = login.initial;
+fn boot(login: &Login<'_>, runtime: &Path, stop: BorrowedFd<'_>) -> Result<(), Failure> {
+  let Ok(mut turn) = Session::initialize(&login.initial, None);
 
   loop {
-    let result = run_backend(login, backend, runtime, stop)?;
-    let Ok(next) = backend.after(result);
-    backend = match next {
-      Next::Start(requested) => requested,
-      Next::RecoverAfterExit(status) => {
+    let backend = match turn.effect {
+      Some(Launch::Start(backend)) => backend,
+      Some(Launch::RecoverAfterExit(status)) => {
         console_core_logging::warn!(
           "the Console compositor exited ({status}). Starting Hyprland."
         );
         Backend::Hyprland
       }
-      Next::RecoverAfterFailure(fault) => {
+      Some(Launch::RecoverAfterFailure(fault)) => {
         console_core_logging::warn!("the Console compositor failed: {fault}. Starting Hyprland.");
         Backend::Hyprland
       }
-      Next::Finish(outcome) => return outcome,
+      None => {
+        return match turn.state {
+          Session::Finished(outcome) => outcome,
+          Session::Active(_) => Err(Failure::from("missing compositor launch")),
+        };
+      }
     };
+    let result = run_backend(login, backend, runtime, stop)?;
+    let Ok(next) = Session::handle(turn.state, result);
+    turn = next;
   }
 }
 
@@ -475,7 +549,8 @@ fn approve_switch(backend: Backend, request: &Switch) -> Result<Permission, Fail
         Some(at) => at,
         None => return Ok(Permission::Declined),
       };
-      let state = native::stop_when_unlocked(&at)?;
+      let state =
+        console_compositor::native::LocalDatagrams::run(native::stop_when_unlocked(&at))?;
 
       Ok(match state {
         Protection::Unlocked => Permission::Granted,
@@ -594,7 +669,13 @@ mod tests {
 
     let only = choose(&["by-path", "renderD128", "card1"])?;
     let ambiguous = choose(&["card1", "card2"])?;
-    let unrelated = choose(&["card", "card1-DP-1", "renderD128", "/card1", "card1/../card2"])?;
+    let unrelated = choose(&[
+      "card",
+      "card1-DP-1",
+      "renderD128",
+      "/card1",
+      "card1/../card2",
+    ])?;
     let unspecified = fallback_card(None)?;
     let specified = fallback_card(Some(Path::new("/dev/dri/card3")))?;
 
@@ -605,6 +686,19 @@ mod tests {
     assert_eq!(specified, None);
 
     Ok(())
+  }
+
+  #[test]
+  fn switching_then_logging_out_stops_launches() {
+    let Ok(first) = Session::initialize(&Backend::Hyprland, None);
+    let Ok(second) = Session::handle(first.state, SessionEnd::Switch);
+    assert!(matches!(
+      second.effect,
+      Some(Launch::Start(Backend::Console))
+    ));
+    let Ok(done) = Session::handle(second.state, SessionEnd::Logout);
+    assert!(matches!(done.state, Session::Finished(Ok(()))));
+    assert!(done.effect.is_none());
   }
 
   #[test]
@@ -620,10 +714,10 @@ mod tests {
       activation: Activation::ReadyOrUnknown,
     });
 
-    assert!(matches!(starting, Next::RecoverAfterExit(exited) if exited == status));
+    assert!(matches!(starting.effect,Some(Launch::RecoverAfterExit(exited)) if exited==status));
     assert!(matches!(
-      active,
-      Next::Finish(Err(fault)) if fault.to_string().contains("the Console compositor exited")
+      active.state,
+      Session::Finished(Err(fault)) if fault.to_string().contains("the Console compositor exited")
     ));
 
     Ok(())
@@ -638,10 +732,12 @@ mod tests {
     let Ok(hyprland) =
       Backend::Hyprland.after(SessionEnd::Unavailable(io::Error::from(unavailable)));
 
-    assert!(matches!(console, Next::RecoverAfterFailure(fault) if fault.kind() == unavailable));
+    assert!(
+      matches!(console.effect,Some(Launch::RecoverAfterFailure(fault)) if fault.kind()==unavailable)
+    );
     assert!(matches!(
-      hyprland,
-      Next::Finish(Err(fault))
+      hyprland.state,
+      Session::Finished(Err(fault))
         if fault.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == unavailable)
     ));
 

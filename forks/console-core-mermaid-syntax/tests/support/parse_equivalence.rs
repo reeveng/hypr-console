@@ -122,7 +122,6 @@ pub fn assert_pair(
 pub fn assert_parse_paths(engine: &MermaidEngine, source: &str) {
     let strict = engine.parse_diagram_sync(source, ParseOptions::strict());
     let lenient = engine.parse_diagram_sync(source, ParseOptions::lenient());
-    // Keep the original family when lenient suppression changes its identity to `error`.
     let known_type = [&strict, &lenient]
         .into_iter()
         .find_map(|result| match result {
@@ -130,8 +129,6 @@ pub fn assert_parse_paths(engine: &MermaidEngine, source: &str) {
             Err(error) => error_diagram_type(error),
             Ok(None) => None,
         });
-    // Each mode owns its preprocessing policy. Compare entrypoints within that policy,
-    // rather than assuming strict acceptance implies equal lenient semantics.
     for (options, semantic) in [
         (ParseOptions::strict(), &strict),
         (ParseOptions::lenient(), &lenient),
@@ -142,11 +139,8 @@ pub fn assert_parse_paths(engine: &MermaidEngine, source: &str) {
             let known = engine.parse_diagram_with_type_sync(diagram_type, source, options);
             let known_typed =
                 engine.parse_diagram_for_render_model_with_type_sync(diagram_type, source, options);
-            // Compare the two known-type paths directly, including their error outcomes.
             assert_pair(&known, &known_typed, source);
             if !options.suppress_errors && matches!(semantic, Ok(Some(_))) {
-                // Strict results retain the detected identity. A suppressed lenient error model
-                // has identity `error`, which cannot identify the original family parser.
                 assert_pair(&known, &typed, source);
             }
         }
@@ -250,8 +244,6 @@ pub(super) fn assert_snapshot(
     if let DiagramParseOutcome::Panicked(message) = snapshot.outcome() {
         panic!("snapshot parser panicked: {message}\n{source}");
     }
-    // Snapshots and lenient models both use RecoverLine. Snapshots retain family errors;
-    // model-producing facades suppress them, without changing the original error message.
     match (lenient, snapshot.outcome()) {
         (Ok(Some(parsed)), DiagramParseOutcome::Parsed { model, .. }) => {
             assert_metadata(&parsed.meta, snapshot.metadata(), source);
@@ -274,8 +266,6 @@ pub(super) fn assert_snapshot(
         }
         _ => panic!("snapshot acceptance differs from lenient recovery parse\n{source}"),
     }
-    // Compare strict input only when the preprocessing owner reports no recovery.
-    // Recovery never bypasses the snapshot checks above or the semantic/render pairs.
     if !snapshot.recovered_incomplete_directive() {
         match (strict, snapshot.outcome()) {
             (Ok(Some(parsed)), DiagramParseOutcome::Parsed { model, .. }) => {

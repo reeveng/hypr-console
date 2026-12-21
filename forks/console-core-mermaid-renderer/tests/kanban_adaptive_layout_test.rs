@@ -251,8 +251,6 @@ fn empty_single_and_duplicate_id_columns_keep_occurrence_ownership() {
                     .collect::<Vec<_>>(),
                 ["A", "B", "A", "B", "C"]
             );
-            // Canonical parsing repeats the two same-ID columns' matching tasks; placement
-            // must preserve those five occurrences and keep each contiguous column intact.
             for (column, range) in layout.sections.iter().zip([0..2, 2..4, 4..5]) {
                 for task in &layout.items[range] {
                     assert_eq!(column.center_x, task.center_x);

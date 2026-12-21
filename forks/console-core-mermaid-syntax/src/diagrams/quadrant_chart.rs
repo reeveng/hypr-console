@@ -241,7 +241,7 @@ fn strip_inline_comment(line: &str) -> &str {
     let mut brace_depth = 0usize;
     let mut i = 0usize;
 
-    while i + 1 < line.len() {
+    while i.wrapping_add(1) < line.len() {
         let ch = {
             let optional_ch = next_char_at(line, i);
 
@@ -254,14 +254,14 @@ fn strip_inline_comment(line: &str) -> &str {
         match ch {
             '"' => {
                 in_quotes = !in_quotes;
-                i += 1;
+                i = i.wrapping_add(1);
                 continue;
             },
             _ => {},
         }
 
         if !in_quotes && ch == '{' {
-            brace_depth += 1;
+            brace_depth = brace_depth.wrapping_add(1);
         } else if !in_quotes && ch == '}' {
             brace_depth = brace_depth.saturating_sub(1);
         }
@@ -270,7 +270,7 @@ fn strip_inline_comment(line: &str) -> &str {
             return &line[..i];
         }
 
-        i += ch.len_utf8();
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     line
@@ -292,8 +292,8 @@ fn is_axis_delim_at(s: &str, idx: usize) -> Option<(usize, usize)> {
     let mut dash_count = 0usize;
 
     while match <[_]>::get(&*bytes, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'-', ::core::option::Option::None => false } {
-        dash_count += 1;
-        j += 1;
+        dash_count = dash_count.wrapping_add(1);
+        j = j.wrapping_add(1);
     }
 
     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(dash_count), &::core::convert::identity(2)); _explicit_ordering } {
@@ -304,7 +304,7 @@ fn is_axis_delim_at(s: &str, idx: usize) -> Option<(usize, usize)> {
     }
 
     if match <[_]>::get(&*bytes, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'>', ::core::option::Option::None => false } {
-        Some((idx, j + 1))
+        Some((idx, j.wrapping_add(1)))
     } else {
         None
     }
@@ -324,7 +324,7 @@ impl<'source> SourceSlice<'source> {
 
     #[must_use]
     fn end(self) -> usize {
-        self.start + self.text.len()
+        self.start.wrapping_add(self.text.len())
     }
 
     #[must_use]
@@ -350,7 +350,7 @@ impl<'source> SourceSlice<'source> {
 
     #[must_use]
     fn subslice(self, start: usize, end: usize) -> Self {
-        Self::new(&self.text[start..end], self.start + start)
+        Self::new(&self.text[start..end], (::core::num::Wrapping(self.start) + ::core::num::Wrapping(start)).0)
     }
 }
 
@@ -378,7 +378,7 @@ fn parse_text_slice(input: SourceSlice<'_>) -> Result<ParsedText<'_>> {
             ));
         }
 
-        let content = input_2.subslice(2, input_2.text.len() - 2);
+        let content = input_2.subslice(2, input_2.text.len().wrapping_sub(2));
         return Ok(ParsedText {
             value: content.text.to_string(),
             content,
@@ -393,7 +393,7 @@ fn parse_text_slice(input: SourceSlice<'_>) -> Result<ParsedText<'_>> {
             ));
         }
 
-        let content = input_2.subslice(1, input_2.text.len() - 1);
+        let content = input_2.subslice(1, input_2.text.len().wrapping_sub(1));
         return Ok(ParsedText {
             value: content.text.to_string(),
             content,
@@ -429,7 +429,9 @@ fn parse_axis_text(input: SourceSlice<'_>) -> Result<ParsedAxis<'_>> {
         match ch {
             '"' => {
                 in_quotes = !in_quotes;
-                index += ch.len_utf8();
+
+                match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             _ => {},
@@ -438,20 +440,23 @@ fn parse_axis_text(input: SourceSlice<'_>) -> Result<ParsedAxis<'_>> {
         if !in_quotes && let Some((start, end)) = is_axis_delim_at(input.text, index) {
             let left = parse_text_slice(input.subslice(0, start))?;
             let right = input.subslice(end, input.text.len()).trim();
+            let transpose = (!right.text.is_empty())
+                .then(|| parse_text_slice(right))
+                .transpose()?;
             return Ok(ParsedAxis {
                 left,
-                right: (!right.text.is_empty())
-                    .then(|| parse_text_slice(right))
-                    .transpose()?,
-                operator: Some(SourceSpan::new(input.start + start, input.start + end)),
+                right: transpose,
+                operator: Some(SourceSpan::new(input.start.wrapping_add(start), input.start.wrapping_add(end))),
             });
         }
 
-        index += ch.len_utf8();
+        match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
+    let text_slice = parse_text_slice(input)?;
+
     Ok(ParsedAxis {
-        left: parse_text_slice(input)?,
+        left: text_slice,
         right: None,
         operator: None,
     })
@@ -501,7 +506,7 @@ fn split_style_slices(input: SourceSlice<'_>) -> ParsedStyleList<'_> {
                     styles.push(style);
                 }
 
-                start = index + ch.len_utf8();
+                start = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
             },
             _ => {},
         }
@@ -534,14 +539,14 @@ fn find_point_colon(s: &str) -> Option<usize> {
         match ch {
             '"' => {
                 in_quotes = !in_quotes;
-                i += 1;
+                i = i.wrapping_add(1);
                 continue;
             },
             _ => {},
         }
 
         if !in_quotes && ch == ':' {
-            let mut j = i + 1;
+            let mut j = i.wrapping_add(1);
 
             'inner_while_2: while j < s.len() {
                 let c2 = {
@@ -554,7 +559,8 @@ fn find_point_colon(s: &str) -> Option<usize> {
                 };
 
                 if c2.is_whitespace() {
-                    j += c2.len_utf8();
+                    match (c2.len_utf8(), &mut j) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     continue 'inner_while_2;
                 }
 
@@ -569,7 +575,7 @@ fn find_point_colon(s: &str) -> Option<usize> {
             }
         }
 
-        i += ch.len_utf8();
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     None
@@ -595,11 +601,11 @@ fn find_class_marker(input: &str) -> Option<usize> {
             in_quotes = !in_quotes;
         } else if !in_quotes && input[index..].starts_with(":::") {
             last = Some(index);
-            index += 3;
+            index = index.wrapping_add(3);
             continue;
         }
 
-        index += ch.len_utf8();
+        match (ch.len_utf8(), &mut index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     last
@@ -627,12 +633,12 @@ fn parse_point_statement(statement: SourceSlice<'_>) -> Result<Option<ParsedPoin
 
     let head = statement.subslice(0, colon_idx).trim_end();
     let tail = statement
-        .subslice(colon_idx + 1, statement.text.len())
+        .subslice(::core::primitive::usize::wrapping_add(colon_idx, 1), statement.text.len())
         .trim_start();
 
     let (class_name, _class_marker, label_input) =
         if let Some(marker) = find_class_marker(head.text) {
-            let class = head.subslice(marker + 3, head.text.len()).trim();
+            let class = head.subslice(::core::primitive::usize::wrapping_add(marker, 3), head.text.len()).trim();
 
             if class
                 .text
@@ -642,8 +648,8 @@ fn parse_point_statement(statement: SourceSlice<'_>) -> Result<Option<ParsedPoin
                 (
                     (!class.text.is_empty()).then_some(class),
                     Some(SourceSpan::new(
-                        head.start + marker,
-                        head.start + marker + 3,
+                        head.start.wrapping_add(marker),
+                        head.start.wrapping_add(marker).wrapping_add(3),
                     )),
                     head.subslice(0, marker).trim_end(),
                 )
@@ -672,7 +678,7 @@ fn parse_point_statement(statement: SourceSlice<'_>) -> Result<Option<ParsedPoin
     };
 
     let inside = after_bracket.subslice(0, close_rel);
-    let after = after_bracket.subslice(close_rel + 1, after_bracket.text.len());
+    let after = after_bracket.subslice(close_rel.wrapping_add(1), after_bracket.text.len());
 
     let Some(comma_rel) = inside.text.find(',') else {
         return Err(Error::diagram_parse_fallback(
@@ -681,7 +687,7 @@ fn parse_point_statement(statement: SourceSlice<'_>) -> Result<Option<ParsedPoin
         ));
     };
 
-    if inside.text[comma_rel + 1..].contains(',') {
+    if inside.text[comma_rel.wrapping_add(1)..].contains(',') {
         return Err(Error::diagram_parse_fallback(
             "quadrantChart".to_string(),
             "invalid point coordinate".to_string(),
@@ -689,7 +695,7 @@ fn parse_point_statement(statement: SourceSlice<'_>) -> Result<Option<ParsedPoin
     }
 
     let x_token = inside.subslice(0, comma_rel).trim();
-    let y_token = inside.subslice(comma_rel + 1, inside.text.len()).trim();
+    let y_token = inside.subslice(comma_rel.wrapping_add(1), inside.text.len()).trim();
     let x = parse_unit_interval_token(x_token.text)?;
     let y = parse_unit_interval_token(y_token.text)?;
 
@@ -771,17 +777,17 @@ fn split_semicolons_spanned(line: SourceSlice<'_>) -> Vec<QuadrantStatement<'_>>
         if ch == '"' {
             in_quotes = !in_quotes;
         } else if !in_quotes && ch == '{' {
-            brace_depth += 1;
+            brace_depth = brace_depth.wrapping_add(1);
         } else if !in_quotes && ch == '}' {
             brace_depth = brace_depth.saturating_sub(1);
         } else if !in_quotes && brace_depth == 0 && ch == ';' {
             out.push(QuadrantStatement {
                 source: line.subslice(start, i),
             });
-            start = i + 1;
+            start = i.wrapping_add(1);
         }
 
-        i += ch.len_utf8();
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out.push(QuadrantStatement {
@@ -1018,7 +1024,7 @@ fn parse_quadrant_chart_semantic_source(
                         );
                     }
 
-                    lines.resume_same_line_at(line.start + end + 1);
+                    lines.resume_same_line_at(line.start.wrapping_add(end).wrapping_add(1));
                     acc_descr = Some(text);
                 } else {
                     block.text.push_str(line.text);
@@ -1130,7 +1136,7 @@ fn parse_quadrant_chart_semantic_source(
                                 );
                             }
 
-                            let trailing = after_brace.subslice(end + 1, after_brace.text.len()).trim();
+                            let trailing = after_brace.subslice(::core::primitive::usize::wrapping_add(end, 1), after_brace.text.len()).trim();
 
                             if !trailing.text.is_empty() {
                                 first_error.get_or_insert_with(|| {

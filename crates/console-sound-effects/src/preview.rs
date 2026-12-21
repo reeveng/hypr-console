@@ -183,7 +183,7 @@ impl<'a> Mailbox<'a> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn play_volume<Dependency: PreviewServices>(
   sink: &str,
 ) -> impl Effect<(), PlaybackError, Dependency> {
@@ -202,7 +202,7 @@ fn submit(sink: &str, services: &mut impl PreviewServices) -> io::Result<()> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn drain<Dependency: PreviewServices>() -> impl Effect<(), PlaybackError, Dependency> {
   |services: &mut Dependency| run_player(services).map_err(PlaybackError::Preview)
 }
@@ -215,7 +215,8 @@ fn run_player(services: &mut impl PreviewServices) -> io::Result<()> {
     Some(reserved) => reserved,
     None => return Ok(()),
   };
-  let drained = iterate(
+
+  iterate(
     (mailbox, player, services),
     |(locked, playing, services_2)| {
       let sink = match locked.take(services_2) {
@@ -244,9 +245,7 @@ fn run_player(services: &mut impl PreviewServices) -> io::Result<()> {
       })
     },
   )
-  .map_err(io::Error::other)?;
-
-  drained
+  .map_err(io::Error::other)?
 }
 
 fn play(

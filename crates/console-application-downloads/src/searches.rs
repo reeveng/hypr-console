@@ -19,6 +19,7 @@ use crate::standing::{
 };
 use crate::store::{self, Kind, Scratch};
 
+#[doc = "Uses no services."]
 mod lifecycle;
 
 use lifecycle::{Destination, Key, Lifecycle, State};
@@ -68,7 +69,7 @@ impl Task {
 }
 
 impl Searches {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn open<Dependency: console_concurrency::Workers<StartError = std::io::Error>>()
   -> impl console_concurrency::Effect<(Self, SearchOwner), std::io::Error, Dependency> {
     |executor: &mut Dependency| {
@@ -114,16 +115,19 @@ impl Searches {
 }
 
 impl SearchOwner {
-  pub(crate) fn close(mut self) -> Result<(), Never> {
-    self.stop_worker()
+  #[must_use = "this effect does nothing until it is run"]
+  pub(crate) fn close<Executor: console_concurrency::Workers>(
+    mut self,
+  ) -> impl console_concurrency::Effect<(), Never, Executor> {
+    move |workers: &mut Executor| self.stop_worker(workers)
   }
 
-  fn stop_worker(&mut self) -> Result<(), Never> {
+  fn stop_worker(&mut self, workers: &impl console_concurrency::Workers) -> Result<(), Never> {
     match self.worker.take() {
       Some(worker) => {
         let Ok(()) = requested(&self.sending, Request::Close);
 
-        joined(worker)
+        joined(worker, workers)
       }
       None => Ok(()),
     }
@@ -132,7 +136,11 @@ impl SearchOwner {
 
 impl Drop for SearchOwner {
   fn drop(&mut self) {
-    let Ok(()) = self.stop_worker();
+    let Ok(()) = console_core_state_machine::portable::run_on_drop(
+      |owner: &mut Self| owner.stop_worker(&HostWorkers),
+      self,
+      "fallback shutdown must stop and join the search supervisor if the card did not close explicitly",
+    );
   }
 }
 
@@ -205,7 +213,17 @@ fn drive(
 ) -> Result<State, Never> {
   let driven =
     console_core_iteration::iterate((current, input, running), |(state, request, workers)| {
-      let Ok(turn) = Lifecycle::transition(state, request);
+      let Ok(permission) = lifecycle::Permission::for_request(&state, &request);
+      let Ok(proposed) = Lifecycle::transition(state, request);
+      let turn = match proposed.authorize(|next, effect| permission.check(next, effect)) {
+        Ok(turn) => turn,
+        Err(lifecycle::Denied) => {
+          console_core_logging::error!("downloads: invalid search transition for {permission:?}");
+          let Ok(()) = workers.close();
+
+          return Ok(Step::Halt(State::Closed));
+        }
+      };
 
       for effect in turn.effects {
         let Ok(reply) = workers.perform(effect, wake);
@@ -280,9 +298,9 @@ impl Workers {
     let wake_2 = wake.clone();
     let worker = HostWorkers::run(move |executor: &mut HostWorkers| {
       console_concurrency::Workers::start(executor, "downloads finder".to_owned(), move || {
-        let _scratch = scratch;
         let completion = commands::finished(child, None);
         let result = reviewed(completion, &word);
+        let Ok(()) = console_core_atomic_writes::LocalFiles::run(scratch.cleanup());
 
         match completed.send(result) {
           Ok(()) => {
@@ -327,7 +345,7 @@ impl Workers {
           "the search worker stopped without an answer".to_string(),
         )),
       };
-      let Ok(()) = joined(job.worker);
+      let Ok(()) = joined(job.worker, &HostWorkers);
       reports.push(lifecycle::Request::Finished {
         key: job.key,
         result,
@@ -343,7 +361,7 @@ impl Workers {
     }
 
     for job in std::mem::take(&mut self.jobs) {
-      let Ok(()) = joined(job.worker);
+      let Ok(()) = joined(job.worker, &HostWorkers);
     }
 
     Ok(())
@@ -361,8 +379,8 @@ fn ready(wake: &SyncSender<Request>) -> Result<(), Never> {
   Ok(())
 }
 
-fn joined(worker: Worker) -> Result<(), Never> {
-  match console_concurrency::Workers::join(&HostWorkers, worker) {
+fn joined(worker: Worker, workers: &impl console_concurrency::Workers) -> Result<(), Never> {
+  match workers.join(worker) {
     Ok(()) => {}
     Err(Failed) => {
       console_core_logging::error!("downloads: a search worker stopped unexpectedly")
@@ -444,7 +462,8 @@ fn publish(
         );
       }
       Effect::Custom(
-        DownloadsEffect::Replace(_)
+        DownloadsEffect::Background(_)
+        | DownloadsEffect::Replace(_)
         | DownloadsEffect::Notify(_)
         | DownloadsEffect::ForgetTyping
         | DownloadsEffect::Search { .. }
@@ -588,6 +607,66 @@ mod tests {
     Ok(())
   }
 
+  fn launch_request(panel: Actor<Downloads>, key: Key) -> Result<lifecycle::Request, Never> {
+    Ok(lifecycle::Request::Start {
+      key,
+      destination: Destination {
+        panel,
+        kind: Kind::Sound,
+      },
+      word: "query".to_string(),
+    })
+  }
+
+  #[test]
+  fn a_launch_requires_the_requested_identity_and_a_running_job()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
+    let key = Key {
+      tab: 0,
+      id: SearchId(2),
+    };
+    let Ok(initial) = Lifecycle::initial_transition(&(), None);
+    let Ok(request) = launch_request(booted.actor, key);
+    let Ok(launch) = lifecycle::Permission::for_request(&initial.state, &request);
+    let Ok(launched) = Lifecycle::transition(initial.state, request);
+    let outdated = lifecycle::Permission::Launch(
+      Key {
+        id: SearchId(1),
+        ..key
+      },
+      Kind::Sound,
+    );
+
+    assert_eq!(launched.effects.len(), 1);
+
+    for effect in &launched.effects {
+      assert_eq!(
+        outdated.check(&launched.state, effect),
+        Err(lifecycle::Denied)
+      );
+      assert_eq!(launch.check(&State::Closed, effect), Err(lifecycle::Denied));
+      assert_eq!(
+        lifecycle::Permission::None.check(&launched.state, effect),
+        Err(lifecycle::Denied)
+      );
+    }
+
+    let approved = launched
+      .authorize(|next, effect| launch.check(next, effect))
+      .map_err(|_| "expected launch permission")?;
+    let Ok(cancelling) = Lifecycle::transition(approved.state, lifecycle::Request::Cancel(key));
+
+    for effect in &approved.effects {
+      assert_eq!(
+        launch.check(&cancelling.state, effect),
+        Err(lifecycle::Denied)
+      );
+    }
+
+    Ok(())
+  }
+
   #[test]
   fn only_the_pending_search_id_can_publish_a_result() -> Result<(), Box<dyn std::error::Error>> {
     let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
@@ -596,17 +675,8 @@ mod tests {
       id: SearchId(2),
     };
     let Ok(initial) = Lifecycle::initial_transition(&(), None);
-    let Ok(launched) = Lifecycle::transition(
-      initial.state,
-      lifecycle::Request::Start {
-        key,
-        destination: Destination {
-          panel: booted.actor,
-          kind: Kind::Sound,
-        },
-        word: "query".to_string(),
-      },
-    );
+    let Ok(request) = launch_request(booted.actor, key);
+    let Ok(launched) = Lifecycle::transition(initial.state, request);
     let Ok(stale) = Lifecycle::transition(
       launched.state,
       lifecycle::Request::Finished {

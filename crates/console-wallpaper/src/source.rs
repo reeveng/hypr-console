@@ -34,7 +34,7 @@ pub enum NameRequestResult {
   Replaced { wanted: String, found: String },
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn cache_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let ours = console_core_places::Base::Cache.ours().run(places)?;
@@ -43,7 +43,7 @@ pub fn cache_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn checksum<Dependency: FileSystem>(at: &Path) -> impl Effect<String, Unpainted, Dependency> {
   move |files: &mut Dependency| {
     let held = filesystem::read(at)
@@ -63,7 +63,7 @@ pub enum ChecksumStatus {
   Differs { found: String },
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn verify_checksum<'request, Dependency: FileSystem>(
   at: &'request Path,
   wanted: &'request str,
@@ -117,7 +117,7 @@ impl SourceServices for LocalSources {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn get<'request, Dependency: SourceServices>(
   source: Source<'request>,
   into: &'request Path,

@@ -226,9 +226,9 @@ fn kanban_authored_visible_cards_reject_mismatched_sections() {
     assert!(matches!(error, merman_render::Error::InvalidModel { .. }));
 
     let board = authored_board(vec![
-        card(Some("A")), // Entries before any section retain their non-rendering behavior.
+        card(Some("A")),
         section("A"),
-        card(None), // Detached entries are also deliberately invisible.
+        card(None),
         card(Some("A")),
         section("A"),
         card(Some("A")),

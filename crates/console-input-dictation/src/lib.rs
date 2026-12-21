@@ -560,6 +560,20 @@ fn unspaced(one: &char) -> Result<Script, Never> {
   )
 }
 
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -958,19 +972,5 @@ mod tests {
     assert_eq!(told_by("1234"), Ok(None));
     assert_eq!(told_by(""), Ok(None));
     assert_eq!(told_by("not a number at all"), Ok(None));
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

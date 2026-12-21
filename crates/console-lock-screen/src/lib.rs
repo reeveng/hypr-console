@@ -61,7 +61,7 @@ impl Method {
   pub const ALL: [Self; 3] = [Self::Fingerprint, Self::Pattern, Self::Password];
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn preferred<Dependency: Store>() -> impl Effect<Option<Method>, Never, Dependency> {
   |settings: &mut Dependency| {
     let Ok(value) = console_defaults::setting(METHOD_SETTING).run(settings);
@@ -70,7 +70,7 @@ pub fn preferred<Dependency: Store>() -> impl Effect<Option<Method>, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prefer<Dependency: Store>(method: Option<Method>) -> impl Effect<(), Never, Dependency> {
   let Ok(value) = method.map_or(Ok("automatic"), |choice| choice.key());
   console_defaults::set(Setting {
@@ -117,7 +117,7 @@ fn read_switch(key: &str, setting: Option<&str>) -> Result<LockScreen, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Preferences>() -> impl Effect<LockScreen, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(pattern) = session_pattern().run(services);
@@ -127,7 +127,7 @@ pub fn current<Dependency: Preferences>() -> impl Effect<LockScreen, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn session_pattern<Dependency: Preferences>()
 -> impl Effect<Result<StoredPattern, PatternStoreError>, Never, Dependency> {
   |services: &mut Dependency| {
@@ -140,7 +140,7 @@ pub fn session_pattern<Dependency: Preferences>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn for_method<Dependency: Store>(
   pattern: &Result<StoredPattern, PatternStoreError>,
   method: Option<Method>,
@@ -163,12 +163,12 @@ fn configured(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<Dependency: Store>(chosen: LockScreen) -> impl Effect<(), Never, Dependency> {
   set_switch(SETTING, chosen)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn set_switch<Dependency: Store>(
   key: &str,
   chosen: LockScreen,

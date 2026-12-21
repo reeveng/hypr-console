@@ -1,24 +1,21 @@
-// Copyright 2017 Google Inc. All rights reserved.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-// THE SOFTWARE.
-
 //! Tree-based two pass parser.
+//!
+//! Copyright 2017 Google Inc. All rights reserved.
+//! Permission is hereby granted, free of charge, to any person obtaining a copy
+//! of this software and associated documentation files (the "Software"), to deal
+//! in the Software without restriction, including without limitation the rights
+//! to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//! copies of the Software, and to permit persons to whom the Software is
+//! furnished to do so, subject to the following conditions:
+//! The above copyright notice and this permission notice shall be included in
+//! all copies or substantial portions of the Software.
+//! THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//! IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//! FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//! AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//! LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//! OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+//! THE SOFTWARE.
 
 use core::cell::Cell;
 use std::cmp::{max, min};
@@ -184,8 +181,6 @@ impl ItemBody {
 }
 
 bitflags::bitflags! {
-    /// Option struct containing flags for enabling extra features
-    /// that are not part of the CommonMark spec.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
     pub(crate) struct ListFlags: u8 {
         const IS_TIGHT = 1;
@@ -200,7 +195,6 @@ pub struct BrokenLink<'a> {
     pub reference: CowStr<'a>,
 }
 
-/// Markdown event iterator.
 pub struct Parser<'input, F = DefaultBrokenLinkCallback> {
     text: &'input str,
     options: Options,
@@ -250,9 +244,6 @@ impl<'input, F> std::fmt::Debug for Parser<'input, F> {
 }
 
 impl<'a> BrokenLink<'a> {
-    /// Moves the link into version with a static lifetime.
-    ///
-    /// The `reference` member is cloned to a Boxed or Inline version.
     #[must_use]
     pub fn into_static(self) -> BrokenLink<'static> {
         BrokenLink {
@@ -264,13 +255,11 @@ impl<'a> BrokenLink<'a> {
 }
 
 impl<'input> Parser<'input, DefaultBrokenLinkCallback> {
-    /// Creates a new event iterator for a markdown string without any options enabled.
     #[must_use]
     pub fn new(text: &'input str) -> Self {
         Self::new_ext(text, Options::empty())
     }
 
-    /// Creates a new event iterator for a markdown string with given options.
     #[must_use]
     pub fn new_ext(text: &'input str, options: Options) -> Self {
         Self::new_with_broken_link_callback(text, options, None)
@@ -278,11 +267,6 @@ impl<'input> Parser<'input, DefaultBrokenLinkCallback> {
 }
 
 impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
-    /// In case the parser encounters any potential links that have a broken
-    /// reference (e.g `[foo]` when there is no `[foo]: ` entry at the bottom)
-    /// the provided callback will be called with the reference name,
-    /// and the returned pair will be used as the link URL and title if it is not
-    /// `None`.
     #[must_use]
     pub fn new_with_broken_link_callback(
         text: &'input str,
@@ -312,32 +296,11 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         }
     }
 
-    /// Returns a reference to the internal `RefDefs` object, which provides access
-    /// to the internal map of reference definitions.
     #[must_use]
     pub fn reference_definitions(&self) -> &RefDefs<'_> {
         &self.allocs.refdefs
     }
 
-    /// Use a link label to fetch a type, url, and title.
-    ///
-    /// This function enforces the [`link_ref_expansion_limit`].
-    /// If it returns Some, it also consumes some of the fuel.
-    /// If we're out of fuel, it immediately returns None.
-    ///
-    /// The URL and title are found in the [`RefDefs`] map.
-    /// If they're not there, and a callback was provided by the user,
-    /// the [`broken_link_callback`] will be invoked and given the opportunity
-    /// to provide a fallback.
-    ///
-    /// The link type (that's "link" or "image") depends on the usage site, and
-    /// is provided by the caller of this function.
-    /// This function returns a new one because, if it has to invoke a callback
-    /// to find the information, the link type is [mapped to an unknown type].
-    ///
-    /// [mapped to an unknown type]: crate::LinkType::to_unknown
-    /// [`link_ref_expansion_limit`]: Self::link_ref_expansion_limit
-    /// [`broken_link_callback`]: Self::broken_link_callback
     fn fetch_link_type_url_title(
         &mut self,
         link_label: CowStr<'input>,
@@ -390,27 +353,16 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
         self.link_ref_expansion_limit = self
             .link_ref_expansion_limit
-            .saturating_sub(url.len() + title.len());
+            .saturating_sub(url.len().wrapping_add(title.len()));
 
         Some((link_type_2, url, title))
     }
 
-    /// Handle inline markup.
-    ///
-    /// When the parser encounters any item indicating potential inline markup, all
-    /// inline markup passes are run on the remainder of the chain.
-    ///
-    /// Note: there's some potential for optimization here, but that's future work.
     fn handle_inline(&mut self) {
         self.handle_inline_pass1();
         self.handle_emphasis_and_hard_break();
     }
 
-    /// Handle inline HTML, code spans, and links.
-    ///
-    /// This function handles both inline HTML and code spans, because they have
-    /// the same precedence. It also handles links, even though they have lower
-    /// precedence, because the URL of links must not be processed.
     fn handle_inline_pass1(&mut self) {
         let mut cur = self.tree.cur();
         let mut prev = None;
@@ -435,8 +387,8 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                         Some((ix, uri, link_type)) => {
                             let node = scan_nodes_to_ix(&self.tree, next, ix);
                             let text_node = self.tree.create_node(Item {
-                                start: self.tree[cur_ix].item.start + 1,
-                                end: ix - 1,
+                                start: self.tree[cur_ix].item.start.wrapping_add(1),
+                                end: ::core::primitive::usize::wrapping_sub(ix, 1),
                                 body: ItemBody::Text {
                                     backslash_escaped: false,
                                 },
@@ -630,7 +582,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 ItemBody::MaybeCode(mut search_count, preceded_by_backslash) => {
                     match ::core::primitive::bool::then_some(preceded_by_backslash, ()) {
                         ::core::option::Option::Some(()) => {
-                            search_count -= 1;
+                            search_count = ::core::primitive::usize::wrapping_sub(search_count, 1);
 
                             match search_count {
                                 0 => {
@@ -893,7 +845,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
 
 
-                                            let reference_close_node = match scan_nodes_to_ix(&self.tree, next, end_ix - 1) {
+                                            let reference_close_node = match scan_nodes_to_ix(&self.tree, next, ::core::primitive::usize::wrapping_sub(end_ix, 1)) {
                                                 Some(node) => {
                                                     node
                                                 },
@@ -953,14 +905,14 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                         | RefScan::Failed
                                         | RefScan::UnexpectedFootnote => {
 
-                                            let label_start = self.tree[tos.node].item.end - 1;
+                                            let label_start = self.tree[tos.node].item.end.wrapping_sub(1);
                                             let label_end = self.tree[cur_ix].item.end;
                                             scan_link_label(
                                                 &self.tree,
                                                 &self.text[label_start..label_end],
                                                 self.options,
                                             )
-                                            .map(|(ix, label)| (label, label_start + ix))
+                                            .map(|(ix, label)| (label, label_start.wrapping_add(ix)))
                                             .filter(|(_, end)| *end == label_end)
                                         }
                                     };
@@ -982,7 +934,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                                 .footdefs
                                                 .get_mut(self.allocs.cows[footref.0].to_owned()) {
                                                 Some(def) => {
-                                                    def.use_count += 1;
+                                                    match (1, &mut def.use_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                                                 },
                                                 ::core::option::Option::None => {},
                                             }
@@ -1005,9 +957,9 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                                             self.tree[tos.node].item.body =
                                                                 ItemBody::SynthesizeChar('!');
                                                             self.tree[cur_ix].item.start =
-                                                                self.tree[tos.node].item.start + 1;
+                                                                self.tree[tos.node].item.start.wrapping_add(1);
                                                             self.tree[tos.node].item.end =
-                                                                self.tree[tos.node].item.start + 1;
+                                                                self.tree[tos.node].item.start.wrapping_add(1);
                                                             cur_ix
                                                         },
                                                         ::core::option::Option::None => {
@@ -1118,11 +1070,6 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         self.math_delims.clear();
     }
 
-    /// Handles a wikilink.
-    ///
-    /// This function may bail early in case the link is malformed, so this
-    /// acts as a control flow guard. Returns the link node if a wikilink was
-    /// found and created.
     fn handle_wikilink(
         &mut self,
         block_text: &'input str,
@@ -1168,7 +1115,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 let wikilink = match scan_wikilink_pipe(
                     block_text,
                     start_ix,
-                    end_ix - start_ix,
+                    end_ix.wrapping_sub(start_ix),
                 ) {
                     Some((rest, wikitext)) => {
 
@@ -1273,7 +1220,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
                         self.tree[tos.node].child = Some(body_node_6);
                         self.tree[tos.node].next = self.tree[next_ix].next;
-                        self.tree[tos.node].item.end = end_ix + 2;
+                        self.tree[tos.node].item.end = end_ix.wrapping_add(2);
                         self.disable_all_links();
 
 
@@ -1431,7 +1378,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                     ::core::option::Option::Some(()) => {
                                         self.inline_stack.push(InlineEl {
                                             start: el.start,
-                                            count: el.count - match_count,
+                                            count: el.count.wrapping_sub(match_count),
                                             run_length: el.run_length,
                                             c: el.c,
                                             both: el.both,
@@ -1440,7 +1387,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                                     ::core::option::Option::None => {},
                                 }
 
-                                count -= match_count;
+                                match (match_count, &mut count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                                 match {
                                     let _explicit_decision = ::core::primitive::bool::then_some(count > 0, ());
@@ -1501,7 +1448,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
                             ItemBody::SynthesizeChar('’')
                         }
-                        _ /* double quote */ => {
+                        _ => {
                             match {
                                 let _explicit_decision = ::core::primitive::bool::then_some(can_close && double_quote_open, ());
                                 _explicit_decision
@@ -1558,7 +1505,6 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         self.wikilink_stack.disable_all_links();
     }
 
-    /// Returns next byte index, url and title.
     #[must_use]
     fn scan_inline_link(
         &self,
@@ -1576,36 +1522,40 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
             ::core::option::Option::None => {},
         }
 
-        ix += 1;
+        ix = (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0;
 
         let scan_separator = |ix_2: &mut usize| {
-            *ix_2 += scan_while(&underlying.as_bytes()[*ix_2..], is_ascii_whitespace_no_nl);
+            match (scan_while(&underlying.as_bytes()[*ix_2..], is_ascii_whitespace_no_nl), &mut *ix_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             match scan_eol(&underlying.as_bytes()[*ix_2..]) {
                 Some(bl) => {
-                    *ix_2 += bl;
-                    *ix_2 += skip_container_prefixes(
+                    match (bl, &mut *ix_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    match (skip_container_prefixes(
                         &self.tree,
                         &underlying.as_bytes()[*ix_2..],
                         self.options,
-                    );
+                    ), &mut *ix_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {},
             }
 
-            *ix_2 += scan_while(&underlying.as_bytes()[*ix_2..], is_ascii_whitespace_no_nl);
+            match (scan_while(&underlying.as_bytes()[*ix_2..], is_ascii_whitespace_no_nl), &mut *ix_2) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         };
 
         scan_separator(&mut ix);
 
         let (dest_length, dest) = scan_link_dest(underlying, ix, LINK_MAX_NESTED_PARENS)?;
         let dest_2 = unescape(dest, self.tree.is_in_table());
-        ix += dest_length;
+
+        match (dest_length, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
 
         scan_separator(&mut ix);
 
         let title = match self.scan_link_title(underlying, ix, node) {
             Some((bytes_scanned, t)) => {
-                ix += bytes_scanned;
+                match (bytes_scanned, &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
+
                 scan_separator(&mut ix);
                 t
             },
@@ -1624,7 +1574,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
             ::core::option::Option::None => {},
         }
 
-        ix += 1;
+        ix = (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0;
 
         Some((ix, dest_2, title))
     }
@@ -1648,8 +1598,8 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         };
 
         let mut title = String::new();
-        let mut mark = start_ix + 1;
-        let mut i = start_ix + 1;
+        let mut mark = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(1)).0;
+        let mut i = (::core::num::Wrapping(start_ix) + ::core::num::Wrapping(1)).0;
 
         while i < bytes.len() {
             let c = bytes[i];
@@ -1661,11 +1611,11 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 ::core::option::Option::Some(()) => {
                     let cow = match mark {
                         1 => {
-                            (i - start_ix + 1, text[mark..i].into())
+                            (::core::primitive::usize::wrapping_add((::core::num::Wrapping(i) - ::core::num::Wrapping(start_ix)).0, 1), text[mark..i].into())
                         },
                         _ => {
                             title.push_str(&text[mark..i]);
-                            (i - start_ix + 1, <crate::strings::CowStr<'_> as ::core::convert::From<::std::string::String>>::from(title))
+                            (::core::primitive::usize::wrapping_add((::core::num::Wrapping(i) - ::core::num::Wrapping(start_ix)).0, 1), <crate::strings::CowStr<'_> as ::core::convert::From<::std::string::String>>::from(title))
                         },
                     };
 
@@ -1689,7 +1639,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    match scan_nodes_to_ix(&self.tree, node, i + 1) {
+                    match scan_nodes_to_ix(&self.tree, node, ::core::primitive::usize::wrapping_add(i, 1)) {
                         Some(node_ix) => {
                             match {
                                 let _explicit_decision = ::core::primitive::bool::then_some(self.tree[node_ix].item.start > i, ());
@@ -1717,7 +1667,9 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                         (n, Some(value)) => {
                             title.push_str(&text[mark..i]);
                             title.push_str(&value);
-                            i += n;
+
+                            match (n, &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                             mark = i;
                             continue;
                         },
@@ -1730,34 +1682,34 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
             match {
                 let _explicit_decision = ::core::primitive::bool::then_some(self.tree.is_in_table()
                 && c == b'\\'
-                && i + 2 < bytes.len()
-                && bytes[i + 1] == b'\\'
-                && bytes[i + 2] == b'|', ());
+                && ::core::primitive::usize::wrapping_add(i, 2) < bytes.len()
+                && bytes[::core::primitive::usize::wrapping_add(i, 1)] == b'\\'
+                && bytes[::core::primitive::usize::wrapping_add(i, 2)] == b'|', ());
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
 
 
                     title.push_str(&text[mark..i]);
-                    i += 2;
+                    i = ::core::primitive::usize::wrapping_add(i, 2);
                     mark = i;
                 },
                 ::core::option::Option::None => {},
             }
 
             match {
-                let _explicit_decision = ::core::primitive::bool::then_some(c == b'\\' && match <[_]>::get(&*bytes, i + 1) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false }, ());
+                let _explicit_decision = ::core::primitive::bool::then_some(c == b'\\' && match <[_]>::get(&*bytes, ::core::primitive::usize::wrapping_add(i, 1)) { ::core::option::Option::Some(&checked_element) => is_ascii_punctuation(checked_element), ::core::option::Option::None => false }, ());
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
                     title.push_str(&text[mark..i]);
-                    i += 1;
+                    i = ::core::primitive::usize::wrapping_add(i, 1);
                     mark = i;
                 },
                 ::core::option::Option::None => {},
             }
 
-            i += 1;
+            i = ::core::primitive::usize::wrapping_add(i, 1);
         }
 
         None
@@ -1784,8 +1736,10 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
 
                 close = self.tree[close].next.unwrap();
                 self.tree[open].next = Some(close);
-                self.tree[open].item.end += 1;
-                self.tree[close].item.start -= 1;
+
+                match (1, &mut self.tree[open].item.end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                match (1, &mut self.tree[close].item.start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             },
             ::core::option::Option::None => {
                 match {
@@ -1824,15 +1778,17 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 _explicit_decision
             } {
                 ::core::option::Option::Some(()) => {
-                    ix += 1;
+                    ix = ::core::primitive::usize::wrapping_add(ix, 1);
                     let buf_2 = buf.get_or_insert_with(|| String::with_capacity(spanned_bytes.len()));
                     buf_2.push_str(&spanned_text[start_ix..ix]);
-                    ix += skip_container_prefixes(&self.tree, &spanned_bytes[ix..], self.options);
+
+                    match (skip_container_prefixes(&self.tree, &spanned_bytes[ix..], self.options), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     start_ix = ix;
                 },
                 ::core::option::Option::None => match {
                     let _explicit_decision = ::core::primitive::bool::then_some(c == b'\\'
-                    && spanned_bytes.get(ix + 1) == Some(&b'|')
+                    && spanned_bytes.get(::core::primitive::usize::wrapping_add(ix, 1)) == Some(&b'|')
                     && self.tree.is_in_table(), ());
                     _explicit_decision
                 } {
@@ -1840,11 +1796,11 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                         let buf_3 = buf.get_or_insert_with(|| String::with_capacity(spanned_bytes.len()));
                         buf_3.push_str(&spanned_text[start_ix..ix]);
                         buf_3.push('|');
-                        ix += 2;
+                        ix = ::core::primitive::usize::wrapping_add(ix, 2);
                         start_ix = ix;
                     },
                     ::core::option::Option::None => {
-                        ix += 1;
+                        ix = ::core::primitive::usize::wrapping_add(ix, 1);
                     },
                 },
             }
@@ -1865,9 +1821,6 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         self.tree[open].next = self.tree[close].next;
     }
 
-    /// Make a code span.
-    ///
-    /// Both `open` and `close` are matching MaybeCode items.
     fn make_code_span(&mut self, open: TreeIndex, close: TreeIndex, preceding_backslash: bool) {
         let span_start = self.tree[open].item.end;
         let span_end = self.tree[close].item.start;
@@ -1889,13 +1842,15 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                     let buf_2 = buf.get_or_insert_with(|| String::with_capacity(spanned_bytes.len()));
                     buf_2.push_str(&spanned_text[start_ix..ix]);
                     buf_2.push(' ');
-                    ix += 1;
-                    ix += skip_container_prefixes(&self.tree, &spanned_bytes[ix..], self.options);
+                    ix = ::core::primitive::usize::wrapping_add(ix, 1);
+
+                    match (skip_container_prefixes(&self.tree, &spanned_bytes[ix..], self.options), &mut ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     start_ix = ix;
                 },
                 ::core::option::Option::None => match {
                     let _explicit_decision = ::core::primitive::bool::then_some(c == b'\\'
-                    && spanned_bytes.get(ix + 1) == Some(&b'|')
+                    && spanned_bytes.get(::core::primitive::usize::wrapping_add(ix, 1)) == Some(&b'|')
                     && self.tree.is_in_table(), ());
                     _explicit_decision
                 } {
@@ -1903,11 +1858,11 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                         let buf_3 = buf.get_or_insert_with(|| String::with_capacity(spanned_bytes.len()));
                         buf_3.push_str(&spanned_text[start_ix..ix]);
                         buf_3.push('|');
-                        ix += 2;
+                        ix = ::core::primitive::usize::wrapping_add(ix, 2);
                         start_ix = ix;
                     },
                     ::core::option::Option::None => {
-                        ix += 1;
+                        ix = ::core::primitive::usize::wrapping_add(ix, 1);
                     },
                 },
             }
@@ -1951,7 +1906,7 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                         <crate::strings::CowStr<'_> as ::core::convert::From<::std::string::String>>::from(buf_5)
                     },
                     ::core::option::Option::None => {
-                        spanned_text[1..(spanned_text.len() - 1).max(1)].into()
+                        spanned_text[1..spanned_text.len().wrapping_sub(1).max(1)].into()
                     },
                 }
             },
@@ -1970,10 +1925,10 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
                 self.tree[open].item.body = ItemBody::Text {
                     backslash_escaped: true,
                 };
-                self.tree[open].item.end = self.tree[open].item.start + 1;
+                self.tree[open].item.end = self.tree[open].item.start.wrapping_add(1);
                 self.tree[open].next = Some(close);
                 self.tree[close].item.body = ItemBody::Code(self.allocs.allocate_cow(cow));
-                self.tree[close].item.start = self.tree[open].item.start + 1;
+                self.tree[close].item.start = self.tree[open].item.start.wrapping_add(1);
             },
             ::core::option::Option::None => {
                 self.tree[open].item.body = ItemBody::Code(self.allocs.allocate_cow(cow));
@@ -1983,9 +1938,6 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
         }
     }
 
-    /// On success, returns a buffer containing the inline html and byte offset.
-    /// When no bytes were skipped, the buffer will be empty and the html can be
-    /// represented as a subslice of the input string.
     fn scan_inline_html(&mut self, bytes: &[u8], ix: usize) -> Option<(Vec<u8>, usize)> {
         let c = ::core::option::Option::<&_>::copied(bytes.get(ix))?;
 
@@ -1993,38 +1945,34 @@ impl<'input, F: BrokenLinkCallback<'input>> Parser<'input, F> {
             b'!' => {
                 Some((
                     vec![],
-                    scan_inline_html_comment(bytes, ix + 1, &mut self.html_scan_guard)?,
+                    scan_inline_html_comment(bytes, (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0, &mut self.html_scan_guard)?,
                 ))
             },
             _ => match c {
                 b'?' => {
                     Some((
                         vec![],
-                        scan_inline_html_processing(bytes, ix + 1, &mut self.html_scan_guard)?,
+                        scan_inline_html_processing(bytes, (::core::num::Wrapping(ix) + ::core::num::Wrapping(1)).0, &mut self.html_scan_guard)?,
                     ))
                 },
                 _ => {
                     let (span, i) = scan_html_block_inner(
 
-                        &bytes[(ix - 1)..],
+                        &bytes[(::core::num::Wrapping(ix) - ::core::num::Wrapping(1)).0..],
                         Some(&|bytes_2| skip_container_prefixes(&self.tree, bytes_2, self.options)),
                     )?;
-                    Some((span, i + ix - 1))
+                    Some((span, ::core::primitive::usize::wrapping_sub((::core::num::Wrapping(i) + ::core::num::Wrapping(ix)).0, 1)))
                 },
             },
         }
     }
 
-    /// Consumes the event iterator and produces an iterator that produces
-    /// `(Event, Range)` pairs, where the `Range` value maps to the corresponding
-    /// range in the markdown source.
     #[must_use]
     pub fn into_offset_iter(self) -> OffsetIter<'input, F> {
         OffsetIter { inner: self }
     }
 }
 
-/// Returns number of containers scanned.
 pub(crate) fn scan_containers(
     tree: &Tree<Item>,
     line_start: &mut LineStart<'_>,
@@ -2132,7 +2080,7 @@ pub(crate) fn scan_containers(
             _ => (),
         }
 
-        i += 1;
+        i = ::core::primitive::usize::wrapping_add(i, 1);
     }
 
     for &node_ix in &mut spine_iter {
@@ -2186,12 +2134,6 @@ impl Tree<Item> {
         }
     }
 
-    /// Returns true if the current node is inside a table.
-    ///
-    /// If `cur` is an ItemBody::Table, it would return false,
-    /// but since the `TableRow` and `TableHead` and `TableCell`
-    /// are children of the table, anything doing inline parsing
-    /// doesn't need to care about that.
     #[must_use]
     pub(crate) fn is_in_table(&self) -> bool {
         #[must_use]
@@ -2223,15 +2165,10 @@ impl Tree<Item> {
 
 #[derive(Copy, Clone, Debug)]
 struct InlineEl {
-    /// offset of tree node
     start: TreeIndex,
-    /// number of delimiters available for matching
     count: usize,
-    /// length of the run that these delimiters came from
     run_length: usize,
-    /// b'*', b'_', or b'~'
     c: u8,
-    /// can both open and close
     both: bool,
 }
 
@@ -2246,9 +2183,6 @@ struct InlineStack {
 }
 
 impl InlineStack {
-    /// These are indices into the lower bounds array.
-    /// Not both refers to the property that the delimiter can not both
-    /// be opener as a closer.
     const UNDERSCORE_NOT_BOTH: usize = 0;
     const ASTERISK_NOT_BOTH: usize = 1;
     const ASTERISK_BASE: usize = 2;
@@ -2271,7 +2205,7 @@ impl InlineStack {
     fn get_lowerbound(&self, c: u8, count: usize, both: bool) -> usize {
         match c {
             b'_' => {
-                let mod3_lower = self.lower_bounds[InlineStack::UNDERSCORE_BASE + count.wrapping_rem(3)];
+                let mod3_lower = self.lower_bounds[(::core::num::Wrapping(InlineStack::UNDERSCORE_BASE) + ::core::num::Wrapping(count.wrapping_rem(3))).0];
 
                 match ::core::primitive::bool::then_some(both, ()) {
                     ::core::option::Option::Some(()) => {
@@ -2287,7 +2221,7 @@ impl InlineStack {
             },
             _ => match c {
                 b'*' => {
-                    let mod3_lower = self.lower_bounds[InlineStack::ASTERISK_BASE + count.wrapping_rem(3)];
+                    let mod3_lower = self.lower_bounds[(::core::num::Wrapping(InlineStack::ASTERISK_BASE) + ::core::num::Wrapping(count.wrapping_rem(3))).0];
 
                     match ::core::primitive::bool::then_some(both, ()) {
                         ::core::option::Option::Some(()) => {
@@ -2311,7 +2245,7 @@ impl InlineStack {
     fn set_lowerbound(&mut self, c: u8, count: usize, both: bool, new_bound: usize) {
         match c {
             b'_' => {
-                self.lower_bounds[InlineStack::UNDERSCORE_BASE + count.wrapping_rem(3)] = new_bound;
+                self.lower_bounds[(::core::num::Wrapping(InlineStack::UNDERSCORE_BASE) + ::core::num::Wrapping(count.wrapping_rem(3))).0] = new_bound;
 
                 match {
                     let _explicit_decision = ::core::primitive::bool::then_some(!both, ());
@@ -2325,7 +2259,7 @@ impl InlineStack {
             },
             _ => match c {
                 b'*' => {
-                    self.lower_bounds[InlineStack::ASTERISK_BASE + count.wrapping_rem(3)] = new_bound;
+                    self.lower_bounds[(::core::num::Wrapping(InlineStack::ASTERISK_BASE) + ::core::num::Wrapping(count.wrapping_rem(3))).0] = new_bound;
 
                     match {
                         let _explicit_decision = ::core::primitive::bool::then_some(!both, ());
@@ -2385,15 +2319,15 @@ impl InlineStack {
 
                 el.c == c
                     && (!both && !el.both
-                        || (run_length + el.run_length).wrapping_rem(3) != 0
+                        || (::core::num::Wrapping(run_length) + ::core::num::Wrapping(el.run_length)).0.wrapping_rem(3) != 0
                         || run_length.wrapping_rem(3) == 0)
             });
 
         match res {
             Some((matching_ix, matching_el)) => {
-                let matching_ix_2 = matching_ix + lowerbound;
+                let matching_ix_2 = ::core::primitive::usize::wrapping_add(matching_ix, lowerbound);
 
-                for el in &self.stack[(matching_ix_2 + 1)..] {
+                for el in &self.stack[matching_ix_2.wrapping_add(1)..] {
                     for i in 0..el.count {
                         tree[el.start + i].item.body = ItemBody::Text {
                             backslash_escaped: false,
@@ -2437,8 +2371,6 @@ enum RefScan<'a> {
     Failed,
 }
 
-/// Skips forward within a block to a node which spans (ends inclusive) the given
-/// index into the source.
 #[must_use]
 fn scan_nodes_to_ix(
     tree: &Tree<Item>,
@@ -2462,8 +2394,6 @@ fn scan_nodes_to_ix(
     node
 }
 
-/// Scans an inline link label, which cannot be interrupted.
-/// Returns number of bytes (including brackets) and label on success.
 #[must_use]
 fn scan_link_label<'text>(
     tree: &Tree<Item>,
@@ -2505,7 +2435,7 @@ fn scan_link_label<'text>(
 
             match scan_link_label_rest(&text[2..], linebreak_handler_2, tree.is_in_table()) {
                 Some((byte_index, cow)) => {
-                    return Some((byte_index + 2, ReferenceLabel::Footnote(cow)));
+                    return Some((::core::primitive::usize::wrapping_add(byte_index, 2), ReferenceLabel::Footnote(cow)));
                 },
                 ::core::option::Option::None => {},
             }
@@ -2515,7 +2445,7 @@ fn scan_link_label<'text>(
 
     let (byte_index, cow) =
         scan_link_label_rest(&text[1..], &linebreak_handler, tree.is_in_table())?;
-    Some((byte_index + 1, ReferenceLabel::Link(cow)))
+    Some((::core::primitive::usize::wrapping_add(byte_index, 1), ReferenceLabel::Link(cow)))
 }
 
 #[must_use]
@@ -2545,7 +2475,7 @@ fn scan_reference<'b>(
             let label = scan_link_label(tree, &text[start..], options);
 
             match label {
-                Some((ix, ReferenceLabel::Link(label_2))) => RefScan::LinkLabel(label_2, start + ix),
+                Some((ix, ReferenceLabel::Link(label_2))) => RefScan::LinkLabel(label_2, start.wrapping_add(ix)),
                 Some((_ix, ReferenceLabel::Footnote(_label))) => RefScan::UnexpectedFootnote,
                 None => RefScan::Failed,
             }
@@ -2605,7 +2535,6 @@ enum LinkStackTy {
     Disabled,
 }
 
-/// Contains the destination URL, title and source span of a reference definition.
 #[derive(Clone, Debug)]
 pub struct LinkDef<'a> {
     pub dest: CowStr<'a>,
@@ -2624,14 +2553,11 @@ impl<'a> LinkDef<'a> {
     }
 }
 
-/// Contains the destination URL, title and source span of a reference definition.
 #[derive(Clone, Debug)]
 pub struct FootnoteDef {
     pub use_count: usize,
 }
 
-/// Tracks tree indices of code span delimiters of each length. It should prevent
-/// quadratic scanning behaviours by providing (amortized) constant time lookups.
 struct CodeDelims {
     inner: HashMap<usize, VecDeque<TreeIndex>>,
     seen_first: bool,
@@ -2689,8 +2615,6 @@ impl CodeDelims {
     }
 }
 
-/// Tracks brace contexts and delimiter length for math delimiters.
-/// Provides amortized constant-time lookups.
 struct MathDelims {
     inner: HashMap<u8, VecDeque<(TreeIndex, bool, bool)>>,
 }
@@ -2755,8 +2679,9 @@ impl MathDelims {
 
 
 
-            self.inner
-                .get_mut(&brace_context)?
+            let inner = self.inner
+                .get_mut(&brace_context)?;
+            inner
                 .push_front((ix, can_close_2, delim_is_display));
             break;
         }
@@ -2791,7 +2716,6 @@ pub(crate) struct Allocations<'a> {
     headings: Vec<HeadingAttributes<'a>>,
 }
 
-/// Used by the heading attributes extension.
 #[derive(Clone)]
 pub(crate) struct HeadingAttributes<'a> {
     pub id: Option<CowStr<'a>>,
@@ -2799,11 +2723,9 @@ pub(crate) struct HeadingAttributes<'a> {
     pub attrs: Vec<(CowStr<'a>, Option<CowStr<'a>>)>,
 }
 
-/// Keeps track of the reference definitions defined in the document.
 #[derive(Clone, Default, Debug)]
 pub struct RefDefs<'input>(pub(crate) HashMap<LinkLabel<'input>, LinkDef<'input>>);
 
-/// Keeps track of the footnote definitions defined in the document.
 #[derive(Clone, Default, Debug)]
 pub struct FootnoteDefs<'input>(pub(crate) HashMap<FootnoteLabel<'input>, FootnoteDef>);
 
@@ -2811,13 +2733,11 @@ impl<'input, 'b, 's> RefDefs<'input>
 where
     's: 'b,
 {
-    /// Performs a lookup on reference label using unicode case folding.
     #[must_use]
     pub fn get(&'s self, key: &'b str) -> Option<&'b LinkDef<'input>> {
         self.0.get(&UniCase::new(<crate::strings::CowStr<'_> as ::core::convert::From<&::core::primitive::str>>::from(key)))
     }
 
-    /// Provides an iterator over all the document's reference definitions.
     #[must_use]
     pub fn iter(&'s self) -> impl Iterator<Item = (&'s str, &'s LinkDef<'input>)> {
         self.0.iter().map(|(k, v)| (k.as_ref(), v))
@@ -2828,13 +2748,11 @@ impl<'input, 'b, 's> FootnoteDefs<'input>
 where
     's: 'b,
 {
-    /// Performs a lookup on reference label using unicode case folding.
     #[must_use]
     pub fn contains(&'s self, key: &'b str) -> bool {
         self.0.contains_key(&UniCase::new(<crate::strings::CowStr<'_> as ::core::convert::From<&::core::primitive::str>>::from(key)))
     }
 
-    /// Performs a lookup on reference label using unicode case folding.
     pub fn get_mut(&'s mut self, key: CowStr<'input>) -> Option<&'s mut FootnoteDef> {
         self.0.get_mut(&UniCase::new(key))
     }
@@ -2928,15 +2846,10 @@ impl<'a> Index<HeadingIndex> for Allocations<'a> {
     type Output = HeadingAttributes<'a>;
 
     fn index(&self, ix: HeadingIndex) -> &Self::Output {
-        self.headings.index(ix.0.get() - 1)
+        self.headings.index(::core::primitive::usize::wrapping_sub(ix.0.get(), 1))
     }
 }
 
-/// A struct containing information on the reachability of certain inline HTML
-/// elements. In particular, for cdata elements (`<![CDATA[`), processing
-/// elements (`<?`) and declarations (`<!DECLARATION`). The respectives usizes
-/// represent the indices before which a scan will always fail and can hence
-/// be skipped.
 #[derive(Clone, Default)]
 pub(crate) struct HtmlScanGuard {
     pub cdata: usize,
@@ -2945,10 +2858,6 @@ pub(crate) struct HtmlScanGuard {
     pub comment: usize,
 }
 
-/// Trait for broken link callbacks.
-///
-/// See [Parser::new_with_broken_link_callback].
-/// Automatically implemented for closures with the appropriate signature.
 pub trait BrokenLinkCallback<'input> {
     fn handle_broken_link(
         &mut self,
@@ -2977,7 +2886,6 @@ impl<'input> BrokenLinkCallback<'input> for Box<dyn BrokenLinkCallback<'input>> 
     }
 }
 
-/// Broken link callback that does nothing.
 #[derive(Debug)]
 pub struct DefaultBrokenLinkCallback;
 
@@ -2990,20 +2898,12 @@ impl<'input> BrokenLinkCallback<'input> for DefaultBrokenLinkCallback {
     }
 }
 
-/// Markdown event and source range iterator.
-///
-/// Generates tuples where the first element is the markdown event and the second
-/// is a the corresponding range in the source string.
-///
-/// Constructed from a `Parser` using its
-/// [`into_offset_iter`](struct.Parser.html#method.into_offset_iter) method.
 #[derive(Debug)]
 pub struct OffsetIter<'a, F = DefaultBrokenLinkCallback> {
     inner: Parser<'a, F>,
 }
 
 impl<'a, F: BrokenLinkCallback<'a>> OffsetIter<'a, F> {
-    /// Returns a reference to the internal reference definition tracker.
     #[must_use]
     pub fn reference_definitions(&self) -> &RefDefs<'_> {
         self.inner.reference_definitions()
@@ -3681,13 +3581,6 @@ text
             Options::empty(),
             Some(&mut closure),
         ) {}
-        /* This fails to compile. Because the closure can't say `for <'a> fn(BrokenLink<'a>) ->
-         * CowStr<'a>` and has to use the enclosing `'b` lifetime parameter, `temporary_str` lives
-         * shorter than `'b`. I think this is unlikely to occur in real life, and if it does, the
-         * fix is simple: move it out to a function that allows annotating the lifetimes.
-         */
-        //for _ in Parser::new_with_broken_link_callback(&temporary_str, Options::empty(), Some(&mut callback)) {
-        //}
 
         for _ in Parser::new_with_broken_link_callback(
             "static lifetime",

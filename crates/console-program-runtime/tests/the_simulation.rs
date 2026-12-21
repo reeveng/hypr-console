@@ -822,7 +822,43 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
     initialized: vec![effect.clone()],
     ..Rules::default()
   };
-  let script = vec![
+
+  for second in 2..=6 {
+    let Ok(script) = replacement_script(
+      &effect,
+      &stop,
+      &original,
+      &interrupted,
+      &current,
+      Duration::from_secs(second),
+    );
+    let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::Yes);
+    schedule_fork_replacement(&mut world, stop.clone(), effect.clone(), current.clone())?;
+
+    let completed = console_program_runtime::Effect::run(
+      execute::<Program, _>(&rules, Limit::Turns(12)),
+      &mut world,
+    )?;
+    assert_eq!(
+      completed.state.answers,
+      [interrupted.clone(), current.clone()],
+      "old reply at {second}s"
+    );
+    world.finish()?;
+  }
+
+  Ok(())
+}
+
+fn replacement_script(
+  effect: &Effect<Work>,
+  stop: &Effect<Work>,
+  original: &Answer,
+  interrupted: &Answer,
+  current: &Answer,
+  old_reply: Duration,
+) -> Result<Vec<Expected<Request, Work>>, Never> {
+  Ok(vec![
     Expected {
       effect: effect.clone(),
       replies: vec![
@@ -831,8 +867,8 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
           event: Event::Replied(interrupted.clone()),
         },
         After {
-          delay: Duration::from_secs(4),
-          event: Event::Replied(original),
+          delay: old_reply,
+          event: Event::Replied(original.clone()),
         },
       ],
     },
@@ -847,18 +883,7 @@ fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
         event: Event::Replied(current.clone()),
       }],
     },
-  ];
-  let Ok(mut world) = Simulation::<Request, Work>::new(script, Subscribed::Yes);
-  schedule_fork_replacement(&mut world, stop, effect, current.clone())?;
-
-  let completed = console_program_runtime::Effect::run(
-    execute::<Program, _>(&rules, Limit::Turns(12)),
-    &mut world,
-  )?;
-  assert_eq!(completed.state.answers, [interrupted, current]);
-  world.finish()?;
-
-  Ok(())
+  ])
 }
 
 fn schedule_fork_replacement(
@@ -879,7 +904,7 @@ fn schedule_fork_replacement(
     Duration::from_secs(4),
     Wake::Event(Event::Replied(unattributed)),
   )?;
-  world.schedule(Duration::from_secs(6), Wake::Disconnected)
+  world.schedule(Duration::from_secs(7), Wake::Disconnected)
 }
 
 struct Backwards(Cell<u32>);

@@ -66,7 +66,7 @@ fn nested_relative_motion_survives_edges_and_follows_pointer_focus() -> Result<(
   let directory = LocalTemporaryDirectories::run(private("nested-relative"))?;
   let socket = directory.join("host");
   let host = host::Host::with_relative_pointer(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut left = Client::connect(&server)?;
   let left_window = left.window("relative-left")?;
   let (_left_pointer, _left_relative) = subscribe(&mut left)?;

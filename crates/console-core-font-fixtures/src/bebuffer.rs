@@ -6,10 +6,10 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use alloc::collections::BTreeMap;
+use console_core_font_types::Scalar;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use core::cmp::Ordering;
-use console_core_font_types::Scalar;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BufferError {

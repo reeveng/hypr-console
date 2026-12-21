@@ -3,12 +3,13 @@
 //! [`LatestValue`] carries the pending value itself and replaces it if a newer
 //! value arrives while the worker is busy.
 
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use console_core_never::Never;
 use console_core_parallel_execution::{Failed, Worker, Workers};
 
+use super::lifecycle::{Lifecycle, Running};
 use crate::Effect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,12 +19,11 @@ pub struct WorkerStopped;
 pub struct Unsubmitted<T>(pub T);
 
 pub struct Latest {
-  wake: SyncSender<()>,
-  worker: Worker,
+  lifecycle: Lifecycle<(), [Worker; 1]>,
 }
 
 impl Latest {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Dependency: Workers>(
     name: String,
     work: impl FnMut() -> Result<(), Never> + Send + 'static,
@@ -50,20 +50,28 @@ impl Latest {
       }
     })?;
 
-    Ok(Self { wake, worker })
+    Ok(Self {
+      lifecycle: Lifecycle::Running(Running {
+        input: wake,
+        workers: [worker],
+      }),
+    })
   }
 
   pub fn schedule(&self) -> Result<(), WorkerStopped> {
-    match self.wake.try_send(()) {
+    match self.lifecycle.submit(()) {
       Ok(()) | Err(TrySendError::Full(())) => Ok(()),
       Err(TrySendError::Disconnected(())) => Err(WorkerStopped),
     }
   }
 
-  pub fn close(self) -> Result<(), Failed> {
-    drop(self.wake);
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn drain<Executor: Workers>(mut self) -> impl Effect<(), Failed, Executor> {
+    move |host: &mut Executor| self.lifecycle.drain(host)
+  }
 
-    self.worker.join()
+  pub fn close(self) -> Result<(), Failed> {
+    super::HostWorkers::run(self.drain())
   }
 }
 
@@ -80,7 +88,7 @@ pub struct LatestValue<T> {
 }
 
 impl<T: Send + 'static> LatestValue<T> {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<Dependency: Workers>(
     name: String,
     work: impl FnMut(T) -> Result<(), Never> + Send + 'static,
@@ -150,8 +158,13 @@ impl<T: Send + 'static> LatestValue<T> {
     Ok(())
   }
 
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn drain<Executor: Workers>(self) -> impl Effect<(), Failed, Executor> {
+    self.worker.drain()
+  }
+
   pub fn close(self) -> Result<(), Failed> {
-    self.worker.close()
+    super::HostWorkers::run(self.drain())
   }
 }
 
@@ -184,7 +197,13 @@ mod tests {
     ))?;
     let (wake, notices) = sync_channel(1);
     drop(notices);
-    worker.worker.wake = wake;
+
+    match &mut worker.worker.lifecycle {
+      Lifecycle::Running(active) => active.input = wake,
+      Lifecycle::Closed => {
+        return Err(Box::<dyn std::error::Error>::from("worker already stopped"));
+      }
+    }
 
     assert_eq!(
       worker.try_submit("recover this".to_owned()),

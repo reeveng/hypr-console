@@ -88,7 +88,7 @@ pub enum SoundEffects {
 }
 
 impl SoundEffects {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn current<SettingsStore: Store>() -> impl Effect<SoundEffects, Never, SettingsStore> {
     |settings: &mut SettingsStore| {
       let told = console_defaults::setting(SETTING).run(settings)?;
@@ -105,7 +105,7 @@ impl SoundEffects {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn choose<SettingsStore: Store>(self) -> impl Effect<(), Never, SettingsStore> {
     let value = match self {
       SoundEffects::On => "on",
@@ -152,7 +152,7 @@ const CUE_PCM: Pcm = Pcm {
   sample: Sample::I16,
 };
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn play<Dependency: CuePlayback>(
   cue: &Cue,
   root: Degree,

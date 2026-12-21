@@ -33,10 +33,9 @@
 //! to be three of bluetoothctl's printouts and one more for every device on the
 //! list, searched for `Paired: yes` and for the number in brackets after
 //! `RSSI:`. The answer is kept as the bytes it arrived in, so the tab drawn
-//! before bluez has answered is bluez's last reply read the same way. A bluez
-//! that could not be asked is kept as no answer, which reads as a radio that is
-//! off -- the way the bar draws it, and the one thing the tab can offer about
-//! it, which is the switch.
+//! before bluez has answered is bluez's last reply read the same way. Only a
+//! valid reply replaces the saved devices. When the call fails the tab labels
+//! the last known devices and offers a retry.
 
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
@@ -61,45 +60,31 @@ pub enum Listed {
   Hidden,
 }
 
-pub fn asked() -> Result<Vec<u8>, Never> {
-  let reached = Bus::system().run(&mut LocalBus);
-
-  let mut bus = match reached {
-    Ok(bus) => bus,
-    Err(fault) => {
-      console_core_logging::warn!("console-settings: the system bus: {fault}");
-
-      return Ok(Vec::new());
-    }
-  };
-
+pub fn asked() -> std::io::Result<Vec<u8>> {
+  let mut bus = Bus::system()
+    .run(&mut LocalBus)
+    .map_err(std::io::Error::other)?;
   let Ok(asking) = objects::managed();
-  let called = Bus::call(&asking).run(&mut bus);
+  let answer = Bus::call_within(&asking, console_panel_user_interface::before::QUERY_TIMEOUT)
+    .run(&mut bus)
+    .map_err(std::io::Error::other)?;
 
-  let answer = match called {
-    Ok(answer) => answer,
-    Err(fault) => {
-      console_core_logging::warn!("console-settings: asking bluez what it knows: {fault}");
+  snapshot(&answer)
+}
 
-      return Ok(Vec::new());
+fn snapshot(answer: &messages::Message) -> std::io::Result<Vec<u8>> {
+  match (
+    &answer.fault,
+    answer.kind,
+    answer.shape.as_str(),
+    answer.values.as_slice(),
+  ) {
+    (None, messages::Kind::Answer, "a{oa{sa{sv}}}", [messages::Value::List(_)]) => {
+      answer.bytes(answer.serial).map_err(std::io::Error::other)
     }
-  };
-
-  match &answer.fault {
-    Some(refused) => console_core_logging::warn!(
-      "console-settings: bluez would not say what it knows: {refused}"
-    ),
-    None => {}
+    (Some(refused), _, _, _) => Err(std::io::Error::other(refused.clone())),
+    _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidData)),
   }
-
-  Ok(match answer.bytes(answer.serial) {
-    Ok(bytes) => bytes,
-    Err(fault) => {
-      console_core_logging::warn!("console-settings: keeping what bluez said: {fault}");
-
-      Vec::new()
-    }
-  })
 }
 
 pub fn read(answer: &[u8]) -> Result<Objects, Never> {
@@ -362,7 +347,7 @@ mod tests {
       vec![address, alias],
     );
     let Ok(answer) = managed(vec![radio, headphones]);
-    let kept = answer.bytes(7)?;
+    let kept = snapshot(&answer)?;
 
     let Ok(live) = objects::read(&answer);
     let Ok(again) = read(&kept);
@@ -394,6 +379,9 @@ mod tests {
     let Ok(refusal) = asking.failing(
       console_bus::messages::ErrorName("org.freedesktop.DBus.Error.ServiceUnknown"),
       "The name org.bluez was not provided by any .service files",
+    );
+    assert!(
+      matches!(snapshot(&refusal), Err(fault) if fault.kind() == std::io::ErrorKind::Other)
     );
     let kept = refusal.bytes(7)?;
     let Ok(refused) = read(&kept);

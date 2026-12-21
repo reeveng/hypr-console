@@ -935,7 +935,7 @@ impl ScaledAxis {
     })
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   fn positions(self) -> Result<impl Iterator<Item = SubpixelPosition>, Never> {
     Ok((0..self.count).map(move |distance| {
       let coordinate = self.initial.wrapping_add(distance.wrapping_mul(self.step));
@@ -2565,7 +2565,7 @@ impl Rav1dMCDSPContext {
 
     #[cfg(target_arch = "x86_64")]
     {
-      use console_core_aomedia_video_1_digital_signal_processing_x86::{
+      use console_core_aomedia_video_1_digital_signal_processing::x86::{
         install_avx2, install_avx512,
       };
 
@@ -2588,14 +2588,14 @@ impl Rav1dMCDSPContext {
     {
       match Membership::from(flags.contains(CpuFlags::NEON)) {
         Membership::Included => {
-          console_core_aomedia_video_1_digital_signal_processing_aarch64::install_neon(&mut table)
+          console_core_aomedia_video_1_digital_signal_processing::aarch64::install_neon(&mut table)
         }
         Membership::Excluded => {}
       }
       #[cfg(rav1d_arm_dotprod)]
       match Membership::from(flags.contains(CpuFlags::DOTPROD)) {
         Membership::Included => {
-          console_core_aomedia_video_1_digital_signal_processing_aarch64::install_dot_product(
+          console_core_aomedia_video_1_digital_signal_processing::aarch64::install_dot_product(
             &mut table,
           )
         }
@@ -2603,7 +2603,7 @@ impl Rav1dMCDSPContext {
       }
       #[cfg(rav1d_arm_i8mm)]
       match Membership::from(flags.contains(CpuFlags::I8MM)) {
-        Membership::Included => console_core_aomedia_video_1_digital_signal_processing_aarch64::install_integer_matrix_multiply(&mut table),
+        Membership::Included => console_core_aomedia_video_1_digital_signal_processing::aarch64::install_integer_matrix_multiply(&mut table),
         Membership::Excluded => {}
       }
     }

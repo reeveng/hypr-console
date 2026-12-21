@@ -119,7 +119,6 @@ struct InfoThemeRoutes {
     direct_text_fill: Box<[InfoDirectTextFillRoute]>,
 }
 
-/// Final inherited Info font shared by terminal CSS emission and family evidence.
 #[derive(Debug)]
 pub(crate) struct InfoTypographyThemePlan {
     css_binding: crate::svg::PreparedCommonCss,

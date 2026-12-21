@@ -1,13 +1,13 @@
 use console_core_computer_concepts::Equality;
-use console_core_scalable_vector_graphics_values::Color;
+use console_core_font_metrics::console_core_font_reading::types::Point;
 use console_core_font_metrics::instance::LocationRef;
 use console_core_font_metrics::prelude::Size;
-use console_core_font_metrics::console_core_font_reading::types::Point;
 use console_core_font_metrics::{
   MetadataProvider,
   color::{Brush, ColorStop, Extend, Transform},
   outline::DrawSettings,
 };
+use console_core_scalable_vector_graphics_values::Color;
 use std::fmt::Write;
 
 use super::transform::{skrifa_to_tsp_transform, tsp_to_skrifa_transform};
@@ -472,12 +472,25 @@ impl GlyphPainter<'_> {
     self.path_buf.clear();
     self.outline_transform = self.transform;
     let glyphs = self.font.outline_glyphs();
-    let outliner = match glyphs.get(glyph_id) {
-      Some(outliner) => outliner,
-      None => return Ok(None),
+    let outliner = {
+      let Ok(explicit_value) = glyphs.get(glyph_id);
+
+      match explicit_value {
+        Some(outliner) => outliner,
+        None => return Ok(None),
+      }
     };
     let Ok(mut builder) = Builder::new(self.path_buf);
-    let settings = DrawSettings::unhinted(Size::unscaled(), self.location);
+    let settings = {
+      let Ok(explicit_value) = DrawSettings::unhinted(
+        {
+          let Ok(explicit_value) = Size::unscaled();
+          explicit_value
+        },
+        self.location,
+      );
+      explicit_value
+    };
 
     match outliner.draw(settings, &mut builder) {
       Ok(_) => {
@@ -563,8 +576,17 @@ impl GlyphPainter<'_> {
     let palettes = self.font.color_palettes();
     let mut color = match palette_index {
       FOREGROUND_INDEX => self.foreground_color,
-      _ => match palettes.get(0).and_then(|palette| {
-        palette.colors().get(index).map(|color| Color {
+      _ => match ({
+        let Ok(explicit_value) = palettes.get(0);
+        explicit_value
+      })
+      .and_then(|palette| {
+        ({
+          let Ok(explicit_value) = palette.colors();
+          explicit_value
+        })
+        .get(index)
+        .map(|color| Color {
           red: color.red,
           blue: color.blue,
           green: color.green,
@@ -586,7 +608,7 @@ impl GlyphPainter<'_> {
 impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
   fn push_transform(&mut self, transform: Transform) {
     self.transforms_stack.push(self.transform);
-    self.transform = self.transform * transform;
+    self.transform *= transform;
   }
 
   fn pop_transform(&mut self) {
@@ -603,7 +625,7 @@ impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
     glyph_id: console_core_font_metrics::GlyphId,
     brush_transform: Option<Transform>,
     brush: Brush<'_>,
-  ) {
+  ) -> Result<(), Never> {
     let Ok(_bounds) = self.outline_glyph(glyph_id);
 
     match brush_transform {
@@ -616,6 +638,8 @@ impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
         let Ok(()) = self.paint_brush(brush);
       }
     }
+
+    Ok(())
   }
 
   fn push_clip_glyph(&mut self, glyph_id: console_core_font_metrics::GlyphId) {
@@ -628,7 +652,10 @@ impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
     self.clip_stack.push(root_bounds);
   }
 
-  fn push_clip_box(&mut self, clip_box: console_core_font_metrics::console_core_font_reading::types::BoundingBox<f32>) {
+  fn push_clip_box(
+    &mut self,
+    clip_box: console_core_font_metrics::console_core_font_reading::types::BoundingBox<f32>,
+  ) {
     let x_min = clip_box.x_min;
     let x_max = clip_box.x_max;
     let y_min = clip_box.y_min;
@@ -756,10 +783,12 @@ impl<'a> console_core_font_metrics::color::ColorPainter for GlyphPainter<'a> {
     };
   }
 
-  fn pop_layer(&mut self) {
+  fn pop_layer(&mut self) -> Result<(), Never> {
     {
       let outcome = self.svg.end_element();
       let Ok(()) = self.record(outcome);
     };
+
+    Ok(())
   }
 }

@@ -57,7 +57,7 @@ pub const EVERY: [Browser; 3] = [
   },
 ];
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: FileSystem>(
   among: &[PathBuf],
 ) -> impl Effect<Vec<&'static Browser>, Never, Dependency> {
@@ -74,7 +74,7 @@ pub fn here<Dependency: FileSystem>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Programs>() -> impl Effect<String, Unprinted, Dependency> {
   |programs: &mut Dependency| {
     let Ok(settings) = Program::XdgSettings.name();
@@ -85,7 +85,7 @@ pub fn current<Dependency: Programs>() -> impl Effect<String, Unprinted, Depende
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_entry<Services: DesktopPreferences>()
 -> impl Effect<Option<PathBuf>, Unprinted, Services> {
   |services: &mut Services| {
@@ -98,7 +98,7 @@ pub fn current_entry<Services: DesktopPreferences>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn private_window<Services: DesktopPreferences>()
 -> impl Effect<Vec<String>, io::Error, Services> {
   |services: &mut Services| {
@@ -138,7 +138,7 @@ fn set_default_command(desktop: &str) -> Result<Vec<String>, Never> {
   Program::XdgSettings.arguments(&["set", DEFAULT_BROWSER, desktop])
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_default<Dependency: Programs>(
   desktop: &str,
 ) -> impl Effect<(), Unprinted, Dependency> {

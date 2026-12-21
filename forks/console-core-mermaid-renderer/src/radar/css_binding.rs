@@ -1,7 +1,5 @@
 use crate::config::{config_f64, config_string};
 
-/// Mermaid CSS inputs frozen before Radar's typed paint winners are lowered.
-/// Raw browser colors remain strings; numeric geometry follows the existing coercion.
 #[derive(Debug)]
 pub(crate) struct RadarCssBinding {
     pub(crate) text_color: String,

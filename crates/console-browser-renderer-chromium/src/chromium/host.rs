@@ -8,7 +8,7 @@ use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::PathBuf;
 
-use console_browser_renderer::invalid;
+use console_browser_renderer::{Effect, invalid};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -19,7 +19,7 @@ use rustix::fs::{OFlags, fcntl_setfl};
 use rustix::net::{Shutdown, shutdown};
 use serde_json::{Value, json};
 
-use super::context::{Effect, Lifecycle, Request, State};
+use super::context::{self, Lifecycle, Request, State};
 use super::{
   Chromium, DebuggingTransport, DevtoolsEvent, Diagnostics, INBOUND_IDLE,
   LocalDebuggingTransport, Message, PageIdentifier, PageRoute, Pipe, deadline,
@@ -39,13 +39,19 @@ struct HostedTab {
 }
 
 impl Host {
-  fn start(profile: PathBuf, diagnostics: Diagnostics) -> io::Result<Self> {
-    let mut pipe = LocalDebuggingTransport::run(Pipe::start(profile, diagnostics))?;
-    super::LocalDebuggingTransport::run(pipe.call(
-      None,
-      "Target.setDiscoverTargets",
-      json!({ "discover": true }),
-    ))?;
+  fn start(
+    profile: PathBuf,
+    diagnostics: Diagnostics,
+    transport: &mut LocalDebuggingTransport,
+  ) -> io::Result<Self> {
+    let mut pipe = Pipe::start(profile, diagnostics).run(transport)?;
+    pipe
+      .call(
+        None,
+        "Target.setDiscoverTargets",
+        json!({ "discover": true }),
+      )
+      .run(transport)?;
     Ok(Self {
       pipe,
       tabs: Vec::new(),
@@ -96,8 +102,8 @@ impl Host {
     let Ok(turn) = Lifecycle::handle(tab.context, Request::Close);
 
     let id = match turn.effect {
-      Some(Effect::Dispose(id)) => id,
-      Some(Effect::Create | Effect::Attach(_)) | None => {
+      Some(context::Effect::Dispose(id)) => id,
+      Some(context::Effect::Create | context::Effect::Attach(_)) | None => {
         return Err(invalid("Chromium tab has no context to dispose"));
       }
     };
@@ -160,9 +166,9 @@ impl Host {
             route == PageRoute::Known
           }
           Message::Event(DevtoolsEvent::Crashed(id)) => id == &tab.page.target,
-          Message::Event(DevtoolsEvent::DownloadEnded(id, _)) => {
-            tab.page.downloads.contains_key(id)
-          }
+          Message::Event(
+            DevtoolsEvent::DownloadProgress(id) | DevtoolsEvent::DownloadEnded(id, _),
+          ) => tab.page.downloads.contains_key(id),
           Message::Event(_) | Message::Ignored => false,
         })
         .map(|position| {
@@ -199,15 +205,14 @@ impl Host {
   }
 
   fn run(&mut self, control: BorrowedFd<'_>) -> io::Result<()> {
-    let result = iterate(self, |host| {
+    iterate(self, |host| {
       Ok(match host.turn(control) {
         Ok(HostTurn::Pending) => Step::Again(host),
         Ok(HostTurn::Closed) => Step::Halt(Ok(())),
         Err(fault) => Step::Halt(Err(fault)),
       })
     })
-    .map_err(io::Error::other)?;
-    result
+    .map_err(io::Error::other)?
   }
 
   fn turn(&mut self, control: BorrowedFd<'_>) -> io::Result<HostTurn> {
@@ -348,7 +353,7 @@ impl OpeningTab {
     } = self;
     let Ok(turn) = Lifecycle::handle(context, request);
     let next = match turn.effect {
-      Some(Effect::Create) => {
+      Some(context::Effect::Create) => {
         let result = super::LocalDebuggingTransport::run(pipe.call(
           None,
           "Target.createBrowserContext",
@@ -360,7 +365,7 @@ impl OpeningTab {
           .ok_or_else(|| invalid("Chromium did not identify its private browser context"))?;
         Request::Created(id.to_owned())
       }
-      Some(Effect::Attach(id)) => {
+      Some(context::Effect::Attach(id)) => {
         let (channel, staging) = arguments
           .take()
           .ok_or_else(|| invalid("Chromium tab was already attached"))?;
@@ -376,7 +381,7 @@ impl OpeningTab {
           }
         }
       }
-      Some(Effect::Dispose(id)) => {
+      Some(context::Effect::Dispose(id)) => {
         dispose(pipe, &id)?;
         Request::Disposed
       }
@@ -405,22 +410,25 @@ fn dispose(pipe: &mut Pipe, context: &str) -> io::Result<()> {
   Ok(())
 }
 
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn shared(
   profile: PathBuf,
   diagnostics: Diagnostics,
   control: BorrowedFd<'_>,
-) -> io::Result<()> {
-  let mut host = Host::start(profile, diagnostics)?;
-  let result = host.run(control);
-  let disconnected = shutdown(control, Shutdown::Both);
+) -> impl console_browser_renderer::Effect<(), io::Error, LocalDebuggingTransport> {
+  move |transport: &mut LocalDebuggingTransport| {
+    let mut host = Host::start(profile, diagnostics, transport)?;
+    let result = host.run(control);
+    let disconnected = shutdown(control, Shutdown::Both);
 
-  match disconnected {
-    Ok(()) => {}
-    Err(fault) => console_core_logging::debug!("closing Chromium host control: {fault}"),
+    match disconnected {
+      Ok(()) => {}
+      Err(fault) => console_core_logging::debug!("closing Chromium host control: {fault}"),
+    }
+
+    let () = result?;
+    host.pipe.close().run(transport)
   }
-
-  let () = result?;
-  LocalDebuggingTransport::run(host.pipe.close())
 }
 
 enum TabStop {

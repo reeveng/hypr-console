@@ -61,7 +61,7 @@ pub(super) fn sep_metrics(
     }
 
     match {
-        ::core::primitive::bool::then_some(delta != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(delta), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             sum += match ::core::primitive::bool::then_some(reverse_sep, ()) {
@@ -101,7 +101,7 @@ pub(super) fn sep_metrics(
     }
 
     match {
-        ::core::primitive::bool::then_some(delta != 0.0, ())
+        ::core::primitive::bool::then_some(!::core::matches!(::core::primitive::f64::classify(delta), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             sum += match ::core::primitive::bool::then_some(reverse_sep, ()) {

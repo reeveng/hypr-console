@@ -40,14 +40,14 @@ pub(crate) fn flowchart_split_mermaid_style_decls(s: &str) -> impl Iterator<Item
             },
         }
 
-        if looks_like_key_start(&s[i + 1..]) {
+        if looks_like_key_start(&s[::core::primitive::usize::wrapping_add(i, 1)..]) {
             let p = s[start..i].trim();
 
             if !p.is_empty() {
                 parts.push(p);
             }
 
-            start = i + 1;
+            start = ::core::primitive::usize::wrapping_add(i, 1);
         }
     }
 
@@ -339,8 +339,8 @@ pub(super) fn flowchart_declared_font_facets(
         inline_styles,
     );
     [
-        resolver.typography[0].is_some(),
-        resolver.typography[1].is_some(),
+        (*match &resolver.typography { [element, ..] => element }).is_some(),
+        (*match &resolver.typography { [_, element, ..] => element }).is_some(),
     ]
 }
 
@@ -349,7 +349,7 @@ pub(crate) fn flowchart_effective_node_class_names<'a>(
     class_defs: &'a IndexMap<String, Vec<String>>,
     classes: &'a [String],
 ) -> Vec<&'a str> {
-    let mut effective: Vec<&'a str> = Vec::with_capacity(classes.len() + 2);
+    let mut effective: Vec<&'a str> = Vec::with_capacity(classes.len().wrapping_add(2));
 
     if class_defs.contains_key("default") {
         effective.push("default");
@@ -437,9 +437,6 @@ pub(crate) fn flowchart_effective_text_style_for_classes_with_provenance<'a>(
     .finish()
 }
 
-/// Mermaid first compiles edge classes and then applies the concatenated `linkStyle default`
-/// and per-edge declarations. The resulting style is applied after SVG line wrapping, but it owns
-/// the final text bbox used by the layout graph.
 #[cfg(test)]
 pub(crate) fn flowchart_effective_edge_label_text_style<'a>(
     base: &'a TextStyle,
@@ -492,9 +489,6 @@ pub(crate) fn flowchart_effective_edge_label_text_style_with_provenance<'a>(
     resolver.finish()
 }
 
-/// Mermaid's Swimlane adapter moves an edge label onto a fresh `labelRect` node and copies only
-/// the first entry from the already-concatenated default/edge `labelStyle` array. Classes and later
-/// style entries remain on the original edge and must not affect the label node's measurement.
 #[cfg(test)]
 pub(crate) fn flowchart_swimlane_label_rect_text_style<'a>(
     base: &'a TextStyle,
@@ -621,22 +615,22 @@ impl HtmlSpanBoxStyle {
     #[must_use]
     fn visible_border_width(self) -> CssBoxEdges {
         CssBoxEdges {
-            top: if self.border_visible[0] {
+            top: if *match &self.border_visible { [element, ..] => element } {
                 self.border_width.top
             } else {
                 0.0
             },
-            right: if self.border_visible[1] {
+            right: if *match &self.border_visible { [_, element, ..] => element } {
                 self.border_width.right
             } else {
                 0.0
             },
-            bottom: if self.border_visible[2] {
+            bottom: if *match &self.border_visible { [_, _, element, ..] => element } {
                 self.border_width.bottom
             } else {
                 0.0
             },
-            left: if self.border_visible[3] {
+            left: if *match &self.border_visible { [_, _, _, element, ..] => element } {
                 self.border_width.left
             } else {
                 0.0
@@ -993,7 +987,8 @@ pub(crate) fn flowchart_apply_html_node_class_box_metrics(
 
             metrics.width = metrics.width.max(horizontal.abs());
             metrics.height += 2.0 * box_style.line_height;
-            metrics.line_count += 2;
+
+            match (2, &mut metrics.line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
         HtmlSpanDisplay::Inline => {
             metrics.width = (metrics.width + horizontal).max(0.0);

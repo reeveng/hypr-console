@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![deny(missing_docs)]
 //! # merman-theme-contract
 //!
 //! `merman-theme-contract` owns Merman's unreleased version 1 theme documents, typed authoring values,

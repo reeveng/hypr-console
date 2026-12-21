@@ -1,3 +1,7 @@
+use crate::explicit_answers::{LowerBound, Requirements};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+
 use super::ucd_table::ucd::*;
 use crate::Script;
 use crate::hb::algs::*;
@@ -24,126 +28,80 @@ pub mod hb_unicode_funcs_t {
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct GeneralCategory(pub u8);
 
-#[allow(unused)]
 impl GeneralCategory {
-  pub const CONTROL: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_CONTROL as _);
-  pub const FORMAT: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_FORMAT as _);
-  pub const UNASSIGNED: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_UNASSIGNED as _);
-  pub const PRIVATE_USE: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_PRIVATE_USE as _);
-  pub const SURROGATE: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_SURROGATE as _);
-  pub const LOWERCASE_LETTER: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_LOWERCASE_LETTER as _);
-  pub const MODIFIER_LETTER: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_MODIFIER_LETTER as _);
-  pub const OTHER_LETTER: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_OTHER_LETTER as _);
-  pub const TITLECASE_LETTER: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_TITLECASE_LETTER as _);
-  pub const UPPERCASE_LETTER: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_UPPERCASE_LETTER as _);
-  pub const SPACING_MARK: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK as _);
-  pub const ENCLOSING_MARK: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK as _);
-  pub const NON_SPACING_MARK: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK as _);
-  pub const DECIMAL_NUMBER: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER as _);
-  pub const LETTER_NUMBER: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_LETTER_NUMBER as _);
-  pub const OTHER_NUMBER: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_OTHER_NUMBER as _);
-  pub const CONNECT_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_CONNECT_PUNCTUATION as _);
-  pub const DASH_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_DASH_PUNCTUATION as _);
-  pub const CLOSE_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_CLOSE_PUNCTUATION as _);
-  pub const FINAL_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_FINAL_PUNCTUATION as _);
-  pub const INITIAL_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_INITIAL_PUNCTUATION as _);
-  pub const OTHER_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_OTHER_PUNCTUATION as _);
-  pub const OPEN_PUNCTUATION: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_OPEN_PUNCTUATION as _);
-  pub const CURRENCY_SYMBOL: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_CURRENCY_SYMBOL as _);
-  pub const MODIFIER_SYMBOL: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_MODIFIER_SYMBOL as _);
-  pub const MATH_SYMBOL: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_MATH_SYMBOL as _);
-  pub const OTHER_SYMBOL: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_OTHER_SYMBOL as _);
-  pub const LINE_SEPARATOR: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_LINE_SEPARATOR as _);
-  pub const PARAGRAPH_SEPARATOR: Self =
-    Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_PARAGRAPH_SEPARATOR as _);
-  pub const SPACE_SEPARATOR: Self = Self(hb_gc::HB_UNICODE_GENERAL_CATEGORY_SPACE_SEPARATOR as _);
+  pub const FORMAT: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_FORMAT),
+  );
+  pub const LOWERCASE_LETTER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_LOWERCASE_LETTER),
+  );
+  pub const MODIFIER_LETTER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_MODIFIER_LETTER),
+  );
+  pub const OTHER_LETTER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_OTHER_LETTER),
+  );
+  pub const TITLECASE_LETTER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_TITLECASE_LETTER),
+  );
+  pub const UPPERCASE_LETTER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_UPPERCASE_LETTER),
+  );
+  pub const SPACING_MARK: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK),
+  );
+  pub const ENCLOSING_MARK: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK),
+  );
+  pub const NON_SPACING_MARK: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK),
+  );
+  pub const DECIMAL_NUMBER: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER),
+  );
+  pub const MODIFIER_SYMBOL: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_MODIFIER_SYMBOL),
+  );
+  pub const SPACE_SEPARATOR: Self = Self(
+    ::console_core_number_conversion::const_wrapped_integer!(unsigned u32 => u8, hb_gc::HB_UNICODE_GENERAL_CATEGORY_SPACE_SEPARATOR),
+  );
 }
 
 impl GeneralCategory {
-  pub fn to_u8(self) -> u8 {
-    self.0
+  #[must_use]
+  pub fn to_u8(self) -> Result<u8, console_core_never::Never> {
+    Ok(self.0)
   }
 
-  pub fn is_mark(&self) -> bool {
-    matches!(
+  #[must_use]
+  pub fn is_mark(&self) -> Result<crate::explicit_answers::MarkClass, console_core_never::Never> {
+    Ok(crate::explicit_answers::MarkClass::from(matches!(
       *self,
       Self::SPACING_MARK | Self::ENCLOSING_MARK | Self::NON_SPACING_MARK
-    )
+    )))
   }
 
-  pub fn is_letter(&self) -> bool {
-    matches!(
+  #[must_use]
+  pub fn is_letter(
+    &self,
+  ) -> Result<crate::explicit_answers::LetterClass, console_core_never::Never> {
+    Ok(crate::explicit_answers::LetterClass::from(matches!(
       *self,
       Self::LOWERCASE_LETTER
         | Self::MODIFIER_LETTER
         | Self::OTHER_LETTER
         | Self::TITLECASE_LETTER
         | Self::UPPERCASE_LETTER
-    )
+    )))
   }
 }
 
-#[allow(dead_code)]
 pub mod combining_class {
   pub const NotReordered: u8 = 0;
   pub const Overlay: u8 = 1;
   pub const Nukta: u8 = 7;
   pub const KanaVoicing: u8 = 8;
   pub const Virama: u8 = 9;
-
-  pub const CCC10: u8 = 10;
-  pub const CCC11: u8 = 11;
-  pub const CCC12: u8 = 12;
-  pub const CCC13: u8 = 13;
-  pub const CCC14: u8 = 14;
-  pub const CCC15: u8 = 15;
-  pub const CCC16: u8 = 16;
-  pub const CCC17: u8 = 17;
-  pub const CCC18: u8 = 18;
-  pub const CCC19: u8 = 19;
-  pub const CCC20: u8 = 20;
-  pub const CCC21: u8 = 21;
-  pub const CCC22: u8 = 22;
-  pub const CCC23: u8 = 23;
-  pub const CCC24: u8 = 24;
-  pub const CCC25: u8 = 25;
-  pub const CCC26: u8 = 26;
-
-  pub const CCC27: u8 = 27;
-  pub const CCC28: u8 = 28;
-  pub const CCC29: u8 = 29;
-  pub const CCC30: u8 = 30;
-  pub const CCC31: u8 = 31;
-  pub const CCC32: u8 = 32;
-  pub const CCC33: u8 = 33;
-  pub const CCC34: u8 = 34;
-  pub const CCC35: u8 = 35;
-
-  pub const CCC36: u8 = 36;
-
-  pub const CCC84: u8 = 84;
-  pub const CCC91: u8 = 91;
-
-  pub const CCC103: u8 = 103;
-  pub const CCC107: u8 = 107;
-
-  pub const CCC118: u8 = 118;
-  pub const CCC122: u8 = 122;
-
-  pub const CCC129: u8 = 129;
-  pub const CCC130: u8 = 130;
-  pub const CCC132: u8 = 132;
 
   pub const AttachedBelowLeft: u8 = 200;
   pub const AttachedBelow: u8 = 202;
@@ -165,7 +123,6 @@ pub mod combining_class {
   pub const Invalid: u8 = 255;
 }
 
-#[allow(dead_code)]
 pub mod modified_combining_class {
 
   pub const CCC10: u8 = 22;
@@ -325,37 +282,42 @@ static MODIFIED_COMBINING_CLASS: &[u8; 256] = &[
 
 pub trait CharExt {
   fn script(self) -> Script;
+
   fn general_category(self) -> GeneralCategory;
+
   fn space_fallback(self) -> hb_unicode_funcs_t::space_t;
+
   fn combining_class(self) -> u8;
+
   fn modified_combining_class(self) -> u8;
+
   fn mirrored(self) -> Option<Codepoint>;
-  fn is_emoji_extended_pictographic(self) -> bool;
-  fn is_default_ignorable(self) -> bool;
-  fn is_variation_selector(self) -> bool;
+
+  fn is_emoji_extended_pictographic(&self) -> crate::explicit_answers::Pictograph;
+
+  fn is_default_ignorable(&self) -> crate::explicit_answers::DefaultHandling;
+
+  fn is_variation_selector(&self) -> crate::explicit_answers::VariationRole;
+
   fn vertical(self) -> Option<Codepoint>;
 }
 
 impl CharExt for Codepoint {
   fn script(self) -> Script {
-    _hb_ucd_sc_map[({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(_hb_ucd_sc(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self);
-          migrated_value
-        }),
-      ));
-      migrated_value
-    })]
+    let script = _hb_ucd_sc(self)
+      .and_then(|index| super::unicode_table::entry(&_hb_ucd_sc_map, u32::from(index)));
+
+    match script {
+      Ok(value) => value,
+      Err(super::unicode_table::MissingProperty) => super::common::script::UNKNOWN,
+    }
   }
 
   fn general_category(self) -> GeneralCategory {
-    GeneralCategory(_hb_ucd_gc(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self);
-        migrated_value
-      }),
-    ))
+    GeneralCategory(match _hb_ucd_gc(self) {
+      Ok(category) => category,
+      Err(super::unicode_table::MissingProperty) => 2,
+    })
   }
 
   fn space_fallback(self) -> hb_unicode_funcs_t::space_t {
@@ -383,122 +345,114 @@ impl CharExt for Codepoint {
   }
 
   fn combining_class(self) -> u8 {
-    _hb_ucd_ccc(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self);
-        migrated_value
-      }),
-    )
+    match _hb_ucd_ccc(self) {
+      Ok(value) => value,
+      Err(super::unicode_table::MissingProperty) => 0,
+    }
   }
 
   fn modified_combining_class(self) -> u8 {
     let u = self;
 
-    match u == 0x1A60 {
-      true => {
-        return 254;
-      }
-      false => {}
+    match u {
+      0x1A60 => return 254,
+      _ => {}
     }
 
-    match u == 0x0FC6 {
-      true => {
-        return 254;
-      }
-      false => {}
+    match u {
+      0x0FC6 => return 254,
+      _ => {}
     }
 
-    match u == 0x0F39 {
-      true => {
-        return 127;
-      }
-      false => {}
+    match u {
+      0x0F39 => return 127,
+      _ => {}
     }
 
     let k = u.combining_class();
 
-    MODIFIED_COMBINING_CLASS[({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(k);
-      migrated_value
-    })]
-  }
-
-  fn mirrored(self) -> Option<Codepoint> {
-    let delta = _hb_ucd_bmg(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(self);
-        migrated_value
-      }),
-    );
-    match delta == 0 {
-      true => None,
-      false => Some(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-            (({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(self);
-              migrated_value
-            })
-            .wrapping_add(
-              ({
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(delta);
-                migrated_value
-              }),
-            )),
-          );
-          migrated_value
-        }),
-      ),
+    *match MODIFIED_COMBINING_CLASS.font_record(u64::from(k)) {
+      Ok(item) => item,
+      Err(_out_of_bounds) => return k,
     }
   }
 
-  fn is_emoji_extended_pictographic(self) -> bool {
-    super::unicode_emoji_table::is_Extended_Pictographic(self)
+  fn mirrored(self) -> Option<Codepoint> {
+    let delta = match _hb_ucd_bmg(self) {
+      Ok(value) => value,
+      Err(super::unicode_table::MissingProperty) => 0,
+    };
+
+    match delta {
+      0 => None,
+      _ => Some({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+          ({
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(self);
+            migrated_value
+          })
+          .wrapping_add({
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(delta);
+            migrated_value
+          }),
+        );
+        migrated_value
+      }),
+    }
   }
 
-  /// Default_Ignorable codepoints:
-  ///
-  /// Note: While U+115F, U+1160, U+3164 and U+FFA0 are Default_Ignorable,
-  /// we do NOT want to hide them, as the way Uniscribe has implemented them
-  /// is with regular spacing glyphs, and that's the way fonts are made to work.
-  /// As such, we make exceptions for those four.
-  /// Also ignoring U+1BCA0..1BCA3. https://github.com/harfbuzz/harfbuzz/issues/503
-  ///
-  /// Unicode 14.0:
-  /// $ grep '; Default_Ignorable_Code_Point ' DerivedCoreProperties.txt | sed 's/;.*#/#/'
-  /// 00AD          # Cf       SOFT HYPHEN
-  /// 034F          # Mn       COMBINING GRAPHEME JOINER
-  /// 061C          # Cf       ARABIC LETTER MARK
-  /// 115F..1160    # Lo   [2] HANGUL CHOSEONG FILLER..HANGUL JUNGSEONG FILLER
-  /// 17B4..17B5    # Mn   [2] KHMER VOWEL INHERENT AQ..KHMER VOWEL INHERENT AA
-  /// 180B..180D    # Mn   [3] MONGOLIAN FREE VARIATION SELECTOR ONE..MONGOLIAN FREE VARIATION SELECTOR THREE
-  /// 180E          # Cf       MONGOLIAN VOWEL SEPARATOR
-  /// 180F          # Mn       MONGOLIAN FREE VARIATION SELECTOR FOUR
-  /// 200B..200F    # Cf   [5] ZERO WIDTH SPACE..RIGHT-TO-LEFT MARK
-  /// 202A..202E    # Cf   [5] LEFT-TO-RIGHT EMBEDDING..RIGHT-TO-LEFT OVERRIDE
-  /// 2060..2064    # Cf   [5] WORD JOINER..INVISIBLE PLUS
-  /// 2065          # Cn       <reserved-2065>
-  /// 2066..206F    # Cf  [10] LEFT-TO-RIGHT ISOLATE..NOMINAL DIGIT SHAPES
-  /// 3164          # Lo       HANGUL FILLER
-  /// FE00..FE0F    # Mn  [16] VARIATION SELECTOR-1..VARIATION SELECTOR-16
-  /// FEFF          # Cf       ZERO WIDTH NO-BREAK SPACE
-  /// FFA0          # Lo       HALFWIDTH HANGUL FILLER
-  /// FFF0..FFF8    # Cn   [9] <reserved-FFF0>..<reserved-FFF8>
-  /// 1BCA0..1BCA3  # Cf   [4] SHORTHAND FORMAT LETTER OVERLAP..SHORTHAND FORMAT UP STEP
-  /// 1D173..1D17A  # Cf   [8] MUSICAL SYMBOL BEGIN BEAM..MUSICAL SYMBOL END PHRASE
-  /// E0000         # Cn       <reserved-E0000>
-  /// E0001         # Cf       LANGUAGE TAG
-  /// E0002..E001F  # Cn  [30] <reserved-E0002>..<reserved-E001F>
-  /// E0020..E007F  # Cf  [96] TAG SPACE..CANCEL TAG
-  /// E0080..E00FF  # Cn [128] <reserved-E0080>..<reserved-E00FF>
-  /// E0100..E01EF  # Mn [240] VARIATION SELECTOR-17..VARIATION SELECTOR-256
-  /// E01F0..E0FFF  # Cn [3600] <reserved-E01F0>..<reserved-E0FFF>
-  fn is_default_ignorable(self) -> bool {
-    let ch = self;
-    let plane = ch >> 16;
-    match plane == 0 {
-      true => {
-        let page = ch >> 8;
+  fn is_emoji_extended_pictographic(&self) -> crate::explicit_answers::Pictograph {
+    crate::explicit_answers::Pictograph::from(matches!(
+      super::unicode_emoji_table::_hb_emoji_is_Extended_Pictographic_u8(*self),
+      Ok(1)
+    ))
+  }
+
+  #[doc = " Default_Ignorable codepoints:"]
+  #[doc = ""]
+  #[doc = " Note: While U+115F, U+1160, U+3164 and U+FFA0 are Default_Ignorable,"]
+  #[doc = " we do NOT want to hide them, as the way Uniscribe has implemented them"]
+  #[doc = " is with regular spacing glyphs, and that's the way fonts are made to work."]
+  #[doc = " As such, we make exceptions for those four."]
+  #[doc = " Also ignoring U+1BCA0..1BCA3. https://github.com/harfbuzz/harfbuzz/issues/503"]
+  #[doc = ""]
+  #[doc = " Unicode 14.0:"]
+  #[doc = " $ grep '; Default_Ignorable_Code_Point ' DerivedCoreProperties.txt | sed 's/;.*#/#/'"]
+  #[doc = " 00AD          # Cf       SOFT HYPHEN"]
+  #[doc = " 034F          # Mn       COMBINING GRAPHEME JOINER"]
+  #[doc = " 061C          # Cf       ARABIC LETTER MARK"]
+  #[doc = " 115F..1160    # Lo   [2] HANGUL CHOSEONG FILLER..HANGUL JUNGSEONG FILLER"]
+  #[doc = " 17B4..17B5    # Mn   [2] KHMER VOWEL INHERENT AQ..KHMER VOWEL INHERENT AA"]
+  #[doc = " 180B..180D    # Mn   [3] MONGOLIAN FREE VARIATION SELECTOR ONE..MONGOLIAN FREE VARIATION SELECTOR THREE"]
+  #[doc = " 180E          # Cf       MONGOLIAN VOWEL SEPARATOR"]
+  #[doc = " 180F          # Mn       MONGOLIAN FREE VARIATION SELECTOR FOUR"]
+  #[doc = " 200B..200F    # Cf   [5] ZERO WIDTH SPACE..RIGHT-TO-LEFT MARK"]
+  #[doc = " 202A..202E    # Cf   [5] LEFT-TO-RIGHT EMBEDDING..RIGHT-TO-LEFT OVERRIDE"]
+  #[doc = " 2060..2064    # Cf   [5] WORD JOINER..INVISIBLE PLUS"]
+  #[doc = " 2065          # Cn       <reserved-2065>"]
+  #[doc = " 2066..206F    # Cf  [10] LEFT-TO-RIGHT ISOLATE..NOMINAL DIGIT SHAPES"]
+  #[doc = " 3164          # Lo       HANGUL FILLER"]
+  #[doc = " FE00..FE0F    # Mn  [16] VARIATION SELECTOR-1..VARIATION SELECTOR-16"]
+  #[doc = " FEFF          # Cf       ZERO WIDTH NO-BREAK SPACE"]
+  #[doc = " FFA0          # Lo       HALFWIDTH HANGUL FILLER"]
+  #[doc = " FFF0..FFF8    # Cn   [9] <reserved-FFF0>..<reserved-FFF8>"]
+  #[doc = " 1BCA0..1BCA3  # Cf   [4] SHORTHAND FORMAT LETTER OVERLAP..SHORTHAND FORMAT UP STEP"]
+  #[doc = " 1D173..1D17A  # Cf   [8] MUSICAL SYMBOL BEGIN BEAM..MUSICAL SYMBOL END PHRASE"]
+  #[doc = " E0000         # Cn       <reserved-E0000>"]
+  #[doc = " E0001         # Cf       LANGUAGE TAG"]
+  #[doc = " E0002..E001F  # Cn  [30] <reserved-E0002>..<reserved-E001F>"]
+  #[doc = " E0020..E007F  # Cf  [96] TAG SPACE..CANCEL TAG"]
+  #[doc = " E0080..E00FF  # Cn [128] <reserved-E0080>..<reserved-E00FF>"]
+  #[doc = " E0100..E01EF  # Mn [240] VARIATION SELECTOR-17..VARIATION SELECTOR-256"]
+  #[doc = " E01F0..E0FFF  # Cn [3600] <reserved-E01F0>..<reserved-E0FFF>"]
+  fn is_default_ignorable(&self) -> crate::explicit_answers::DefaultHandling {
+    let ch = *self;
+    let plane = u32::wrapping_shr(ch, 16_u32);
+
+    crate::explicit_answers::DefaultHandling::from(match plane {
+      0 => {
+        let page = u32::wrapping_shr(ch, 8_u32);
+
         match page {
           0x00 => ch == 0x00AD,
           0x03 => ch == 0x034F,
@@ -515,20 +469,22 @@ impl CharExt for Codepoint {
           _ => false,
         }
       }
-      false => match plane {
+      _ => match plane {
         0x01 => (0x1D173..=0x1D17A).contains(&ch),
         0x0E => (0xE0000..=0xE0FFF).contains(&ch),
         _ => false,
       },
-    }
+    })
   }
 
-  fn is_variation_selector(self) -> bool {
-    (0x0FE00..=0x0FE0F).contains(&self) || (0xE0100..=0xE01EF).contains(&self)
+  fn is_variation_selector(&self) -> crate::explicit_answers::VariationRole {
+    crate::explicit_answers::VariationRole::from(
+      (0x0FE00..=0x0FE0F).contains(self) || (0xE0100..=0xE01EF).contains(self),
+    )
   }
 
   fn vertical(self) -> Option<Codepoint> {
-    Some(match self >> 8 {
+    Some(match u32::wrapping_shr(self, 8_u32) {
       0x20 => match self {
         0x2013 => 0xfe32,
         0x2014 => 0xfe31,
@@ -589,176 +545,285 @@ const T_COUNT: u32 = 28;
 const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
-pub fn compose(a: Codepoint, b: Codepoint) -> Option<Codepoint> {
-  match compose_hangul(a, b) {
-    Some(ab) => {
-      return Some(ab);
+#[must_use]
+pub fn compose(
+  crate::arguments::Composition { base: a, next: b }: crate::arguments::Composition,
+) -> Result<Option<Codepoint>, console_core_never::Never> {
+  match compose_hangul(crate::arguments::Composition { base: a, next: b }) {
+    Ok(Some(ab)) => {
+      return Ok(Some(ab));
     }
-    None => {}
+    Ok(None) => {}
   }
 
   let u: u32;
 
-  match (a & 0xFFFF_F800) == 0x0000 && (b & 0xFFFF_FF80) == 0x0300 {
-    true => {
-      let k = HB_CODEPOINT_ENCODE3_11_7_14(a, b, 0);
-      let v = _hb_ucd_dm2_u32_map
-        .binary_search_by(|probe| {
-          let key = probe & HB_CODEPOINT_ENCODE3_11_7_14(0x001F_FFFF, 0x001F_FFFF, 0);
-          key.cmp(&k)
+  match Requirements::from((a & 0xFFFF_F800) == 0x0000 && (b & 0xFFFF_FF80) == 0x0300) {
+    Requirements::Met => {
+      let Ok(k) = HB_CODEPOINT_ENCODE3_11_7_14(crate::arguments::PackedFields {
+        high: a,
+        middle: b,
+        low: 0,
+      });
+      let v = match _hb_ucd_dm2_u32_map.binary_search_by(|probe| {
+        let key = probe
+          & ({
+            let Ok(explicit_value) =
+              HB_CODEPOINT_ENCODE3_11_7_14(crate::arguments::PackedFields {
+                high: 0x001F_FFFF,
+                middle: 0x001F_FFFF,
+                low: 0,
+              });
+            explicit_value
+          });
+        key.cmp(&k)
+      }) {
+        Ok(value_) => Some(value_),
+        Err(_insertion_position) => None,
+      }
+      .and_then(|index| {
+        <[_]>::get(&_hb_ucd_dm2_u32_map, {
+          let Ok(position) = console_core_number_conversion::index(index);
+          position
         })
-        .ok()
-        .map(|index| _hb_ucd_dm2_u32_map[index]);
+        .copied()
+      });
 
       match v {
         Some(value) => {
-          u = HB_CODEPOINT_DECODE3_11_7_14_3(value);
+          u = {
+            let Ok(explicit_value) = HB_CODEPOINT_DECODE3_11_7_14_3(value);
+            explicit_value
+          };
         }
-        None => {
-          return None;
-        }
+        None => return Ok(None),
       }
     }
-    false => {
-      let k = HB_CODEPOINT_ENCODE3(a, b, 0);
-      let v = _hb_ucd_dm2_u64_map
-        .binary_search_by(|probe| {
-          let key = probe & HB_CODEPOINT_ENCODE3(0x001F_FFFF, 0x001F_FFFF, 0);
-          key.cmp(&k)
+    Requirements::Unmet => {
+      let Ok(k) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
+        high: a,
+        middle: b,
+        low: 0,
+      });
+      let v = match _hb_ucd_dm2_u64_map.binary_search_by(|probe| {
+        let key = probe
+          & ({
+            let Ok(explicit_value) = HB_CODEPOINT_ENCODE3(crate::arguments::PackedFields {
+              high: 0x001F_FFFF,
+              middle: 0x001F_FFFF,
+              low: 0,
+            });
+            explicit_value
+          });
+        key.cmp(&k)
+      }) {
+        Ok(value_) => Some(value_),
+        Err(_insertion_position) => None,
+      }
+      .and_then(|index| {
+        <[_]>::get(&_hb_ucd_dm2_u64_map, {
+          let Ok(position) = console_core_number_conversion::index(index);
+          position
         })
-        .ok()
-        .map(|index| _hb_ucd_dm2_u64_map[index]);
+        .copied()
+      });
 
       match v {
         Some(value) => {
-          u = HB_CODEPOINT_DECODE3_3(value);
+          u = {
+            let Ok(explicit_value) = HB_CODEPOINT_DECODE3_3(value);
+            explicit_value
+          };
         }
-        None => {
-          return None;
-        }
+        None => return Ok(None),
       }
     }
   }
 
-  match u == 0 {
-    true => None,
-    false => Some(u),
-  }
+  Ok(match Equality::from(u == 0) {
+    Equality::Equal => None,
+    Equality::Unequal => Some(u),
+  })
 }
 
-fn compose_hangul(a: Codepoint, b: Codepoint) -> Option<Codepoint> {
+#[must_use]
+fn compose_hangul(
+  crate::arguments::Composition { base: a, next: b }: crate::arguments::Composition,
+) -> Result<Option<Codepoint>, ::console_core_never::Never> {
   let l = a;
   let v = b;
-  match L_BASE <= l && l < (L_BASE + L_COUNT) && V_BASE <= v && v < (V_BASE + V_COUNT) {
-    true => {
-      let r = S_BASE + (l - L_BASE) * N_COUNT + (v - V_BASE) * T_COUNT;
-      Some(r)
-    }
-    false => match S_BASE <= l
-      && l <= (S_BASE + S_COUNT - T_COUNT)
-      && T_BASE <= v
-      && v < (T_BASE + T_COUNT)
-      && (l - S_BASE) % T_COUNT == 0
-    {
-      true => {
-        let r = l + (v - T_BASE);
+
+  Ok(
+    match Requirements::from(
+      L_BASE <= l
+        && l < u32::wrapping_add(L_BASE, L_COUNT)
+        && V_BASE <= v
+        && v < u32::wrapping_add(V_BASE, V_COUNT),
+    ) {
+      Requirements::Met => {
+        let r = u32::wrapping_add(
+          u32::wrapping_add(
+            S_BASE,
+            u32::wrapping_mul(u32::wrapping_sub(l, L_BASE), N_COUNT),
+          ),
+          u32::wrapping_mul(u32::wrapping_sub(v, V_BASE), T_COUNT),
+        );
         Some(r)
       }
-      false => None,
+      Requirements::Unmet => {
+        match Requirements::from(
+          S_BASE <= l
+            && l <= u32::wrapping_sub(u32::wrapping_add(S_BASE, S_COUNT), T_COUNT)
+            && T_BASE <= v
+            && v < u32::wrapping_add(T_BASE, T_COUNT)
+            && u32::wrapping_sub(l, S_BASE).wrapping_rem(T_COUNT) == 0,
+        ) {
+          Requirements::Met => {
+            let r = u32::wrapping_add(l, u32::wrapping_sub(v, T_BASE));
+            Some(r)
+          }
+          Requirements::Unmet => None,
+        }
+      }
     },
-  }
+  )
 }
 
-pub fn decompose(ab: Codepoint) -> Option<(Codepoint, Codepoint)> {
-  if let Some((a, b)) = decompose_hangul(ab) {
-    return Some((a, b));
+#[must_use]
+pub fn decompose(
+  ab: Codepoint,
+) -> Result<Option<(Codepoint, Codepoint)>, console_core_never::Never> {
+  match decompose_hangul(ab) {
+    Ok(Some(pair)) => return Ok(Some(pair)),
+    Ok(None) => {}
   }
 
-  let mut i = ({
-    let Ok(migrated_value) = console_core_number_conversion::wrapped_index(_hb_ucd_dm(
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ab);
-        migrated_value
-      }),
-    ));
-    migrated_value
-  });
+  let mapping = match _hb_ucd_dm(ab) {
+    Ok(value) => value,
+    Err(super::unicode_table::MissingProperty) => return Ok(None),
+  };
+  let Ok(mut i) = console_core_number_conversion::fitted::<_, u64>(mapping);
 
-  match i == 0 {
-    true => {
-      return None;
-    }
-    false => {}
+  match i {
+    0 => return Ok(None),
+    _ => {}
   }
-  i -= 1;
 
-  match i < _hb_ucd_dm1_p0_map.len() + _hb_ucd_dm1_p2_map.len() {
-    true => {
-      let a = match i < _hb_ucd_dm1_p0_map.len() {
-        true => {
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u32>(_hb_ucd_dm1_p0_map[i]);
-            migrated_value
-          })
+  i = i.wrapping_sub(1);
+
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(_hb_ucd_dm1_p0_map.len());
+
+  match LowerBound::from(
+    i < fixed_index.wrapping_add({
+      let Ok(length) = console_core_number_conversion::fixed_index(_hb_ucd_dm1_p2_map.len());
+      length
+    }),
+  ) {
+    LowerBound::Below => {
+      let Ok(len_count) = console_core_number_conversion::fixed_index(_hb_ucd_dm1_p0_map.len());
+      let a = match LowerBound::from(i < len_count) {
+        LowerBound::Below => {
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u32>(*match _hb_ucd_dm1_p0_map
+              .font_record(i)
+            {
+              Ok(element) => element,
+              Err(_out_of_bounds) => return Ok(None),
+            });
+          migrated_value
         }
-        false => {
-          let j = i - _hb_ucd_dm1_p0_map.len();
-          0x20000
-            | ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u32>(_hb_ucd_dm1_p2_map[j]);
-              migrated_value
-            })
+        LowerBound::NotBelow => {
+          let j = i.wrapping_sub(len_count);
+          let glyph = match _hb_ucd_dm1_p2_map.font_record(j) {
+            Ok(value) => *value,
+            Err(_out_of_bounds) => return Ok(None),
+          };
+          let Ok(offset) = console_core_number_conversion::wrapped::<_, u32>(glyph);
+          0x20000 | offset
         }
       };
-      return Some((a, 0));
+      return Ok(Some((a, 0)));
     }
-    false => {}
+    LowerBound::NotBelow => {}
   }
 
-  i -= _hb_ucd_dm1_p0_map.len() + _hb_ucd_dm1_p2_map.len();
-
-  match i < _hb_ucd_dm2_u32_map.len() {
-    true => {
-      let v = _hb_ucd_dm2_u32_map[i];
-      let a = HB_CODEPOINT_DECODE3_11_7_14_1(v);
-      let b = HB_CODEPOINT_DECODE3_11_7_14_2(v);
-      return Some((a, b));
+  {
+    let amount = {
+      let Ok(length) = console_core_number_conversion::fixed_index(_hb_ucd_dm1_p0_map.len());
+      length
     }
-    false => {}
+    .wrapping_add({
+      let Ok(length) = console_core_number_conversion::fixed_index(_hb_ucd_dm1_p2_map.len());
+      length
+    });
+    i = i.wrapping_sub(amount);
+  };
+
+  match LowerBound::from(
+    i < {
+      let Ok(length) = console_core_number_conversion::fixed_index(_hb_ucd_dm2_u32_map.len());
+      length
+    },
+  ) {
+    LowerBound::Below => {
+      let v = *match _hb_ucd_dm2_u32_map.font_record(i) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(None),
+      };
+      let Ok(a) = HB_CODEPOINT_DECODE3_11_7_14_1(v);
+      let Ok(b) = HB_CODEPOINT_DECODE3_11_7_14_2(v);
+      return Ok(Some((a, b)));
+    }
+    LowerBound::NotBelow => {}
   }
 
-  i -= _hb_ucd_dm2_u32_map.len();
+  {
+    let amount = {
+      let Ok(length) = console_core_number_conversion::fixed_index(_hb_ucd_dm2_u32_map.len());
+      length
+    };
+    i = i.wrapping_sub(amount);
+  };
 
-  let v = _hb_ucd_dm2_u64_map[i];
-  let a = HB_CODEPOINT_DECODE3_1(v);
-  let b = HB_CODEPOINT_DECODE3_2(v);
-  Some((a, b))
+  let v = *match _hb_ucd_dm2_u64_map.font_record(i) {
+    Ok(element) => element,
+    Err(_out_of_bounds) => return Ok(None),
+  };
+  let Ok(a) = HB_CODEPOINT_DECODE3_1(v);
+  let Ok(b) = HB_CODEPOINT_DECODE3_2(v);
+
+  Ok(Some((a, b)))
 }
 
-pub fn decompose_hangul(ab: Codepoint) -> Option<(Codepoint, Codepoint)> {
+#[must_use]
+pub fn decompose_hangul(
+  ab: Codepoint,
+) -> Result<Option<(Codepoint, Codepoint)>, console_core_never::Never> {
   let si = ab.wrapping_sub(S_BASE);
-  match si >= S_COUNT {
-    true => {
-      return None;
-    }
-    false => {}
+
+  match crate::explicit_answers::Minimum::from(si >= S_COUNT) {
+    crate::explicit_answers::Minimum::Reached => return Ok(None),
+    crate::explicit_answers::Minimum::NotReached => {}
   }
 
-  let (a, b) = match si % T_COUNT != 0 {
-    true => (S_BASE + (si / T_COUNT) * T_COUNT, T_BASE + (si % T_COUNT)),
-    false => (L_BASE + (si / N_COUNT), V_BASE + (si % N_COUNT) / T_COUNT),
+  let (a, b) = match Equality::from(si.wrapping_rem(T_COUNT) == 0) {
+    Equality::Unequal => (
+      u32::wrapping_add(S_BASE, u32::wrapping_mul(si.wrapping_div(T_COUNT), T_COUNT)),
+      u32::wrapping_add(T_BASE, si.wrapping_rem(T_COUNT)),
+    ),
+    Equality::Equal => (
+      u32::wrapping_add(L_BASE, si.wrapping_div(N_COUNT)),
+      u32::wrapping_add(V_BASE, si.wrapping_rem(N_COUNT).wrapping_div(T_COUNT)),
+    ),
   };
-  Some((a, b))
+
+  Ok(Some((a, b)))
 }
 
 pub mod hb_gc {
-  pub const HB_UNICODE_GENERAL_CATEGORY_CONTROL: u32 = 0;
   pub const HB_UNICODE_GENERAL_CATEGORY_FORMAT: u32 = 1;
   pub const HB_UNICODE_GENERAL_CATEGORY_UNASSIGNED: u32 = 2;
   pub const HB_UNICODE_GENERAL_CATEGORY_PRIVATE_USE: u32 = 3;
-  pub const HB_UNICODE_GENERAL_CATEGORY_SURROGATE: u32 = 4;
   pub const HB_UNICODE_GENERAL_CATEGORY_LOWERCASE_LETTER: u32 = 5;
   pub const HB_UNICODE_GENERAL_CATEGORY_MODIFIER_LETTER: u32 = 6;
   pub const HB_UNICODE_GENERAL_CATEGORY_OTHER_LETTER: u32 = 7;
@@ -770,18 +835,9 @@ pub mod hb_gc {
   pub const HB_UNICODE_GENERAL_CATEGORY_DECIMAL_NUMBER: u32 = 13;
   pub const HB_UNICODE_GENERAL_CATEGORY_LETTER_NUMBER: u32 = 14;
   pub const HB_UNICODE_GENERAL_CATEGORY_OTHER_NUMBER: u32 = 15;
-  pub const HB_UNICODE_GENERAL_CATEGORY_CONNECT_PUNCTUATION: u32 = 16;
-  pub const HB_UNICODE_GENERAL_CATEGORY_DASH_PUNCTUATION: u32 = 17;
-  pub const HB_UNICODE_GENERAL_CATEGORY_CLOSE_PUNCTUATION: u32 = 18;
-  pub const HB_UNICODE_GENERAL_CATEGORY_FINAL_PUNCTUATION: u32 = 19;
-  pub const HB_UNICODE_GENERAL_CATEGORY_INITIAL_PUNCTUATION: u32 = 20;
-  pub const HB_UNICODE_GENERAL_CATEGORY_OTHER_PUNCTUATION: u32 = 21;
-  pub const HB_UNICODE_GENERAL_CATEGORY_OPEN_PUNCTUATION: u32 = 22;
   pub const HB_UNICODE_GENERAL_CATEGORY_CURRENCY_SYMBOL: u32 = 23;
   pub const HB_UNICODE_GENERAL_CATEGORY_MODIFIER_SYMBOL: u32 = 24;
   pub const HB_UNICODE_GENERAL_CATEGORY_MATH_SYMBOL: u32 = 25;
   pub const HB_UNICODE_GENERAL_CATEGORY_OTHER_SYMBOL: u32 = 26;
-  pub const HB_UNICODE_GENERAL_CATEGORY_LINE_SEPARATOR: u32 = 27;
-  pub const HB_UNICODE_GENERAL_CATEGORY_PARAGRAPH_SEPARATOR: u32 = 28;
   pub const HB_UNICODE_GENERAL_CATEGORY_SPACE_SEPARATOR: u32 = 29;
 }

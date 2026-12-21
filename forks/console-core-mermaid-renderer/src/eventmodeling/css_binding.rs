@@ -1,4 +1,3 @@
-/// Operation-owned Event Modeling CSS tokens; raw browser paints retain their spelling.
 #[derive(Debug)]
 pub(crate) struct EventModelingCssBinding {
     pub(crate) layout_settings: super::config::EventModelingLayoutSettings,

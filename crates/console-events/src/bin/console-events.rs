@@ -69,7 +69,7 @@ fn main() -> ExitCode {
 
           Trace::Enabled
         }
-        Presence::Absent => Trace::Quiet,
+        Presence::Absent => Trace::Disabled,
       };
       let Ok(probing) = line.presence(PROBE);
       let Ok(managed) = line.presence(MANAGED);
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
         }
         (Presence::Absent, mode, None) => {
           match trace {
-            Trace::Quiet => LocalLogging::run(install(&RELAY_LOG))?,
+            Trace::Disabled => LocalLogging::run(install(&RELAY_LOG))?,
             Trace::Enabled => {}
           }
 
@@ -122,7 +122,7 @@ fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
   };
   let served = serve(trace, managed, process, &clock, descriptor).run(&mut (
     LocalPlaces,
-    LocalSystemd,
+    LocalSystemd::default(),
     controls,
     serving::LocalRelay::default(),
   ));
@@ -144,7 +144,7 @@ fn relay(trace: Trace, managed: Presence) -> Result<ExitCode, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<
   Places: Locations,
   Systemd: systemd::Service,
@@ -217,7 +217,7 @@ fn probe(trace: Trace) -> Result<(), Box<dyn std::error::Error>> {
 
       Ok(())
     }
-    Reply::Workspace(_) | Reply::Fault(_) => {
+    Reply::Workspace(_) | Reply::Failure(_) => {
       Err(Box::from("the relay returned an unexpected reply"))
     }
   }

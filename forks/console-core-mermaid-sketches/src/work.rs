@@ -114,12 +114,12 @@ pub(crate) fn sort_by<T: Clone>(
                 } {
                     ::core::option::Option::Some(()) => {
                         let index = left;
-                        left += 1;
+                        left = ::core::primitive::usize::wrapping_add(left, 1);
                         index
                     },
                     ::core::option::Option::None => {
                         let index = right;
-                        right += 1;
+                        right = ::core::primitive::usize::wrapping_add(right, 1);
                         index
                     },
                 };

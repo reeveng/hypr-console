@@ -4,9 +4,6 @@ use crate::resources::InputResourceLimitExceeded;
 
 use super::ThemeCompatibilityFieldKind;
 
-/// Invalid declared presentation configuration or a construction budget rejection.
-///
-/// These failures validate data relationships, not the history or authority of a producer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PresentationConfigError {
     #[error(transparent)]

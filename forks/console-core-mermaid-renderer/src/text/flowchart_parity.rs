@@ -17,11 +17,11 @@ pub fn flowchart_html_has_inline_style_tags(lower_html: &str) -> bool {
 
     while i < bytes.len() {
         if bytes[i] != b'<' {
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        i += 1;
+        i = i.wrapping_add(1);
 
         if i >= bytes.len() {
             break;
@@ -32,13 +32,13 @@ pub fn flowchart_html_has_inline_style_tags(lower_html: &str) -> bool {
         }
 
         if bytes[i] == b'/' {
-            i += 1;
+            i = i.wrapping_add(1);
         }
 
         let start = i;
 
         while match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_alphabetic(), ::core::option::Option::None => false } {
-            i += 1;
+            i = i.wrapping_add(1);
         }
 
         match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(start), &::core::convert::identity(i)); _explicit_ordering } {

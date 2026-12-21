@@ -77,7 +77,7 @@ pub struct MoovAtom {
 impl Atom for MoovAtom {
   fn read<B: ReadBytes>(reader: &mut B, header: AtomHeader) -> Result<Self> {
     let Ok(mut iter) = AtomIterator::new(reader, header);
-    let mut movie_header = Required::Missing;
+    let mut movie_header = Required::Absent;
     let mut traks = Vec::new();
     let mut mvex = None;
     let mut metadata = None;

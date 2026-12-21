@@ -440,7 +440,6 @@ fn timeline_title_static_fill_and_clear_override_text_fallback() {
                 }
                 styles = styles.with_rule(rule);
             }
-            // A later Text fallback must not take ownership from an explicit title role.
             styles = styles.with_rule(ThemeRule::new(
                 ThemeTarget::Text,
                 ThemeStylePatch::default().with_fill(CanvasPaint::solid("#224466").unwrap()),
@@ -3174,8 +3173,6 @@ fn timeline_neo_null_gradient_overrides_keep_materialized_stops_independent_of_s
         .filter(|node| node.has_tag_name("stop"))
         .collect::<Vec<_>>();
     assert_eq!(stops.len(), 2);
-    // The public Mermaid config merge ignores null overrides before materialization.
-    // Redux's independent gradient defaults survive; typed nodeBorder must not replace them.
     assert_eq!(stops[0].attribute("stop-color"), Some("#0042eb"));
     assert_eq!(stops[1].attribute("stop-color"), Some("#eb0042"));
     assert!(rendered.svg().contains(".section--1 text{fill:#123456;"));

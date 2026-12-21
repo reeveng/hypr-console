@@ -20,11 +20,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 mod css_binding;
 pub(crate) use css_binding::IshikawaCssBinding;
 
-/// Final Ishikawa text styling shared by terminal SVG emission and family evidence.
-///
-/// Upstream deterministic spacing and wrapping consume root `fontSize`. The base CSS size remains
-/// a separate terminal property, so this plan intentionally does not feed typed CSS typography
-/// back into layout.
 #[derive(Debug)]
 pub(crate) struct IshikawaTextThemePlan {
     css_binding: IshikawaCssBinding,
@@ -111,20 +106,22 @@ impl IshikawaTextThemePlan {
 
         for pair in &layout.pairs {
             for branch in std::iter::once(&pair.upper).chain(pair.lower.as_ref()) {
-                body_count += 1;
-                line_count += 1 + branch.sub_groups.len();
-                marker_count += usize::from(branch.line.marker_start);
-                marker_count += branch
+                body_count = ::core::primitive::usize::wrapping_add(body_count, 1);
+
+                match (branch.sub_groups.len().wrapping_add(1), &mut line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                match (usize::from(branch.line.marker_start), &mut marker_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                match (branch
                     .sub_groups
                     .iter()
                     .filter(|group| group.line.marker_start)
-                    .count();
+                    .count(), &mut marker_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
         if css_binding.look != "handDrawn" {
-            marker_count +=
-                usize::from(layout.spine.as_ref().is_some_and(|line| line.marker_start));
+            match (usize::from(layout.spine.as_ref().is_some_and(|line| line.marker_start)), &mut marker_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let line_owned =
@@ -485,12 +482,13 @@ fn text_occurrences(layout: &IshikawaDiagramLayout) -> (usize, usize) {
 
     for pair in &layout.pairs {
         for branch in std::iter::once(&pair.upper).chain(pair.lower.as_ref()) {
-            base_size += usize::from(!branch.label_group.label.text.trim().is_empty());
-            base_size += branch
+            match (usize::from(!branch.label_group.label.text.trim().is_empty()), &mut base_size) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            match (branch
                 .sub_groups
                 .iter()
                 .filter(|group| !group.label.text.trim().is_empty())
-                .count();
+                .count(), &mut base_size) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 

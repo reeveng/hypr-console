@@ -216,21 +216,15 @@ pub(in crate::svg::parity::flowchart) struct FlowchartEdgeDataPointsScratch {
 pub(in crate::svg::parity::flowchart) struct FlowchartEdgePathGeom {
     pub(in crate::svg::parity::flowchart) d: String,
     pub(in crate::svg::parity::flowchart) pb: Option<path_bounds::SvgPathBounds>,
-    /// Exact point list serialized into `data-points` by Mermaid's `insertEdge`.
     pub(in crate::svg::parity::flowchart) data_points: Vec<crate::model::LayoutPoint>,
     pub(in crate::svg::parity::flowchart) original_path_length: Option<f64>,
     pub(in crate::svg::parity::flowchart) path_length: Option<f64>,
-    /// A crossing triggered after-paint path rewriting, even if its visible jump was suppressed.
     pub(in crate::svg::parity::flowchart) line_hop_applied: bool,
-    /// Input to insertEdge after layout postprocessing, before paint-time clipping.
     pub(in crate::svg::parity::flowchart) original_label_path_points:
         Vec<crate::model::LayoutPoint>,
-    /// Label polyline after endpoint/cluster clipping and before curve preprocessing.
     pub(in crate::svg::parity::flowchart) label_path_points: Vec<crate::model::LayoutPoint>,
-    /// ELK main label after terminal-run projection and paired-label separation, in local coordinates.
     pub(in crate::svg::parity::flowchart) label_anchor: Option<crate::model::LayoutPoint>,
     pub(in crate::svg::parity::flowchart) label_path_was_explicitly_updated: bool,
-    /// Actual path emitted by `insertEdge`; hand-drawn edges differ from the logical curve `d`.
     pub(in crate::svg::parity::flowchart) emitted_d_for_label: Option<String>,
     pub(in crate::svg::parity::flowchart) bounds_skipped_for_viewbox: bool,
 }

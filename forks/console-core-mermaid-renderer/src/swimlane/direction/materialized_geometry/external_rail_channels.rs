@@ -31,8 +31,10 @@ fn endpoint_rects_for(
     layout: &WorkingLayout,
     edge: &WorkingEdge,
 ) -> Option<(RectBounds, RectBounds)> {
-    let source = rect_of_node_bounds(layout.nodes.get(&edge.from)?)?;
-    let destination = rect_of_node_bounds(layout.nodes.get(&edge.to)?)?;
+    let node = layout.nodes.get(&edge.from)?;
+    let source = rect_of_node_bounds(node)?;
+    let layout_node = layout.nodes.get(&edge.to)?;
+    let destination = rect_of_node_bounds(layout_node)?;
     Some((source, destination))
 }
 
@@ -43,7 +45,7 @@ fn external_rail_for_segment(
     segment: &OrthogonalSegment,
     work_budget: &mut LayoutWorkBudget,
 ) -> Result<Option<ExternalRail>> {
-    if segment.index == 0 || segment.index + 1 >= points.len().saturating_sub(1) {
+    if segment.index == 0 || segment.index.wrapping_add(1) >= points.len().saturating_sub(1) {
         return Ok(None);
     }
 
@@ -197,7 +199,7 @@ fn unique_coordinates_for(
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
-        let distance = RAIL_CHANNEL_GAP * (component.len() - coordinates.len()) as f64;
+        let distance = RAIL_CHANNEL_GAP * component.len().wrapping_sub(coordinates.len()) as f64;
         coordinates.push(
             if matches!(component[0].side, RectSide::Left | RectSide::Top) {
                 minimum - distance
@@ -270,7 +272,7 @@ fn coordinate_assignments_for(
     }
 
     for first in 0..current.len() {
-        for second in first + 1..current.len() {
+        for second in first.wrapping_add(1)..current.len() {
             work_budget.charge(1usize.saturating_add(current.len()))?;
             let mut assignment = current.clone();
             assignment.swap(first, second);
@@ -301,10 +303,10 @@ fn replacements_for_assignment(
 
         if rail.axis == RailAxis::Vertical {
             points[rail.segment_index].x = assignment[index];
-            points[rail.segment_index + 1].x = assignment[index];
+            points[rail.segment_index.wrapping_add(1)].x = assignment[index];
         } else {
             points[rail.segment_index].y = assignment[index];
-            points[rail.segment_index + 1].y = assignment[index];
+            points[rail.segment_index.wrapping_add(1)].y = assignment[index];
         }
     }
 
@@ -361,7 +363,7 @@ fn candidate_is_safe(
             replacements,
         ));
 
-        'over_second_index_2: for second_index in first_index + 1..layout.original_edges.len() {
+        'over_second_index_2: for second_index in first_index.wrapping_add(1)..layout.original_edges.len() {
             if !first_changed && !replacements.contains_key(&second_index) {
                 continue 'over_second_index_2;
             }

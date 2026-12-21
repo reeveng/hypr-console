@@ -2,13 +2,14 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_places::LocalPlaces;
 use console_core_time::Duration;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, ExitStatus};
+use std::process::{ExitCode, ExitStatus};
 use std::time::Instant;
 
 use console_applications::service::{self, Availability};
@@ -107,20 +108,6 @@ const PAGE: &[u8] = br#"<!doctype html>
 </html>
 "#;
 
-struct Cache(PathBuf);
-
-impl Drop for Cache {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_folder_tree(&self.0)) {
-      Ok(()) => {}
-      Err(fault) => eprintln!(
-        "removing browser fixture data {}: {fault}",
-        self.0.display()
-      ),
-    }
-  }
-}
-
 fn timed_out(action: &str) -> Result<io::Error, Never> {
   Ok(io::Error::new(
     io::ErrorKind::TimedOut,
@@ -184,11 +171,7 @@ fn response(mut connection: TcpStream) -> io::Result<Option<Visit>> {
   for _ in 0..REQUEST_LIMIT {
     let next = header.read().run(&mut incoming)?;
     let header_text = match next {
-      Some(bytes) => {
-        let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
-
-        text
-      }
+      Some(bytes) => std::str::from_utf8(bytes).map_err(io::Error::other)?,
       None => break,
     };
 
@@ -322,8 +305,21 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
     console_core_temporary_directories::private("browser-check-cache"),
   )
   .map_err(io::Error::other)?;
-  let cache = Cache(directory);
-  let home = cache.0.join("home");
+  let Ok(cache) = TemporaryPath::directory(directory, |at, fault| {
+    eprintln!("removing browser fixture data {}: {fault}", at.display())
+  });
+  let result = check_in(check, clock, &cache);
+  let Ok(()) = LocalFiles::run(cache.cleanup());
+
+  result
+}
+
+fn check_in(
+  check: Check<'_>,
+  clock: &impl MonotonicClock<Instant = Instant>,
+  cache: &Path,
+) -> io::Result<()> {
+  let home = cache.join("home");
   let data = home.join(".local/share");
   LocalFiles::run(filesystem::create_folders(&data))?;
   let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -337,7 +333,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
     .arg(address)
     .env("NO_PROXY", "127.0.0.1")
     .env("no_proxy", "127.0.0.1")
-    .env("XDG_CACHE_HOME", &cache.0)
+    .env("XDG_CACHE_HOME", cache)
     .env("XDG_DATA_HOME", &data)
     .env("LANGUAGE", "fr_BE:de_DE")
     .env("TZ", "Pacific/Honolulu")
@@ -350,7 +346,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
   let Ok(available) = Gio::run(service::available());
   let trash = match available {
     Availability::Available => TrashCheck::Move,
-    Availability::Unavailable => TrashCheck::Keep,
+    Availability::Unavailable => TrashCheck::Retain,
   };
 
   match trash {
@@ -360,7 +356,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
         home.join("Downloads/Console Browser"),
       );
     }
-    TrashCheck::Keep => {}
+    TrashCheck::Retain => {}
   }
 
   let mut child = console_operating_system_linux::Effect::run(alongside(), &mut command)?;
@@ -399,7 +395,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
     TrashCheck::Move => println!(
       "The selected download and its metadata moved to Trash. The other ID stayed in Downloads."
     ),
-    TrashCheck::Keep => {
+    TrashCheck::Retain => {
       println!("Two downloads named report.txt kept separate IDs and contents.")
     }
   }
@@ -410,7 +406,7 @@ fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io
 #[derive(Clone, Copy)]
 enum TrashCheck {
   Move,
-  Keep,
+  Retain,
 }
 
 fn download_id(name: &std::ffi::OsStr) -> io::Result<Id> {
@@ -463,7 +459,7 @@ fn verify_downloads(home: &Path, data: &Path, trash: TrashCheck) -> io::Result<(
       let recovered = trashed_report(data, &root)?;
       contents.push(recovered);
     }
-    TrashCheck::Keep => {}
+    TrashCheck::Retain => {}
   }
 
   contents.sort_unstable();

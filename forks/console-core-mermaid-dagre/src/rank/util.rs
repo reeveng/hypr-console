@@ -21,12 +21,12 @@ fn longest_path_work_plan(
     g: &Graph<NodeLabel, EdgeLabel, GraphLabel>,
 ) -> Result<LongestPathWorkPlan, crate::WorkError> {
     let prepare_adjacency_cache = !g.is_adjacency_cache_current();
-    // The admitted algorithm scans Graphlib node order for sources, validates every edge slot,
-    // visits each live node and outgoing edge, then commits the staged rank of each live node.
-    // A stale CSR additionally initializes and clones its node-slot offset/cursor arrays, scans
-    // edge slots twice, and materializes both directed endpoint arrays. Keep that cold-only work
-    // distinct so warm callers are not charged for historical node tombstones that they do not
-    // inspect.
+
+
+
+
+
+
     let node_work = checked_mul(g.node_count(), 2)?;
     let base_work = checked_add(
         checked_add(g.node_order_slot_count(), node_work)?,
@@ -46,8 +46,10 @@ fn longest_path_work_plan(
             0
         },
     };
+    let work_units = checked_add(base_work, cold_csr_work)?;
+
     Ok(LongestPathWorkPlan {
-        work_units: checked_add(base_work, cold_csr_work)?,
+        work_units,
         prepare_adjacency_cache,
     })
 }
@@ -114,7 +116,7 @@ pub(crate) fn longest_path_controlled(
 
                     match (stack.last_mut(), incoming_minlen) {
                         (Some(parent), Some(minlen)) => {
-                            apply_candidate(&mut parent.rank, rank - minlen);
+                            apply_candidate(&mut parent.rank, ::core::primitive::i128::wrapping_sub(rank, minlen));
                         },
                         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {},
                     }
@@ -129,7 +131,9 @@ pub(crate) fn longest_path_controlled(
             } {
                 ::core::option::Option::Some(()) => {
                     let edge = frame.edges[frame.next_edge].clone();
-                    frame.next_edge += 1;
+
+                    match (1, &mut frame.next_edge) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     let minlen = match g
                         .edge_by_key(&edge)
                         .map(|lbl| lbl.minlen as i128) {
@@ -138,7 +142,7 @@ pub(crate) fn longest_path_controlled(
                     };
 
                     if let Some(child_rank) = visited.get(edge.w.as_str()).copied() {
-                        apply_candidate(&mut frame.rank, child_rank - minlen);
+                        apply_candidate(&mut frame.rank, ::core::primitive::i128::wrapping_sub(child_rank, minlen));
                     } else {
                         stack.push(Frame {
                             edges: g.out_edges(&edge.w, None),
@@ -154,7 +158,7 @@ pub(crate) fn longest_path_controlled(
                 ::core::option::Option::None => {},
             }
 
-            let frame = {
+            let frame_2 = {
                 let optional_frame = stack.pop();
 
                 match optional_frame {
@@ -162,24 +166,24 @@ pub(crate) fn longest_path_controlled(
                     ::core::option::Option::None => break 'inner_while_2,
                 }
             };
-            let rank = match frame.rank {
+            let rank = match frame_2.rank {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
             };
             let rank_i32 = i32::try_from(rank).map_err(|_| crate::WorkError::ArithmeticOverflow)?;
 
-            match g.node_ix(&frame.v) {
+            match g.node_ix(&frame_2.v) {
                 Some(node_ix) => {
                     staged_ranks.push((node_ix, rank_i32));
                 },
                 ::core::option::Option::None => {},
             }
 
-            visited.insert(frame.v, rank);
+            visited.insert(frame_2.v, rank);
 
-            match (stack.last_mut(), frame.incoming_minlen) {
+            match (stack.last_mut(), frame_2.incoming_minlen) {
                 (Some(parent), Some(minlen)) => {
-                    apply_candidate(&mut parent.rank, rank - minlen);
+                    apply_candidate(&mut parent.rank, ::core::primitive::i128::wrapping_sub(rank, minlen));
                 },
                 (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {},
             }
@@ -209,8 +213,8 @@ pub(crate) fn slack_checked(
     g: &Graph<NodeLabel, EdgeLabel, GraphLabel>,
     e: &EdgeKey,
 ) -> Result<i32, crate::WorkError> {
-    // Be defensive: callers can provide arbitrary graphs. Missing nodes/ranks are treated
-    // as `0` so layout can degrade gracefully instead of panicking.
+
+
     let w_rank = match g.node(&e.w).and_then(|n| n.rank) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0,
@@ -220,7 +224,7 @@ pub(crate) fn slack_checked(
         ::core::option::Option::None => 0,
     };
     let minlen = g.edge_by_key(e).map_or(1, |lbl| lbl.minlen) as i128;
-    let slack = i128::from(w_rank) - i128::from(v_rank) - minlen;
+    let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(i128::from(w_rank), i128::from(v_rank)), minlen);
     i32::try_from(slack).map_err(|_| crate::WorkError::ArithmeticOverflow)
 }
 

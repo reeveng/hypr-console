@@ -24,7 +24,6 @@ const ARCH_EDGE_ARROW_COLOR_PATH: &str = "themeVariables.archEdgeArrowColor";
 const ARCH_EDGE_COLOR_PATH: &str = "themeVariables.archEdgeColor";
 const LINE_COLOR_PATH: &str = "themeVariables.lineColor";
 
-/// Family-local plan for real Architecture service, SVG-text, and arrow terminals.
 #[derive(Debug)]
 pub(super) struct ArchitectureSurfaceThemePlan {
     theme: Option<ResolvedDiagramTheme>,

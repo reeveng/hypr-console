@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use console_events::again::Worth;
-use console_operating_system_linux::program_runtime::background_job::command_waiting_for_completion;
+use console_panel_user_interface::background_job;
 use console_panel_user_interface::page::{ButtonStyle, Subject};
 use console_program_contract::{Command, ExitStatus, Notification};
 
@@ -25,10 +25,10 @@ pub(super) fn manage_effect(
     Work::Redraw => showing.refresh(),
     Work::Refresh { id } => return scan_task(held, showing, *id),
     Work::Cover { id, album } => {
-      return json_task(held, showing, "--cover", album, *id, Job::Cover);
+      return json_task(held, showing, "--queue-cover", album, *id, Task::Cover);
     }
     Work::SearchSong { id, query } => {
-      return json_task(held, showing, "--suggest", query, *id, Job::Search);
+      return json_task(held, showing, "--suggest", query, *id, Task::Search);
     }
     Work::Select { id, changes } => {
       let stored = console_core_atomic_writes::Effect::run(
@@ -53,25 +53,8 @@ pub(super) fn manage_effect(
 }
 
 fn scan_task(held: &Panel, showing: &dyn Showing, id: u64) -> Result<Option<Request>, Never> {
-  let Ok(analyze) = Command::internal(crate::update::INDEX, &["--analyze"]);
-  let command = match command_waiting_for_completion(&analyze) {
-    Ok(command) => command,
-    Err(fault) => {
-      console_core_logging::warn!("could not start the Music Library scan: {fault}");
-      let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-        console_notifications::Application("Music Library"),
-        "Could not start the Music Library scan",
-        None,
-      ));
-
-      return Ok(Some(Request::Finished {
-        id,
-        job: Job::Scan,
-        status: ExitStatus::Failure(None),
-      }));
-    }
-  };
-  let Ok(()) = task(held, showing, command, id, Job::Scan);
+  let Ok(command) = Command::internal(crate::update::INDEX, &["--queue-scan"]);
+  let Ok(()) = task(held, showing, command, id, Task::Scan);
 
   Ok(None)
 }
@@ -82,7 +65,7 @@ fn json_task<T: serde::Serialize>(
   flag: &str,
   value: &T,
   id: u64,
-  job: Job,
+  job: Task,
 ) -> Result<Option<Request>, Never> {
   match serde_json::to_string(value) {
     Ok(encoded) => {
@@ -121,7 +104,7 @@ fn saved(id: u64, result: std::io::Result<()>) -> Result<Request, Never> {
 
   Ok(Request::Finished {
     id,
-    job: Job::Selection,
+    job: Task::Selection,
     status,
   })
 }
@@ -181,7 +164,7 @@ fn task(
   showing: &dyn Showing,
   command: Command,
   id: u64,
-  job: Job,
+  job: Task,
 ) -> Result<(), Never> {
   let destination = held.clone();
   let Ok(work) = console_panel_user_interface::tasks::Task::of(command);
@@ -192,7 +175,7 @@ fn task(
       MusicEvent::Manage(Request::Finished {
         id,
         job,
-        status: answer.status.clone(),
+        status: answer.status,
       }),
     );
 
@@ -202,18 +185,18 @@ fn task(
     }
 
     let said = match (job, &answer.status) {
-      (Job::Cover, ExitStatus::Success) => "Album cover saved",
-      (Job::Cover, ExitStatus::Failure(Some(2))) => "No matching cover found",
-      (Job::Cover, ExitStatus::Failure(_) | ExitStatus::Interrupt) => "Album cover lookup ended",
-      (Job::Scan, ExitStatus::Success) => "Music Library scan finished",
-      (Job::Scan, ExitStatus::Failure(code)) => {
+      (Task::Cover, ExitStatus::Success) => "Album cover saved",
+      (Task::Cover, ExitStatus::Failure(Some(2))) => "No matching cover found",
+      (Task::Cover, ExitStatus::Failure(_) | ExitStatus::Interrupt) => "Album cover lookup ended",
+      (Task::Scan, ExitStatus::Success) => "Music Library scan finished",
+      (Task::Scan, ExitStatus::Failure(code)) => {
         match code.cmp(&Some(i32::from(scan::BUSY_EXIT_CODE))) {
           Ordering::Equal => return Ok(None),
           Ordering::Less | Ordering::Greater => "Music Library scan ended early",
         }
       }
-      (Job::Scan, ExitStatus::Interrupt) => "Music Library scan ended early",
-      (Job::Search | Job::Selection, _) => return Ok(None),
+      (Task::Scan, ExitStatus::Interrupt) => "Music Library scan ended early",
+      (Task::Search | Task::Selection, _) => return Ok(None),
     };
     let Ok(note) = Notification::of(said);
 
@@ -237,11 +220,13 @@ pub(super) fn action(held: &Panel, request: Request) -> Result<Handler, Never> {
 }
 
 pub(super) fn catalog_watch(page: Page) -> Result<Page, Never> {
+  let Ok(page_2) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::watch(page));
   let Ok(directory) = scan::LocalPlaces::run(scan::directory());
 
   match directory {
-    Some(at) => page.with_subscription(EventGroup::Path(at), catalog_changed),
-    None => Ok(page),
+    Some(at) => page_2.with_subscription(EventGroup::Path(at), catalog_changed),
+    None => Ok(page_2),
   }
 }
 
@@ -390,24 +375,34 @@ fn album_tracks(
   let Ok(play) = Row::new("Play Album", Aside(""), does);
   let mut rows = vec![back_2, head, play];
 
-  match (cover, cover_job) {
-    (None, Status::Pending(_)) => {
-      let Ok(row) = Row::placeholder("Fetching cover…");
+  let Ok(entries) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
+  let artwork = entries.iter().find(|entry| matches!(&entry.work, console_program_contract::background_job::Work::Artwork {lookup,..} if serde_json::from_str::<album_art::Lookup>(lookup).is_ok_and(|saved|saved.album == album.key)));
+
+  match artwork {
+    Some(entry) => {
+      let Ok(row) = background_job::job_row(entry);
       rows.push(row);
     }
-    (None, Status::Idle | Status::Finished(_)) => {
-      let does_2 = action(
-        held,
-        Request::Cover(album_art::Lookup {
-          album: album.key.clone(),
-          artist: album.artist.to_owned(),
-          title: album.title.to_owned(),
-        }),
-      )?;
-      let Ok(row) = Row::new("Find Album Art", Aside("MusicBrainz, then YouTube"), does_2);
-      rows.push(row);
-    }
-    (Some(_), _) => {}
+    None => match (cover, cover_job) {
+      (None, Status::Pending(_)) => {
+        let Ok(row) = Row::placeholder("Fetching cover…");
+        rows.push(row);
+      }
+      (None, Status::Idle | Status::Finished(_)) => {
+        let does_2 = action(
+          held,
+          Request::Cover(album_art::Lookup {
+            album: album.key.clone(),
+            artist: album.artist.to_owned(),
+            title: album.title.to_owned(),
+          }),
+        )?;
+        let Ok(row) = Row::new("Find Album Art", Aside("MusicBrainz, then YouTube"), does_2);
+        rows.push(row);
+      }
+      (Some(_), _) => {}
+    },
   }
 
   for song in &album.tracks {
@@ -446,13 +441,23 @@ pub(super) fn review_page(held: &Panel) -> Result<Page, Never> {
 fn review_rows(held: &Panel) -> Result<Vec<Row>, Never> {
   let state = panel_state(held)?;
   let active = scan_activity(&state.management.scan)?;
-  let scan = match active {
-    Activity::Running => Row::placeholder("Scanning your library…")?,
-    Activity::Idle => {
-      let does = action(held, Request::Refresh)?;
+  let Ok(jobs) =
+    console_panel_user_interface::background_job::LocalJobs::run(background_job::scheduled());
+  let scan = match jobs.iter().find(|job| {
+    matches!(
+      job.work,
+      console_program_contract::background_job::Work::AnalyzeMusic
+    )
+  }) {
+    Some(job) => background_job::job_row(job)?,
+    None => match active {
+      Activity::Running => Row::placeholder("Scanning your library…")?,
+      Activity::Idle => {
+        let does = action(held, Request::Refresh)?;
 
-      Row::new("Scan for Possible Duplicates", Aside(""), does)?
-    }
+        Row::new("Scan for Possible Duplicates", Aside(""), does)?
+      }
+    },
   };
   let mut rows = vec![scan];
   let Ok(stored) = crate::suggestions::LocalMetadata::run(review::findings());

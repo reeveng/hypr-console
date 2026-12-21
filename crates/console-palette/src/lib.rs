@@ -27,7 +27,7 @@ pub trait Sources {
   fn desktop(&mut self) -> Result<Appearance, Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn preferred<Dependency: Sources>()
 -> impl Effect<BTreeMap<String, String>, PaletteError, Dependency> {
   |sources: &mut Dependency| {
@@ -38,7 +38,7 @@ pub fn preferred<Dependency: Sources>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current<Dependency: Sources>() -> impl Effect<Wearing, PaletteError, Dependency> {
   |sources: &mut Dependency| {
     let Ok(colors) = resolve(sources);
@@ -46,7 +46,19 @@ pub fn current<Dependency: Sources>() -> impl Effect<Wearing, PaletteError, Depe
   }
 }
 
-#[must_use]
+#[doc = "Resolve only local settings. The resident host must leave desktop portal"]
+#[doc = "requests to the drawing worker when there is no installed Console palette."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn local_colors<Dependency: Sources>()
+-> impl Effect<Option<Wearing>, PaletteError, Dependency> {
+  |sources: &mut Dependency| {
+    let Ok(configured) = sources.configured();
+    let Ok(colors) = installed::preferred(sources, configured.as_ref());
+    colors.as_ref().map(Wearing::out_of).transpose()
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_settings<Dependency: Sources>() -> impl Effect<ThemeSettings, Never, Dependency> {
   |sources: &mut Dependency| {
     let Ok(settings) = sources.configured();
@@ -57,14 +69,14 @@ pub fn current_settings<Dependency: Sources>() -> impl Effect<ThemeSettings, Nev
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn save_settings<Dependency: Sources>(
   settings: &ThemeSettings,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |sources: &mut Dependency| sources.save(settings)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn spent<Dependency: Sources>()
 -> impl Effect<BTreeMap<String, String>, WearingError, Dependency> {
   |sources: &mut Dependency| {
@@ -73,7 +85,7 @@ pub fn spent<Dependency: Sources>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn spent_with<Dependency: Sources>(
   theme: &ThemeSettings,
 ) -> impl Effect<BTreeMap<String, String>, WearingError, Dependency> {
@@ -84,7 +96,7 @@ pub fn spent_with<Dependency: Sources>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn worn<Dependency: Sources>() -> impl Effect<Wearing, WearingError, Dependency> {
   |sources: &mut Dependency| {
     let held = spent().run(sources)?;
@@ -190,11 +202,17 @@ mod tests {
       desktop_reads: 0,
     };
 
+    let local = local_colors().run(&mut sources)?;
+    let active = current().run(&mut sources)?;
+    assert_eq!(local, Some(active));
     let installed = preferred().run(&mut sources)?;
     assert_eq!(installed.get("marker").map(String::as_str), Some("123456"));
     assert_eq!(sources.desktop_reads, 0);
 
     sources.installed = None;
+    let uninstalled = local_colors().run(&mut sources)?;
+    assert!(uninstalled.is_none());
+    assert_eq!(sources.desktop_reads, 0);
     let desktop = preferred().run(&mut sources)?;
     assert!(!desktop.contains_key("marker"));
     assert_eq!(sources.desktop_reads, 1);

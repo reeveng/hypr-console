@@ -39,9 +39,6 @@ const SUPPORTED_FIXTURE_DIRS: &[&str] = &[
 
 const BOUNDARY_FIXTURE_DIRS: &[&str] = &["error", "info", "zenuml"];
 
-// These are the owner paths that can emit fallback-reachable foreignObject labels. Flowchart
-// owns the separate swimlane fixture directory, so the owner count (13) and directory count (14)
-// are intentionally different.
 const FALLBACK_OWNER_MANIFEST: &[(&str, &[&str])] = &[
     ("architecture", &["architecture"]),
     ("block", &["block"]),
@@ -490,15 +487,8 @@ fn is_known_unrenderable_fixture(relative_name: &str, source: &str) -> bool {
 
     matches!(
         relative_name,
-        // Mermaid 11.15 parser tests classify this trailing-comma Radar example as invalid.
         "fixtures/radar/upstream_docs_radar_examples_005.mmd"
-            // The pinned sequence lexer rejects Mermaid's parenthesized `end` participant syntax
-            // before SVG fallback; keep this audit-only boundary local so provenance manifests do
-            // not change for a typography fix.
             | "fixtures/sequence/stress_end_keyword_016.mmd"
-            // These Treemap classDef bare-token fixtures have `diagramType: "error"` goldens.
-            // Strict public rendering should reject them; the all-supported renderability audit
-            // skips them so it can keep testing contentful Treemap fixtures.
             | "fixtures/treemap/upstream_treemap_classdef_and_css_compiled_styles_db.mmd"
     )
 }
@@ -698,7 +688,6 @@ fn rgba_pixel_visibly_differs_from_background(pixel: &[u8], background: &[u8]) -
 
 #[cfg(not(feature = "png"))]
 fn assert_rasterizes_when_enabled(_name: &str, _source: &str, _svg: &str) {
-    // PNG validation runs when this test is executed with `--features png`.
 }
 
 fn source_has_visible_diagram_content(source: &str) -> bool {
@@ -1309,8 +1298,6 @@ fn boundary_fixtures_render_typed_resvg_safe() {
             render_resvg_safe_for_fixture(diagram_id, &source, &relative_name, false)
         };
 
-        // The `error` corpus includes suppressed parse-error fixtures whose source may be
-        // parser-only, but the host-visible error diagram must still rasterize with ink.
         let ink_source = if lenient_error_entrypoint {
             "error\n"
         } else {

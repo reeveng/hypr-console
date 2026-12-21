@@ -5,6 +5,7 @@
 mod catalogue;
 mod detail_view;
 mod footprint;
+mod installation;
 mod maintenance;
 mod packages;
 mod search;
@@ -32,6 +33,7 @@ use console_input_text::{InputDeletion, TextField, Typed};
 use console_package_manager::catalogue::{Catalogue, LocalPackages, Manager, Matches};
 use console_package_manager::user::Profile;
 use console_panel_user_interface::canvas::{Area, AreaLayout, FocusDirection};
+use console_panel_user_interface::field::menu::{self, FieldMenu};
 use console_panel_user_interface::keys::{
   Driving, Meaning, Navigation, NavigationEffect, NavigationInput, NavigationKeys, TabMotion,
 };
@@ -41,7 +43,7 @@ use console_panel_user_interface::ui::list::scrollbar::Grab;
 use console_panel_user_interface::ui::surface::{
   Closed, Composition, Hover, InputContent, KeyPress, KeyPressKind, KeyboardFocus, Keysym,
   PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Surrounding, TextInputChange,
-  TextInputState, Window, WindowCloseRequest,
+  TextInputState, Window,
 };
 use console_waiting::clock::SystemMonotonicClock;
 use detail_view::DetailView;
@@ -131,7 +133,7 @@ enum ProfileAvailability {
 enum Availability {
   Ready,
   Busy,
-  Missing,
+  Absent,
 }
 
 struct ChangeFeedback {
@@ -153,7 +155,7 @@ enum LaunchStatus {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SearchStatus {
   Searching,
-  Settled,
+  Ready,
 }
 
 enum BrowseCatalogue {
@@ -178,14 +180,31 @@ enum WindowFlow {
 enum Reply {
   Search(Manager, search::SearchId, io::Result<Matches>),
   BrowseCatalogue(io::Result<console_package_manager::catalogue::Available>),
-  Maintenance(maintenance::Request),
+  Maintenance(Box<maintenance::Request>),
   Footprint(footprint::Ticket, io::Result<Option<String>>),
   Open(io::Result<()>),
 }
 
 type ReplyWork = Box<dyn FnOnce() -> Reply + Send>;
 
+#[cfg(not(test))]
+type StoreNotifications = console_notifications::LocalNotifications;
+#[cfg(test)]
+use tests::StoreNotifications;
+
+fn notify(
+  delivery: &mut StoreNotifications,
+  summary: &str,
+  body: Option<&str>,
+) -> Result<(), Infallible> {
+  let effect =
+    console_notifications::notify(console_notifications::Application(TITLE), summary, body);
+  let Ok(()) = console_notifications::saying::Effect::run(effect, delivery);
+  Ok(())
+}
+
 struct Shop {
+  notifications: StoreNotifications,
   clock: &'static (dyn MonotonicClock<Instant = Instant> + Sync),
   page: Page,
   query: TextField,
@@ -237,7 +256,7 @@ impl ScrollPositions {
 }
 
 impl Shop {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn new<Dependency: Workers<StartError = io::Error>>(
     clock: &'static (dyn MonotonicClock<Instant = Instant> + Sync),
   ) -> impl console_core_time::Effect<Self, io::Error, Dependency> {
@@ -283,6 +302,7 @@ impl Shop {
       console_core_external_programs::Program::Alacritty,
     ));
     let mut shop = Self {
+      notifications: StoreNotifications::default(),
       clock,
       page: Page::Browse,
       query: TextField::default(),
@@ -332,7 +352,7 @@ impl Shop {
         let Ok(status) = self.search.status();
         Ok(status)
       }
-      (Page::Installed, _) => Ok(SearchStatus::Settled),
+      (Page::Installed, _) => Ok(SearchStatus::Ready),
     }
   }
 
@@ -441,7 +461,7 @@ impl Shop {
 
     Ok(match supported {
       Installed::Yes => Availability::Ready,
-      Installed::No => Availability::Missing,
+      Installed::No => Availability::Absent,
     })
   }
 
@@ -530,6 +550,7 @@ impl Shop {
 
   #[must_use]
   fn failure(
+    &mut self,
     title: String,
     fault: &io::Error,
     source: FailureSource,
@@ -547,11 +568,7 @@ impl Shop {
       Some(explanation) => format!("{explanation}\n{message}"),
       None => message.clone(),
     };
-    let Ok(()) = console_notifications::LocalNotifications::run(console_notifications::notify(
-      console_notifications::Application("Console Store"),
-      &title,
-      Some(&body),
-    ));
+    let Ok(()) = notify(&mut self.notifications, &title, Some(&body));
 
     Ok(Notice {
       title,
@@ -603,9 +620,9 @@ impl Shop {
         let started = self.submit(
           move || {
             let Ok(inventory) = LocalPackages::run(sources::inventory(&profile));
-            Reply::Maintenance(Request::ReadFinished(ticket, Ok(inventory)))
+            Reply::Maintenance(Box::new(Request::ReadFinished(ticket, Ok(inventory))))
           },
-          move |fault| Reply::Maintenance(Request::ReadFinished(ticket, Err(fault))),
+          move |fault| Reply::Maintenance(Box::new(Request::ReadFinished(ticket, Err(fault)))),
         );
 
         match started {
@@ -619,16 +636,19 @@ impl Shop {
         let started = self.submit(
           move || {
             let outcome = match change {
-              Change::Install(package) => sources::install(&package, &profile),
+              Change::Install(package) => installation::schedule(&package),
               Change::Remove(package) => LocalPackages::run(package.remove(&profile)),
             };
-            Reply::Maintenance(Request::ChangeFinished(
+            Reply::Maintenance(Box::new(Request::ChangeFinished(
               ticket,
               outcome.map_err(Failure::Command),
-            ))
+            )))
           },
           move |fault| {
-            Reply::Maintenance(Request::ChangeFinished(ticket, Err(Failure::Start(fault))))
+            Reply::Maintenance(Box::new(Request::ChangeFinished(
+              ticket,
+              Err(Failure::Start(fault)),
+            )))
           },
         );
 
@@ -642,7 +662,7 @@ impl Shop {
         None
       }
       Effect::PresentInventory(Err(fault)) => {
-        let Ok(_notice) = Self::failure(
+        let Ok(_notice) = self.failure(
           String::from("Reading installed packages could not start."),
           &fault,
           FailureSource::Application,
@@ -689,7 +709,7 @@ impl Shop {
       }
       Err(fault) => {
         self.profile_available = ProfileAvailability::Unavailable;
-        let Ok(_notice) = Self::failure(
+        let Ok(_notice) = self.failure(
           String::from("Installed packages could not be read."),
           &fault,
           FailureSource::PackageManager,
@@ -840,7 +860,7 @@ impl Shop {
       }
       Reply::BrowseCatalogue(Err(fault)) => {
         self.browse_catalogue = BrowseCatalogue::Unread;
-        let Ok(notice) = Self::failure(
+        let Ok(notice) = self.failure(
           String::from("Package catalogue could not be read."),
           &fault,
           FailureSource::Application,
@@ -849,7 +869,7 @@ impl Shop {
 
         Ok(())
       }
-      Reply::Maintenance(request) => self.maintain(request),
+      Reply::Maintenance(request) => self.maintain(*request),
       Reply::Footprint(ticket, result) => {
         let outcome = match result {
           Ok(value) => value,
@@ -866,7 +886,7 @@ impl Shop {
         match result {
           Ok(()) => {}
           Err(fault) => {
-            let Ok(_notice) = Self::failure(
+            let Ok(_notice) = self.failure(
               String::from("The application could not be opened."),
               &fault,
               FailureSource::Application,
@@ -892,12 +912,7 @@ impl Shop {
           Operation::Install => format!("{name} is installed."),
           Operation::Remove => format!("{name} was removed."),
         };
-        let Ok(()) =
-          console_notifications::LocalNotifications::run(console_notifications::notify(
-            console_notifications::Application("Console Store"),
-            &title,
-            None,
-          ));
+        let Ok(()) = notify(&mut self.notifications, &title, None);
         ChangeStatus::Synchronizing(operation)
       }
       Err(failure) => {
@@ -918,7 +933,7 @@ impl Shop {
           Operation::Install => format!("{name} could not be installed."),
           Operation::Remove => format!("{name} could not be removed."),
         };
-        let Ok(notice) = Self::failure(title, &fault, origin);
+        let Ok(notice) = self.failure(title, &fault, origin);
         ChangeStatus::Failed(notice)
       }
     };
@@ -951,7 +966,7 @@ impl Shop {
           }
           search::Failure::Search(fault) => ("failed", fault, FailureSource::PackageManager),
         };
-        let Ok(notice) = Self::failure(format!("{source} search {suffix}."), &fault, origin);
+        let Ok(notice) = self.failure(format!("{source} search {suffix}."), &fault, origin);
         self.search_problem = Some(notice);
       }
     }
@@ -965,7 +980,7 @@ impl Shop {
 
     match availability {
       Availability::Ready => self.maintain(maintenance::Request::Apply(change)),
-      Availability::Busy | Availability::Missing => Ok(()),
+      Availability::Busy | Availability::Absent => Ok(()),
     }
   }
 
@@ -1069,7 +1084,7 @@ impl Shop {
       None | Some(DetailPage::Remove(_) | DetailPage::Error { .. }) => return Ok(()),
     };
     let Ok(local) = self.local(&package);
-    let request = local.is_none().then(|| Change::Install(package));
+    let request = local.is_none().then_some(Change::Install(package));
 
     match request {
       Some(change) => self.change(change),
@@ -1104,7 +1119,7 @@ impl Shop {
         let Ok(()) = self.show(DetailPage::Package(removal.package.clone()));
         self.maintain(maintenance::Request::Apply(Change::Remove(removal)))
       }
-      Availability::Busy | Availability::Missing => Ok(()),
+      Availability::Busy | Availability::Absent => Ok(()),
     }
   }
 
@@ -1270,17 +1285,6 @@ impl Shop {
       Equality::Unequal => Driving::Panel,
     };
 
-    match (key, kind, self.focus) {
-      (Keysym::Escape, KeyPressKind::Repeated, _) => return Ok(WindowFlow::Stay),
-      (Keysym::Escape, KeyPressKind::Initial, Some(Action::Search)) => {
-        self.focus = None;
-        self.preedit = None;
-        return Ok(WindowFlow::Stay);
-      }
-      (Keysym::Escape, KeyPressKind::Initial, _) => return self.action(Action::Close),
-      _ => {}
-    }
-
     match (key, control, driving, slash) {
       (_, _, Driving::Panel, Some(())) | (Keysym::k | Keysym::f, KeyPress::CONTROL, _, _) => {
         return self.action(Action::Search);
@@ -1312,7 +1316,18 @@ impl Shop {
     };
 
     match meaning {
-      Meaning::Close | Meaning::Abandon => return self.escape(),
+      Meaning::Abandon => {
+        match (kind, driving) {
+          (KeyPressKind::Initial, Driving::Search) => {
+            self.focus = None;
+            self.preedit = None;
+          }
+          _ => {}
+        }
+
+        return Ok(WindowFlow::Stay);
+      }
+      Meaning::Close => return self.backspace(),
       Meaning::Tab(step) => return self.step_tab(step),
       Meaning::Step(step) => {
         let Ok(()) = self.step_row(step, frame);
@@ -1405,21 +1420,16 @@ impl Shop {
     }
   }
 
-  fn escape(&mut self) -> Result<WindowFlow, Infallible> {
+  fn backspace(&mut self) -> Result<WindowFlow, Infallible> {
     let Ok(query) = self.query();
 
-    match (query.is_empty(), self.focus) {
-      (false, _) => {
+    match Emptiness::from(query.is_empty()) {
+      Emptiness::Nonempty => {
         let Ok(()) = self.clear_query();
         self.focus = None;
         Ok(WindowFlow::Stay)
       }
-      (true, Some(Action::Search)) => {
-        self.focus = None;
-        self.preedit = None;
-        Ok(WindowFlow::Stay)
-      }
-      (true, _) => self.action(Action::Close),
+      Emptiness::Empty => self.action(Action::Close),
     }
   }
 
@@ -1620,23 +1630,21 @@ impl Drop for Shop {
   }
 }
 
-fn show_catalogue(surface: &mut Surface) -> Result<(), Box<dyn std::error::Error>> {
-  surface.perform(Surface::show_window_sized(
+fn open() -> Result<(), Box<dyn std::error::Error>> {
+  let mut surface = Surface::run(Surface::connect())?;
+  let Ok(()) = surface.accept_context_presses();
+  surface.perform(Surface::request_window_sized(
     &Window {
       app_id: APP_ID.to_owned(),
       title: TITLE.to_owned(),
     },
     WINDOW,
   ))?;
-  Ok(())
-}
-
-fn open() -> Result<(), Box<dyn std::error::Error>> {
   let shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
   let theme = Theme::new()?;
-  let mut surface = Surface::run(Surface::connect())?;
-  show_catalogue(&mut surface)?;
+  surface.perform(Surface::configured())?;
   let initial = StoreWindow {
+    edit_menu: FieldMenu::default(),
     shop,
     theme,
     surface,
@@ -1645,18 +1653,21 @@ fn open() -> Result<(), Box<dyn std::error::Error>> {
     gesture: None,
     content: WindowContent::Catalogue,
   };
-  let outcome = iterate(initial, |mut window| {
+
+  iterate(initial, |mut window| {
     Ok(match window.turn() {
       Ok(WindowFlow::Stay) => Step::Again(window),
       Ok(WindowFlow::ShowDetails) => {
         let Ok(()) = window.show_details();
         Step::Again(window)
       }
-      Ok(WindowFlow::Close) => Step::Halt(Ok(())),
+      Ok(WindowFlow::Close) => {
+        let Ok(()) = window.surface.perform(Surface::hide());
+        Step::Halt(Ok(()))
+      }
       Err(fault) => Step::Halt(Err(fault)),
     })
-  })?;
-  outcome
+  })?
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1686,6 +1697,7 @@ enum WindowContent {
 }
 
 struct StoreWindow {
+  edit_menu: FieldMenu,
   shop: Shop,
   theme: Theme,
   surface: Surface,
@@ -1730,28 +1742,10 @@ impl StoreWindow {
       WindowContent::Catalogue => self.paint()?,
     }
 
-    self.surface.perform(Surface::wait(&[], Some(UI_WAIT)))?;
-    let Ok(requested) = self.surface.take_window_close_request();
-
-    match requested {
-      WindowCloseRequest::Pending => {
-        match self.content {
-          WindowContent::Details(_) => {
-            let Ok(()) = self.shop.dismiss_details();
-            let Ok(_keys) = self.surface.physical_key_presses();
-            let Ok(_pointers) = self.surface.pointer_events();
-            let Ok(_text) = self.surface.text_input_changes();
-            let Ok(()) = self.return_to_catalogue();
-          }
-          WindowContent::Catalogue => self.content = WindowContent::Closing,
-          WindowContent::Closing => {}
-        }
-
-        return Ok(WindowFlow::Stay);
-      }
-      WindowCloseRequest::Absent => {}
-    }
-
+    let Ok(clipboard) = self.edit_menu.clipboard.descriptor();
+    self
+      .surface
+      .perform(Surface::wait(clipboard.as_slice(), Some(UI_WAIT)))?;
     let Ok(closed) = self.surface.closed();
 
     match closed {
@@ -1764,6 +1758,7 @@ impl StoreWindow {
 
     match &mut self.content {
       WindowContent::Details(details) => {
+        let Ok(_context) = self.surface.context_presses();
         details.events(&mut self.surface, &mut self.shop, &self.theme)?;
 
         match self.shop.detail {
@@ -1778,6 +1773,41 @@ impl StoreWindow {
       WindowContent::Catalogue => self.catalogue_events(),
       WindowContent::Closing => Ok(WindowFlow::Stay),
     }
+  }
+
+  fn menu_edited(&mut self, typed: Typed) -> Result<(), Infallible> {
+    self.drawing = Drawing::Pending;
+
+    match typed {
+      Typed::Edited => {
+        self.shop.preedit = None;
+        self.shop.edit_query()
+      }
+      Typed::Moved | Typed::None => Ok(()),
+    }
+  }
+
+  fn search_menu(&mut self) -> Result<(), Infallible> {
+    let Ok(search) = self.frame.canvas.targets.area_of(Action::Search);
+    let Ok(logical) = self.surface.logical();
+    let Ok(update) =
+      self
+        .edit_menu
+        .poll(&mut self.surface, &mut self.shop.query, search.zip(logical));
+
+    match update {
+      menu::Update::Focus => {
+        self.shop.focus = Some(Action::Search);
+        self.shop.navigation = Navigation::Ready;
+        self.gesture = None;
+        self.drawing = Drawing::Pending;
+      }
+      menu::Update::Redraw => self.drawing = Drawing::Pending,
+      menu::Update::Edited => return self.menu_edited(Typed::Edited),
+      menu::Update::None => {}
+    }
+
+    Ok(())
   }
 
   fn catalogue_events(&mut self) -> Result<WindowFlow, Box<dyn std::error::Error>> {
@@ -1798,6 +1828,27 @@ impl StoreWindow {
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
       }
 
+      let Ok(search) = self.frame.canvas.targets.area_of(Action::Search);
+      let Ok(logical) = self.surface.logical();
+
+      match (self.shop.focus, search, logical) {
+        (Some(Action::Search), Some(area), Some(room)) => {
+          let Ok(handled) =
+            self
+              .edit_menu
+              .key(&mut self.shop.query, key.translated, (area.origin, room));
+
+          match handled {
+            Some(typed) => {
+              let Ok(()) = self.menu_edited(typed);
+              continue;
+            }
+            None => {}
+          }
+        }
+        _ => {}
+      }
+
       let Ok(result) = self.shop.keyboard(key, &self.frame);
 
       match result {
@@ -1816,6 +1867,7 @@ impl StoreWindow {
     let committed = self.surface.text_input_changes()?;
 
     for change in committed {
+      let Ok(()) = self.edit_menu.cancel();
       let Ok(()) = self.shop.input(change);
       self.drawing = Drawing::Pending;
     }
@@ -1831,6 +1883,7 @@ impl StoreWindow {
       }
     }
 
+    let Ok(()) = self.search_menu();
     let Ok(target) = self.frame.canvas.targets.under_pointer(&self.surface);
     let Ok(feedback) = self.shop.hover.observe(target);
 
@@ -1848,6 +1901,7 @@ impl StoreWindow {
       None => return Ok(()),
     };
 
+    let Ok(()) = self.edit_menu.cancel();
     let Ok(title) = detail.title();
     let Ok(()) = self.surface.set_window_title(title);
     let Ok(()) = self.surface.set_text_input(None);
@@ -1892,6 +1946,10 @@ impl StoreWindow {
       None => {}
     }
 
+    let Ok(()) = self
+      .edit_menu
+      .menu
+      .paint(&mut self.frame.canvas.shapes, &self.theme.colors);
     let painted = self.frame.canvas.paint(&mut self.surface, room);
     painted?;
     let Ok(state) = self.shop.input_state(&self.frame);
@@ -1948,6 +2006,19 @@ impl StoreWindow {
 
   fn pointer_down(&mut self, point: Point<f64>) -> Result<(), Box<dyn std::error::Error>> {
     self.shop.navigation = Navigation::Ready;
+    let Ok(x) = toward_zero_i32(point.x);
+    let Ok(y) = toward_zero_i32(point.y);
+    let Ok(handled) = self.edit_menu.click(&mut self.shop.query, Point { x, y });
+
+    match handled {
+      Some(typed) => {
+        self.gesture = None;
+        let Ok(()) = self.menu_edited(typed);
+        return Ok(());
+      }
+      None => {}
+    }
+
     let press = self.frame.canvas.scrollbar.and_then(|bar| {
       let Ok(hit) = bar.press(point);
       hit
@@ -2085,7 +2156,29 @@ impl From<bool> for Usage {
 }
 
 fn main() -> ExitCode {
-  let usage = Usage::from(std::env::args().any(|arg| matches!(arg.as_str(), "--help" | "-h")));
+  let args: Vec<_> = std::env::args().skip(1).collect();
+
+  match (args.first().map(String::as_str), args.as_slice()) {
+    (
+      Some(console_operating_system_linux::program_runtime::background_job::queue::WORKER),
+      [_, key],
+    ) => {
+      return match installation::perform(key) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fault) => {
+          console_core_logging::warn!("installing package: {fault}");
+          ExitCode::FAILURE
+        }
+      };
+    }
+    _ => {}
+  }
+
+  let usage = Usage::from(
+    args
+      .into_iter()
+      .any(|arg| matches!(arg.as_str(), "--help" | "-h")),
+  );
 
   match usage {
     Usage::PrintHelp => {
@@ -2104,14 +2197,50 @@ fn main() -> ExitCode {
   }
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use std::path::{Component, Path, PathBuf};
 
   use console_core_places::{Base, LocalPlaces};
+  use console_core_state_machine::Never;
+  use console_notifications::saying::Delivery;
   use console_panel_user_interface::ui::shapes::Shape;
   use console_waiting::{Outcome, Ready, Schedule, until_handed};
+
+  #[derive(Default)]
+  pub(super) struct StoreNotifications {
+    posted: Vec<std::process::Command>,
+  }
+
+  impl Delivery for StoreNotifications {
+    fn post(&mut self, command: std::process::Command) -> Result<(), Never> {
+      self.posted.push(command);
+      Ok(())
+    }
+
+    fn capture(
+      &mut self,
+      _arguments: &[String],
+      _waiting: Duration,
+    ) -> Result<Option<String>, Never> {
+      Ok(None)
+    }
+  }
 
   fn key(key: Keysym) -> Result<PhysicalKeyPress, Infallible> {
     let Ok(translated) = KeyPress::unmodified(key);
@@ -2124,7 +2253,7 @@ mod tests {
   }
 
   #[test]
-  fn escape_leaves_the_store_search_before_closing_the_window()
+  fn escape_leaves_the_store_search_and_keeps_the_window_open()
   -> Result<(), Box<dyn std::error::Error>> {
     let mut shop = HostWorkers::run(Shop::new(&SystemMonotonicClock))?;
     let theme = Theme::new()?;
@@ -2153,8 +2282,10 @@ mod tests {
     ));
     assert!(matches!(
       shop.keyboard(escape, &frame),
-      Ok(WindowFlow::Close)
+      Ok(WindowFlow::Stay)
     ));
+    assert_eq!(shop.query(), Ok("obs"));
+    assert_eq!(shop.focus, None);
     Ok(())
   }
 
@@ -2243,7 +2374,7 @@ mod tests {
     let Ok(()) = shop.edit_query();
     assert_eq!(shop.rows(), Ok(vec![zen.clone()]));
     assert!(matches!(shop.browse_catalogue, BrowseCatalogue::Unread));
-    assert!(shop.search.status() == Ok(SearchStatus::Settled));
+    assert!(shop.search.status() == Ok(SearchStatus::Ready));
     let Ok(_) = shop.action(Action::Details(0));
     assert!(matches!(&shop.detail, Some(DetailPage::Package(package)) if *package == zen));
 
@@ -2300,6 +2431,19 @@ mod tests {
       Manager::Nix,
       Err(search::Failure::Search(io::Error::other(diagnostic))),
     );
+    assert_eq!(shop.notifications.posted.len(), 1);
+    let notification = shop
+      .notifications
+      .posted
+      .first()
+      .ok_or("Missing search failure notification")?;
+    let body = format!("The filesystem the store needs is read-only.\n{diagnostic}");
+    assert!(notification.get_args().eq([
+      "--app-name=Console Store",
+      "--",
+      "Nixpkgs search failed.",
+      body.as_str(),
+    ]));
     let notice = shop
       .search_problem
       .as_ref()
@@ -2678,7 +2822,7 @@ mod tests {
         let Ok(_advance) = fixture.advance();
         let settled = match event {
           FixtureWait::Profile => fixture.maintenance.reading() == Ok(InventoryRead::Idle),
-          FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Settled),
+          FixtureWait::Search => fixture.searching() == Ok(SearchStatus::Ready),
           FixtureWait::Change => {
             fixture
               .maintenance
@@ -2697,20 +2841,6 @@ mod tests {
         io::ErrorKind::TimedOut,
         format!("Waiting for Nix {event:?} timed out"),
       )),
-    }
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
     }
   }
 }

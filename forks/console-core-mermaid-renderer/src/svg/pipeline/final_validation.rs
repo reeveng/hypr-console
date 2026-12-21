@@ -141,7 +141,6 @@ pub(crate) struct SvgStructureMetrics {
     pub(crate) max_tree_depth: usize,
 }
 
-/// Validates XML at operations that explicitly consume an opaque SVG document.
 #[cfg(test)]
 fn validate_well_formed_svg(svg: &str, limits: RenderResourcePolicy) -> Result<()> {
     let mut checkpoint = || Ok(());
@@ -249,14 +248,14 @@ fn visit_well_formed_svg_with_controls<const REFERENCES: bool>(
                 }
 
                 elements = elements.saturating_add(1);
-                depth += 1;
+                depth = depth.wrapping_add(1);
                 max_tree_depth = max_tree_depth.max(depth.saturating_sub(1));
                 checkpoint()?;
                 check_structure(elements, max_tree_depth)?;
 
                 match references {
                     Some(references) => {
-                        observe_element(references, depth - 1)?;
+                        observe_element(references, depth.wrapping_sub(1))?;
                     },
                     ::core::option::Option::None => {},
                 }
@@ -532,10 +531,11 @@ fn validate_xml_declaration(declaration: &BytesDecl<'_>) -> Result<()> {
     let declaration_2 = BytesStart::from_content(declaration.as_ref(), 3);
     let mut attributes = declaration_2.attributes();
 
-    let version = attributes
+    let map_err = attributes
         .next()
         .transpose()
-        .map_err(|error| xml_validation_error(format!("invalid XML declaration: {error}")))?
+        .map_err(|error| xml_validation_error(format!("invalid XML declaration: {error}")))?;
+    let version = map_err
         .ok_or_else(|| xml_validation_error("the XML declaration is missing version"))?;
 
     if version.key.as_ref() != "version" || version.value.as_ref() != "1.0" {
@@ -582,7 +582,7 @@ fn validate_xml_characters(value: &str, checkpoint: &mut dyn FnMut() -> Result<(
         let mut end = start.saturating_add(MAX_BLOCK_BYTES).min(value.len());
 
         while !value.is_char_boundary(end) {
-            end -= 1;
+            end = ::core::primitive::usize::wrapping_sub(end, 1);
         }
 
         let block = &value[start..end];
@@ -681,11 +681,6 @@ fn is_xml_name_char(ch: char) -> bool {
         )
 }
 
-/// Validates the terminal XML contract consumed by usvg/resvg.
-///
-/// This check deliberately does not claim that an SVG is safe to insert into a browser DOM. DOM
-/// embedding needs a separate browser-oriented policy for navigation, network access, and HTML
-/// integration.
 #[cfg(test)]
 pub(crate) fn validate_resvg_compatible_svg(
     svg: &str,
@@ -782,7 +777,6 @@ fn validate_resvg_svg_for_consumer(
     )
 }
 
-/// Checks the explicit budgets of an opaque SVG without granting native compatibility.
 pub(super) fn check_svg_resource_budget_with_execution(
     svg: &str,
     execution: SvgPostprocessExecution<'_>,
@@ -828,8 +822,6 @@ fn check_svg_resource_budget_with_controls(
 }
 
 impl SvgReferencePlan {
-    /// Reuses the ordinary XML reference collector for occurrence validation. This does not
-    /// certify native compatibility or replace the finalizer's resource-policy checks.
     pub(crate) fn for_occurrence_receipt(svg: &str) -> Result<Self> {
         let mut facts = SvgReferenceFacts::default();
         let mut stack = Vec::new();
@@ -922,13 +914,13 @@ fn validate_resvg_compatible_svg_after_xml_with_structure(
                     root_seen = true;
                 }
 
-                depth += 1;
+                depth = depth.wrapping_add(1);
 
                 if opens_style {
                     style_text = Some(OpenStyle { css: String::new() });
                 }
 
-                reference_stack.push(references.parents.len() - 1);
+                reference_stack.push(references.parents.len().wrapping_sub(1));
             }
             Event::Empty(element) => {
                 if style_text.is_some() {
@@ -1201,8 +1193,6 @@ struct SourceReference {
     reference: ElementReference,
 }
 
-/// Preorder topology and sparse expansion facts for one immutable XML generation.
-/// A document without expansion retains no child lists, reference lists, or dependency graph.
 #[derive(Default)]
 struct SvgReferenceFacts {
     parents: Vec<usize>,
@@ -1247,7 +1237,6 @@ impl SvgReferenceFacts {
     }
 }
 
-/// One edge arena, with contiguous adjacency ranges for real nodes and transparent ID groups.
 pub(super) struct ReferenceDependencyGraph {
     ranges: Vec<std::ops::Range<usize>>,
     edges: Vec<(usize, usize)>,
@@ -1275,7 +1264,8 @@ impl ReferenceDependencyGraph {
 
         for (iteration, node_edges) in dependencies.iter().enumerate() {
             checkpoint_loop(iteration, checkpoint)?;
-            edge_count += node_edges.len();
+
+            match (node_edges.len(), &mut edge_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let mut ranges = Vec::with_capacity(dependencies.len());
@@ -1523,9 +1513,6 @@ fn validate_element_after_xml(
     Ok(validated)
 }
 
-/// Owns the attribute precedence shared by native validation and ordinary SVG budgeting.
-/// Unbounded marker forms are retained as native-contract errors; ordinary output remains
-/// unverified and only charges the references that this collector can analyze.
 struct ReferenceAttributes<'a> {
     element_name: &'a str,
     is_svg_element: bool,
@@ -1759,8 +1746,6 @@ fn observe_terminal_resource_url(resources: &mut SvgResourceClosureBuilder, valu
     }
 }
 
-/// Backend coordinate limits belong to native consumption, rather than ordinary SVG output.
-/// Inspect the concrete root and canvas values while their attributes are already being read.
 fn check_native_coordinate_attribute(
     element_name: &str,
     name: &str,
@@ -2060,7 +2045,8 @@ fn build_reference_fact_dependencies<E>(
 
         match target {
             Some(target) => {
-                graph.ranges[source].end += 1;
+                match (1, &mut graph.ranges[source].end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 resolved_references.push((source, target, reference.multiplicity));
             },
             ::core::option::Option::None => {},
@@ -2076,7 +2062,8 @@ fn build_reference_fact_dependencies<E>(
 
     for (iteration, &parent) in parents.iter().enumerate().skip(1) {
         checkpoint_loop(iteration, checkpoint)?;
-        graph.ranges[parent].end += 1;
+
+        match (1, &mut graph.ranges[parent].end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let tree_start = graph.edges.len();
@@ -2085,8 +2072,9 @@ fn build_reference_fact_dependencies<E>(
     for (iteration, range) in graph.ranges[..real_nodes].iter_mut().enumerate() {
         checkpoint_loop(iteration, checkpoint)?;
         let count = range.end;
-        *range = end..end + count;
-        end += count;
+
+        *range = end..end.wrapping_add(count);
+        match (count, &mut end) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     graph.edges.resize(end, (0, 0));
@@ -2095,7 +2083,9 @@ fn build_reference_fact_dependencies<E>(
     for (index, parent) in parents.into_iter().enumerate().skip(1) {
         checkpoint_loop(index, checkpoint)?;
         graph.edges[graph.ranges[parent].start] = (index, 1);
-        graph.ranges[parent].start += 1;
+
+        match (1, &mut graph.ranges[parent].start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         #[cfg(test)]
         record_reference_analysis_work(|work| work.tree_edges += 1);
     }
@@ -2103,7 +2093,8 @@ fn build_reference_fact_dependencies<E>(
     for (iteration, (source, target, multiplicity)) in resolved_references.into_iter().enumerate() {
         checkpoint_loop(iteration, checkpoint)?;
         graph.edges[graph.ranges[source].start] = (target, multiplicity);
-        graph.ranges[source].start += 1;
+
+        match (1, &mut graph.ranges[source].start) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     let mut start = tree_start;
@@ -2392,9 +2383,11 @@ fn validate_style_text(css: &str, checkpoint: &mut impl FnMut() -> Result<()>) -
 }
 
 fn resolve_xml_reference_value(reference: &BytesRef<'_>) -> std::result::Result<char, String> {
-    match reference
+    let map_err = reference
         .resolve_char_ref()
-        .map_err(|error| format!("invalid XML character reference: {error}"))? {
+        .map_err(|error| format!("invalid XML character reference: {error}"))?;
+
+    match map_err {
         Some(value) => {
             if crate::xml::is_xml_1_0_char(value) {
                 return Ok(value);

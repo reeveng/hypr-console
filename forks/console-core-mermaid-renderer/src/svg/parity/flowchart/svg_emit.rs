@@ -168,15 +168,13 @@ pub(super) fn render_flowchart_svg_model(
             )?;
 
             expected_effect_applications.set(
-                expected_effect_applications.get()
-                    + ctx
+                ::core::primitive::usize::wrapping_add(expected_effect_applications.get(), ctx
                         .label_effects
                         .get()
-                        .map_or(0, |effects| effects.expected_applications())
-                    + ctx
+                        .map_or(0, |effects| effects.expected_applications())).wrapping_add(ctx
                         .edge_effects
                         .get()
-                        .map_or(0, |effects| effects.expected_applications()),
+                        .map_or(0, |effects| effects.expected_applications())),
             );
 
             if !ctx.hand_drawn_seed.seed().may_use_math_random() {
@@ -446,7 +444,7 @@ pub(super) fn flowchart_node_theme_ordinals<'a>(
 
         if let std::collections::hash_map::Entry::Vacant(entry) = ordinals.entry(node.id.as_str()) {
             entry.insert(next_ordinal);
-            next_ordinal += 1;
+            next_ordinal = next_ordinal.wrapping_add(1);
         }
     }
 
@@ -459,7 +457,7 @@ pub(super) fn flowchart_node_theme_ordinals<'a>(
             ordinals.entry(subgraph.id.as_str())
         {
             entry.insert(next_ordinal);
-            next_ordinal += 1;
+            next_ordinal = next_ordinal.wrapping_add(1);
         }
     }
 

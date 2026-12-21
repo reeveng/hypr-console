@@ -61,15 +61,8 @@ pub mod offsets_arrays {
       KindsOfOffsets::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
       >>::from(&*builder))?;
-    assert_eq!(
-      match table.nonnullable() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(read_error),
-      }
-      .value(),
-      Ok(0xdead)
-    );
+    let sample = table.nonnullable()?;
+    assert_eq!(sample.value(), Ok(0xdead));
 
     let array = table.array()?;
     assert_eq!(array, &[0xdead, 0xbeef]);
@@ -203,14 +196,15 @@ pub mod flags {
 
   #[test]
   fn impl_traits() {
-    fn impl_check<T: Copy + core::hash::Hash + Eq + Ord>()
-    -> core::result::Result<(), console_core_never::Never> {
+    fn impl_check<T: Copy + core::hash::Hash + Eq + Ord>(
+      _: core::marker::PhantomData<T>,
+    ) -> core::result::Result<(), console_core_never::Never> {
       {};
 
       Ok(())
     }
 
-    let Ok(()) = impl_check::<ValueFormat>();
+    let Ok(()) = impl_check(core::marker::PhantomData::<ValueFormat>);
   }
 }
 
@@ -275,7 +269,8 @@ pub mod conditions {
 
     assert!(matches!(too_small.if_11(), Ok(None)));
 
-    let bytes_2 = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_1), (0u16), (1u16) };
+    let bytes_2 =
+      console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_1_1), (0u16), (1u16) };
     let table =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -294,7 +289,8 @@ pub mod conditions {
     assert!(matches!(too_small.if_11(), Ok(None)));
     assert!(matches!(too_small.if_20(), Ok(None)));
 
-    let bytes_2 = console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_2_0), (0u16), (2u32) };
+    let bytes_2 =
+      console_core_font_fixtures::be_buffer! { (MajorMinor::VERSION_2_0), (0u16), (2u32) };
     let table =
       MajorMinorVersion::read(<crate::font_data::FontData<'_> as ::core::convert::From<
         &[::core::primitive::u8],
@@ -447,9 +443,9 @@ pub mod generic_group {
     match sub {
       MySubtable::Format1(f1) => assert_eq!(f1.value(), Ok(42)),
       MySubtable::Format2(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected subtable format 1"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected subtable format 1",
+        ));
       }
     }
 
@@ -464,9 +460,9 @@ pub mod generic_group {
     match sub_2 {
       MySubtable::Format2(f2) => assert_eq!(f2.count(), Ok(2)),
       MySubtable::Format1(_) => {
-        return Err(crate::test_support::Failure::from(alloc::format!(
-          "expected subtable format 2"
-        )));
+        return Err(crate::test_support::Failure::from(
+          "expected subtable format 2",
+        ));
       }
     };
 

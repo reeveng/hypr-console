@@ -63,7 +63,7 @@ fn c4_paint_order(layout: &crate::model::C4DiagramLayout) -> Result<Vec<C4PaintI
         });
     }
 
-    let mut order = Vec::with_capacity(layout.shapes.len() + layout.boundaries.len() - 1);
+    let mut order = Vec::with_capacity(layout.shapes.len().wrapping_add(layout.boundaries.len()).wrapping_sub(1));
     let mut painted_shapes = vec![false; layout.shapes.len()];
     let mut visited_boundaries = vec![false; layout.boundaries.len()];
     let mut stack = vec![C4PaintVisit::EnterBoundary(global_boundary)];

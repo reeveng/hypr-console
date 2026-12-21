@@ -132,7 +132,7 @@ impl DeviceEnvironment for LocalDeviceName {
 }
 
 #[cfg(feature = "std")]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn device<Dependency: DeviceEnvironment>() -> impl Effect<String, Unnamed, Dependency> {
   |environment: &mut Dependency| match environment.device_name() {
     Ok(said) => Ok(said),

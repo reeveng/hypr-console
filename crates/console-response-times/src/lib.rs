@@ -139,7 +139,7 @@ fn env_var(name: &str) -> Result<Option<String>, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |locations: &mut Dependency| {
     let Ok(ours) = console_core_places::Base::State.ours().run(locations);
@@ -171,7 +171,7 @@ pub struct Waiting {
 }
 
 impl Waiting {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn on<Dependency: TimingSources>(wait: Wait<'_>) -> impl Effect<Self, Never, Dependency> {
     move |services: &mut Dependency| Self::on_with(wait, services)
   }
@@ -219,7 +219,7 @@ impl Waiting {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<'timing, Dependency: TimingSources>(
     wait: Wait<'timing>,
     pressed: Option<&'timing str>,
@@ -278,7 +278,7 @@ impl Waiting {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn here<Dependency: TimingSources>(wait: Wait<'_>) -> impl Effect<Self, Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(now) = services.now();
@@ -295,7 +295,7 @@ impl Waiting {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn mark<'timing, Dependency: TimingSources>(
     &'timing mut self,
     doing: &'timing str,
@@ -364,7 +364,7 @@ impl Waiting {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn so_far<Dependency: TimingSources>(&self) -> impl Effect<Duration, Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(now) = services.now();
@@ -376,7 +376,7 @@ impl Waiting {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn done_if_felt<Dependency: TimingSources + writing::Journal>(
     self,
   ) -> impl Effect<(), Never, Dependency> {
@@ -392,7 +392,7 @@ impl Waiting {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn finish<Dependency: TimingSources + writing::Journal>(
     self,
   ) -> impl Effect<(), Never, Dependency> {
@@ -488,7 +488,7 @@ impl writing::Journal for LocalTiming {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn written_down<Dependency: TimingSources + writing::Journal>(
   kept: Record,
 ) -> impl Effect<(), Never, Dependency> {
@@ -528,7 +528,7 @@ fn record_with(
   writing::line(&said).run(services)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn uptime<Dependency: TimingSources>() -> impl Effect<Option<Duration>, Never, Dependency> {
   |services: &mut Dependency| uptime_with(services)
 }
@@ -574,7 +574,7 @@ impl fmt::Display for Unloaded {
 
 impl std::error::Error for Unloaded {}
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn load<Dependency: TimingSources>() -> impl Effect<f64, Unloaded, Dependency> {
   |services: &mut Dependency| load_with(services)
 }
@@ -594,7 +594,7 @@ fn load_with(services: &mut impl TimingSources) -> Result<f64, Unloaded> {
     .map_err(|fault| Unloaded::NotANumber(first.to_string(), fault))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn since_exec<Dependency: TimingSources>() -> impl Effect<Option<Duration>, Never, Dependency>
 {
   |services: &mut Dependency| since_exec_with(services)
@@ -704,7 +704,7 @@ fn since_press(services: &mut impl TimingSources) -> Result<Option<Duration>, Ne
   waited_since(&raw).run(services)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn press_said<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(said) = services.environment(PRESSED);
@@ -713,7 +713,7 @@ pub fn press_said<Dependency: TimingSources>() -> impl Effect<Option<String>, Ne
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn from_said<Dependency: TimingSources>() -> impl Effect<String, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(came) = came_from(services);
@@ -725,7 +725,7 @@ pub fn from_said<Dependency: TimingSources>() -> impl Effect<String, Never, Depe
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn waited_since<Dependency: TimingSources>(
   raw: &str,
 ) -> impl Effect<Option<Duration>, Never, Dependency> {
@@ -771,13 +771,13 @@ fn came_from(services: &mut impl TimingSources) -> Result<Option<String>, Never>
   Ok(said.filter(|said_2| !said_2.is_empty()))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn monotonic_now<Dependency: TimingSources>()
 -> impl Effect<Option<Duration>, Never, Dependency> {
   |services: &mut Dependency| services.monotonic()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn press_stamp<Dependency: TimingSources>()
 -> impl Effect<Option<(&'static str, String)>, Never, Dependency> {
   |services: &mut Dependency| {
@@ -787,7 +787,7 @@ pub fn press_stamp<Dependency: TimingSources>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn pressed<'timing, Dependency: TimingSources>(
   starting: &'timing mut Command,
   from: &'timing str,

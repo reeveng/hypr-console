@@ -48,7 +48,9 @@ pub(crate) fn apply_lower_id_suffix_selectors<'a>(
 ) -> Result<Cow<'a, str>> {
     execution.checkpoint()?;
 
-    if super::util::find_with_checkpoints(&svg, "$=", &mut || execution.checkpoint())?.is_none() {
+    let find_with_checkpoints = super::util::find_with_checkpoints(&svg, "$=", &mut || execution.checkpoint())?;
+
+    if find_with_checkpoints.is_none() {
         return Ok(svg);
     }
 
@@ -61,7 +63,9 @@ pub(crate) fn apply_lower_id_suffix_selectors<'a>(
         execution.checkpoint()?;
         let event_start = reader.buffer_position() as usize;
 
-        match reader.read_event().map_err(error)? {
+        let map_err = reader.read_event().map_err(error)?;
+
+        match map_err {
             Event::Start(tag) => {
                 collect_ids(&tag, &mut ids, execution)?;
 
@@ -150,10 +154,11 @@ fn collect_ids(
         let attribute_2 = attribute.map_err(error)?;
 
         if attribute_2.key.as_ref() == "id" {
+            let map_err = attribute_2
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .map_err(error)?;
             ids.push(
-                attribute_2
-                    .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                    .map_err(error)?
+                map_err
                     .into_owned(),
             );
         }
@@ -195,7 +200,7 @@ fn consume_values(
                 _ => {},
             }
 
-            input.parse_nested_block(|nested| consume_values(nested, execution, depth + 1))?;
+            input.parse_nested_block(|nested| consume_values(nested, execution, ::core::primitive::u8::wrapping_add(depth, 1)))?;
         }
     }
 }
@@ -383,7 +388,7 @@ fn lower_selector(
         let bytes = start
             .checked_add(5)
             .and_then(|size| size.checked_add(value.len()))
-            .and_then(|size| size.checked_add(css.len() - end))
+            .and_then(|size| size.checked_add(css.len().wrapping_sub(end)))
             .ok_or_else(|| execution.svg_byte_count_overflow())?;
         projected = projected
             .checked_add(bytes)

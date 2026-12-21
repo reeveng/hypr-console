@@ -14,7 +14,7 @@ pub struct PreviousRelease {
 pub enum UndoFault {
   InvalidTarget,
   Absent,
-  Changed,
+  Modified,
   Pending,
 }
 
@@ -23,7 +23,7 @@ impl std::fmt::Display for UndoFault {
     to.write_str(match self {
       Self::InvalidTarget => "invalid undo target",
       Self::Absent => "there is no previous release",
-      Self::Changed => "the previous release changed. Open Console Updates again",
+      Self::Modified => "the previous release changed. Open Console Updates again",
       Self::Pending => "a release switch is already pending",
     })
   }

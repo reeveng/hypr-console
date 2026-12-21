@@ -19,18 +19,25 @@ fn strip_ascii_matches_like(input: &str, match_len: fn(&[u8], usize) -> Option<u
         match match_len(bytes, probe) {
             Some(len) => {
                 out.push_str(&input[cursor..probe]);
-                probe += len;
+
+                match (len, &mut probe) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 cursor = probe;
                 continue;
             },
             ::core::option::Option::None => {},
         }
 
-        let Some(ch) = input[probe..].chars().next() else {
-            break;
+        let ch = {
+            let optional_ch = input[probe..].chars().next();
+
+            match optional_ch {
+                Some(matched_ch) => matched_ch,
+                ::core::option::Option::None => break,
+            }
         };
 
-        probe += ch.len_utf8();
+        match (ch.len_utf8(), &mut probe) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out.push_str(&input[cursor..]);
@@ -52,11 +59,16 @@ fn contains_ascii_match_like(input: &str, match_len: fn(&[u8], usize) -> Option<
             ::core::option::Option::None => {},
         }
 
-        let Some(ch) = input[probe..].chars().next() else {
-            break;
+        let ch = {
+            let optional_ch = input[probe..].chars().next();
+
+            match optional_ch {
+                Some(matched_ch) => matched_ch,
+                ::core::option::Option::None => break,
+            }
         };
 
-        probe += ch.len_utf8();
+        match (ch.len_utf8(), &mut probe) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     false
@@ -65,7 +77,7 @@ fn contains_ascii_match_like(input: &str, match_len: fn(&[u8], usize) -> Option<
 #[must_use]
 fn ascii_case_insensitive_starts_with(haystack: &[u8], start: usize, needle: &[u8]) -> bool {
     haystack
-        .get(start..start + needle.len())
+        .get(start..(::core::num::Wrapping(start) + ::core::num::Wrapping(needle.len())).0)
         .is_some_and(|candidate| {
             candidate
                 .iter()
@@ -116,7 +128,7 @@ fn whitespace_escape_chars_match_len(bytes: &[u8], start: usize) -> Option<usize
             1
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(bytes.get(start..start + 3).is_some_and(|candidate| {
+            ::core::primitive::bool::then_some(bytes.get(start..(::core::num::Wrapping(start) + ::core::num::Wrapping(3)).0).is_some_and(|candidate| {
                 candidate[0] == b'%' && candidate[1] == b'5' && matches!(candidate[2], b'c' | b'C')
             }), ())
         } {
@@ -129,13 +141,13 @@ fn whitespace_escape_chars_match_len(bytes: &[u8], start: usize) -> Option<usize
         },
     };
 
-    let second = start + first_len;
+    let second = (::core::num::Wrapping(start) + ::core::num::Wrapping(first_len)).0;
 
     if matches!(bytes.get(second), Some(b'n' | b'r' | b't')) {
-        return Some(first_len + 1);
+        return Some(::core::primitive::usize::wrapping_add(first_len, 1));
     }
 
-    let encoded_whitespace = bytes.get(second..second + 3).is_some_and(|candidate| {
+    let encoded_whitespace = bytes.get(second..::core::primitive::usize::wrapping_add(second, 3)).is_some_and(|candidate| {
         candidate[0] == b'%'
             && ((candidate[1] == b'6' && matches!(candidate[2], b'e' | b'E'))
                 || (candidate[1] == b'7' && matches!(candidate[2], b'2' | b'4')))
@@ -143,7 +155,7 @@ fn whitespace_escape_chars_match_len(bytes: &[u8], start: usize) -> Option<usize
 
     match ::core::primitive::bool::then_some(encoded_whitespace, ()) {
         ::core::option::Option::Some(()) => {
-            return Some(first_len + 3);
+            return Some(::core::primitive::usize::wrapping_add(first_len, 3));
         },
         ::core::option::Option::None => {},
     }
@@ -200,23 +212,26 @@ fn decode_html_characters_like(input: &str) -> String {
 
     while i < bytes.len() {
         match {
-            ::core::primitive::bool::then_some(bytes[i] == b'&' && i + 1 < bytes.len() && bytes[i + 1] == b'#', ())
+            ::core::primitive::bool::then_some(bytes[i] == b'&' && i.wrapping_add(1) < bytes.len() && bytes[i.wrapping_add(1)] == b'#', ())
         } {
             ::core::option::Option::Some(()) => {
-                let mut j = i + 2;
+                let mut j = i.wrapping_add(2);
 
                 while match <[_]>::get(&*bytes, j) { ::core::option::Option::Some(&checked_element) => is_ascii_word_byte(checked_element), ::core::option::Option::None => false } {
-                    j += 1;
+                    j = j.wrapping_add(1);
                 }
 
                 match {
-                    ::core::primitive::bool::then_some(j > i + 2, ())
+                    ::core::primitive::bool::then_some(j > i.wrapping_add(2), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        let dec = &without_ctrl[i + 2..j];
+                        let dec = &without_ctrl[i.wrapping_add(2)..j];
                         let value = dec.parse::<u32>().unwrap_or(0);
-                        let value = value & 0xFFFF;
-                        out.push(char::from_u32(value).unwrap_or('\u{0000}'));
+                        let value_2 = value & 0xFFFF;
+                        out.push(match char::from_u32(value_2) {
+                            ::core::option::Option::Some(option_value) => option_value,
+                            ::core::option::Option::None => '\u{0000}',
+                        });
 
                         i = j;
 
@@ -224,7 +239,7 @@ fn decode_html_characters_like(input: &str) -> String {
                             ::core::primitive::bool::then_some(match <[_]>::get(&*bytes, i) { ::core::option::Option::Some(&checked_element) => checked_element == b';', ::core::option::Option::None => false }, ())
                         } {
                             ::core::option::Option::Some(()) => {
-                                i += 1;
+                                i = i.wrapping_add(1);
                             },
                             ::core::option::Option::None => {},
                         }
@@ -237,12 +252,18 @@ fn decode_html_characters_like(input: &str) -> String {
             ::core::option::Option::None => {},
         }
 
-        let Some(ch) = without_ctrl.get(i..).and_then(|rest| rest.chars().next()) else {
-            break;
+        let ch = {
+            let optional_ch = without_ctrl.get(i..).and_then(|rest| rest.chars().next());
+
+            match optional_ch {
+                Some(matched_ch) => matched_ch,
+                ::core::option::Option::None => break,
+            }
         };
 
         out.push(ch);
-        i += ch.len_utf8();
+
+        match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     out
@@ -260,21 +281,22 @@ fn decode_uri_component_like(input: &str) -> String {
             ::core::primitive::bool::then_some(bytes[i] == b'%', ())
         } {
             ::core::option::Option::Some(()) => {
-                let Ok(decoded) = console_core_percent_decoding::escaped_byte(&bytes[i + 1..]);
+                let Ok(decoded) = console_core_percent_decoding::escaped_byte(&bytes[i.wrapping_add(1)..]);
 
-                let Some(decoded) = decoded else {
-                    return input.to_string();
+                let decoded_2 = match decoded {
+                    Some(matched_decoded) => matched_decoded,
+                    ::core::option::Option::None => return input.to_string(),
                 };
 
-                out.push(decoded);
-                i += 3;
+                out.push(decoded_2);
+                i = i.wrapping_add(3);
                 continue;
             },
             ::core::option::Option::None => {},
         }
 
         out.push(bytes[i]);
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     String::from_utf8(out).unwrap_or_else(|_| input.to_string())
@@ -285,9 +307,9 @@ fn contains_html_entity_like(input: &str) -> bool {
     let bytes = input.as_bytes();
     let mut i = 0usize;
 
-    while i + 2 < bytes.len() {
+    while i.wrapping_add(2) < bytes.len() {
         match {
-            ::core::primitive::bool::then_some(bytes[i] == b'&' && bytes[i + 1] == b'#' && is_ascii_word_byte(bytes[i + 2]), ())
+            ::core::primitive::bool::then_some(bytes[i] == b'&' && bytes[i.wrapping_add(1)] == b'#' && is_ascii_word_byte(bytes[i.wrapping_add(2)]), ())
         } {
             ::core::option::Option::Some(()) => {
                 return true;
@@ -295,7 +317,7 @@ fn contains_html_entity_like(input: &str) -> bool {
             ::core::option::Option::None => {},
         }
 
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     false
@@ -312,14 +334,14 @@ fn url_scheme_like(input: &str) -> Option<&str> {
 
     match last_colon {
         Some(idx) => {
-            best_end = Some(idx + 1);
+            best_end = Some(::core::primitive::usize::wrapping_add(idx, 1));
         },
         ::core::option::Option::None => {},
     }
 
     match last_entity {
         Some(idx) => {
-            let end = idx + "&colon;".len();
+            let end = (::core::num::Wrapping(idx) + ::core::num::Wrapping("&colon;".len())).0;
 
             match {
                 ::core::primitive::bool::then_some(best_end.is_none_or(|cur| end > cur), ())
@@ -340,17 +362,17 @@ fn url_scheme_like(input: &str) -> Option<&str> {
 fn is_invalid_protocol_like(url_scheme: &str) -> bool {
     let lower = url_scheme.to_ascii_lowercase();
     let trimmed = lower.trim();
-    let trimmed = trimmed.trim_start_matches(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'));
+    let trimmed_2 = trimmed.trim_start_matches(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'));
 
-    trimmed.starts_with("javascript")
-        || trimmed.starts_with("data")
-        || trimmed.starts_with("vbscript")
+    trimmed_2.starts_with("javascript")
+        || trimmed_2.starts_with("data")
+        || trimmed_2.starts_with("vbscript")
 }
 
 #[must_use]
 pub fn sanitize_url(url: &str) -> String {
-    // Ported to match `@braintree/sanitize-url@7.1.2` behavior (Mermaid 11.16 dependency).
-    // The 7.1.2 runtime source is unchanged from 7.1.1; the upstream vectors remain applicable.
+
+
     match {
         ::core::primitive::bool::then_some(url.is_empty(), ())
     } {
@@ -402,15 +424,20 @@ pub fn sanitize_url(url: &str) -> String {
 
     let trimmed_url = sanitized_url.trim_start();
 
-    let Some(url_scheme) = url_scheme_like(trimmed_url) else {
-        return sanitized_url;
+    let url_scheme = {
+        let optional_url_scheme = url_scheme_like(trimmed_url);
+
+        match optional_url_scheme {
+            Some(matched_url_scheme) => matched_url_scheme,
+            ::core::option::Option::None => return sanitized_url,
+        }
     };
 
-    let url_scheme = url_scheme.to_ascii_lowercase();
-    let url_scheme = url_scheme.trim();
+    let url_scheme_2 = url_scheme.to_ascii_lowercase();
+    let url_scheme_3 = url_scheme_2.trim();
 
     match {
-        ::core::primitive::bool::then_some(is_invalid_protocol_like(url_scheme), ())
+        ::core::primitive::bool::then_some(is_invalid_protocol_like(url_scheme_3), ())
     } {
         ::core::option::Option::Some(()) => {
             return BLANK_URL.to_string();
@@ -421,7 +448,7 @@ pub fn sanitize_url(url: &str) -> String {
     let back_sanitized = trimmed_url.replace('\\', "/");
 
     match {
-        ::core::primitive::bool::then_some(url_scheme == "mailto:" || url_scheme.contains("://"), ())
+        ::core::primitive::bool::then_some(url_scheme_3 == "mailto:" || url_scheme_3.contains("://"), ())
     } {
         ::core::option::Option::Some(()) => {
             return back_sanitized;
@@ -430,7 +457,7 @@ pub fn sanitize_url(url: &str) -> String {
     }
 
     match {
-        ::core::primitive::bool::then_some(url_scheme == "http:" || url_scheme == "https:", ())
+        ::core::primitive::bool::then_some(url_scheme_3 == "http:" || url_scheme_3 == "https:", ())
     } {
         ::core::option::Option::Some(()) => {
             let Ok(mut parsed) = Url::parse(&back_sanitized) else {
@@ -602,7 +629,7 @@ mod tests {
             "https://example.com/something"
         );
 
-        // all these decode to `javascript:alert('xss');`
+
         let attack_vectors = [
             "&#0000106&#0000097&#0000118&#0000097&#0000115&#0000099&#0000114&#0000105&#0000112&#0000116&#0000058&#0000097&#0000108&#0000101&#0000114&#0000116&#0000040&#0000039&#0000088&#0000083&#0000083&#0000039&#0000041",
             "&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;&#97;&#108;&#101;&#114;&#116;&#40;&#39;&#88;&#83;&#83;&#39;&#41;",

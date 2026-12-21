@@ -388,7 +388,7 @@ fn prepare_solid_svg_path(
 
                 if index == 0 || fill.ops[index].op != roughr::core::OpType::Move {
                     fill.ops.swap(retained, index);
-                    retained += 1;
+                    retained = ::core::primitive::usize::wrapping_add(retained, 1);
                 }
             }
 
@@ -636,7 +636,6 @@ pub(in crate::svg::parity) fn roughjs_prepare_hachure_paths_for_svg_path(
     })
 }
 
-/// Render a path with Mermaid's default hand-drawn node options.
 #[must_use]
 pub(in crate::svg::parity) fn roughjs_paths_for_hand_drawn_svg_path(
     svg_path_data: &str,
@@ -678,11 +677,6 @@ pub(in crate::svg::parity) fn roughjs_prepare_paths_for_hand_drawn_svg_path(
     )
 }
 
-/// Generate a hand-drawn path whose fill remains solid.
-///
-/// Mermaid uses this variant for small decorations (for example the tag on a tagged rectangle):
-/// the outer shape is hatched, while the decoration is a rough solid fill.  Keeping the option
-/// choice here avoids making individual shape renderers emulate RoughJS configuration.
 #[must_use]
 pub(in crate::svg::parity) fn roughjs_paths_for_hand_drawn_solid_svg_path(
     svg_path_data: &str,
@@ -895,7 +889,6 @@ pub(in crate::svg::parity) fn roughjs_prepare_hachure_paths_for_rect(
     })
 }
 
-/// Render a rectangle with Mermaid's default hand-drawn fill and stroke options.
 #[allow(
     clippy::too_many_arguments,
     reason = "The RoughJS rectangle adapter preserves the upstream geometry and stroke parameters alongside deterministic randomness."
@@ -1205,13 +1198,15 @@ pub(in crate::svg::parity) fn roughjs_prepare_paths_for_circle_with_roughness(
                 control,
             )?
         } else {
-            roughr::renderer::ellipse_with_params_with_control(
+            let ellipse_with_params_with_control = roughr::renderer::ellipse_with_params_with_control(
                 0.0,
                 0.0,
                 &mut options,
                 &params,
                 control,
-            )?
+            )?;
+
+            ellipse_with_params_with_control
             .opset
         };
         Ok((fill, stroke.opset))

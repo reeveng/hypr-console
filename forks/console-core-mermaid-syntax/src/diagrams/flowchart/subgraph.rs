@@ -147,7 +147,7 @@ impl SubgraphBuilder {
         }
         .to_string();
 
-        self.sub_count += 1;
+        match (1, &mut self.sub_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
 
 

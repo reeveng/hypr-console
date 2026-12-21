@@ -15,7 +15,7 @@ pub trait SealedMemoryProvider {
   fn seal(&mut self, name: &str, chunks: &[&[u8]]) -> io::Result<SealedMemory>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn sealed_bytes<'data, Dependency: SealedMemoryProvider>(
   name: &'data str,
   chunks: &'data [&'data [u8]],

@@ -98,13 +98,30 @@ name = "console-core-application-programming-interface-compatibility"
 version = "0.1.0"
 
 [[package]]
+name = "console-core-arguments"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
 name = "console-core-atomic-writes"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-state-machine",
  "console-operating-system-files",
  "rustix",
+]
+
+[[package]]
+name = "console-core-audio-decoding"
+version = "0.5.5"
+dependencies = [
+ "console-core-audio-decoding-interfaces",
+ "console-core-audio-decoding-metadata",
 ]
 
 [[package]]
@@ -136,22 +153,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-core-audio-metadata"
+name = "console-core-audio-decoding-metadata"
 version = "0.25.4"
 dependencies = [
  "console-content-types",
  "console-core-audio-decoding-advanced-audio-coding",
  "console-core-audio-decoding-interfaces",
+ "console-core-audio-decoding-moving-picture-experts-group-audio-frames",
  "console-core-base-media-boxes",
  "console-core-byte-streams",
  "console-core-bytes",
  "console-core-computer-concepts",
  "console-core-deflate",
- "console-core-moving-picture-experts-group-audio-frames",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-ogg-pages",
  "console-core-time",
+]
+
+[[package]]
+name = "console-core-audio-decoding-moving-picture-experts-group-audio-frames"
+version = "0.1.0"
+dependencies = [
+ "console-core-audio-decoding-interfaces",
+ "console-core-byte-streams",
+ "console-core-checksums",
+ "console-core-never",
+ "console-core-number-conversion",
 ]
 
 [[package]]
@@ -315,6 +343,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-effect"
+version = "0.1.0"
+dependencies = [
+ "console-core-failures",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-reconnect",
+ "console-core-schedules",
+ "console-core-state-machine",
+ "console-core-time",
+ "console-program-lifetime",
+]
+
+[[package]]
 name = "console-core-electronic-publication-files"
 version = "0.1.0"
 dependencies = [
@@ -351,12 +393,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-external-programs"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells",
+ "console-core-state-machine",
+]
+
+[[package]]
 name = "console-core-facsimile-images"
 version = "0.4.0"
 dependencies = [
  "console-core-computer-concepts",
  "console-core-never",
  "console-core-number-conversion",
+]
+
+[[package]]
+name = "console-core-failures"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-filesystem-contract"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine",
 ]
 
 [[package]]
@@ -424,8 +489,11 @@ name = "console-core-font-metrics"
 version = "0.44.0"
 dependencies = [
  "bytemuck",
+ "console-core-application-programming-interface-compatibility",
+ "console-core-computer-concepts",
  "console-core-font-hinting",
  "console-core-font-reading",
+ "console-core-never",
  "console-core-number-conversion",
 ]
 
@@ -585,12 +653,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-internal-programs"
+version = "0.1.0"
+dependencies = [
+ "console-core-arguments",
+ "console-core-never",
+]
+
+[[package]]
 name = "console-core-international-color-consortium-profiles"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
  "moxcms",
 ]
+
+[[package]]
+name = "console-core-interprocess-communication"
+version = "0.1.0"
 
 [[package]]
 name = "console-core-iteration"
@@ -675,17 +755,6 @@ name = "console-core-matroska-blocks"
 version = "0.1.0"
 dependencies = [
  "console-core-extensible-binary-meta-language",
- "console-core-never",
- "console-core-number-conversion",
-]
-
-[[package]]
-name = "console-core-moving-picture-experts-group-audio-frames"
-version = "0.1.0"
-dependencies = [
- "console-core-audio-decoding-interfaces",
- "console-core-byte-streams",
- "console-core-checksums",
  "console-core-never",
  "console-core-number-conversion",
 ]
@@ -786,6 +855,8 @@ dependencies = [
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-pixel-buffers",
+ "console-core-screen-orientation",
  "console-core-single-instruction-multiple-data",
 ]
 
@@ -808,6 +879,7 @@ dependencies = [
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-screen-orientation",
 ]
 
 [[package]]
@@ -892,6 +964,7 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-perfect-hash",
  "console-core-postscript-tokens",
+ "console-core-synchronization",
  "flate2",
  "memchr",
  "self_cell",
@@ -946,6 +1019,15 @@ dependencies = [
  "console-core-pixel-buffers",
  "console-core-portable-network-graphics-files",
  "console-core-webp-files",
+]
+
+[[package]]
+name = "console-core-reconnect"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-schedules",
+ "console-core-time",
 ]
 
 [[package]]
@@ -1021,6 +1103,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-screen-orientation"
+version = "0.1.0"
+dependencies = [
+ "console-core-geometry",
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-shells"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-bash",
+ "console-core-shells-contract",
+ "console-core-shells-fish",
+ "console-core-shells-posix",
+ "console-core-shells-zsh",
+]
+
+[[package]]
+name = "console-core-shells-bash"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+ "console-core-shells-posix",
+]
+
+[[package]]
+name = "console-core-shells-contract"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
+name = "console-core-shells-fish"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+]
+
+[[package]]
+name = "console-core-shells-posix"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+]
+
+[[package]]
+name = "console-core-shells-zsh"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-shells-contract",
+ "console-core-shells-posix",
+]
+
+[[package]]
 name = "console-core-single-instruction-multiple-data"
 version = "0.1.0"
 dependencies = [
@@ -1065,6 +1208,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-synchronization"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-time",
+]
+
+[[package]]
 name = "console-core-text-direction"
 version = "0.3.18"
 dependencies = [
@@ -1086,7 +1238,9 @@ version = "0.12.0"
 dependencies = [
  "bitflags",
  "bytemuck",
+ "console-core-application-programming-interface-compatibility",
  "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-font-reading",
  "console-core-integer-sets",
  "console-core-macintosh-roman",
@@ -1117,6 +1271,15 @@ name = "console-core-vertical-orientation"
 version = "0.2.0"
 dependencies = [
  "console-core-never",
+]
+
+[[package]]
+name = "console-core-video-decoding"
+version = "0.1.0"
+dependencies = [
+ "console-core-video-decoding-base-media-container",
+ "console-core-video-decoding-matroska-container",
+ "console-core-video-decoding-vp9",
 ]
 
 [[package]]
@@ -1245,6 +1408,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-events-wire"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+]
+
+[[package]]
 name = "console-operating-system-error-reporting"
 version = "0.1.0"
 dependencies = [
@@ -1255,6 +1425,8 @@ dependencies = [
  "console-core-places",
  "console-core-randomness",
  "console-core-time",
+ "console-operating-system-wall-clock",
+ "console-operating-system-wall-clock-local",
  "console-waiting",
  "rustix",
  "serde_json",
@@ -1270,6 +1442,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-processor-budget"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+]
+
+[[package]]
+name = "console-operating-system-processor-budget-linux"
+version = "0.1.0"
+dependencies = [
+ "console-concurrency",
+ "console-core-atomic-writes",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-operating-system-processor-budget",
+ "console-operating-system-unix",
+]
+
+[[package]]
+name = "console-operating-system-processor-budget-local"
+version = "0.1.0"
+dependencies = [
+ "console-concurrency",
+ "console-core-never",
+ "console-operating-system-processor-budget",
+ "console-operating-system-processor-budget-linux",
+ "console-operating-system-processor-budget-standard-library",
+]
+
+[[package]]
+name = "console-operating-system-processor-budget-standard-library"
+version = "0.1.0"
+dependencies = [
+ "console-concurrency",
+ "console-core-never",
+ "console-operating-system-processor-budget",
+]
+
+[[package]]
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
@@ -1277,11 +1489,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-unix"
+version = "0.1.0"
+dependencies = [
+ "console-core-atomic-writes",
+ "console-core-filesystem-contract",
+ "console-core-interprocess-communication",
+ "console-core-never",
+ "console-program-contract",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+ "console-core-time",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-linux"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-time",
+ "console-operating-system-wall-clock",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-local"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-wall-clock",
+ "console-operating-system-wall-clock-linux",
+ "console-operating-system-wall-clock-standard-library",
+]
+
+[[package]]
+name = "console-operating-system-wall-clock-standard-library"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-operating-system-wall-clock",
+]
+
+[[package]]
 name = "console-parser-fuzz"
 version = "0.1.0"
 dependencies = [
  "console-concurrency",
- "console-core-audio-metadata",
+ "console-core-audio-decoding",
  "console-core-base-media-boxes",
  "console-core-cascading-style-sheets",
  "console-core-deflate",
@@ -1308,16 +1569,38 @@ dependencies = [
  "console-core-scalable-vector-graphics-rasterizer",
  "console-core-subtitle-files",
  "console-core-text-encodings",
- "console-core-video-decoding-base-media-container",
- "console-core-video-decoding-matroska-container",
- "console-core-video-decoding-vp9",
+ "console-core-video-decoding",
  "console-core-webp-files",
  "console-core-zip-files",
+ "console-operating-system-processor-budget-local",
  "flate2",
  "libfuzzer-sys",
  "png",
  "quick-xml",
  "read-fonts",
+]
+
+[[package]]
+name = "console-program-contract"
+version = "0.1.0"
+dependencies = [
+ "console-core-bytes",
+ "console-core-effect",
+ "console-core-external-programs",
+ "console-core-internal-programs",
+ "console-core-never",
+ "console-core-state-machine",
+ "console-core-time",
+ "console-events-wire",
+]
+
+[[package]]
+name = "console-program-lifetime"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+ "console-core-time",
 ]
 
 [[package]]
@@ -1329,7 +1612,6 @@ dependencies = [
  "console-core-schedules",
  "console-core-state-machine",
  "console-core-time",
- "rustix",
 ]
 
 [[package]]

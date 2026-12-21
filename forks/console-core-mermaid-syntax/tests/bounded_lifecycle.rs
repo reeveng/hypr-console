@@ -296,11 +296,6 @@ fn zenuml_projection_cancellation(engine: &MermaidEngine) {
     };
     assert!(body.is_empty());
 
-    // The public entry and participant/group batches precede the root statement-list task.
-    // Each one-section fragment uses ten checkpoints: four descent tasks, two array
-    // completions with one child-transfer checkpoint each, and two object completions.
-    // The empty-body message uses four tasks. Cancel at the next statement task, after
-    // the complete 256-level first branch is owned by the managed completed collection.
     let successful_checkpoints = 1
         + model.participants.len().div_ceil(128)
         + model.groups.len().div_ceil(128)

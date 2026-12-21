@@ -7,6 +7,8 @@ use rustix::process::{Signal, getpid, kill_process};
 use super::tests::{metadata, mkdir, symlink};
 use super::*;
 
+type TestWriter = Driven<fn(WriteStep<'_>) -> io::Result<()>>;
+
 type Failure = Box<dyn std::error::Error>;
 const OLD: &[u8; 6] = b"CALC\x01D";
 const NEW: &[u8; 6] = b"CALC\x01S";
@@ -79,7 +81,7 @@ fn interrupt_at(
   }
 }
 
-fn fresh(at: &Path) -> Result<Driven<fn(WriteStep<'_>) -> io::Result<()>>, Failure> {
+fn fresh(at: &Path) -> Result<TestWriter, Failure> {
   let file = LocalFiles::run(ScopedFile::open(at))?;
   Ok(Driven {
     file,

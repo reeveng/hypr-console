@@ -35,6 +35,7 @@
 //! The incoming and outgoing panels can overlap during handoff. Each drawing
 //! thread has its own queue so either can drain notices while the other sleeps.
 
+use console_core_operation_slots::{InsertError, LatestOperation, ReplyStatus};
 use console_core_time::Duration;
 use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};
 use std::io;
@@ -66,7 +67,6 @@ struct Looked {
   asked: Size<u32>,
   said: Vec<String>,
   device: DeviceTarget,
-  pending: Option<DecodeId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,12 +80,12 @@ struct Decode {
 
 struct Resident {
   frame: Option<Looked>,
-  next: u64,
+  pending: LatestOperation,
   worker: Option<LatestValue<Decode>>,
 }
 
 impl Resident {
-  fn look(&mut self, of: &Path, room: Size<u32>) -> Result<Decode, Never> {
+  fn look(&mut self, of: &Path, room: Size<u32>) -> Result<Decode, InsertError> {
     self.frame = Some(Looked {
       of: of.to_path_buf(),
       room,
@@ -93,38 +93,34 @@ impl Resident {
       asked: room,
       said: Vec::new(),
       device: DeviceTarget::Inactive,
-      pending: None,
     });
 
     self.request(of, room)
   }
 
-  fn request(&mut self, of: &Path, within: Size<u32>) -> Result<Decode, Never> {
-    self.next = self.next.wrapping_add(1);
-    let id = DecodeId(self.next);
-
-    match self.frame.as_mut() {
-      Some(frame) => frame.pending = Some(id),
-      None => {}
-    }
-
+  fn request(&mut self, of: &Path, within: Size<u32>) -> Result<Decode, InsertError> {
+    let generation = self.pending.begin()?;
     Ok(Decode {
-      id,
+      id: DecodeId(generation),
       of: of.to_path_buf(),
       within,
     })
   }
 
   fn finish(&mut self, id: DecodeId, pixels: Option<Pixels>) -> Result<FrameReceived, Never> {
-    let frame = match self
-      .frame
-      .as_mut()
-      .filter(|frame| frame.pending == Some(id))
-    {
+    let Ok(status) = self.pending.complete(id.0);
+
+    match status {
+      ReplyStatus::Current => self.publish(pixels),
+      ReplyStatus::Stale => Ok(FrameReceived::No),
+    }
+  }
+
+  fn publish(&mut self, pixels: Option<Pixels>) -> Result<FrameReceived, Never> {
+    let frame = match self.frame.as_mut() {
       Some(frame) => frame,
       None => return Ok(FrameReceived::No),
     };
-    frame.pending = None;
 
     match (pixels, &frame.held) {
       (Some(pixels_2), _) => frame.held = FrameState::Decoded(pixels_2),
@@ -219,7 +215,7 @@ pub enum FrameReceived {
 )]
 static LOOKING_AT: Mutex<Resident> = Mutex::new(Resident {
   frame: None,
-  next: 0,
+  pending: LatestOperation::EMPTY,
   worker: None,
 });
 
@@ -311,6 +307,7 @@ fn listeners() -> io::Result<MutexGuard<'static, Vec<UnixStream>>> {
   })
 }
 
+#[doc = "Uses services `Panels`."]
 pub fn tell(what: Notice) -> Result<(), Never> {
   let byte = match what {
     Notice::Frame => b'f',
@@ -441,13 +438,25 @@ pub(crate) fn with_current<Context, T>(
     None => {}
   }
 
-  let Ok(request) = holding.look(of, room);
+  let request = holding.look(of, room);
   let Ok(()) = submit_decode(holding, request);
 
   Ok(None)
 }
 
-fn submit_decode(mut holding: MutexGuard<'_, Resident>, request: Decode) -> Result<(), Never> {
+fn submit_decode(
+  mut holding: MutexGuard<'_, Resident>,
+  started: Result<Decode, InsertError>,
+) -> Result<(), Never> {
+  let request = match started {
+    Ok(request) => request,
+    Err(error) => {
+      console_core_logging::warn!("starting picture decode: {error:?}");
+      let Ok(changed) = holding.publish(None);
+      drop(holding);
+      return decoded_notice(changed);
+    }
+  };
   let id = request.id;
 
   match holding.submit(request) {
@@ -524,7 +533,7 @@ pub fn sharpened(of: &Path, within: Size<u32>) -> Result<(), Never> {
 
   looked.asked = within;
 
-  let Ok(request) = holding.request(of, within);
+  let request = holding.request(of, within);
   submit_decode(holding, request)
 }
 
@@ -580,7 +589,6 @@ pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never>
   };
   looked.held = FrameState::Decoded(pixels);
   looked.asked = looked.room;
-  looked.pending = None;
   looked.said = said;
 
   match looked.device {
@@ -588,6 +596,7 @@ pub fn insert(of: &Path, pixels: Pixels, said: Vec<String>) -> Result<(), Never>
     DeviceTarget::Inactive | DeviceTarget::Waiting => {}
   }
 
+  let Ok(()) = holding.pending.cancel();
   drop(holding);
 
   tell(Notice::Frame)
@@ -779,10 +788,10 @@ mod tests {
   }
 
   #[test]
-  fn an_old_decode_cannot_replace_the_same_picture_selected_again() {
+  fn an_old_decode_cannot_replace_the_same_picture_selected_again() -> Result<(), InsertError> {
     let mut resident = Resident {
       frame: None,
-      next: 0,
+      pending: LatestOperation::EMPTY,
       worker: None,
     };
     let first = Path::new("first");
@@ -791,9 +800,9 @@ mod tests {
       width: 40,
       height: 30,
     };
-    let Ok(old) = resident.look(first, room);
-    let Ok(_other) = resident.look(second, room);
-    let Ok(current) = resident.look(first, room);
+    let old = resident.look(first, room)?;
+    let _other = resident.look(second, room)?;
+    let current = resident.look(first, room)?;
     let Ok(previous_pixels) = a_frame(10);
     let Ok(current_pixels) = a_frame(120);
 
@@ -809,6 +818,7 @@ mod tests {
       resident.frame.map(|frame| frame.held),
       Some(FrameState::Decoded(current_pixels)),
     );
+    Ok(())
   }
 
   fn fresh_picture() -> Result<std::path::PathBuf, Failure> {
@@ -908,7 +918,9 @@ mod tests {
     {
       let Ok(resident) = held_frame();
       let mut resident_2 = resident.ok_or("the frame store should still be open")?;
-      let Ok(request) = resident_2.request(film, space);
+      let request = resident_2
+        .request(film, space)
+        .map_err(|_error| "decode rejected")?;
       let Ok(received) = resident_2.finish(request.id, None);
       assert_eq!(received, FrameReceived::No);
     }

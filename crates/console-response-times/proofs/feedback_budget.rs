@@ -15,7 +15,11 @@ fn earliest_input_timestamp_is_never_masked_by_later_input() {
 
   let first = Duration::from_nanos(first_ns);
   let later = Duration::from_nanos(first_ns.saturating_add(delta_ns));
-  let commit = Duration::from_nanos(first_ns.saturating_add(delta_ns).saturating_add(commit_delta_ns));
+  let commit = Duration::from_nanos(
+    first_ns
+      .saturating_add(delta_ns)
+      .saturating_add(commit_delta_ns),
+  );
 
   let Ok(mut frames) = Frames::shown_at("ui", None);
   let Ok(()) = frames.handled_input_at(Some(first));
@@ -57,7 +61,8 @@ fn every_input_turn_is_conserved_as_feedback_or_unanswered() {
         let Ok(()) = frames.handled_input_at(Some(now));
       }
       1 => {
-        let Ok(_committed) = frames.committed_at(Painting(Some(now)), Buffer::Released, Some(now));
+        let Ok(_committed) =
+          frames.committed_at(Painting(Some(now)), Buffer::Released, Some(now));
         turn_open = false;
       }
       2 => {
@@ -115,11 +120,14 @@ fn first_feedback_in_a_turn_is_measured_once() {
   if dismiss_first {
     let Ok(()) = frames.dismissed_at(Some(first));
     let Ok(()) = frames.dismissed_at(Some(second));
-    let Ok(second_commit) = frames.committed_at(Painting(Some(first)), Buffer::Released, Some(second));
+    let Ok(second_commit) =
+      frames.committed_at(Painting(Some(first)), Buffer::Released, Some(second));
     assert_eq!(second_commit.and_then(|frame| frame.input), None);
   } else {
-    let Ok(first_commit) = frames.committed_at(Painting(Some(start)), Buffer::Released, Some(first));
-    let Ok(second_commit) = frames.committed_at(Painting(Some(first)), Buffer::Released, Some(second));
+    let Ok(first_commit) =
+      frames.committed_at(Painting(Some(start)), Buffer::Released, Some(first));
+    let Ok(second_commit) =
+      frames.committed_at(Painting(Some(first)), Buffer::Released, Some(second));
     let Ok(()) = frames.dismissed_at(Some(second));
     assert_eq!(first_commit.and_then(|frame| frame.input), Some(start));
     assert_eq!(second_commit.and_then(|frame| frame.input), None);

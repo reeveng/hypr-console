@@ -419,17 +419,17 @@ fn parse_float_json(s: &str) -> Value {
     let integer_start = end;
 
     while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     let mut has_digits = end > integer_start;
 
     if bytes.get(end) == Some(&b'.') {
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
         let fraction_start = end;
 
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         has_digits |= end > fraction_start;
@@ -441,16 +441,16 @@ fn parse_float_json(s: &str) -> Value {
 
     if matches!(bytes.get(end), Some(b'e') | Some(b'E')) {
         let exponent_marker = end;
-        end += 1;
+        end = ::core::primitive::usize::wrapping_add(end, 1);
 
         if matches!(bytes.get(end), Some(b'+') | Some(b'-')) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         let exponent_start = end;
 
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-            end += 1;
+            end = ::core::primitive::usize::wrapping_add(end, 1);
         }
 
         if end == exponent_start {
@@ -467,7 +467,7 @@ fn parse_float_json(s: &str) -> Value {
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
     if ::core::matches!(::core::primitive::f64::classify(v.fract()), ::core::num::FpCategory::Zero) && (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&v) {
-        return Value::Number(<::serde_json::Number as ::core::convert::From<::core::primitive::i64>>::from((v as i64)));
+        return Value::Number(<::serde_json::Number as ::core::convert::From<::core::primitive::i64>>::from(v as i64));
     }
 
     let n = {
@@ -538,7 +538,7 @@ impl PreparedSankeyText {
             )?;
 
             if !ch.is_whitespace() || ch == '\n' || ch == '\r' {
-                end = index + ch.len_utf8();
+                end = (::core::num::Wrapping(index) + ::core::num::Wrapping(ch.len_utf8())).0;
                 break;
             }
         }
@@ -557,7 +557,8 @@ impl PreparedSankeyText {
 
             if ch == '\n' || ch == '\r' {
                 let newline_start = offset;
-                offset += ch.len_utf8();
+
+                match (ch.len_utf8(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 'inner_while_2: while offset < end {
                     checkpoint_sankey_scan(control, offset, &mut next_checkpoint)?;
@@ -570,7 +571,7 @@ impl PreparedSankeyText {
                         break 'inner_while_2;
                     }
 
-                    offset += next.len_utf8();
+                    match (next.len_utf8(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 text.push('\n');
@@ -580,14 +581,14 @@ impl PreparedSankeyText {
 
             text.push(ch);
 
-            for byte in offset..offset + ch.len_utf8() {
-                source_bytes.push(SourceSpan::new(byte, byte + 1));
+            for byte in offset..(::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0 {
+                source_bytes.push(SourceSpan::new(byte, byte.wrapping_add(1)));
             }
 
-            offset += ch.len_utf8();
+            match (ch.len_utf8(), &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
-        let trimmed_start = text.len() - text.trim_start().len();
+        let trimmed_start = text.len().wrapping_sub(text.trim_start().len());
         let trimmed_end = text.trim_end().len();
 
         if trimmed_start >= trimmed_end {
@@ -623,7 +624,7 @@ impl PreparedSankeyText {
 
         SourceSpan::new(
             self.source_bytes[span.start].start,
-            self.source_bytes[span.end - 1].end,
+            self.source_bytes[span.end.wrapping_sub(1)].end,
         )
     }
 
@@ -688,7 +689,7 @@ fn parse_sankey_syntax_outcome_controlled(
     let header_start = header_raw
         .len()
         .saturating_sub(header_raw.trim_start().len());
-    let header_span = SourceSpan::new(header_start, header_start + header.len());
+    let header_span = SourceSpan::new(header_start, header_start.wrapping_add(header.len()));
 
     if !is_sankey_header(header) {
         let span = prepared.map_span(header_span);
@@ -703,7 +704,7 @@ fn parse_sankey_syntax_outcome_controlled(
         });
     }
 
-    let mut parser = CsvParser::new(&prepared.text, header_end + 1, control);
+    let mut parser = CsvParser::new(&prepared.text, ::core::primitive::usize::wrapping_add(header_end, 1), control);
     let mut records = Vec::new();
     let mut errors = Vec::new();
 
@@ -723,7 +724,7 @@ fn parse_sankey_syntax_outcome_controlled(
     if records.is_empty() && errors.is_empty() {
         errors.push(SankeySyntaxError {
             message: "expected at least one csv record".to_string(),
-            span: prepared.map_span(SourceSpan::new(header_end + 1, header_end + 1)),
+            span: prepared.map_span(SourceSpan::new(::core::primitive::usize::wrapping_add(header_end, 1), header_end.wrapping_add(1))),
         });
     }
 
@@ -794,7 +795,8 @@ impl<'input, 'control> CsvParser<'input, 'control> {
 
     fn consume_char(&mut self, ch: char) -> std::result::Result<(), SankeySyntaxError> {
         if self.rest().starts_with(ch) {
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Ok(())
         } else {
             Err(self.error(
@@ -806,7 +808,8 @@ impl<'input, 'control> CsvParser<'input, 'control> {
 
     fn try_consume_newline(&mut self) -> bool {
         if self.peek_char() == Some('\n') {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -846,7 +849,7 @@ impl<'input, 'control> CsvParser<'input, 'control> {
 
         if !self.try_consume_newline() && !self.eof() {
             let end = find_sankey_newline_controlled(self.rest(), self.control)?
-                .map_or(self.input.len(), |end| self.pos + end);
+                .map_or(self.input.len(), |end| self.pos.wrapping_add(end));
             return Ok(Err(
                 self.error("expected end of record", SourceSpan::new(self.pos, end))
             ));
@@ -887,15 +890,15 @@ impl<'input, 'control> CsvParser<'input, 'control> {
                 break;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let raw = &self.input[start..self.pos];
         let text = raw.trim();
-        let leading = raw.len() - raw.trim_start().len();
+        let leading = raw.len().wrapping_sub(raw.trim_start().len());
         Ok(Ok(SankeyField {
             text: text.to_string(),
-            span: SourceSpan::new(start + leading, start + leading + text.len()),
+            span: SourceSpan::new(start.wrapping_add(leading), start.wrapping_add(leading).wrapping_add(text.len())),
             quotes: None,
         }))
     }
@@ -917,28 +920,30 @@ impl<'input, 'control> CsvParser<'input, 'control> {
         while let Some(ch) = self.peek_char() {
             checkpoint_sankey_scan(self.control, self.pos, &mut next_checkpoint)?;
             let char_start = self.pos;
-            self.pos += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             match ch {
                 '"' => {
                     if self.peek_char() == Some('"') {
-                        self.pos += 1;
+                        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                         out.push('"');
                         continue;
                     }
 
                     let raw = &self.input[content_start..char_start];
                     let trimmed = raw.trim();
-                    let leading = raw.len() - raw.trim_start().len();
+                    let leading = raw.len().wrapping_sub(raw.trim_start().len());
                     return Ok(Ok(SankeyField {
                         text: out.trim().to_string(),
                         span: SourceSpan::new(
-                            content_start + leading,
-                            content_start + leading + trimmed.len(),
+                            content_start.wrapping_add(leading),
+                            content_start.wrapping_add(leading).wrapping_add(trimmed.len()),
                         ),
                         quotes: Some([
-                            SourceSpan::new(quote_start, quote_start + 1),
-                            SourceSpan::new(char_start, char_start + 1),
+                            SourceSpan::new(quote_start, quote_start.wrapping_add(1)),
+                            SourceSpan::new(char_start, char_start.wrapping_add(1)),
                         ]),
                     }));
                 },
@@ -963,7 +968,7 @@ impl<'input, 'control> CsvParser<'input, 'control> {
 
             match byte {
                 b'\n' => {
-                    self.pos = search_start + relative + 1;
+                    self.pos = (::core::num::Wrapping(search_start) + ::core::num::Wrapping(relative)).0.wrapping_add(1);
                     return Ok(());
                 },
                 _ => {},

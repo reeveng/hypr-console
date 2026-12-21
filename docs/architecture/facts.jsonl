@@ -2227,7 +2227,6 @@
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"system rustix::event::PollFd::<'fd>::revents"}
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"system rustix::event::poll"}
 {"package":"console-browser-renderer-chromium","target":"console-browser-renderer-chromium","kind":"host-access","what":"system rustix::pipe::pipe_with"}
-{"package":"console-browser-site-isolation","target":"lib","kind":"builds","what":"console_browser_site_isolation"}
 {"package":"console-bus","target":"lib","kind":"builds","what":"console_bus"}
 {"package":"console-bus","target":"lib","kind":"links","what":"console_operating_system_linux"}
 {"package":"console-bus","target":"lib","kind":"links","what":"console_operating_system_linux_resource_usage"}
@@ -2388,6 +2387,7 @@
 {"package":"console-core-adaptive-arithmetic-decoding","target":"lib","kind":"builds","what":"console_core_adaptive_arithmetic_decoding"}
 {"package":"console-core-aomedia-video-1-digital-signal-processing","target":"lib","kind":"builds","what":"console_core_aomedia_video_1_digital_signal_processing"}
 {"package":"console-core-aomedia-video-1-digital-signal-processing-aarch64","target":"lib","kind":"builds","what":"console_core_aomedia_video_1_digital_signal_processing_aarch64"}
+{"package":"console-core-aomedia-video-1-digital-signal-processing-scalar","target":"lib","kind":"builds","what":"console_core_aomedia_video_1_digital_signal_processing_scalar"}
 {"package":"console-core-aomedia-video-1-digital-signal-processing-x86","target":"lib","kind":"builds","what":"console_core_aomedia_video_1_digital_signal_processing_x86"}
 {"package":"console-core-application-programming-interface-compatibility","target":"lib","kind":"builds","what":"console_core_application_programming_interface_compatibility"}
 {"package":"console-core-arguments","target":"lib","kind":"builds","what":"console_core_arguments"}
@@ -2425,13 +2425,14 @@
 {"package":"console-core-audio-decoding-free-lossless-audio-codec-and-vorbis-headers","target":"lib","kind":"builds","what":"console_core_audio_decoding_free_lossless_audio_codec_and_vorbis_headers"}
 {"package":"console-core-audio-decoding-interfaces","target":"lib","kind":"builds","what":"console_core_audio_decoding_interfaces"}
 {"package":"console-core-audio-decoding-matroska-container","target":"lib","kind":"builds","what":"console_core_audio_decoding_matroska_container"}
+{"package":"console-core-audio-decoding-metadata","target":"lib","kind":"builds","what":"console_core_audio_decoding_metadata"}
 {"package":"console-core-audio-decoding-moving-picture-experts-group-audio","target":"lib","kind":"builds","what":"console_core_audio_decoding_moving_picture_experts_group_audio"}
+{"package":"console-core-audio-decoding-moving-picture-experts-group-audio-frames","target":"lib","kind":"builds","what":"console_core_audio_decoding_moving_picture_experts_group_audio_frames"}
 {"package":"console-core-audio-decoding-ogg-container","target":"lib","kind":"builds","what":"console_core_audio_decoding_ogg_container"}
 {"package":"console-core-audio-decoding-opus","target":"lib","kind":"builds","what":"console_core_audio_decoding_opus"}
 {"package":"console-core-audio-decoding-uncompressed","target":"lib","kind":"builds","what":"console_core_audio_decoding_uncompressed"}
 {"package":"console-core-audio-decoding-vorbis","target":"lib","kind":"builds","what":"console_core_audio_decoding_vorbis"}
 {"package":"console-core-audio-decoding-wave-container","target":"lib","kind":"builds","what":"console_core_audio_decoding_wave_container"}
-{"package":"console-core-audio-metadata","target":"lib","kind":"builds","what":"console_core_audio_metadata"}
 {"package":"console-core-audio-samples","target":"lib","kind":"builds","what":"console_core_audio_samples"}
 {"package":"console-core-audio-windows","target":"lib","kind":"builds","what":"console_core_audio_windows"}
 {"package":"console-core-base-media-boxes","target":"lib","kind":"builds","what":"console_core_base_media_boxes"}
@@ -2580,7 +2581,6 @@
 {"package":"console-core-markup-tokens","target":"lib","kind":"builds","what":"console_core_markup_tokens"}
 {"package":"console-core-matroska-blocks","target":"lib","kind":"builds","what":"console_core_matroska_blocks"}
 {"package":"console-core-media-access-control-addresses","target":"lib","kind":"builds","what":"console_core_media_access_control_addresses"}
-{"package":"console-core-moving-picture-experts-group-audio-frames","target":"lib","kind":"builds","what":"console_core_moving_picture_experts_group_audio_frames"}
 {"package":"console-core-mq-decoding","target":"lib","kind":"builds","what":"console_core_mq_decoding"}
 {"package":"console-core-never","target":"lib","kind":"builds","what":"console_core_never"}
 {"package":"console-core-number-conversion","target":"lib","kind":"builds","what":"console_core_number_conversion"}
@@ -3598,6 +3598,7 @@
 {"package":"console-kernel-handles","target":"lib","kind":"builds","what":"console_kernel_handles"}
 {"package":"console-kernel-heap","target":"lib","kind":"builds","what":"console_kernel_heap"}
 {"package":"console-kernel-scheduling","target":"lib","kind":"builds","what":"console_kernel_scheduling"}
+{"package":"console-kernel-site-isolation","target":"lib","kind":"builds","what":"console_kernel_site_isolation"}
 {"package":"console-kernel-software","target":"lib","kind":"builds","what":"console_kernel_software"}
 {"package":"console-launcher","target":"launcher","kind":"builds","what":"launcher"}
 {"package":"console-launcher","target":"launcher","kind":"links","what":"console_actor"}
@@ -4978,6 +4979,7 @@
 {"package":"console-session-cachyos","target":"steamos-session-select","kind":"links","what":"console_session_cachyos"}
 {"package":"console-session-cachyos","target":"steamos-session-select","kind":"links","what":"console_wayland"}
 {"package":"console-session-cachyos","target":"steamos-session-select","kind":"host-access","what":"environment std::env::args_os"}
+{"package":"console-session-contract","target":"lib","kind":"builds","what":"console_session_contract"}
 {"package":"console-session-plasma","target":"lib","kind":"builds","what":"console_session_plasma"}
 {"package":"console-session-plasma","target":"lib","kind":"links","what":"console_applications"}
 {"package":"console-session-plasma","target":"lib","kind":"links","what":"console_bus"}

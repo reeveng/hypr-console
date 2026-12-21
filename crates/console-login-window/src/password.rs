@@ -26,14 +26,14 @@ use console_core_processes::pipe::LocalPipes;
 use console_core_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_text_boundaries::previous_word_start;
 use console_core_time::{Effect, MonotonicClock};
-use console_login_session::{Request, Rules, authenticate};
+use console_login_session::{BorrowedSecret, Request, Rules, authenticate};
 use console_operating_system_files::transactions;
 use console_operating_system_linux::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system_linux::shared_memory::LocalMemory;
 use rustix::fs::FileType;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 
-use crate::authentication::{LocalAuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
+use crate::authentication::{AuthenticationFiles, PAM_DIRECTORY, PamService, worker_path};
 use crate::fingerprint::{Worker, session_account};
 use crate::{Availability, Verification};
 
@@ -186,17 +186,20 @@ impl Password {
   fn check_length(&self, limit: u32) -> Result<(), CheckError> {
     let Ok(length) = fitted::<_, u32>(self.bytes.len());
 
-    match {
-      let _explicit_ordering = ::core::cmp::Ord::cmp(
-        &::core::convert::identity(self.overflow),
-        &::core::convert::identity(0),
-      );
-      _explicit_ordering
-    } {
-      ::core::cmp::Ordering::Greater => {
-        return Err(CheckError::InputTooLong);
+    {
+      let match_value = {
+        ::core::cmp::Ord::cmp(
+          &::core::convert::identity(self.overflow),
+          &::core::convert::identity(0),
+        )
+      };
+
+      match match_value {
+        ::core::cmp::Ordering::Greater => {
+          return Err(CheckError::InputTooLong);
+        }
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
 
     match ::core::cmp::PartialOrd::partial_cmp(&(length), &(limit)) {
@@ -254,27 +257,36 @@ pub enum CheckError {
 }
 
 impl Check {
-  pub fn start(password: Password) -> Result<Self, CheckError> {
-    let Ok(configured) = rules();
-    let (service, limit) = match configured {
-      PasswordConfiguration::Configured { service, limit } => (service, limit),
-      PasswordConfiguration::Unavailable => return Err(CheckError::Unavailable),
-    };
-    password.check_length(limit)?;
-    let Ok(service_name) = service.name();
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn start<System: crate::system::LoginResources, Files: AuthenticationFiles>(
+    password: Password,
+  ) -> impl Effect<Self, CheckError, (System, Files)> {
+    move |(system, files): &mut (System, Files)| {
+      let Ok(configured) = rules(files);
+      let (service, limit) = match configured {
+        PasswordConfiguration::Configured { service, limit } => (service, limit),
+        PasswordConfiguration::Unavailable => return Err(CheckError::Unavailable),
+      };
+      password.check_length(limit)?;
+      let Ok(service_name) = service.name();
 
-    match Self::spawn(&password, service_name) {
-      Ok(check) => Ok(check),
-      Err(fault) => {
-        console_core_logging::warn!("cannot start password check: {fault}");
-        Err(CheckError::Unavailable)
+      match Self::spawn(&password, service_name, system) {
+        Ok(check) => Ok(check),
+        Err(fault) => {
+          console_core_logging::warn!("cannot start password check: {fault}");
+          Err(CheckError::Unavailable)
+        }
       }
     }
   }
 
-  fn spawn(password: &Password, service: &str) -> io::Result<Self> {
+  fn spawn(
+    password: &Password,
+    service: &str,
+    system: &mut impl crate::system::LoginResources,
+  ) -> io::Result<Self> {
     let mut command = transient_worker("RuntimeMaxSec=20s")?;
-    let executable = crate::system::LocalLoginResources::run(worker_path())?;
+    let executable = worker_path().run(system)?;
     let input = sealed_input(password)?;
     command
       .arg("--")
@@ -286,8 +298,9 @@ impl Check {
     Worker::spawn(&mut command).map(Self)
   }
 
-  pub fn result(&mut self) -> Result<Verification, Never> {
-    self.0.result()
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn result() -> impl Effect<Verification, Never, Self> {
+    |check: &mut Self| check.0.result()
   }
 }
 
@@ -341,9 +354,320 @@ fn sealed_input(password: &Password) -> io::Result<File> {
   Ok(sealed.file)
 }
 
+impl AsFd for Check {
+  fn as_fd(&self) -> BorrowedFd<'_> {
+    self.0.as_fd()
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn enable_for_lock<Files: AuthenticationFiles>() -> impl Effect<Availability, Never, Files> {
+  |files: &mut Files| {
+    let Ok(configured) = rules(files);
+
+    Ok(match configured {
+      PasswordConfiguration::Configured { .. } => {
+        let Ok(protection) = protect_process();
+
+        match protection {
+          Protection::Protected => Availability::Available,
+          Protection::Unavailable => Availability::Unavailable,
+        }
+      }
+      PasswordConfiguration::Unavailable => Availability::Unavailable,
+    })
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn configured_for_session<Files: AuthenticationFiles>()
+-> impl Effect<Availability, Never, Files> {
+  |files: &mut Files| {
+    let Ok(configured) = rules(files);
+
+    Ok(match configured {
+      PasswordConfiguration::Configured {
+        service: PamService::LongPassword,
+        ..
+      } => Availability::Available,
+      PasswordConfiguration::Configured {
+        service: PamService::Password,
+        ..
+      } => match account_password_status() {
+        Ok(availability) => availability,
+        Err(fault) => {
+          console_core_logging::warn!("cannot check account password status: {fault}");
+          Availability::Unavailable
+        }
+      },
+      PasswordConfiguration::Configured {
+        service: PamService::Fingerprint,
+        ..
+      }
+      | PasswordConfiguration::Unavailable => Availability::Unavailable,
+    })
+  }
+}
+
+fn account_password_status() -> io::Result<Availability> {
+  let passwd = LocalPrograms::run(Program::Passwd.provide())?;
+  let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
+  command.env_clear();
+
+  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+
+  match runtime {
+    Some(path) => {
+      command.env("XDG_RUNTIME_DIR", path);
+    }
+    None => {}
+  }
+
+  let Ok(address) = console_bus::connection::Effect::run(
+    console_bus::connection::session_address(),
+    &mut console_bus::connection::LocalBus,
+  );
+
+  match address {
+    Some(bus) => {
+      command.env("DBUS_SESSION_BUS_ADDRESS", bus);
+    }
+    None => {}
+  }
+
+  command
+    .args(["--setenv=LC_ALL=C", "--"])
+    .arg(passwd.get_program())
+    .arg("--status")
+    .stdin(Stdio::null());
+  let output = console_operating_system_linux::Effect::run(
+    capture_command(PASSWORD_STATUS_BUDGET),
+    &mut command,
+  )?;
+
+  match output.status.code() {
+    Some(0) => {}
+    Some(_) | None => {
+      let reason = match std::str::from_utf8(&output.stderr) {
+        Ok(message) => format!("{}: {}", output.status, message.trim()),
+        Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
+      };
+
+      return Err(io::Error::other(reason));
+    }
+  }
+
+  let Ok(availability) = password_status(&output.stdout);
+  Ok(availability)
+}
+
+fn password_status(output: &[u8]) -> Result<Availability, Never> {
+  let field = output
+    .split(|byte| byte.is_ascii_whitespace())
+    .filter(|part| !part.is_empty())
+    .nth(1);
+
+  Ok(match field {
+    Some(b"P" | b"PS") => Availability::Available,
+    Some(_) | None => Availability::Unavailable,
+  })
+}
+
+enum PasswordConfiguration {
+  Configured { service: PamService, limit: u32 },
+  Unavailable,
+}
+
+fn rules(files: &mut impl AuthenticationFiles) -> Result<PasswordConfiguration, Never> {
+  for (service, limit) in [
+    (PamService::LongPassword, u32::from(LIMIT)),
+    (PamService::Password, UNIX_LIMIT),
+  ] {
+    let Ok(availability) = service.availability().run(files);
+
+    match availability {
+      Availability::Available => return Ok(PasswordConfiguration::Configured { service, limit }),
+      Availability::Unavailable => {}
+    }
+  }
+
+  Ok(PasswordConfiguration::Unavailable)
+}
+
+enum Protection {
+  Protected,
+  Unavailable,
+}
+
+fn protect_process() -> Result<Protection, Never> {
+  Ok(match set_dumpable_behavior(DumpableBehavior::NotDumpable) {
+    Ok(()) => Protection::Protected,
+    Err(fault) => {
+      console_core_logging::warn!("cannot protect password memory: {fault}");
+      Protection::Unavailable
+    }
+  })
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn work<
+  'request,
+  Pipes: PipeService,
+  Files: AuthenticationFiles,
+  Pam: console_login_session::Authentication,
+>(
+  service: &'request str,
+  login_name: Option<&'request str>,
+  input: OwnedFd,
+  clock: &'request impl MonotonicClock<Instant = Instant>,
+) -> impl Effect<ExitCode, Never, (Pipes, Files, Pam)> {
+  move |(pipes, files, pam): &mut (Pipes, Files, Pam)| {
+    let Ok(protection) = protect_process();
+
+    match protection {
+      Protection::Protected => {}
+      Protection::Unavailable => return Ok(ExitCode::FAILURE),
+    }
+
+    let Ok(configuration) = rules(files);
+    let (configured, limit) = match configuration {
+      PasswordConfiguration::Configured {
+        service: backend,
+        limit,
+      } => (backend, limit),
+      PasswordConfiguration::Unavailable => return Ok(ExitCode::FAILURE),
+    };
+    let Ok(service_name) = configured.name();
+
+    match Equality::from(service == service_name) {
+      Equality::Unequal => {
+        return Ok(ExitCode::FAILURE);
+      }
+      Equality::Equal => {}
+    }
+
+    let person = {
+      let Ok(optional_person) = session_account(login_name);
+
+      match optional_person {
+        Some(matched_person) => matched_person,
+        ::core::option::Option::None => return Ok(ExitCode::FAILURE),
+      }
+    };
+
+    let mut password = Password {
+      bytes: vec![
+        0;
+        const {
+          match const_u16_index(MAX_READ) {
+            Ok(capacity) => capacity,
+          }
+        }
+      ],
+      overflow: 0,
+    };
+
+    let received = read_password(input, &mut password.bytes, clock, pipes);
+    let entered = match received {
+      Ok(bytes) => bytes,
+      Err(fault) => {
+        console_core_logging::debug!("could not read password input: {fault}");
+        return Ok(ExitCode::FAILURE);
+      }
+    };
+    let Ok(cutoff) = index(entered);
+    password.bytes.truncate(cutoff);
+
+    match Length::from((1..=limit).contains(&entered)) {
+      Length::OutsideLimit => {
+        return Ok(ExitCode::FAILURE);
+      }
+      Length::Accepted => {}
+    }
+
+    let null = match crate::system::LocalLoginResources::run(crate::system::null_input()) {
+      Ok(null) => null,
+      Err(fault) => {
+        console_core_logging::debug!("could not detach password input: {fault}");
+        return Ok(ExitCode::FAILURE);
+      }
+    };
+
+    match rustix::stdio::dup2_stdin(null) {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::debug!("could not replace password input: {fault}");
+        return Ok(ExitCode::FAILURE);
+      }
+    }
+
+    let secret = {
+      let outcome_secret = std::str::from_utf8(&password.bytes);
+
+      match outcome_secret {
+        Ok(matched_secret) => matched_secret,
+        Err(_invalid_password_encoding) => return Ok(ExitCode::FAILURE),
+      }
+    };
+
+    let request = Request {
+      service: service_name,
+      person,
+      rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
+    };
+
+    Ok(
+      match authenticate(request, BorrowedSecret(secret)).run(pam) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_authentication_refused) => ExitCode::FAILURE,
+      },
+    )
+  }
+}
+
+fn read_password(
+  input: OwnedFd,
+  bytes: &mut [u8],
+  clock: &impl MonotonicClock<Instant = Instant>,
+  pipes: &mut impl PipeService,
+) -> io::Result<u32> {
+  const WAIT_FOR_INPUT: Duration = Duration::from_secs(5);
+  let Ok(now) = clock.now();
+  let deadline = now
+    .checked_add(WAIT_FOR_INPUT)
+    .ok_or(io::ErrorKind::TimedOut)?;
+  let pipe = TimedReadPipe::new(input).run(pipes)?;
+  let filled = pipe.read_until(bytes, deadline, clock).run(pipes)?;
+  let Ok(received) = fitted::<_, u32>(filled.len());
+  Ok(received)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[derive(Default)]
+  struct MissingRules(Vec<String>);
+
+  impl AuthenticationFiles for MissingRules {
+    fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType> {
+      self.0.push(name.to_owned());
+      Err(rustix::io::Errno::NOENT)
+    }
+  }
+
+  #[test]
+  fn password_status_checks_the_preferred_rules_first_only_when_run() {
+    let mut files = MissingRules::default();
+    let request = configured_for_session();
+    assert!(files.0.is_empty());
+    let Ok(availability) = request.run(&mut files);
+    assert_eq!(availability, Availability::Unavailable);
+    assert_eq!(
+      files.0,
+      ["console-lock-password-long", "console-lock-password"]
+    );
+  }
 
   #[test]
   fn only_a_usable_account_password_can_be_the_unlock_fallback() {
@@ -441,288 +765,4 @@ mod tests {
     assert_eq!(received, "😀".as_bytes());
     Ok(())
   }
-}
-
-impl AsFd for Check {
-  fn as_fd(&self) -> BorrowedFd<'_> {
-    self.0.as_fd()
-  }
-}
-
-#[must_use]
-pub fn enable_for_lock() -> Result<Availability, Never> {
-  let Ok(configured) = rules();
-
-  Ok(match configured {
-    PasswordConfiguration::Configured { .. } => {
-      let Ok(protection) = protect_process();
-
-      match protection {
-        Protection::Protected => Availability::Available,
-        Protection::Unavailable => Availability::Unavailable,
-      }
-    }
-    PasswordConfiguration::Unavailable => Availability::Unavailable,
-  })
-}
-
-pub fn configured_for_session() -> Result<Availability, Never> {
-  let Ok(configured) = rules();
-
-  Ok(match configured {
-    PasswordConfiguration::Configured {
-      service: PamService::LongPassword,
-      ..
-    } => Availability::Available,
-    PasswordConfiguration::Configured {
-      service: PamService::Password,
-      ..
-    } => match account_password_status() {
-      Ok(availability) => availability,
-      Err(fault) => {
-        console_core_logging::warn!("cannot check account password status: {fault}");
-        Availability::Unavailable
-      }
-    },
-    PasswordConfiguration::Configured {
-      service: PamService::Fingerprint,
-      ..
-    }
-    | PasswordConfiguration::Unavailable => Availability::Unavailable,
-  })
-}
-
-fn account_password_status() -> io::Result<Availability> {
-  let passwd = LocalPrograms::run(Program::Passwd.provide())?;
-  let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
-  command.env_clear();
-
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
-
-  match runtime {
-    Some(path) => {
-      command.env("XDG_RUNTIME_DIR", path);
-    }
-    None => {}
-  }
-
-  let Ok(address) = console_bus::connection::Effect::run(
-    console_bus::connection::session_address(),
-    &mut console_bus::connection::LocalBus,
-  );
-
-  match address {
-    Some(bus) => {
-      command.env("DBUS_SESSION_BUS_ADDRESS", bus);
-    }
-    None => {}
-  }
-
-  command
-    .args(["--setenv=LC_ALL=C", "--"])
-    .arg(passwd.get_program())
-    .arg("--status")
-    .stdin(Stdio::null());
-  let output = console_operating_system_linux::Effect::run(
-    capture_command(PASSWORD_STATUS_BUDGET),
-    &mut command,
-  )?;
-
-  match output.status.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      let reason = match std::str::from_utf8(&output.stderr) {
-        Ok(message) => format!("{}: {}", output.status, message.trim()),
-        Err(fault) => format!("{}: unreadable error output ({fault})", output.status),
-      };
-
-      return Err(io::Error::other(reason));
-    }
-  }
-
-  let Ok(availability) = password_status(&output.stdout);
-  Ok(availability)
-}
-
-fn password_status(output: &[u8]) -> Result<Availability, Never> {
-  let field = output
-    .split(|byte| byte.is_ascii_whitespace())
-    .filter(|part| !part.is_empty())
-    .nth(1);
-
-  Ok(match field {
-    Some(b"P" | b"PS") => Availability::Available,
-    Some(_) | None => Availability::Unavailable,
-  })
-}
-
-enum PasswordConfiguration {
-  Configured { service: PamService, limit: u32 },
-  Unavailable,
-}
-
-fn rules() -> Result<PasswordConfiguration, Never> {
-  let configured = [
-    (PamService::LongPassword, u32::from(LIMIT)),
-    (PamService::Password, UNIX_LIMIT),
-  ]
-  .into_iter()
-  .find(|(service, _)| {
-    let Ok(availability) = LocalAuthenticationFiles::run(service.availability());
-    availability == Availability::Available
-  });
-
-  Ok(match configured {
-    Some((service, limit)) => PasswordConfiguration::Configured { service, limit },
-    None => PasswordConfiguration::Unavailable,
-  })
-}
-
-enum Protection {
-  Protected,
-  Unavailable,
-}
-
-fn protect_process() -> Result<Protection, Never> {
-  Ok(match set_dumpable_behavior(DumpableBehavior::NotDumpable) {
-    Ok(()) => Protection::Protected,
-    Err(fault) => {
-      console_core_logging::warn!("cannot protect password memory: {fault}");
-      Protection::Unavailable
-    }
-  })
-}
-
-#[must_use]
-pub fn work<'request, Dependency: PipeService>(
-  service: &'request str,
-  login_name: Option<&'request str>,
-  input: OwnedFd,
-  clock: &'request impl MonotonicClock<Instant = Instant>,
-) -> impl Effect<ExitCode, Never, Dependency> {
-  move |pipes: &mut Dependency| work_with(service, login_name, input, clock, pipes)
-}
-
-fn work_with(
-  service: &str,
-  login_name: Option<&str>,
-  input: OwnedFd,
-  clock: &impl MonotonicClock<Instant = Instant>,
-  pipes: &mut impl PipeService,
-) -> Result<ExitCode, Never> {
-  let Ok(protection) = protect_process();
-
-  match protection {
-    Protection::Protected => {}
-    Protection::Unavailable => return Ok(ExitCode::FAILURE),
-  }
-
-  let Ok(configuration) = rules();
-  let (configured, limit) = match configuration {
-    PasswordConfiguration::Configured {
-      service: backend,
-      limit,
-    } => (backend, limit),
-    PasswordConfiguration::Unavailable => return Ok(ExitCode::FAILURE),
-  };
-  let Ok(service_name) = configured.name();
-
-  match Equality::from(service == service_name) {
-    Equality::Unequal => {
-      return Ok(ExitCode::FAILURE);
-    }
-    Equality::Equal => {}
-  }
-
-  let person = {
-    let Ok(optional_person) = session_account(login_name);
-
-    match optional_person {
-      Some(matched_person) => matched_person,
-      ::core::option::Option::None => return Ok(ExitCode::FAILURE),
-    }
-  };
-
-  let mut password = Password {
-    bytes: vec![
-      0;
-      const {
-        match const_u16_index(MAX_READ) {
-          Ok(capacity) => capacity,
-        }
-      }
-    ],
-    overflow: 0,
-  };
-
-  let received = read_password(input, &mut password.bytes, clock, pipes);
-  let entered = match received {
-    Ok(bytes) => bytes,
-    Err(fault) => {
-      console_core_logging::debug!("could not read password input: {fault}");
-      return Ok(ExitCode::FAILURE);
-    }
-  };
-  let Ok(cutoff) = index(entered);
-  password.bytes.truncate(cutoff);
-
-  match Length::from((1..=limit).contains(&entered)) {
-    Length::OutsideLimit => {
-      return Ok(ExitCode::FAILURE);
-    }
-    Length::Accepted => {}
-  }
-
-  let null = match crate::system::LocalLoginResources::run(crate::system::null_input()) {
-    Ok(null) => null,
-    Err(fault) => {
-      console_core_logging::debug!("could not detach password input: {fault}");
-      return Ok(ExitCode::FAILURE);
-    }
-  };
-
-  match rustix::stdio::dup2_stdin(null) {
-    Ok(()) => {}
-    Err(fault) => {
-      console_core_logging::debug!("could not replace password input: {fault}");
-      return Ok(ExitCode::FAILURE);
-    }
-  }
-
-  let secret = {
-    let outcome_secret = std::str::from_utf8(&password.bytes);
-
-    match outcome_secret {
-      Ok(matched_secret) => matched_secret,
-      Err(_invalid_password_encoding) => return Ok(ExitCode::FAILURE),
-    }
-  };
-
-  let request = Request {
-    service: service_name,
-    person,
-    rules: Rules::Directory(Path::new(PAM_DIRECTORY)),
-  };
-
-  Ok(match authenticate(request, secret) {
-    Ok(_) => ExitCode::SUCCESS,
-    Err(_authentication_refused) => ExitCode::FAILURE,
-  })
-}
-
-fn read_password(
-  input: OwnedFd,
-  bytes: &mut [u8],
-  clock: &impl MonotonicClock<Instant = Instant>,
-  pipes: &mut impl PipeService,
-) -> io::Result<u32> {
-  const WAIT_FOR_INPUT: Duration = Duration::from_secs(5);
-  let Ok(now) = clock.now();
-  let deadline = now
-    .checked_add(WAIT_FOR_INPUT)
-    .ok_or(io::ErrorKind::TimedOut)?;
-  let pipe = TimedReadPipe::new(input).run(pipes)?;
-  let filled = pipe.read_until(bytes, deadline, clock).run(pipes)?;
-  let Ok(received) = fitted::<_, u32>(filled.len());
-  Ok(received)
 }

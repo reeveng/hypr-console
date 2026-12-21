@@ -57,7 +57,8 @@ impl MindmapDb {
             level = 0;
             is_root = true;
         } else if let Some(base) = self.base_level {
-            level -= base;
+            match (base, &mut level) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i32::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             is_root = false;
         } else {
             is_root = false;

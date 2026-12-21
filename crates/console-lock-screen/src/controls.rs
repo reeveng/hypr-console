@@ -152,7 +152,7 @@ pub const fn bounds(origin: Point<i32>, width: i32) -> Result<Rectangle<i32>, Ne
   })
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 pub fn tabs(
   mut methods: impl Iterator<Item = Method>,
 ) -> Result<impl Iterator<Item = (Method, Rectangle<i32>)>, Never> {

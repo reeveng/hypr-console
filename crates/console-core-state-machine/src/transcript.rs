@@ -16,6 +16,48 @@ use console_core_never::Never;
 
 use crate::{Machine, Queue};
 
+#[doc = "One decision, before any of its ordered effects have been performed."]
+pub enum Observation<'a, M: Machine> {
+  Initialized {
+    state: &'a M::State,
+    effects: &'a [M::Effect],
+  },
+  Handled {
+    before: &'a M::State,
+    request: &'a M::Request,
+    after: &'a M::State,
+    effects: &'a [M::Effect],
+  },
+}
+
+#[doc = "Check initialization and every request, including requests with no effects."]
+#[doc = "Stop at the first rejection. Only verification needs a copy of the old state."]
+pub fn verify<M: Machine<State: Clone, Request: Clone>, Fault>(
+  input: &M::Input,
+  requests: &[M::Request],
+  mut check: impl FnMut(Observation<'_, M>) -> Result<(), Fault>,
+) -> Result<M::State, Fault> {
+  let Ok(initial) = M::initial_transition(input, None);
+  check(Observation::Initialized {
+    state: &initial.state,
+    effects: &initial.effects,
+  })?;
+  let mut state = initial.state;
+
+  for request in requests {
+    let Ok(next) = M::transition(state.clone(), request.clone());
+    check(Observation::Handled {
+      before: &state,
+      request,
+      after: &next.state,
+      effects: &next.effects,
+    })?;
+    state = next.state;
+  }
+
+  Ok(state)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step<R, E> {
   pub request: R,

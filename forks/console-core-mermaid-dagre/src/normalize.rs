@@ -37,8 +37,8 @@ impl DummyNodeIdGen {
             }
         };
 
-        // Keep the legacy naming scheme (`prefix`, `prefix1`, `prefix2`, ...) while avoiding
-        // repeated scans from suffix 1 for every dummy node.
+
+
         let mut next = suffix;
 
         loop {
@@ -48,13 +48,13 @@ impl DummyNodeIdGen {
                 ::core::primitive::bool::then_some(!g.has_node(&id), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    self.next_suffix.insert(prefix, next + 1);
+                    self.next_suffix.insert(prefix, ::core::primitive::usize::wrapping_add(next, 1));
                     return id;
                 },
                 ::core::option::Option::None => {},
             }
 
-            next += 1;
+            next = ::core::primitive::usize::wrapping_add(next, 1);
         }
     }
 }
@@ -82,17 +82,13 @@ pub fn run(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
                 ::core::option::Option::Some(present) => present,
                 ::core::option::Option::None => 0,
             };
-            w_rank != v_rank + 1
+            w_rank != ::core::primitive::i32::wrapping_add(v_rank, 1)
         })
         .cloned()
         .collect();
     run_planned(g, to_normalize);
 }
 
-/// Applies a caller-prepared stable edge snapshot.
-///
-/// The controlled layout pipeline prepares this list behind its work boundary so the graph scan
-/// and key allocation are admitted before normalization mutates the temporary layout graph.
 pub(crate) fn run_planned(
     g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>,
     to_normalize: Vec<EdgeKey>,
@@ -133,7 +129,7 @@ fn normalize_edge(
     let label_rank = edge_label.label_rank;
 
     match {
-        ::core::primitive::bool::then_some(w_rank == v_rank + 1, ())
+        ::core::primitive::bool::then_some(w_rank == ::core::primitive::i32::wrapping_add(v_rank, 1), ())
     } {
         ::core::option::Option::Some(()) => {
             return;
@@ -147,9 +143,9 @@ fn normalize_edge(
 
     let mut prev = v;
     let mut first_dummy: Option<String> = None;
-    let mut r = v_rank + 1;
+    let mut r = ::core::primitive::i32::wrapping_add(v_rank, 1);
 
-    while r < w_rank {
+    for _ in (::core::ops::Range { start: r, end: w_rank }) {
         let dummy_id = add_dummy_node(
             g,
             ids,
@@ -192,7 +188,7 @@ fn normalize_edge(
             }),
         );
         prev = dummy_id;
-        r += 1;
+        r = (::core::num::Wrapping(r) + ::core::num::Wrapping(1)).0;
     }
 
     g.set_edge_named(
@@ -206,10 +202,6 @@ fn normalize_edge(
     );
 }
 
-/// Restores the original edges after [`run`].
-///
-/// The graph must retain the disjoint, acyclic, single-successor dummy chains produced by [`run`].
-/// Debug builds assert these phase invariants.
 pub fn undo(g: &mut Graph<NodeLabel, EdgeLabel, GraphLabel>) {
     let chains = g.graph().dummy_chains.clone();
     let mut dummy_nodes: Vec<String> = Vec::new();

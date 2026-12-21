@@ -23,7 +23,7 @@ pub(crate) fn sequence_activation_stack_bounds(
     }
 
     let first_start_x = sequence_activation_start_x(center_x, 0, width);
-    let last_start_x = sequence_activation_start_x(center_x, depth - 1, width);
+    let last_start_x = sequence_activation_start_x(center_x, (::core::num::Wrapping(depth) - ::core::num::Wrapping(1)).0, width);
     left = left.min(first_start_x).min(last_start_x);
     right = right.max(first_start_x + width).max(last_start_x + width);
     (left, right)

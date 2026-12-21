@@ -56,12 +56,13 @@ pub fn project_controlled(
         .enumerate()
         .map(|(index, edge)| block_render_edge_to_value(edge, model.edge_directions(index)))
         .collect::<Vec<_>>();
-    let config = ManagedJson::from(crate::json::clone_value_nonrecursive_with_control(
+    let clone_value_nonrecursive_with_control = crate::json::clone_value_nonrecursive_with_control(
         meta.config.as_value(),
         control,
-    )?);
+    )?;
+    let config = ManagedJson::from(clone_value_nonrecursive_with_control);
     control.checkpoint()?;
-    // All deep values remain managed until this checkpoint-free final handoff.
+
     let mut out = Map::new();
     out.insert(
         "type".to_string(),
@@ -99,13 +100,12 @@ pub fn project_controlled(
     Ok(Ok(Value::Object(out)))
 }
 
-#[must_use]
 fn block_render_node_to_value_shallow(
     block: &BlockNode,
     color_index: Option<usize>,
     compatibility: BlockNodeFieldPresence,
     children: Vec<Value>,
-) -> Value {
+) -> ::core::result::Result<Value, ::core::convert::Infallible> {
     let mut obj = Map::new();
     obj.insert("id".to_string(), json!(&block.id));
     obj.insert("type".to_string(), json!(&block.block_type));
@@ -169,7 +169,7 @@ fn block_render_node_to_value_shallow(
         ::core::option::Option::None => {},
     }
 
-    Value::Object(obj)
+    ::core::result::Result::Ok(Value::Object(obj))
 }
 
 fn block_render_node_to_value_controlled(
@@ -200,17 +200,23 @@ fn block_render_node_to_value_controlled(
             ::core::option::Option::None => {},
         }
 
-        steps += 1;
+        steps = steps.wrapping_add(1);
 
-        let Some(frame) = stack.last_mut() else {
-            return Ok(Value::Null.into());
+        let frame = {
+            let optional_frame = stack.last_mut();
+
+            match optional_frame {
+                Some(matched_frame) => matched_frame,
+                ::core::option::Option::None => return Ok(Value::Null.into()),
+            }
         };
 
         let block = &model.blocks_flat[frame.index];
 
         match block.children.get(frame.next) {
             Some(&child) => {
-                frame.next += 1;
+                match (1, &mut frame.next) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 stack.push(Frame {
                     index: child,
                     next: 0,
@@ -221,12 +227,17 @@ fn block_render_node_to_value_controlled(
             ::core::option::Option::None => {},
         }
 
-        let Some(frame) = stack.pop() else {
-            return Ok(Value::Null.into());
+        let frame_2 = {
+            let optional_frame = stack.pop();
+
+            match optional_frame {
+                Some(matched_frame) => matched_frame,
+                ::core::option::Option::None => return Ok(Value::Null.into()),
+            }
         };
 
-        // Raw values exist only during this checkpoint-free assembly, then regain managed ownership.
-        let children = frame
+
+        let children = frame_2
             .children
             .into_iter()
             .map(ManagedJson::into_unmanaged_value)
@@ -234,19 +245,19 @@ fn block_render_node_to_value_controlled(
         let color_index = model
             .visuals
             .color_indices
-            .get(frame.index)
+            .get(frame_2.index)
             .copied()
             .flatten();
-        let compatibility = model.node_field_presence(frame.index);
-        let value = block_render_node_to_value_shallow(block, color_index, compatibility, children);
-        let value = ManagedJson::from(value);
+        let compatibility = model.node_field_presence(frame_2.index);
+        let ::core::result::Result::Ok(value) = block_render_node_to_value_shallow(block, color_index, compatibility, children);
+        let value_2 = ManagedJson::from(value);
 
         match stack.last_mut() {
             Some(parent) => {
-                parent.children.push(value);
+                parent.children.push(value_2);
             },
             ::core::option::Option::None => {
-                return Ok(value);
+                return Ok(value_2);
             },
         }
     }

@@ -39,7 +39,7 @@ enum LockEvents {
 }
 
 impl Seat {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn connect<Dependency: Connections>(
     control: Option<PathBuf>,
   ) -> impl Effect<Self, Failure, Dependency> {
@@ -54,7 +54,10 @@ impl Seat {
     let manager = globals.bind(&handle, 1..=1, ())?;
     let lock_events = match control {
       Some(control_path) => {
-        let stream = native::subscribe(&control_path, &mut LocalSocket)?;
+        let stream = console_compositor::native::Effect::run(
+          native::subscribe(&control_path),
+          &mut LocalSocket,
+        )?;
         LockEvents::Console {
           control: control_path,
           stream,
@@ -144,17 +147,18 @@ impl Seat {
       } => (control, stream, previous),
       LockEvents::Hyprland => return Ok(()),
     };
-    let update = native::read_update(stream)?;
+    let update = console_compositor::native::run_shared(native::read_update(), stream)?;
 
     match (update, *previous) {
       (WorkspaceUpdate::Disconnected, _) => {
         return Err(Failure::from(io::Error::from(io::ErrorKind::BrokenPipe)));
       }
       (WorkspaceUpdate::Pending, Some(_)) => return Ok(()),
-      (WorkspaceUpdate::Changed, _) | (WorkspaceUpdate::Pending, None) => {}
+      (WorkspaceUpdate::Modified, _) | (WorkspaceUpdate::Pending, None) => {}
     }
 
-    let now = native::session_protection(control)?;
+    let now =
+      console_compositor::native::LocalDatagrams::run(native::session_protection(control))?;
 
     match Equality::from(*previous == Some(now)) {
       Equality::Unequal => {

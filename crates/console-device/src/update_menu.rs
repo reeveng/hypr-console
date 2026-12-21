@@ -95,7 +95,7 @@ impl UpdateMenuServices for LocalUpdates {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Dependency: UpdateMenuServices>() -> impl Effect<(), UpdateError, Dependency> {
   move |services: &mut Dependency| {
     let Ok(alone) = services.alone();
@@ -213,6 +213,19 @@ struct Actions {
 }
 
 fn rows(view: &View, actions: &Actions) -> Result<Vec<Row>, Never> {
+  match &view.rollback {
+    Rollback::Resume(tag) => {
+      let Ok(action) = choose(actions.select.clone(), Choice::Install(tag.clone()));
+      let Ok(resume) = Row::new("Finish interrupted update", Aside(tag), action);
+      return Ok(vec![resume]);
+    }
+    Rollback::Pending => {
+      let Ok(pending) = Row::naming("Recovery needs an administrator", Aside("Pending"));
+      return Ok(vec![pending]);
+    }
+    Rollback::Checking | Rollback::Absent | Rollback::Available(_) | Rollback::Unavailable => {}
+  }
+
   let Ok(check) = match &view.check {
     Check::Checking(_) => Row::naming("Check for updates", Aside("Checking…")),
     Check::Ready { attempt, result } => {
@@ -297,34 +310,10 @@ fn undo_row(rollback: &Rollback, select: &SyncSender<Choice>) -> Result<Row, Nev
       Row::new(UNDO, Aside(&previous.label), action)
     }
     Rollback::Absent => Row::naming(UNDO, Aside("No previous release")),
-    Rollback::Pending => Row::naming(UNDO, Aside("A release switch is pending")),
+    Rollback::Pending | Rollback::Resume(_) => {
+      Row::naming(UNDO, Aside("A release switch is pending"))
+    }
     Rollback::Unavailable => Row::naming(UNDO, Aside("Previous release unavailable")),
-  }
-}
-
-#[cfg(test)]
-mod row_tests {
-  use super::{Actions, Check, CheckResult, Rollback, View, rows, sync_channel};
-
-  #[test]
-  fn an_available_update_fits_before_the_rollback_row() {
-    let (checking, _checks) = sync_channel(1);
-    let (select, _choices) = sync_channel(1);
-    let Ok(drawn) = rows(
-      &View {
-        check: Check::Ready {
-          attempt: 1,
-          result: CheckResult::Available("console-v1.2.3".to_owned()),
-        },
-        rollback: Rollback::Absent,
-      },
-      &Actions { checking, select },
-    );
-    let labels: Vec<_> = drawn.iter().map(|row| row.says.as_str()).collect();
-    assert_eq!(
-      labels,
-      ["Check for updates", "Install update", "Undo last update"]
-    );
   }
 }
 
@@ -351,11 +340,23 @@ fn previous(status: &str) -> Result<Rollback, UpdateError> {
       let (target, label) = record
         .split_once('\n')
         .ok_or("invalid previous release status")?;
-      undo_target(target)?;
-      Ok(Rollback::Available(PreviousRelease {
-        target: target.to_owned(),
-        label: label.to_owned(),
-      }))
+
+      match target {
+        "resume" => {
+          let valid = !label.is_empty() && !label.contains('\n');
+          let () = valid
+            .then_some(())
+            .ok_or("invalid pending release status")?;
+          Ok(Rollback::Resume(label.to_owned()))
+        }
+        _ => {
+          undo_target(target)?;
+          Ok(Rollback::Available(PreviousRelease {
+            target: target.to_owned(),
+            label: label.to_owned(),
+          }))
+        }
+      }
     }
   }
 }
@@ -386,4 +387,59 @@ fn approval_prompt(
     dialog,
   ]);
   checked(service.args(arguments)).run(processes)
+}
+
+#[cfg(test)]
+mod row_tests {
+  use super::{Actions, Check, CheckResult, Rollback, View, rows, sync_channel};
+
+  #[test]
+  fn an_interrupted_install_offers_only_its_original_tag() -> Result<(), super::UpdateError> {
+    let (checking, _checks) = sync_channel(1);
+    let (select, _choices) = sync_channel(1);
+    let rollback = super::previous("resume\nconsole-v0.1.18")?;
+    assert!(matches!(&rollback, Rollback::Resume(tag) if tag == "console-v0.1.18"));
+    let Ok(drawn) = rows(
+      &View {
+        check: Check::Ready {
+          attempt: 1,
+          result: CheckResult::Available("console-v0.1.39".to_owned()),
+        },
+        rollback,
+      },
+      &Actions { checking, select },
+    );
+    let labels: Vec<_> = drawn.iter().map(|row| row.says.as_str()).collect();
+    assert_eq!(labels, ["Finish interrupted update"]);
+
+    for invalid in ["resume\n", "resume\nconsole-v0.1.18\nextra"] {
+      assert!(matches!(
+        super::previous(invalid),
+        Err(fault) if fault.to_string() == "invalid pending release status"
+      ));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn an_available_update_fits_before_the_rollback_row() {
+    let (checking, _checks) = sync_channel(1);
+    let (select, _choices) = sync_channel(1);
+    let Ok(drawn) = rows(
+      &View {
+        check: Check::Ready {
+          attempt: 1,
+          result: CheckResult::Available("console-v1.2.3".to_owned()),
+        },
+        rollback: Rollback::Absent,
+      },
+      &Actions { checking, select },
+    );
+    let labels: Vec<_> = drawn.iter().map(|row| row.says.as_str()).collect();
+    assert_eq!(
+      labels,
+      ["Check for updates", "Install update", "Undo last update"]
+    );
+  }
 }

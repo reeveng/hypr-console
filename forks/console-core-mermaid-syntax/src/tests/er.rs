@@ -409,7 +409,6 @@ fn parse_diagram_er_relationship_matrix_matches_upstream_spec_minimally() {
             "ONE_OR_MORE",
             "NON_IDENTIFYING",
         ),
-        // relType variants
         (
             "A ||.-o{ B : has",
             "ZERO_OR_MORE",
@@ -506,8 +505,6 @@ fn parse_diagram_er_relationship_word_aliases_match_upstream_spec_minimally() {
 
 #[test]
 fn parse_diagram_er_entity_names_may_start_with_cardinality_words() {
-    // Mermaid's lexer matches `many`, `one`, `to` (and the multi-word aliases) only at a word
-    // boundary (`/^(?:to\b)/i`), so `tokens` or `oneshot` are plain entity names and labels.
     let engine = MermaidEngine::new();
     for name in [
         "tokens",
@@ -531,7 +528,6 @@ fn parse_diagram_er_entity_names_may_start_with_cardinality_words() {
         assert_eq!(rels[1]["roleA"], json!(name), "{name}");
     }
 
-    // A word alias followed by a name that starts with a cardinality word.
     let text = "erDiagram\nA one to many tokens : has\n";
     let res = block_on(engine.parse_diagram(text, ParseOptions::strict()))
         .unwrap()
@@ -567,7 +563,6 @@ fn parse_diagram_er_cardinality_suffixes_require_a_word_boundary() {
         );
         assert!(res.model["entities"].get("B").is_some(), "{cardinality}");
 
-        // Without a boundary, consuming the cardinality would silently create entity B.
         let text = format!("erDiagram\nA ||--{cardinality}B : has\n");
         assert!(
             block_on(engine.parse_diagram(&text, ParseOptions::strict())).is_err(),
@@ -578,8 +573,6 @@ fn parse_diagram_er_cardinality_suffixes_require_a_word_boundary() {
 
 #[test]
 fn parse_diagram_er_cardinality_word_boundary_is_ascii() {
-    // `\b` in Mermaid's (non-Unicode) regexes treats `-`, `.` and non-ASCII characters as word
-    // boundaries, so these stay cardinality words and the lines are rejected, as in Mermaid.
     let engine = MermaidEngine::new();
     for line in [
         "A ||--o{ to : has",
@@ -587,7 +580,6 @@ fn parse_diagram_er_cardinality_word_boundary_is_ascii() {
         "A ||--o{ many : has",
         "A ||--o{ to注文 : has",
         "A ||--o{ B : one-to-one",
-        // Used to be accepted with the entity silently renamed to `rous` / `self`.
         "A one to onerous : x",
         "A only one to oneself : has",
         "A one optionally toone B : has",
@@ -1361,7 +1353,6 @@ fn parse_er_editor_recovery_reuses_one_lexical_event_stream_and_reports_exact_sp
 #[test]
 fn parse_diagram_er_keyword_boundaries_match_ascii_word_characters() {
     let engine = MermaidEngine::new();
-    // Mermaid 12's generated Jison rules end keywords with non-Unicode `\b`.
     for name in [
         "end-user",
         "style-guide",

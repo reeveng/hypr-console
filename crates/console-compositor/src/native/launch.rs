@@ -20,7 +20,11 @@ pub(crate) fn start_with_rules(
     match Equality::from(placement == Placement::default()) {
       Equality::Equal => Ok(()),
       Equality::Unequal => {
-        let (reply, _) = exchange(socket, Command::PlaceLaunch { pid, placement })?;
+        let (reply, _) = exchange(
+          &mut super::LocalDatagrams,
+          socket,
+          Command::PlaceLaunch { pid, placement },
+        )?;
         applied(reply)
       }
     }
@@ -90,9 +94,12 @@ fn placement(rules: &LaunchRules) -> Result<Placement, Never> {
   }
 
   policy.geometry = match (policy.floating, position, size) {
-    (Some(true), Some((x, y)), Some((width @ 1.., height @ 1..))) => {
-      Some(Geometry { x, y, width, height })
-    }
+    (Some(true), Some((x, y)), Some((width @ 1.., height @ 1..))) => Some(Geometry {
+      x,
+      y,
+      width,
+      height,
+    }),
     _ => None,
   };
   Ok(policy)
@@ -104,11 +111,19 @@ mod tests {
 
   #[test]
   fn saved_floating_window_retains_placement_and_tag() {
-    let Ok(rules) = LaunchRules::from_legacy("monitor DP-2;workspace 2 silent;float;move -10 12;size 300 200;pin");
+    let Ok(rules) = LaunchRules::from_legacy(
+      "monitor DP-2;workspace 2 silent;float;move -10 12;size 300 200;pin",
+    );
     let Ok(tagged) = rules.with_tag("second");
     let Ok(policy) = placement(&tagged);
     assert_eq!(policy.tag.as_deref(), Some("second"));
-    assert_eq!(policy.workspace.map(|absolute| absolute.0.to_string()).as_deref(), Some("2"));
+    assert_eq!(
+      policy
+        .workspace
+        .map(|absolute| absolute.0.to_string())
+        .as_deref(),
+      Some("2")
+    );
     assert_eq!(policy.geometry.map(|rect| rect.x), Some(-10));
     assert_eq!(policy.pinned, Some(true));
   }

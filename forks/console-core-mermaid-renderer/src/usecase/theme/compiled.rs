@@ -34,7 +34,6 @@ struct Observation {
     residual: Option<FamilyThemeResidualReason>,
 }
 
-/// A typed terminal, never a JSON config overlay or a serialized SVG edit.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UsecaseThemeStyle {
     terminal: Option<usize>,
@@ -252,7 +251,9 @@ impl UsecaseThemePlan {
         let mut counts = BTreeMap::<ThemeTarget, usize>::new();
         let mut ordinal = |target| {
             let count = counts.entry(target).or_default();
-            *count += 1;
+
+            match (1, &mut *count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             *count
         };
 
@@ -272,7 +273,7 @@ impl UsecaseThemePlan {
             let separate_stereotype =
                 actor || (node.business && node.kind == UsecaseNodeKind::UseCaseEllipse);
             let role_font = html || separate_stereotype;
-            let source = source_styles(model, &node.classes, &node.styles);
+            let ::core::result::Result::Ok(source) = source_styles(model, &node.classes, &node.styles);
             let index = ordinal(target);
             let shell = plan.resolve_surface(
                 config,
@@ -354,7 +355,7 @@ impl UsecaseThemePlan {
 
         for node in &model.json_nodes {
             work.charge(1)?;
-            let source = source_styles(model, &node.classes, &node.styles);
+            let ::core::result::Result::Ok(source) = source_styles(model, &node.classes, &node.styles);
             let index = ordinal(ThemeTarget::Node);
             let shell = plan.resolve_surface(
                 config,
@@ -396,7 +397,7 @@ impl UsecaseThemePlan {
 
         for note in &model.notes {
             work.charge(1)?;
-            let source = source_styles(model, &[], &[]);
+            let ::core::result::Result::Ok(source) = source_styles(model, &[], &[]);
             let index = ordinal(ThemeTarget::Note);
             let shell = plan.resolve_surface(
                 config,
@@ -444,7 +445,7 @@ impl UsecaseThemePlan {
 
         for boundary in &model.boundaries {
             work.charge(1)?;
-            let source = source_styles(model, &boundary.classes, &boundary.styles);
+            let ::core::result::Result::Ok(source) = source_styles(model, &boundary.classes, &boundary.styles);
             let index = ordinal(ThemeTarget::Cluster);
             let shell = plan.resolve_surface(
                 config,
@@ -498,7 +499,7 @@ impl UsecaseThemePlan {
 
         for edge in &model.relationships {
             work.charge(1)?;
-            let source = source_styles(model, &edge.classes, &edge.styles);
+            let ::core::result::Result::Ok(source) = source_styles(model, &edge.classes, &edge.styles);
             let index = ordinal(ThemeTarget::Edge);
             let stroke_paths = match edge.relationship_type {
                 UsecaseRelationshipType::Include => &[
@@ -656,7 +657,7 @@ impl UsecaseThemePlan {
             .or(diagram_title)
             .is_some_and(|title| !title.is_empty())
         {
-            plan.title = plan.resolve_surface(
+            let resolve_surface = plan.resolve_surface(
                 config,
                 Surface {
                     target: ThemeTarget::Title,
@@ -673,6 +674,7 @@ impl UsecaseThemePlan {
                 },
                 work,
             )?;
+            plan.title = resolve_surface;
         }
 
         Ok(plan)
@@ -1035,23 +1037,21 @@ impl UsecaseThemePlan {
     }
 }
 
-#[must_use]
 fn source_styles(
     model: &UsecaseDiagramModel,
     classes: &[String],
     inline: &[String],
-) -> IndexMap<String, String> {
+) -> ::core::result::Result<IndexMap<String, String>, ::core::convert::Infallible> {
 
-    super::super::measure::styles(model, classes, inline)
+    ::core::result::Result::Ok(super::super::measure::styles(model, classes, inline)
         .into_iter()
         .filter_map(|(key, value)| {
-            let property =
-                crate::mermaid_style::parse_style_declaration(&format!("{key}:{value}"))?
-                    .property()
-                    .to_owned();
+            let declared = format!("{key}:{value}");
+            let style_declaration = crate::mermaid_style::parse_style_declaration(&declared)?;
+            let property = style_declaration.property().to_owned();
             Some((property, value))
         })
-        .collect()
+        .collect())
 }
 
 #[must_use]

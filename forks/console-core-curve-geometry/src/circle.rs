@@ -1,7 +1,7 @@
-// Copyright 2019 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Implementation of circle shape.
+//!
+//! Copyright 2019 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use core::{
     f64::consts::{FRAC_PI_2, PI},
@@ -16,29 +16,26 @@ use crate::{Affine, Arc, ArcAppendIter, Ellipse, PathEl, Point, Rect, Shape, Vec
 #[cfg(not(feature = "std"))]
 use crate::common::FloatFuncs;
 
-/// A circle.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Circle {
-    /// The center.
     pub center: Point,
-    /// The radius.
     pub radius: f64,
 }
 
 impl Circle {
-    /// A new circle from center and radius.
     #[inline(always)]
+    #[must_use]
     pub fn new(center: impl Into<Point>, radius: f64) -> Circle {
         Circle {
-            center: center.into(),
+            center: <_ as ::core::convert::Into<crate::point::Point>>::into(center),
             radius,
         }
     }
 
-    /// Create a [`CircleSegment`] by cutting out parts of this circle.
     #[inline(always)]
+    #[must_use]
     pub fn segment(self, inner_radius: f64, start_angle: f64, sweep_angle: f64) -> CircleSegment {
         CircleSegment {
             center: self.center,
@@ -49,18 +46,14 @@ impl Circle {
         }
     }
 
-    /// Is this circle [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub fn is_finite(&self) -> bool {
         self.center.is_finite() && self.radius.is_finite()
     }
 
-    /// Is this circle [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub fn is_nan(&self) -> bool {
         self.center.is_nan() || self.radius.is_nan()
     }
@@ -110,6 +103,7 @@ impl Sub<Vec2> for Circle {
 
 impl Mul<Circle> for Affine {
     type Output = Ellipse;
+
     fn mul(self, other: Circle) -> Self::Output {
         self * Ellipse::from(other)
     }
@@ -130,13 +124,13 @@ impl Shape for Circle {
     fn path_elements(&self, tolerance: f64) -> CirclePathIter {
         let scaled_err = self.radius.abs() / tolerance;
         let (n, arm_len) = if scaled_err < 1.0 / 1.9608e-4 {
-            // Solution from http://spencermortensen.com/articles/bezier-circle/
+
             (4, 0.551915024494)
         } else {
-            // This is empirically determined to fall within error tolerance.
+
             let n = (1.1163 * scaled_err).powf(1.0 / 6.0).ceil() as usize;
-            // Note: this isn't minimum error, but it is simple and we can easily
-            // estimate the error.
+
+
             let arm_len = (4.0 / 3.0) * (FRAC_PI_2 / (n as f64)).tan();
             (n, arm_len)
         };
@@ -188,9 +182,11 @@ impl Iterator for CirclePathIter {
     fn next(&mut self) -> Option<PathEl> {
         let a = self.arm_len;
         let r = self.circle.radius;
-        let (x, y) = self.circle.center.into();
+        let (x, y) = <(::core::primitive::f64, ::core::primitive::f64) as ::core::convert::From<crate::point::Point>>::from(self.circle.center);
         let ix = self.ix;
-        self.ix += 1;
+
+        match (1, &mut self.ix) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         if ix == 0 {
             Some(PathEl::MoveTo(Point::new(x + r, y)))
         } else if ix <= self.n {
@@ -207,7 +203,7 @@ impl Iterator for CirclePathIter {
                 Point::new(x + r * (c1 + a * s1), y + r * (s1 - a * c1)),
                 Point::new(x + r * c1, y + r * s1),
             ))
-        } else if ix == self.n + 1 {
+        } else if ix == self.n.wrapping_add(1) {
             Some(PathEl::ClosePath)
         } else {
             None
@@ -215,28 +211,20 @@ impl Iterator for CirclePathIter {
     }
 }
 
-/// A segment of a circle.
-///
-/// If `inner_radius > 0`, then the shape will be a doughnut segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CircleSegment {
-    /// The center.
     pub center: Point,
-    /// The outer radius.
     pub outer_radius: f64,
-    /// The inner radius.
     pub inner_radius: f64,
-    /// The angle to start drawing the segment (in radians).
     pub start_angle: f64,
-    /// The arc length of the segment (in radians).
     pub sweep_angle: f64,
 }
 
 impl CircleSegment {
-    /// Create a `CircleSegment` out of its constituent parts.
     #[inline(always)]
+    #[must_use]
     pub fn new(
         center: impl Into<Point>,
         outer_radius: f64,
@@ -245,7 +233,7 @@ impl CircleSegment {
         sweep_angle: f64,
     ) -> Self {
         CircleSegment {
-            center: center.into(),
+            center: <_ as ::core::convert::Into<crate::point::Point>>::into(center),
             outer_radius,
             inner_radius,
             start_angle,
@@ -253,7 +241,6 @@ impl CircleSegment {
         }
     }
 
-    /// Return an arc representing the outer radius.
     #[must_use]
     #[inline(always)]
     pub fn outer_arc(&self) -> Arc {
@@ -266,13 +253,6 @@ impl CircleSegment {
         }
     }
 
-    /// Return an arc representing the inner radius.
-    ///
-    /// This is [reversed] from the outer arc, so that it is in the
-    /// same direction as the arc that would be drawn (as the path
-    /// elements for this circle segment produce a closed path).
-    ///
-    /// [reversed]: Arc::reversed
     #[must_use]
     #[inline]
     pub fn inner_arc(&self) -> Arc {
@@ -285,10 +265,8 @@ impl CircleSegment {
         }
     }
 
-    /// Is this circle segment [finite]?
-    ///
-    /// [finite]: f64::is_finite
     #[inline]
+    #[must_use]
     pub const fn is_finite(&self) -> bool {
         self.center.is_finite()
             && self.outer_radius.is_finite()
@@ -297,10 +275,8 @@ impl CircleSegment {
             && self.sweep_angle.is_finite()
     }
 
-    /// Is this circle segment [NaN]?
-    ///
-    /// [NaN]: f64::is_nan
     #[inline]
+    #[must_use]
     pub const fn is_nan(&self) -> bool {
         self.center.is_nan()
             || self.outer_radius.is_nan()
@@ -351,21 +327,21 @@ impl Shape for CircleSegment {
             self.inner_radius,
             self.start_angle,
         )))
-        // First radius
+
         .chain(iter::once(PathEl::LineTo(point_on_circle(
             self.center,
             self.outer_radius,
             self.start_angle,
         ))))
-        // outer arc
+
         .chain(self.outer_arc().append_iter(tolerance))
-        // second radius
+
         .chain(iter::once(PathEl::LineTo(point_on_circle(
             self.center,
             self.inner_radius,
             self.start_angle + self.sweep_angle,
         ))))
-        // inner arc
+
         .chain(self.inner_arc().append_iter(tolerance))
     }
 
@@ -382,12 +358,15 @@ impl Shape for CircleSegment {
 
     fn winding(&self, pt: Point) -> i32 {
         let angle = (pt - self.center).atan2();
+
         if angle < self.start_angle || angle > self.start_angle + self.sweep_angle {
             return 0;
         }
+
         let dist2 = (pt - self.center).hypot2();
+
         if (dist2 < self.outer_radius.powi(2) && dist2 > self.inner_radius.powi(2)) ||
-            // case where outer_radius < inner_radius
+
             (dist2 < self.inner_radius.powi(2) && dist2 > self.outer_radius.powi(2))
         {
             1
@@ -398,14 +377,15 @@ impl Shape for CircleSegment {
 
     #[inline]
     fn bounding_box(&self) -> Rect {
-        // todo this is currently not tight
+
         let r = self.inner_radius.max(self.outer_radius);
-        let (x, y) = self.center.into();
+        let (x, y) = <(::core::primitive::f64, ::core::primitive::f64) as ::core::convert::From<crate::point::Point>>::from(self.center);
         Rect::new(x - r, y - r, x + r, y + r)
     }
 }
 
 #[inline]
+#[must_use]
 fn point_on_circle(center: Point, radius: f64, angle: f64) -> Point {
     let (angle_sin, angle_cos) = angle.sin_cos();
     center
@@ -421,8 +401,8 @@ mod tests {
     use std::f64::consts::PI;
 
     fn assert_approx_eq(x: f64, y: f64) {
-        // Note: we might want to be more rigorous in testing the accuracy
-        // of the conversion into Béziers. But this seems good enough.
+
+
         assert!((x - y).abs() < 1e-7, "{x} != {y}");
     }
 

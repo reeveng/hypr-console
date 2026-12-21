@@ -33,13 +33,13 @@ pub trait Calendar {
   fn grid(&self, at: Month) -> Result<Grid, Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn today<'provider, Provider: Calendar + ?Sized>()
 -> impl Effect<Date, Provider::Error, &'provider Provider> {
   |calendar: &mut &'provider Provider| calendar.today()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn grid<'provider, Provider: Calendar + ?Sized>(
   at: Month,
 ) -> impl Effect<Grid, Provider::Error, &'provider Provider> {

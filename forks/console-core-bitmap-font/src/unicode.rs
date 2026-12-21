@@ -11,27 +11,22 @@ pub use super::sga::{SgaFonts, SGA_UNICODE};
 #[cfg(feature = "std")]
 pub use std::{fmt, string::FromUtf16Error};
 
-/// A single 8x8 font which supports `UTF-16` encoding/decoding.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FontUnicode(pub char, pub [u8; 8]);
 
 impl FontUnicode {
-    /// Return the char value
     pub fn char(&self) -> char {
         self.0
     }
 
-    /// Return the `[u8; 8]`-representation for this font.
     pub fn byte_array(&self) -> [u8; 8] {
         self.1
     }
 
-    /// Returns a `bool` indicating whether this font renders as a whitespace (all `0`).
     pub fn is_whitespace(&self) -> bool {
         self.1 == NOTHING_TO_DISPLAY
     }
 
-    /// Consumes the current `FontUnicode` and returns the inner `(char, [u8; 8])` tuple.
     pub fn into_inner(self) -> (char, [u8; 8]) {
         self.into()
     }
@@ -62,8 +57,6 @@ impl fmt::Display for FontUnicode {
     }
 }
 
-/// A trait for collections of `FontUnicode`, which provide methods for retrieving
-/// the `Option<[u8; 8]>`, using the corresponding `char` as key.
 pub trait UnicodeFonts {
     fn get(&self, key: char) -> Option<[u8; 8]>;
 

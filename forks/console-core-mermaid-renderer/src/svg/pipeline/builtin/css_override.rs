@@ -70,7 +70,7 @@ fn strip_css_important_in_style_elements(svg: &str) -> String {
 
     while let Some(rel_start) = svg[cursor..].find("<style") {
         saw_style = true;
-        let start = cursor + rel_start;
+        let start = ::core::primitive::usize::wrapping_add(cursor, rel_start);
         out.push_str(&svg[cursor..start]);
 
         let Some(open_end) = find_tag_end(svg, start) else {
@@ -78,14 +78,14 @@ fn strip_css_important_in_style_elements(svg: &str) -> String {
             return out;
         };
 
-        let content_start = open_end + 1;
+        let content_start = open_end.wrapping_add(1);
 
         let Some(rel_close_start) = svg[content_start..].find("</style") else {
             out.push_str(&svg[start..]);
             return out;
         };
 
-        let close_start = content_start + rel_close_start;
+        let close_start = content_start.wrapping_add(rel_close_start);
 
         let Some(close_end) = find_tag_end(svg, close_start) else {
             out.push_str(&svg[start..]);
@@ -97,7 +97,7 @@ fn strip_css_important_in_style_elements(svg: &str) -> String {
             &svg[content_start..close_start],
         ));
         out.push_str(&svg[close_start..=close_end]);
-        cursor = close_end + 1;
+        cursor = close_end.wrapping_add(1);
     }
 
     if !saw_style {
@@ -116,7 +116,7 @@ fn strip_css_important_in_style_attrs(svg: &str) -> String {
 
     while let Some(rel_start) = svg[cursor..].find('<') {
         saw_tag = true;
-        let start = cursor + rel_start;
+        let start = ::core::primitive::usize::wrapping_add(cursor, rel_start);
         out.push_str(&svg[cursor..start]);
 
         let Some(end) = find_tag_end(svg, start) else {
@@ -125,7 +125,7 @@ fn strip_css_important_in_style_attrs(svg: &str) -> String {
         };
 
         out.push_str(&strip_css_important_in_tag_style_attrs(&svg[start..=end]));
-        cursor = end + 1;
+        cursor = end.wrapping_add(1);
     }
 
     if !saw_tag {
@@ -194,7 +194,7 @@ fn strip_css_important_from_css(css: &str) -> String {
     let mut stripped = false;
 
     while let Some(rel) = css[search_from..].find('!') {
-        let bang = search_from + rel;
+        let bang = search_from.wrapping_add(rel);
 
         match css_important_match_bounds_at_bang(css, bang) {
             Some((start, end)) => {
@@ -207,7 +207,7 @@ fn strip_css_important_from_css(css: &str) -> String {
             ::core::option::Option::None => {},
         }
 
-        search_from = bang + 1;
+        search_from = bang.wrapping_add(1);
     }
 
     if !stripped {
@@ -220,7 +220,7 @@ fn strip_css_important_from_css(css: &str) -> String {
 
 #[must_use]
 fn css_important_match_bounds_at_bang(svg: &str, bang: usize) -> Option<(usize, usize)> {
-    let marker_end = bang + "!important".len();
+    let marker_end = (::core::num::Wrapping(bang) + ::core::num::Wrapping("!important".len())).0;
 
     let checked_value = svg
         .get(bang..marker_end)?;
@@ -241,7 +241,7 @@ fn css_important_match_bounds_at_bang(svg: &str, bang: usize) -> Option<(usize, 
         .char_indices()
         .rev()
         .find(|(_, ch)| !ch.is_whitespace())
-        .map(|(idx, ch)| idx + ch.len_utf8()) {
+        .map(|(idx, ch)| (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0) {
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0,
     };

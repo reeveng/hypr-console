@@ -3,15 +3,15 @@
 use crate::answers::{ObjectReadMode, ObjectStorage};
 use crate::byte_reader::Advance;
 use crate::object::ObjectIdentifier;
-#[cfg(not(feature = "std"))]
-use alloc::rc::Rc;
-#[cfg(feature = "std")]
-use std::sync::Arc;
 use crate::trivia::{Comment, is_eol_character, is_white_space_character};
 use crate::xref::XRef;
+#[cfg(not(feature = "std"))]
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use console_core_never::Never;
 use console_core_number_conversion::index;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 
 pub use crate::byte_reader::Reader;
 
@@ -186,7 +186,10 @@ impl<'a> ReaderContext<'a> {
       _ => { Rc::new(data) }
     };
 
-    Ok(Self { mode, data: Some(shared) })
+    Ok(Self {
+      mode,
+      data: Some(shared),
+    })
   }
 
   pub fn dummy() -> Result<Self, Never> {
@@ -299,7 +302,7 @@ impl<'a> ReaderContext<'a> {
 
     (!(data.parent_chain.contains(&id)))
       .then_some(())
-      .ok_or_else(|| IndirectReferenceError::Cycle)?;
+      .ok_or(IndirectReferenceError::Cycle)?;
 
     let Ok(depth) = console_core_number_conversion::fixed_index(data.parent_chain.len());
 
@@ -311,9 +314,9 @@ impl<'a> ReaderContext<'a> {
     }
 
     cfg_select! {
-        feature = "std" => { Arc::make_mut(data).parent_chain.push(id) }
-        _ => { Rc::make_mut(data).parent_chain.push(id) }
-      };
+      feature = "std" => { Arc::make_mut(data).parent_chain.push(id) }
+      _ => { Rc::make_mut(data).parent_chain.push(id) }
+    };
     Ok(())
   }
 }

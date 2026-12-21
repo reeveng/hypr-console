@@ -200,7 +200,7 @@ impl Native {
     let change = self.input.changed(hotplug)?;
 
     match change {
-      hotplug::Observation::Changed => self.input.open_direct(devices)?,
+      hotplug::Observation::Modified => self.input.open_direct(devices)?,
       hotplug::Observation::Current => {}
     }
 
@@ -256,7 +256,7 @@ pub struct Inputs {
 }
 
 impl Inputs {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn watch<Dependency: Service>()
   -> core::result::Result<impl Effect<Self, io::Error, Dependency>, console_core_never::Never> {
     Ok(|devices: &mut Dependency| {
@@ -419,7 +419,7 @@ impl Inputs {
     Ok(PollFd::from_borrowed_fd(self.watch.as_fd(), PollFlags::IN))
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   pub fn watch_nodes(
     &self,
   ) -> core::result::Result<impl Iterator<Item = PollFd<'_>>, console_core_never::Never> {
@@ -451,7 +451,7 @@ impl Inputs {
         "the input hotplug event descriptor closed",
       )),
       Readiness::Readable => run_shared(hotplug::Changes::observe(), &self.watch),
-      Readiness::Quiet => Ok(hotplug::Observation::Current),
+      Readiness::Idle => Ok(hotplug::Observation::Current),
     }
   }
 
@@ -465,7 +465,7 @@ impl Inputs {
 
     for (node, ready) in self.nodes.iter_mut().zip(flags).rev() {
       match Readiness::from(ready) {
-        Readiness::Quiet => continue,
+        Readiness::Idle => continue,
         Readiness::Failed => {}
         Readiness::Readable => match node.read(elapsed, &mut self.seat, desktop) {
           Ok(()) => continue,

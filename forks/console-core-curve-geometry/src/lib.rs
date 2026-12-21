@@ -1,6 +1,3 @@
-// Copyright 2018 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! 2D geometry, with a focus on curves.
 //!
 //! The kurbo library contains data structures and algorithms for curves and
@@ -74,44 +71,20 @@
 //!
 //! At least one of `std` and `libm` is required; `std` overrides `libm`.
 //! Note that Kurbo does require that an allocator is available (i.e. it uses [alloc]).
+//!
+//! Copyright 2018 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
-// LINEBENDER LINT SET - lib.rs - v4
-// See https://linebender.org/wiki/canonical-lints/
-// These lints shouldn't apply to examples or tests.
-#![cfg_attr(not(test), warn(unused_crate_dependencies))]
-// These lints shouldn't apply to examples.
-#![warn(clippy::print_stdout, clippy::print_stderr)]
-// Targeting e.g. 32-bit means structs containing usize can give false positives for 64-bit.
-#![cfg_attr(target_pointer_width = "64", warn(clippy::trivially_copy_pass_by_ref))]
-// END LINEBENDER LINT SET
+
+
+
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
-#![allow(
-    clippy::unreadable_literal,
-    clippy::many_single_char_names,
-    clippy::excessive_precision,
-    clippy::bool_to_int_with_if
-)]
-// The following lints are part of the Linebender standard set,
-// but resolving them has been deferred for now.
-// Feel free to send a PR that solves one or more of these.
-#![allow(
-    missing_debug_implementations,
-    elided_lifetimes_in_paths,
-    trivial_numeric_casts,
-    unnameable_types,
-    clippy::use_self,
-    clippy::cast_possible_truncation,
-    clippy::missing_assert_message,
-    clippy::unseparated_literal_suffix,
-    clippy::duplicated_attributes,
-    clippy::allow_attributes_without_reason
-)]
 
 #[cfg(not(any(feature = "std", feature = "libm")))]
 compile_error!("kurbo requires either the `std` or `libm` feature");
 
-// Suppress the unused_crate_dependencies lint when both std and libm are specified.
+
 #[cfg(all(feature = "std", feature = "libm"))]
 use libm as _;
 

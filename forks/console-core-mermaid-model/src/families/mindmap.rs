@@ -13,8 +13,6 @@ pub use presentation::{
     MindmapDiagramRenderEdge, MindmapDiagramRenderModel, MindmapDiagramRenderNode,
 };
 
-/// Canonical authored Mindmap tree. Shared display rules derive shapes and sections;
-/// render dimensions and DOM fields remain presentation data.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub struct MindmapDiagramModel {
     pub nodes: Vec<MindmapNodeModel>,

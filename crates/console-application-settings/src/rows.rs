@@ -94,39 +94,7 @@ mod tests {
     )
   }
 
-  fn offered<'a>(
-    rows: &'a [Row],
-    said: &str,
-  ) -> Result<(Vec<&'a str>, Option<&'a str>), Failure> {
-    let found = row(rows, said)?;
-    let choices = found
-      .choices
-      .as_ref()
-      .ok_or(format!("{said:?} carries no choices"))?;
-    let Ok(at) = index(choices.chosen);
-    let every: Vec<&str> = choices.said.iter().map(String::as_str).collect();
-    let chosen = every.get(at).copied();
-
-    Ok((every, chosen))
-  }
-
-  fn row<'a>(rows: &'a [Row], said: &str) -> Result<&'a Row, Failure> {
-    let found = rows
-      .iter()
-      .find(|row| row.says == said)
-      .ok_or(format!("no row says {said:?}"))?;
-
-    Ok(found)
-  }
-
-  fn at(rows: &[Row], place: u32) -> Result<&Row, Failure> {
-    let Ok(place_at) = index(place);
-    let found = rows
-      .get(place_at)
-      .ok_or(format!("no row {place} among {}", rows.len()))?;
-
-    Ok(found)
-  }
+  use console_application_settings_controls::rows::testing::{at, offered};
 
   fn part(rows: &[Row], (from, to): (u32, u32)) -> Result<&[Row], Failure> {
     let Ok(start) = index(from);
@@ -603,19 +571,22 @@ mod tests {
   }
 
   #[test]
-  fn the_list_is_the_way_back_and_then_a_row_that_only_reads() -> Result<(), Failure> {
+  fn search_lists_sources_then_web_engines_under_read_only_headings() -> Result<(), Failure> {
     let Ok(rows) = searching("duckduckgo");
     let Ok(configured) = configuration();
     let back = at(&rows, 0)?;
-    let named = at(&rows, 1)?;
+    let sources = at(&rows, 1)?;
+    let Ok(engines) = from(&rows, "Web search engine");
+    let heading = at(engines, 0)?;
 
     assert!(
       back.says.ends_with(&configured),
       "{:?} is not the way back",
       back.says
     );
-    assert_eq!(named.says, "Search Engine");
-    assert_eq!(named.heading(), Ok(Heading::Yes));
+    assert_eq!(sources.says, "Search sources");
+    assert_eq!(sources.heading(), Ok(Heading::Yes));
+    assert_eq!(heading.heading(), Ok(Heading::Yes));
 
     Ok(())
   }

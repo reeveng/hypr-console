@@ -94,7 +94,7 @@ impl core::str::FromStr for ViewBox {
 
     (!(w <= 0.0 || h <= 0.0))
       .then_some(())
-      .ok_or_else(|| ViewBoxError::InvalidSize)?;
+      .ok_or(ViewBoxError::InvalidSize)?;
 
     let Ok(view_box) = Self::new(x, y, w, h);
 

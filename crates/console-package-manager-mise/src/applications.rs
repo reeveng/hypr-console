@@ -8,7 +8,7 @@ use console_core_never::Never;
 
 use crate::ToolService;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn availability<Tools: ToolService>() -> impl Effect<Installed, Never, Tools> {
   move |tools: &mut Tools| {
     let Ok(name) = Program::Mise.name();
@@ -35,23 +35,10 @@ fn invoke(arguments: &[&str], tools: &mut impl ToolService) -> io::Result<String
   let mut mise = standalone(tools)?;
   let output = tools.programs().capture(mise.args(arguments))?;
 
-  match output.status.code() {
-    Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
-    Some(_) | None => {
-      let detail = match std::str::from_utf8(&output.stderr) {
-        Ok(message) => message.trim().to_owned(),
-        Err(fault) => format!("Invalid UTF-8 in stderr: {fault}"),
-      };
-
-      Err(io::Error::other(format!(
-        "mise exited with {}. {detail}",
-        output.status
-      )))
-    }
-  }
+  console_core_external_programs::checked_text("mise", output)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_versions<Tools: ToolService>()
 -> impl Effect<Vec<(String, String)>, io::Error, Tools> {
   move |tools: &mut Tools| {
@@ -76,7 +63,7 @@ pub fn installed_versions<Tools: ToolService>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn registry<Tools: ToolService>() -> impl Effect<Vec<String>, io::Error, Tools> {
   move |tools: &mut Tools| {
     let text = invoke(&["registry", "--hide-aliased"], tools)?;
@@ -90,7 +77,7 @@ pub fn registry<Tools: ToolService>() -> impl Effect<Vec<String>, io::Error, Too
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn install<Tools: ToolService>(tool: &str) -> impl Effect<(), io::Error, Tools> {
   move |tools: &mut Tools| {
     let spec = format!("{tool}@latest");
@@ -102,7 +89,7 @@ pub fn install<Tools: ToolService>(tool: &str) -> impl Effect<(), io::Error, Too
 
 pub struct Version<'a>(pub &'a str);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn installed_size<Tools: ToolService>(
   tool: &str,
   Version(version): Version<'_>,
@@ -143,7 +130,7 @@ pub fn installed_size<Tools: ToolService>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn remove<Tools: ToolService>(
   tool: &str,
   Version(version): Version<'_>,

@@ -81,7 +81,7 @@ pub fn something_over_it(layers: &[console_compositor::Layer]) -> Result<Covered
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn now<Dependency: Connection>(
   told: &mut Notified,
 ) -> impl Effect<Covered, Never, Dependency> {

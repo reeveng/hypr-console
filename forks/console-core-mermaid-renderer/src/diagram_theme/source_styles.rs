@@ -210,13 +210,11 @@ impl PreparedSourceStyleDeclaration {
         &self.property
     }
 
-    /// Returns the validated source spelling suitable for CSS emission.
     #[must_use]
     pub(crate) fn property_css(&self) -> &str {
         &self.property_css
     }
 
-    /// Returns the source value used by Mermaid-compatible CSS emission.
     #[must_use]
     pub(crate) fn source_value(&self) -> &str {
         &self.source_value

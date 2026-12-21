@@ -71,18 +71,26 @@ impl XyChartAxisDisplayPolicy {
     fn from_config(config: &MermaidConfig, axis_key: &str) -> Self {
         let default = Self::default();
         Self {
-            show_label: config
-                .get_bool(&format!("xyChart.{axis_key}.showLabel"))
-                .unwrap_or(default.show_label),
-            show_title: config
-                .get_bool(&format!("xyChart.{axis_key}.showTitle"))
-                .unwrap_or(default.show_title),
-            show_tick: config
-                .get_bool(&format!("xyChart.{axis_key}.showTick"))
-                .unwrap_or(default.show_tick),
-            show_axis_line: config
-                .get_bool(&format!("xyChart.{axis_key}.showAxisLine"))
-                .unwrap_or(default.show_axis_line),
+            show_label: match config
+                .get_bool(&format!("xyChart.{axis_key}.showLabel")) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_label,
+            },
+            show_title: match config
+                .get_bool(&format!("xyChart.{axis_key}.showTitle")) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_title,
+            },
+            show_tick: match config
+                .get_bool(&format!("xyChart.{axis_key}.showTick")) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_tick,
+            },
+            show_axis_line: match config
+                .get_bool(&format!("xyChart.{axis_key}.showAxisLine")) {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_axis_line,
+            },
         }
     }
 }
@@ -109,20 +117,25 @@ impl Default for XyChartDisplayPolicy {
 }
 
 impl XyChartDisplayPolicy {
-    /// Reads chart visibility from an already-admitted configuration.
     #[must_use]
     pub fn from_config(config: &MermaidConfig) -> Self {
         let default = Self::default();
         Self {
-            show_title: config
-                .get_bool("xyChart.showTitle")
-                .unwrap_or(default.show_title),
-            show_data_label: config
-                .get_bool("xyChart.showDataLabel")
-                .unwrap_or(default.show_data_label),
-            show_data_label_outside_bar: config
-                .get_bool("xyChart.showDataLabelOutsideBar")
-                .unwrap_or(default.show_data_label_outside_bar),
+            show_title: match config
+                .get_bool("xyChart.showTitle") {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_title,
+            },
+            show_data_label: match config
+                .get_bool("xyChart.showDataLabel") {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_data_label,
+            },
+            show_data_label_outside_bar: match config
+                .get_bool("xyChart.showDataLabelOutsideBar") {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => default.show_data_label_outside_bar,
+            },
             x_axis: XyChartAxisDisplayPolicy::from_config(config, "xAxis"),
             y_axis: XyChartAxisDisplayPolicy::from_config(config, "yAxis"),
         }
@@ -147,7 +160,6 @@ pub struct XyChartDiagramModel {
     pub plots: Vec<XyChartPlotModel>,
 }
 
-/// The canonical chart owner plus the requested display policy.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -175,7 +187,6 @@ impl std::ops::DerefMut for XyChartDiagramRenderModel {
 
 #[cfg(feature = "presentation-data")]
 impl XyChartDiagramModel {
-    /// Pairs canonical data with display choices read from the supplied configuration.
     #[must_use]
     pub fn into_render_model(self, config: &MermaidConfig) -> XyChartDiagramRenderModel {
         XyChartDiagramRenderModel {
@@ -192,5 +203,8 @@ fn serialize_xychart_plot_title<S>(
 where
     S: Serializer,
 {
-    serializer.serialize_str(title.as_deref().unwrap_or_default())
+    serializer.serialize_str(match title.as_deref() {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => "",
+    })
 }

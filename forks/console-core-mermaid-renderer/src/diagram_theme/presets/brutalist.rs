@@ -154,7 +154,7 @@ pub(super) fn build_recipe(palette: PresetPalette) -> ThemeDesignV1 {
         entry.ordinal = Some(ThemeOrdinalSelectorWireV1::Cycle {
             cycle: ThemeOrdinalCycleWireV1 {
                 period,
-                offset: period - 1,
+                offset: ::core::primitive::u32::wrapping_sub(period, 1),
             },
         });
         design.rules.push(entry);

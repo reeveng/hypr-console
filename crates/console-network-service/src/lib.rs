@@ -5,22 +5,19 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[doc = "Uses no services."]
 mod machine;
 
-use core::cmp::Ordering;
-
 use console_concurrency::pair::{Pending, Slot};
+use console_core_effect::portable::Effect;
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};
-use console_core_networking::device::{Device, Medium};
-use console_core_networking::interface::{
-  Configuration, Interface, ReceivePollOutcome, SocketPollOutcome, SocketSet,
-};
+use console_core_networking::device::Device;
+use console_core_networking::interface::{Configuration, Interface, SocketSet};
 use console_core_networking::time::Instant;
-use console_core_networking::wire::HardwareAddress;
 use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
 
-use machine::{Batch, Effect, NetworkMachine, ReceiveWork, Reply, State};
+use machine::{NetworkMachine, Reply, State};
 
 #[doc = "The host checks all wake sources before returning `Ready` for an immediate continuation. It may park for `Until` until a source signals, the deadline arrives, or shutdown is requested."]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +39,7 @@ pub enum ApplicationWork {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Fault<HostFault> {
+pub enum ServiceError<HostFault> {
   Host(HostFault),
   MediumMismatch,
   ClockMovedBackward,
@@ -76,34 +73,33 @@ impl WakeSignals {
 #[doc = "The effects used by the network service. Implementations of `wait` combine device readiness, application wakeups, the deadline, and shutdown. Drivers signal readiness for new receive frames and newly available transmit buffers."]
 pub trait Host {
   type NetworkDevice: Device;
-  type Fault;
+  type Error;
 
-  fn open_device(&mut self) -> Result<Self::NetworkDevice, Self::Fault>;
+  fn open_device(&mut self) -> Result<Self::NetworkDevice, Self::Error>;
 
-  fn close_device(device: Self::NetworkDevice) -> Result<(), Self::Fault>;
+  fn close_device(device: Self::NetworkDevice) -> Result<(), Self::Error>;
 
   fn wait(
     &mut self,
     device: &mut Self::NetworkDevice,
     signals: &WakeSignals,
     plan: Wait,
-  ) -> Result<Observation, Self::Fault>;
+  ) -> Result<Observation, Self::Error>;
 
   #[doc = "Serve a bounded batch of application requests and publish socket readiness. The service thread owns this call and all socket access."]
   fn process_application_work(
     &mut self,
     interface: &mut Interface,
     sockets: &mut SocketSet<'_>,
-  ) -> Result<ApplicationWork, Self::Fault>;
+  ) -> Result<ApplicationWork, Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn serve<NetworkHost: Host>(
   signals: &WakeSignals,
   configuration: Configuration,
   sockets: SocketSet<'_>,
-) -> impl console_core_effect::portable::Effect<(), Cause<Fault<NetworkHost::Fault>>, NetworkHost>
-{
+) -> impl Effect<(), Cause<ServiceError<NetworkHost::Error>>, NetworkHost> {
   move |host: &mut NetworkHost| serve_network(host, signals, configuration, sockets)
 }
 
@@ -112,19 +108,17 @@ fn serve_network<NetworkHost: Host>(
   signals: &WakeSignals,
   configuration: Configuration,
   sockets: SocketSet<'_>,
-) -> Result<(), Cause<Fault<NetworkHost::Fault>>> {
+) -> Result<(), Cause<ServiceError<NetworkHost::Error>>> {
   let Ok(device_scope) = acquire_release(
-    |opening: &mut NetworkHost| opening.open_device().map_err(Fault::Host),
-    |device, _exit: &Exit<(), Fault<NetworkHost::Fault>>| {
-      NetworkHost::close_device(device).map_err(Fault::Host)
+    |opening: &mut NetworkHost| opening.open_device().map_err(ServiceError::Host),
+    |device, _exit: &Exit<(), ServiceError<NetworkHost::Error>>| {
+      NetworkHost::close_device(device).map_err(ServiceError::Host)
     },
   );
 
   let exit = device_scope.scoped(host, |running, device| {
-    match (configuration.hardware_address, device.capabilities().medium) {
-      (HardwareAddress::Ethernet(_), Medium::Ethernet)
-      | (HardwareAddress::Internet, Medium::Internet) => {
-        let interface = Interface::new(configuration, device, Instant::ZERO);
+    match Interface::new(configuration, Instant::ZERO).run(device) {
+      Ok(interface) => {
         let mut driver = Driver {
           host: running,
           device,
@@ -139,10 +133,7 @@ fn serve_network<NetworkHost: Host>(
           Err(error) => Exit::Failure(Cause::Fail(error)),
         }
       }
-      (HardwareAddress::Ethernet(_), Medium::Internet)
-      | (HardwareAddress::Internet, Medium::Ethernet) => {
-        Exit::Failure(Cause::Fail(Fault::MediumMismatch))
-      }
+      Err(_mismatch) => Exit::Failure(Cause::Fail(ServiceError::MediumMismatch)),
     }
   });
 
@@ -163,87 +154,73 @@ struct Driver<'service, 'storage, NetworkHost: Host> {
 impl<NetworkHost: Host> Driver<'_, '_, NetworkHost> {
   fn run(
     &mut self,
-    transition: SingleTransition<State<NetworkHost::Fault>, Effect>,
-  ) -> Result<(), Fault<NetworkHost::Fault>> {
+    transition: SingleTransition<State<NetworkHost::Error>, machine::Effect>,
+  ) -> Result<(), ServiceError<NetworkHost::Error>> {
     let settled = iterate((self, transition), |(driver, turn)| {
-      Ok(match turn.effect {
-        Some(effect) => {
-          let Ok(reply) = driver.perform(effect);
-          let Ok(next) = NetworkMachine::handle(turn.state, reply);
-          Step::Again((driver, next))
-        }
-        None => Step::Halt(turn.state),
-      })
+      Ok(
+        match NetworkMachine::run_portable_effects(turn, 1, driver, Self::interpret) {
+          Ok(state) => Step::Halt(state),
+          Err(pending) => Step::Again((driver, pending)),
+        },
+      )
     });
 
     match settled {
       Ok(State::Stopped(result)) => result,
-      Ok(State::Waiting { .. } | State::Servicing { .. }) | Err(Endless) => {
-        Err(Fault::UnexpectedCompletion)
-      }
+      Ok(
+        State::Waiting { .. }
+        | State::Receiving(_)
+        | State::Processing { .. }
+        | State::Transmitting { .. }
+        | State::Scheduling { .. },
+      )
+      | Err(Endless) => Err(ServiceError::UnexpectedCompletion),
     }
   }
 
-  fn perform(&mut self, effect: Effect) -> Result<Reply<NetworkHost::Fault>, Never> {
-    Ok(match effect {
-      Effect::Wait(plan) => match self.host.wait(self.device, self.signals, plan) {
-        Ok(observation) => {
-          let Ok(sources) = self.signals.pending.take();
-          Reply::Observed(observation, sources)
+  #[must_use = "this effect does nothing until it is run"]
+  fn interpret(effect: machine::Effect) -> impl Effect<Reply<NetworkHost::Error>, Never, Self> {
+    move |driver: &mut Self| {
+      Ok(match effect {
+        machine::Effect::Wait(plan) => {
+          match driver.host.wait(driver.device, driver.signals, plan) {
+            Ok(observation) => {
+              let Ok(sources) = driver.signals.pending.take();
+              Reply::Observed(observation, sources)
+            }
+            Err(error) => Reply::Failed(error),
+          }
         }
-        Err(error) => Reply::Failed(error),
-      },
-      Effect::ServiceNetwork {
-        observed_at,
-        receive,
-      } => match self.service_network(observed_at, receive) {
-        Ok(batch) => Reply::Serviced(batch),
-        Err(error) => Reply::Failed(error),
-      },
-    })
-  }
+        machine::Effect::Receive(now) => {
+          let Ok(outcome) = driver
+            .interface
+            .poll_receive(now, &mut driver.sockets)
+            .run(driver.device);
+          Reply::Received(outcome)
+        }
+        machine::Effect::ProcessApplication(now) => {
+          let Ok(()) = driver.interface.poll_maintenance(now);
 
-  fn service_network(
-    &mut self,
-    observed_at: Instant,
-    receive: ReceiveWork,
-  ) -> Result<Batch, NetworkHost::Fault> {
-    let next_receive = match receive {
-      ReceiveWork::WaitForDevice => ReceiveWork::WaitForDevice,
-      ReceiveWork::Drain => {
-        match self
-          .interface
-          .poll_receive(observed_at, self.device, &mut self.sockets)
-        {
-          ReceivePollOutcome::None => ReceiveWork::WaitForDevice,
-          ReceivePollOutcome::PacketProcessed | ReceivePollOutcome::SocketStateChanged => {
-            ReceiveWork::Drain
+          match driver
+            .host
+            .process_application_work(&mut driver.interface, &mut driver.sockets)
+          {
+            Ok(work) => Reply::Processed(work),
+            Err(error) => Reply::Failed(error),
           }
         }
-      }
-    };
-    let application = self
-      .host
-      .process_application_work(&mut self.interface, &mut self.sockets)?;
-    let transmitted = self
-      .interface
-      .poll_transmit(observed_at, self.device, &mut self.sockets);
-    let wait = match (&next_receive, application) {
-      (ReceiveWork::Drain, _) | (_, ApplicationWork::MorePending) => Wait::Continue,
-      (ReceiveWork::WaitForDevice, ApplicationWork::Drained) => {
-        let deadline = self.interface.poll_at(observed_at, &self.sockets);
-        let waiting = match transmitted {
-          SocketPollOutcome::TransmitBufferUnavailable => {
-            deadline.filter(|when| when.cmp(&observed_at) == Ordering::Greater)
-          }
-          SocketPollOutcome::None | SocketPollOutcome::SocketStateChanged => deadline,
-        };
-        Wait::Until(waiting)
-      }
-    };
-    Ok(Batch {
-      wait,
-      receive: next_receive,
-    })
+        machine::Effect::Transmit(now) => {
+          let Ok(outcome) = driver
+            .interface
+            .poll_transmit(now, &mut driver.sockets)
+            .run(driver.device);
+          Reply::Transmitted(outcome)
+        }
+        machine::Effect::PollDeadline(now) => {
+          let Ok(deadline) = driver.interface.poll_at(now, &driver.sockets);
+          Reply::Deadline(deadline)
+        }
+      })
+    }
   }
 }

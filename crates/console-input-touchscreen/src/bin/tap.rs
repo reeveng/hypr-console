@@ -178,7 +178,7 @@ fn asked(said: &[String]) -> Result<(Sweeping, Vec<Point<u32>>), ValidationError
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<Dependency: Clock>(
   sweeping: Sweeping,
   places: &[Point<u32>],

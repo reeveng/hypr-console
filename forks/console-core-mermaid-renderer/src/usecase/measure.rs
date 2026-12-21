@@ -21,7 +21,7 @@ impl UsecasePreparedHtmlLabel {
         let bytes = xhtml
             .capacity()
             .saturating_add(std::mem::size_of::<Self>())
-            .saturating_add(2 * std::mem::size_of::<usize>());
+            .saturating_add(std::mem::size_of::<usize>().wrapping_mul(2));
         let retained_text = work.reserve_prepared_text_retained_bytes(bytes)?;
         Ok(Arc::new(Self {
             xhtml,

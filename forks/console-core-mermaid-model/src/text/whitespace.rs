@@ -1,8 +1,3 @@
-/// Returns whether a character belongs to JavaScript's ECMAScript whitespace set.
-///
-/// Mermaid's Jison lexers use `\s`, whose behavior differs from Rust's `char::is_whitespace`
-/// for U+FEFF and a few control characters. Keep this predicate source-compatible with the
-/// JavaScript lexer while advancing UTF-8 cursors by complete characters.
 #[must_use]
 pub fn is_ecmascript_whitespace(ch: char) -> bool {
     matches!(

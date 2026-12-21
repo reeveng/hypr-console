@@ -577,7 +577,10 @@ impl StandardFontBlob {
       Self::Otf(blob, _) => {
         let Ok(glyph_metrics) = blob.glyph_metrics();
 
-        glyph_metrics.advance_width(glyph)
+        {
+          let Ok(explicit_value) = glyph_metrics.advance_width(glyph);
+          explicit_value
+        }
       }
     })
   }

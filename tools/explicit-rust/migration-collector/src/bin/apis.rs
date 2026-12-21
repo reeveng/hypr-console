@@ -105,12 +105,32 @@ struct Function {
     package: String,
     role: Option<Value>,
 }
+fn caller_source(caller: &Path) -> PathBuf {
+    // Shared generated files are included by the corresponding package.
+    // Resolve imports against its manifest, including when it uses aliases.
+    for directory in caller.ancestors() {
+        let Some(generated) = directory.parent() else { continue };
+        if !generated.ends_with("generated") {
+            continue;
+        }
+        let (Some(root), Some(package)) = (generated.parent(), directory.file_name()) else {
+            continue;
+        };
+        let owner = root.join("crates").join(package);
+        if owner.join("Cargo.toml").is_file() {
+            return owner.join("src/lib.rs");
+        }
+    }
+    caller.to_path_buf()
+}
+
 fn enum_path(
     function: &Function,
     caller: &Path,
     packages: &BTreeMap<String, PathBuf>,
     config: &Value,
 ) -> Outcome<String> {
+    let caller = caller_source(caller);
     let prefix = if caller.starts_with(&packages[&function.package]) {
         "crate".into()
     } else {
@@ -120,8 +140,10 @@ fn enum_path(
         }
         let manifest: toml::Value =
             toml::from_str(&fs::read_to_string(directory.join("Cargo.toml"))?)?;
-        let caller_name = manifest["package"]["name"]
-            .as_str()
+        let caller_name = manifest
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
             .ok_or("caller missing package name")?;
         if let Some(alias) = config["aliases"][caller_name][&function.package].as_str() {
             alias.to_owned()
@@ -888,6 +910,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolves_a_generated_call_in_the_package_that_includes_it() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
+        let package = root.join("crates/console-core-text-shaping/src/lib.rs");
+        assert_eq!(
+            caller_source(&root.join("generated/console-core-text-shaping/tag_table.rs")),
+            package
+        );
+        assert_eq!(caller_source(&package), package);
+    }
+
     #[test]
     fn opposite_predicates_share_a_named_domain() {
         let on = json!({"name":"CurveLocation","yes":"OnCurve","no":"OffCurve"});

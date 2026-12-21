@@ -55,7 +55,7 @@ impl Paths {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn interval<Dependency: FileSystem>(&self) -> impl Effect<u64, Failure, Dependency> {
     move |files: &mut Dependency| match filesystem::read_text(self.state.join("interval-seconds"))
       .run(files)
@@ -87,14 +87,14 @@ trait PrivateDirectories {
   fn create_private(&mut self, path: &Path) -> io::Result<()>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn private_directory<Dependency: PrivateDirectories>(
   path: &Path,
 ) -> impl Effect<(), io::Error, Dependency> {
   move |directories: &mut Dependency| directories.create_private(path)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn now<'clock, Dependency: WallClock + ?Sized>()
 -> impl Effect<u64, console_core_never::Never, &'clock Dependency> {
   |clock: &mut &'clock Dependency| {
@@ -159,7 +159,13 @@ fn run(arguments: &[String]) -> Result<()> {
     }
     ["browser-setup", name] => browser::setup(&paths, name),
     ["install"] => setup::install(&paths),
-    ["native-messaging", ..] => browser::host(&paths),
+    ["native-messaging", ..] => console_operating_system_linux::Effect::run(
+      browser::host(&paths),
+      &mut (
+        std::io::stdin(),
+        console_operating_system_linux::unix_datagram::LocalDatagrams,
+      ),
+    ),
     _ => Err(Box::from(format!("unknown arguments\n\n{USAGE}"))),
   }
 }

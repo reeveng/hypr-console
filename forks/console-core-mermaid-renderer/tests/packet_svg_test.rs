@@ -759,7 +759,6 @@ fn packet_theme_variable_styles_preserve_root_layout_configuration() {
         assert_eq!(layout.row_height, 40.0, "{owner}");
         let document = roxmltree::Document::parse(&svg).expect("valid configured Packet SVG");
         let css = packet_stylesheet(&document);
-        // Init directives retain Mermaid's key allowlist; site config can supply every role.
         let (byte_size, start, end, block) = if owner == "source" {
             (
                 "10px",
@@ -902,8 +901,6 @@ fn packet_dark_presets_pair_each_text_role_with_its_terminal_background() {
             .parse_metadata_sync(packet_source())
             .expect("parse dark Packet preset metadata");
         let parse_evidence = metadata.effective_config.theme_compatibility().clone();
-        // Retained dark presets expose Mermaid's compatibility theme name. Their typed palette
-        // owns the derived colors, so they intentionally do not claim Mermaid darkMode paths.
         assert_eq!(parse_evidence.mermaid_residual_count(), 1);
         assert!(parse_evidence.mermaid_theme_field_survives());
         assert!(!parse_evidence.mermaid_dark_mode_field_survives());
@@ -1169,7 +1166,6 @@ fn packet_zero_sized_field_labels_do_not_certify_text_fill_or_font_stack() {
                 ))),
         )
         .unwrap();
-    // Source presentation accepts CSS values; declaration priority is a host capability.
     for (owner, size, expected_css) in [
         ("site", serde_json::json!(0), "0"),
         ("source", serde_json::json!(0), "0"),

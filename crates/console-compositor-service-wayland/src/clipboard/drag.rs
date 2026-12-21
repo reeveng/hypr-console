@@ -61,7 +61,7 @@ pub(super) struct Dropped {
 
 enum DroppedAction {
   Negotiated,
-  Asking {
+  Query {
     offered: Actions,
     choice: Option<FinalAction>,
   },
@@ -245,6 +245,10 @@ impl Clipboard {
   pub fn cancel_transfers(&mut self) -> Result<(), Never> {
     let Ok(()) = self.cancel_drag();
 
+    #[allow(
+      clippy::iter_over_hash_type,
+      reason = "cancelling one pending drop does not observe or modify any other transfer"
+    )]
     for (_, transfer) in self.drops.drain() {
       let Ok(()) = transfer.cancel();
     }
@@ -728,7 +732,7 @@ impl DragOffer {
   ) -> Result<Option<Dropped>, Never> {
     let action = match self.action {
       Some(Action::Copy | Action::Move) => DroppedAction::Negotiated,
-      Some(Action::Ask) => DroppedAction::Asking {
+      Some(Action::Ask) => DroppedAction::Query {
         offered,
         choice: None,
       },
@@ -774,7 +778,7 @@ impl Dropped {
   ) -> Result<(), Never> {
     match self.action {
       DroppedAction::Negotiated => Ok(()),
-      DroppedAction::Asking { .. } => {
+      DroppedAction::Query { .. } => {
         accept_format(&self.source, &mut self.accepted, format, sources)
       }
     }
@@ -782,7 +786,7 @@ impl Dropped {
 
   fn resolve_ask(&mut self, preferred: Option<Action>) -> Result<(), Never> {
     let (offered, choice) = match &mut self.action {
-      DroppedAction::Asking { offered, choice } => (offered, choice),
+      DroppedAction::Query { offered, choice } => (offered, choice),
       DroppedAction::Negotiated => return Ok(()),
     };
     let supported = preferred.and_then(|action| {
@@ -808,12 +812,12 @@ impl Dropped {
       (Some(_), DroppedAction::Negotiated) => Some(Completion::Negotiated),
       (
         Some(_),
-        DroppedAction::Asking {
+        DroppedAction::Query {
           choice: Some(action),
           ..
         },
       ) => Some(Completion::Ask(*action)),
-      (None, _) | (Some(_), DroppedAction::Asking { choice: None, .. }) => None,
+      (None, _) | (Some(_), DroppedAction::Query { choice: None, .. }) => None,
     })
   }
 

@@ -12,10 +12,6 @@ use crate::family::{
     FamilyThemeEvidence, FamilyThemeOutcomes, FamilyThemeResidualReason, InheritedFontStackPlan,
 };
 
-/// Resolves C4's inherited base typography for the diagram title and root stylesheet.
-///
-/// C4 shape, boundary, and relationship text keep their independent `c4.*Font*` owners. This
-/// plan intentionally proves only the inherited title surface and makes no layout claim.
 #[derive(Debug)]
 pub(crate) struct C4TypographyThemePlan {
     common_css: crate::svg::PreparedCommonCss,
@@ -54,7 +50,6 @@ struct C4TypographyTerminalSeal {
     has_visible_title: bool,
 }
 
-/// Writer-owned proof for C4's inherited stylesheet and optional diagram title.
 #[derive(Debug)]
 pub(crate) struct C4TypographyThemeReceipt<'a> {
     expected_font_family_css: &'a str,

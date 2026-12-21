@@ -16,6 +16,8 @@
 //! kept in a file, and which profile the pad had before it went up in another
 //! file, and both were written by whichever program happened to be running.
 //! The compositor is not a second opinion about what is on its own screen.
+//! The control center can intercept a swipe only within the outer margin
+//! of the top bar.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -78,7 +80,7 @@ impl From<console_compositor::HyprctlError> for Error {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn screens<CompositorConnection: Connection>()
 -> impl Effect<Vec<console_compositor::Layer>, Error, CompositorConnection> {
   |connection: &mut CompositorConnection| {
@@ -103,7 +105,7 @@ impl From<bool> for Up {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn is_open<CompositorConnection: Connection>(
   namespace: &str,
 ) -> impl Effect<Up, Error, CompositorConnection> {
@@ -180,6 +182,8 @@ pub const INPUT_BINDING_PROMPT: &str = "console-input-binding-prompt";
 
 pub const CONTROL_CENTER: &str = "console-control-center";
 
+pub const CONTROL_CENTER_EDGE: u32 = 2;
+
 pub const CONTROL_CENTER_PANEL: &str = "control-center-panel";
 
 pub const OVERVIEW: &str = "console-overview";
@@ -245,7 +249,7 @@ pub fn focused(window: Option<&console_compositor::Window>) -> Result<Focused, N
   Ok(Focused::from(ours))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn in_front<CompositorConnection: Connection>()
 -> impl Effect<Focused, Error, CompositorConnection> {
   |connection: &mut CompositorConnection| {
@@ -283,7 +287,7 @@ pub fn worth_asking_after(line: &str) -> Result<Worth, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn events<CompositorConnection: Connection>()
 -> impl Effect<PathBuf, Error, CompositorConnection> {
   use console_compositor::socket::{Socket, Unplaced, socket};
@@ -298,7 +302,7 @@ pub fn events<CompositorConnection: Connection>()
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn note<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
   |places: &mut Places| {
     let runtime = application_runtime().run(places)?;
@@ -307,7 +311,7 @@ pub fn note<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn application_runtime<Places: Locations>() -> impl Effect<PathBuf, Error, Places> {
   |places: &mut Places| {
     let Ok(configured) = console_core_places::application_runtime().run(places);
@@ -316,7 +320,7 @@ fn application_runtime<Places: Locations>() -> impl Effect<PathBuf, Error, Place
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write_tab<Places: Locations, Files: FileSystem + Writer>(
   title: &str,
 ) -> impl Effect<(), Error, (Places, Files)> {
@@ -338,7 +342,7 @@ pub fn write_tab<Places: Locations, Files: FileSystem + Writer>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forget_if_still<Places: Locations, Files: FileSystem + Reader>(
   said: &str,
 ) -> impl Effect<(), Error, (Places, Files)> {
@@ -353,7 +357,7 @@ pub fn forget_if_still<Places: Locations, Files: FileSystem + Reader>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forget<Places: Locations, Files: FileSystem>() -> impl Effect<(), Error, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
     let at = note().run(places)?;
@@ -372,7 +376,7 @@ fn remove_tab(at: PathBuf, files: &mut impl FileSystem) -> Result<(), Error> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn tab<Places: Locations, Files: Reader>()
 -> impl Effect<Option<String>, Error, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
@@ -395,7 +399,7 @@ fn read_tab(at: &Path, files: &mut impl Reader) -> Result<Option<String>, Error>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tab<'a>(pub &'a str);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open_on<'a, CompositorConnection: Connection, Files: Reader>(
   namespace: &'a str,
   wanted: Tab<'a>,
@@ -502,9 +506,13 @@ mod tests {
 
   impl Locations for TestPlaces {
     fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
-      assert_eq!(name, console_compositor::session::SIGNATURE);
-
-      Ok(Some(OsString::from("session")))
+      match name {
+        console_compositor::native::CONTROL_ENV => Ok(None),
+        _ => {
+          assert_eq!(name, console_compositor::session::SIGNATURE);
+          Ok(Some(OsString::from("session")))
+        }
+      }
     }
 
     fn variable_text(&mut self, name: &str) -> Result<Option<String>, Never> {

@@ -476,8 +476,8 @@ impl Intersect for PairPosFormat2<'_> {
     Ok(
       coverage.intersects(glyph_set) && {
         let class_def2 = self.class_def2()?;
-        let checked_value = class_def2.intersects(glyph_set)?;
-        checked_value
+
+        class_def2.intersects(glyph_set)?
       },
     )
   }
@@ -513,13 +513,7 @@ impl Intersect for MarkBasePosFormat1<'_> {
 
     let mark_coverage = self.mark_coverage()?;
 
-    Ok(
-      mark_coverage.intersects(glyph_set) && {
-        let base_coverage = self.base_coverage()?;
-        base_coverage
-      }
-      .intersects(glyph_set),
-    )
+    Ok(mark_coverage.intersects(glyph_set) && { self.base_coverage()? }.intersects(glyph_set))
   }
 }
 
@@ -535,13 +529,7 @@ impl Intersect for MarkLigPosFormat1<'_> {
 
     let mark_coverage = self.mark_coverage()?;
 
-    Ok(
-      mark_coverage.intersects(glyph_set) && {
-        let ligature_coverage = self.ligature_coverage()?;
-        ligature_coverage
-      }
-      .intersects(glyph_set),
-    )
+    Ok(mark_coverage.intersects(glyph_set) && { self.ligature_coverage()? }.intersects(glyph_set))
   }
 }
 
@@ -557,12 +545,6 @@ impl Intersect for MarkMarkPosFormat1<'_> {
 
     let mark1_coverage = self.mark1_coverage()?;
 
-    Ok(
-      mark1_coverage.intersects(glyph_set) && {
-        let secondary_mark_coverage = self.mark2_coverage()?;
-        secondary_mark_coverage
-      }
-      .intersects(glyph_set),
-    )
+    Ok(mark1_coverage.intersects(glyph_set) && { self.mark2_coverage()? }.intersects(glyph_set))
   }
 }

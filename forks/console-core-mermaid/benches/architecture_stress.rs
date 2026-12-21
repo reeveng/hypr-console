@@ -35,8 +35,6 @@ fn bench_architecture_stress(c: &mut Criterion) {
     let mut group = c.benchmark_group("render_stress");
     group.sample_size(50);
 
-    // Architecture render is very fast (µs-scale) on medium fixtures, so we batch to get stable
-    // signals from per-render fixed-cost changes.
     group.bench_function("architecture_many_services_one_group_x200", move |b| {
         b.iter_batched(
             || {

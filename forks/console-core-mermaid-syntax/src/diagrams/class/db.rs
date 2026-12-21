@@ -88,8 +88,8 @@ impl ClassMember {
         }
 
         let name = &rest[..paren_open];
-        let params = rest[paren_open + 1..paren_close].trim();
-        let after_paren = &rest[paren_close + 1..];
+        let params = rest[::core::primitive::usize::wrapping_add(paren_open, 1)..paren_close].trim();
+        let after_paren = &rest[::core::primitive::usize::wrapping_add(paren_close, 1)..];
 
         let (classifier, return_type) = if let Some(first) = after_paren.chars().next() {
             if first == '$' || first == '*' {
@@ -154,7 +154,7 @@ impl ClassMember {
 
             if last == '$' || last == '*' {
                 self.classifier = last.to_string();
-                end = input_2.len() - last.len_utf8();
+                end = input_2.len().wrapping_sub(last.len_utf8());
             }
 
             self.id = input_2[start..end].to_string();
@@ -961,7 +961,7 @@ impl<'a> ClassDb<'a> {
                 .checked_sub(1)
                 .and_then(|i| ancestor_ids.get(i))
                 .cloned();
-            let is_leaf = idx == ancestor_ids.len() - 1;
+            let is_leaf = idx == ancestor_ids.len().wrapping_sub(1);
             let node_label = if is_leaf {
                 label
                     .as_deref()

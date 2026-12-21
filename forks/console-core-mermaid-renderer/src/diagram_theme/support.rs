@@ -11,9 +11,6 @@ use super::support_manifest::{self, SupportClaimKind};
 
 const THEME_SUPPORT_CLAIM_REVISION: u32 = super::support_manifest::SUPPORT_CLAIM_MANIFEST_REVISION;
 
-/// Describes static support for a query subject.
-///
-/// A support claim is not proof of document execution or portable output.
 #[must_use]
 pub fn describe_theme_support(query: &ThemeSupportQueryV1) -> ThemeCapabilityDescriptorV1 {
     if query.schema_version() != THEME_SUPPORT_SCHEMA_VERSION_V1 {

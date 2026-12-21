@@ -21,7 +21,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| PathBuf::from("target/merman-render-many"));
     std::fs::create_dir_all(&output_dir)?;
 
-    // Reuse one configured renderer when many independent files share the same policy.
     let renderer = Renderer::new().with_parse_options(merman::ParseOptions::strict());
 
     let request = SvgRequest {

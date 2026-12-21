@@ -43,7 +43,6 @@ struct NodeExpectation {
     stroke: Option<DirectPaintExpectation>,
 }
 
-/// Token issued only after the writer has successfully emitted one divider terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RequirementDividerEmission {
     node_index: usize,
@@ -66,7 +65,6 @@ impl RequirementDividerEmission {
     }
 }
 
-/// Requirement box paint resolved once for semantic nodes and shared by SVG emission and evidence.
 #[derive(Debug)]
 pub(crate) struct RequirementPaintThemePlan {
     node_visuals: BTreeMap<String, node_visual::RequirementNodeVisual>,
@@ -246,7 +244,7 @@ impl RequirementPaintThemePlan {
             let style = theme_2.style_with_work_meter(
                 ThemeTarget::Requirement,
                 ThemeVariant::Default,
-                Some(node_index + 1),
+                Some(node_index.wrapping_add(1)),
                 work_meter,
             )?;
 
@@ -489,7 +487,12 @@ impl RequirementPaintThemePlan {
         source_owns_fill: bool,
     ) -> Option<(usize, &str)> {
         (!source_owns_fill)
-            .then(|| self.expectations.as_ref()?.get(node_index)?.fill.as_ref())
+            .then(|| {
+                let expectations = self.expectations.as_ref()?;
+                let expectation = expectations.get(node_index)?;
+
+                expectation.fill.as_ref()
+            })
             .flatten()
             .map(|expected| (expected.rule_index(), expected.css()))
     }
@@ -501,7 +504,12 @@ impl RequirementPaintThemePlan {
         source_owns_stroke: bool,
     ) -> Option<(usize, &str)> {
         (!source_owns_stroke)
-            .then(|| self.expectations.as_ref()?.get(node_index)?.stroke.as_ref())
+            .then(|| {
+                let expectations = self.expectations.as_ref()?;
+                let expectation = expectations.get(node_index)?;
+
+                expectation.stroke.as_ref()
+            })
             .flatten()
             .map(|expected| (expected.rule_index(), expected.css()))
     }
@@ -785,7 +793,6 @@ struct RequirementPaintRuleObservation {
     capabilities: BTreeMap<ResolvedStyleProperty, ThemeCapability>,
 }
 
-/// Writer-owned proof that every semantic Requirement node reached its canonical paint paths.
 #[derive(Debug, Clone)]
 pub(crate) struct RequirementPaintThemeReceipt {
     expectations: Arc<[NodeExpectation]>,

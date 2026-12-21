@@ -2,6 +2,7 @@
 
 mod comparison;
 mod interaction;
+mod overlays;
 mod stateful_feedback;
 
 use super::{Client, Events, Failure, Result, Server, Window, desktop_shell};
@@ -33,10 +34,20 @@ enum Display {
   )
 )]
 fn benchmark_server(directory: PathBuf, host: Option<&Path>) -> Result<Server> {
+  super::write_configuration(
+    &directory.join("console/compositor.json"),
+    &serde_json::json!({"version": 1, "tiling": super::BORDERLESS_TILES}),
+  )?;
+
   match std::env::var("BENCH_COMPOSITOR_BINARY") {
-    Ok(program) => {
-      Server::launch_protocols(&program, directory, host, None, None, super::Compatibility::Wayland)
-    }
+    Ok(program) => Server::launch_protocols(
+      &program,
+      directory,
+      host,
+      None,
+      None,
+      super::Compatibility::Wayland,
+    ),
     Err(std::env::VarError::NotPresent) => Server::launch_at(directory, host, None),
     Err(fault) => Err(Failure::from(fault)),
   }
@@ -54,7 +65,8 @@ impl Display {
     Ok(match std::env::var_os("BENCH_WAYLAND_SOCKET") {
       Some(path) => Self::External(PathBuf::from(path)),
       None => {
-        let directory = super::LocalTemporaryDirectories::run(super::private("compositor-protocol"))?;
+        let directory =
+          super::LocalTemporaryDirectories::run(super::private("compositor-protocol"))?;
         let server = benchmark_server(directory, None)?;
         Self::Private(server)
       }
@@ -130,10 +142,7 @@ fn compare_wayland_compositors() -> Result<()> {
   let Ok(path) = display.path();
   let mut client = Client::connect_to(path, 3)?;
   let pid = match std::env::var("BENCH_COMPOSITOR_PID") {
-    Ok(value) => {
-      let parsed = value.parse::<u32>()?;
-      parsed
-    }
+    Ok(value) => value.parse::<u32>()?,
     Err(std::env::VarError::NotPresent) => {
       let peer = rustix::net::sockopt::socket_peercred(&client._connection)?;
       peer.pid.as_raw_nonzero().get().unsigned_abs()
@@ -419,7 +428,7 @@ fn benchmark_nested_input() -> Result<()> {
   let directory = super::LocalTemporaryDirectories::run(super::private("input-benchmark"))?;
   let socket = directory.join("host");
   let host = super::host::Host::start(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut input = NestedInput::open(&host, &server)?;
   input.report()?;
   let mut criterion = criterion::Criterion::default()
@@ -569,7 +578,7 @@ impl<'host> NestedInput<'host> {
 #[test]
 #[ignore = "opt-in workspace switch benchmark"]
 fn benchmark_workspace_switch() -> Result<()> {
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let mut client = Client::connect(&server)?;
   let first = client.window("first-workspace")?;
   let dark = [0x22, 0x22, 0x22, 0xff];
@@ -638,7 +647,7 @@ fn benchmark_surface_dismissal() -> Result<()> {
   use console_wayland::surface::{
     Anchor, Keyboard, Margin, Room, Surface, Under, Wanted, Window,
   };
-  let mut server = Server::start()?;
+  let mut server = Server::borderless(None)?;
   let (mut surface, connection) = server.drawing()?;
   let window = Window {
     app_id: "dismissal-benchmark".to_string(),

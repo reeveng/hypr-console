@@ -435,8 +435,8 @@ pub fn read_application_block<B: ReadBytes>(
   Ok(ApplicationData { ident, data })
 }
 
-pub use console_core_audio_metadata::playback::flac::read_comment_block;
-pub use console_core_audio_metadata::playback::flac::read_picture_block;
+pub use console_core_audio_decoding_metadata::playback::flac::read_comment_block;
+pub use console_core_audio_decoding_metadata::playback::flac::read_picture_block;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetadataBlockBoundary {

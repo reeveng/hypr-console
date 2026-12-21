@@ -73,14 +73,10 @@ impl Scene {
     let submitted = match (unchanged, paint, self.submitted) {
       (Equality::Equal, Paint::Current, Visible::Yes) => Visible::Yes,
       (Equality::Equal, Paint::Current, Visible::NotYet) => {
-        let visible = surface.perform(Surface::draw_retained(|_, _| Ok(())))?;
-
-        visible
+        surface.perform(Surface::draw_retained(|_, _| Ok(())))?
       }
       (Equality::Unequal, _, _) | (Equality::Equal, Paint::Pending, _) => {
-        let visible = self.repaint(surface, desktop, configuration, unchanged)?;
-
-        visible
+        self.repaint(surface, desktop, configuration, unchanged)?
       }
     };
     self.submitted = submitted;

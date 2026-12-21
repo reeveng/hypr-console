@@ -176,7 +176,7 @@ fn decide(
   };
 
   let Ok(turn) = match heard {
-    MusicEvent::Typed(word) => match state.typed.cmp(&*word) {
+    MusicEvent::Typed(word) => match state.typed.cmp(word) {
       Ordering::Equal => Transition::without_effects(state.clone()),
       Ordering::Less | Ordering::Greater => Transition::new(
         Standing {

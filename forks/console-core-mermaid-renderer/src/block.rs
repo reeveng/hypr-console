@@ -58,7 +58,6 @@ fn decode_block_label_html(raw: &str) -> String {
     raw.replace("&nbsp;", "\u{00A0}")
 }
 
-/// Operation-owned HTML terminals shared by Block measurement and SVG emission.
 #[derive(Debug, Default)]
 pub(crate) struct BlockPreparedLabels {
     nodes: HashMap<String, BlockPreparedHtmlLabel>,
@@ -106,12 +105,13 @@ impl BlockPreparedLabels {
         }
 
         for edge in &model.edges {
-            prepared.edges.push(BlockPreparedHtmlLabel::prepare(
+            let prepare = BlockPreparedHtmlLabel::prepare(
                 &edge.label,
                 0,
                 &config_2,
                 work_meter,
-            )?);
+            )?;
+            prepared.edges.push(prepare);
         }
 
         Ok(prepared)
@@ -1073,10 +1073,10 @@ fn layout_blocks(root: usize, records: &mut [SizedBlock], padding: f64) -> Resul
             let mut columns_filled = child.width_in_columns.max(1);
 
             if columns > 0 {
-                columns_filled = columns_filled.min((columns - height_column_pos % columns).max(1));
+                columns_filled = columns_filled.min(::core::primitive::i64::wrapping_sub(columns, height_column_pos % columns).max(1));
             }
 
-            height_column_pos += columns_filled;
+            match (columns_filled, &mut height_column_pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         let mut row_offsets = BTreeMap::<i64, f64>::new();
@@ -1117,10 +1117,10 @@ fn layout_blocks(root: usize, records: &mut [SizedBlock], padding: f64) -> Resul
             let mut columns_filled = child.width_in_columns.max(1);
 
             if columns > 0 {
-                columns_filled = columns_filled.min((columns - column_pos % columns).max(1));
+                columns_filled = columns_filled.min(::core::primitive::i64::wrapping_sub(columns, column_pos % columns).max(1));
             }
 
-            column_pos += columns_filled;
+            match (columns_filled, &mut column_pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         stack.extend(children.into_iter().rev());

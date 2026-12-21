@@ -484,8 +484,6 @@ fn flowchart_layout_produces_positions_and_routes() {
         }
     }
 
-    // Mermaid's modern flowchart layout represents edge labels as label nodes. Ensure we emit
-    // stable label placeholders for labeled edges.
     let labeled = layout.edges.iter().filter(|e| e.label.is_some()).count();
     assert!(labeled >= 2, "expected at least two labeled edges");
 }
@@ -569,11 +567,8 @@ fn flowchart_layout_includes_clusters_with_title_placeholders() {
         assert!(c.title_label.width.is_finite() && c.title_label.width >= 0.0);
         assert!(c.title_label.height.is_finite() && c.title_label.height >= 0.0);
 
-        // Title placeholder should be horizontally centered relative to the cluster.
         assert!((c.title_label.x - c.x).abs() < 1e-6);
-        // Title placeholder should be at or above the cluster center (towards the top).
         assert!(c.title_label.y <= c.y + 1e-6);
-        // Cluster width should be large enough to fit the title placeholder.
         assert!(c.width + 1e-6 >= c.title_label.width);
     }
 
@@ -583,8 +578,6 @@ fn flowchart_layout_includes_clusters_with_title_placeholders() {
         .map(|c| (c.id.as_str(), c))
         .collect::<std::collections::HashMap<_, _>>();
 
-    // Default `inheritDir` is false; when a subgraph does not specify `dir`, Mermaid toggles
-    // the layout direction for isolated clusters (TB -> LR).
     assert_eq!(clusters_by_id["A"].effective_dir, "LR");
     assert_eq!(clusters_by_id["id1"].effective_dir, "LR");
     assert_eq!(clusters_by_id["subGraph2"].effective_dir, "RL");
@@ -608,8 +601,6 @@ fn flowchart_layout_includes_clusters_with_title_placeholders() {
         .map(|n| (n.id.as_str(), n))
         .collect::<std::collections::HashMap<_, _>>();
 
-    // Verify that cluster `dir` (or toggled direction) affects internal node layout when the
-    // cluster has no external connections.
     {
         let a = nodes_by_id.get("a").expect("node a");
         let b = nodes_by_id.get("b").expect("node b");
@@ -665,8 +656,6 @@ fn flowchart_layout_includes_clusters_with_title_placeholders() {
         }
     }
 
-    // Root-level isolated subgraphs are rendered recursively by Mermaid and should not overlap
-    // after applying subgraph `dir`/toggle behavior and cluster padding/title extents.
     let semantic_edges = &model.edges;
 
     let mut members_by_id: std::collections::HashMap<String, Vec<String>> =
@@ -763,8 +752,6 @@ fn flowchart_cluster_exposes_mermaid_diff_and_offset_y() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Base cluster width should come from the layout result (cluster bounds), not from any
-    // title-driven widening. Measure it from an otherwise-identical graph with a short title.
     let short_text = "flowchart TB\nsubgraph A[\"`x`\"]\n  a\nend\n";
     let long_text = "flowchart TB\nsubgraph A[\"`This is a very very very very very very very long title that should wrap`\"]\n  a\nend\n";
 
@@ -801,11 +788,9 @@ fn flowchart_cluster_exposes_mermaid_diff_and_offset_y() {
         .find(|c| c.id == "A")
         .expect("cluster A");
 
-    // Mermaid FlowDB encodes subgraph nodes with `padding: 8`.
     let cluster_padding = cluster.padding;
     assert!((cluster_padding - 8.0).abs() < 1e-6);
 
-    // `node.diff` is computed from the (layout) cluster node width and the measured title bbox.
     let title_w = cluster.title_label.width.max(1.0);
 
     let expected_diff = if base_width <= title_w {
@@ -865,9 +850,6 @@ fn flowchart_recursive_cluster_title_bbox_feeds_parent_layout() {
     let c2 = cluster("c2");
     let c1a = node("c1a");
 
-    // Mermaid measures the rendered child `<g class="root">` with the title-widened cluster rect
-    // before laying out the parent graph. If we only feed the pre-title compound width back to the
-    // parent, c1 collapses by about 59px and c1a lands too close to c2.
     assert!(
         c2.width >= c2.title_label.width + c2.padding - 1e-6,
         "c2 should expose the rendered title-widened cluster width"
@@ -933,9 +915,6 @@ fn flowchart_edge_label_is_included_in_subgraph_bounds() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Ensure edge labels participate in cluster bounding box calculation. Without including the
-    // label node (used internally for layout), a very wide label in TB direction can extend
-    // beyond the union of the member node rectangles.
     let text = "flowchart TB\nsubgraph A\n  direction TB\n  a -->|this is a very very very very very long label| b\nend\n";
 
     let engine = MermaidEngine::new();
@@ -991,9 +970,6 @@ fn flowchart_subgraph_dir_does_not_override_parent_layout_for_external_cluster()
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // An explicit direction is retained as cluster metadata, but an external edge keeps the
-    // cluster in the parent graph instead of promoting it to a recursive root. The parent graph
-    // therefore controls the layout direction for this non-recursive cluster.
     let text = "flowchart TB\nsubgraph A\n  direction LR\n  a --> b\nend\na --> c\n";
 
     let engine = MermaidEngine::new();
@@ -1185,11 +1161,8 @@ fn flowchart_cross_subgraph_labeled_edge_label_belongs_to_outer_cluster() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Dagre assigns its edge-label node to the lowest common compound parent. ELK's
-    // evenGroupFrames instead retains route points, but does not include edge-label boxes.
     let text = "flowchart TB\nsubgraph Outer\n  subgraph Left\n    a\n  end\n  subgraph Right\n    b\n  end\n  a -->|this is a very very very long cross-subgraph label| b\nend\n";
 
-    // Keep the minimum node width from hiding the measured-label relationship.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(
             serde_json::json!({"layout": "dagre", "flowchart": {"minNodeWidth": 0}}),
@@ -1227,8 +1200,6 @@ fn flowchart_cross_subgraph_labeled_edge_label_belongs_to_outer_cluster() {
         "cross-subgraph edge label should fit in Outer cluster"
     );
 
-    // If the label node were incorrectly assigned to `Left`/`Right`, those cluster bounds would
-    // expand to include the (very wide) label. Instead, only the LCA (`Outer`) should include it.
     assert!(
         left.width < label.width * 0.8,
         "Left cluster should not expand to include cross-subgraph label"
@@ -1244,8 +1215,6 @@ fn flowchart_html_multiline_edge_label_has_multiple_lines() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // The deterministic measurer normalizes `<br/>` into `\\n`, so multiline labels should get larger
-    // height than a single-line label.
     let text = "flowchart TB\nA -->|line1<br/>line2| B\n";
 
     let engine = MermaidEngine::new();
@@ -1284,8 +1253,6 @@ fn flowchart_multigraph_edges_keep_distinct_routes_and_labels() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Mermaid flowcharts are multigraphs; ensure we can lay out multiple edges between the same
-    // endpoints without collapsing their routes/labels.
     let text = "flowchart TB\nA -->|l1| B\nA -->|l2| B\nA --> B\n";
 
     let engine = MermaidEngine::new();
@@ -1329,7 +1296,6 @@ fn flowchart_elk_parallel_edge_labels_stay_bound_to_source_edge_ids() {
             ),
     )
     .expect("read signed upstream fixture");
-    // Keep the label identity regression independent of the release's default alignment.
     let text = text.replace(
         "securityLevel: loose",
         "securityLevel: loose\n  elk:\n    nodePlacementAlignment: NONE",
@@ -1373,9 +1339,6 @@ fn flowchart_elk_parallel_edge_labels_stay_bound_to_source_edge_ids() {
 
     let lower_label = lower.label.as_ref().expect("l1 layout label");
     let upper_label = upper.label.as_ref().expect("l2 layout label");
-    // elkjs 0.9.3 with Mermaid 12 container options, explicit NONE alignment,
-    // 75.84 x 54 nodes and 13.44 x 24 labels: global label top-left y=117.1/72.1.
-    // Merman stores label centers, so add half the measured label height.
     assert!(approx_eq(lower_label.y, 129.1), "lower={lower:?}");
     assert!(approx_eq(upper_label.y, 84.1), "upper={upper:?}");
     assert!(
@@ -1411,8 +1374,6 @@ fn flowchart_isolated_cluster_with_multiple_labeled_edges_contains_all_labels() 
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // When a cluster is isolated, we apply recursive layout (dir/toggle) and should still include
-    // all internal edge labels in the cluster bounds.
     let text = "flowchart TB\nsubgraph A\n  direction TB\n  a -->|label one that is quite wide| b\n  b -->|another wide label for coverage| c\nend\n";
 
     let engine = MermaidEngine::new();
@@ -1459,8 +1420,6 @@ fn flowchart_various_edge_styles_do_not_break_layout() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // The renderer is headless; edge styling should not affect layout stability.
-    // This test mainly ensures we don't crash and we always emit routed points.
     let text = "flowchart TB\nA --> B\nA --- C\nA -.-> D\nA ==> E\n";
 
     let engine = MermaidEngine::new();
@@ -1486,8 +1445,6 @@ fn flowchart_node_shape_dimensions_follow_mermaid_rules() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Verify key flowchart shapes follow pinned Mermaid sizing rules (headless approximation).
-    // This mainly protects us from regressions when refactoring shape sizing.
     let text = r#"flowchart TB
 A[Label]
 B(Label)
@@ -1517,7 +1474,6 @@ Y@{ shape: curved-trapezoid, label: "Label" }
 Z@{ shape: folder, label: "Label" }
 "#;
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "theme": "default",
@@ -1682,35 +1638,29 @@ Z@{ shape: folder, label: "Label" }
         (max_x - min_x).max(0.0)
     }
 
-    // squareRect
     {
         let n = nodes_by_id["A"];
         assert_close(n.width, tw + 4.0 * p, "squareRect width");
         assert_close(n.height, th + 2.0 * p, "squareRect height");
     }
 
-    // roundedRect
     {
         let n = nodes_by_id["B"];
         assert_close(n.width, tw + 2.0 * p, "roundedRect width");
         assert_close(n.height, th + 2.0 * p, "roundedRect height");
     }
 
-    // circle / doublecircle
     {
         let n = nodes_by_id["C"];
         assert_close(n.width, tw.hypot(th) + p, "circle width");
         assert_close(n.height, tw.hypot(th) + p, "circle height");
 
         let n = nodes_by_id["D"];
-        // Mermaid's doublecircle uses the label diagonal for the inner radius and a
-        // 5px classic ring gap around it.
         let doublecircle_diameter = tw.hypot(th) + 2.0 * p + 10.0;
         assert_close(n.width, doublecircle_diameter, "doublecircle width");
         assert_close(n.height, doublecircle_diameter, "doublecircle height");
     }
 
-    // diamond/question
     {
         let n = nodes_by_id["E"];
         let s = (tw + p) + (th + p);
@@ -1718,7 +1668,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, s, "diamond height");
     }
 
-    // hexagon
     {
         let n = nodes_by_id["F"];
         let expected_h = (th + p) as f32 as f64;
@@ -1727,7 +1676,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h, "hexagon height");
     }
 
-    // odd (`rect_left_inv_arrow`)
     {
         let n = nodes_by_id["G"];
         let w = tw + p;
@@ -1736,18 +1684,14 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "odd height");
     }
 
-    // stadium
     {
         let n = nodes_by_id["H"];
         let h = th + p;
         let w = tw + h / 4.0 + p;
-        // The pinned stadium helper keeps the theoretical source dimensions; its
-        // sampled arc points are used for the outline and intersection geometry.
         assert_close(n.width, w, "stadium width");
         assert_close(n.height, h, "stadium height");
     }
 
-    // cylinder
     {
         let n = nodes_by_id["I"];
         let w = tw + p;
@@ -1771,7 +1715,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h, "cylinder height");
     }
 
-    // folder/directory
     {
         let n = nodes_by_id["Z"];
         let content_height = th + 2.0 * p;
@@ -1780,7 +1723,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, content_height + tab_height, "folder height");
     }
 
-    // lined cylinder / disk storage
     {
         let n = nodes_by_id["P"];
         let w = merman_render::text::round_to_1_64_px(tw + 2.0 * p);
@@ -1791,7 +1733,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h, "lined cylinder height");
     }
 
-    // paper tape / flag
     {
         let n = nodes_by_id["Q"];
         let w = merman_render::text::round_to_1_64_px(tw + 2.0 * p);
@@ -1806,7 +1747,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h as f32 as f64, "paper tape height");
     }
 
-    // stacked document
     {
         let n = nodes_by_id["R"];
         let w = merman_render::text::round_to_1_64_px(tw + 2.0 * p);
@@ -1822,7 +1762,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h as f32 as f64, "docs height");
     }
 
-    // bow tie rectangle / stored data
     {
         let n = nodes_by_id["S"];
         let w = tw + 2.0 * p;
@@ -1836,7 +1775,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "bow tie rectangle height");
     }
 
-    // window pane / internal storage
     {
         let n = nodes_by_id["T"];
         let rect_offset = 10.0;
@@ -1854,7 +1792,6 @@ Z@{ shape: folder, label: "Label" }
         );
     }
 
-    // document / wave-edged rectangle
     {
         let n = nodes_by_id["U"];
         let w = merman_render::text::round_to_1_64_px(tw) + 2.0 * p;
@@ -1877,7 +1814,6 @@ Z@{ shape: folder, label: "Label" }
         );
     }
 
-    // delay / half-rounded rectangle
     {
         let n = nodes_by_id["V"];
         let label_w = merman_render::text::round_to_1_64_px(tw);
@@ -1895,7 +1831,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "delay height");
     }
 
-    // lined document
     {
         let n = nodes_by_id["W"];
         let w = merman_render::text::round_to_1_64_px(tw) + 2.0 * p;
@@ -1925,7 +1860,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h as f32 as f64, "lined document height");
     }
 
-    // tagged document
     {
         let n = nodes_by_id["X"];
         let w = merman_render::text::round_to_1_64_px(tw) + 2.0 * p;
@@ -1967,7 +1901,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, expected_h as f32 as f64, "tagged document height");
     }
 
-    // curved trapezoid / display
     {
         let n = nodes_by_id["Y"];
         let label_w = merman_render::text::round_to_1_64_px(tw);
@@ -1988,14 +1921,12 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "curved trapezoid height");
     }
 
-    // subroutine
     {
         let n = nodes_by_id["J"];
         assert_close(n.width, tw + p + 16.0, "subroutine width");
         assert_close(n.height, th + p, "subroutine height");
     }
 
-    // lean right/left
     {
         let n = nodes_by_id["K"];
         let w = tw + p;
@@ -2008,7 +1939,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "lean_left height");
     }
 
-    // trapezoid / inv_trapezoid
     {
         let n = nodes_by_id["M"];
         let w = tw + p;
@@ -2023,7 +1953,6 @@ Z@{ shape: folder, label: "Label" }
         assert_close(n.height, h, "inv_trapezoid height");
     }
 
-    // ellipse (broken upstream, but keep stable headless sizing)
     {
         let n = nodes_by_id["O"];
         assert_close(n.width, tw + 2.0 * p, "ellipse width");
@@ -2142,7 +2071,6 @@ fn flowchart_wrapping_width_increases_height_for_long_labels() {
         .unwrap();
     let text = "%%{init: {\"flowchart\": {\"wrappingWidth\": 60}}}%%\nflowchart TB\nA[This is a long label that should wrap]\n";
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "theme": "default",
@@ -2171,13 +2099,11 @@ fn flowchart_wrapping_width_increases_height_for_long_labels() {
         WrapMode::HtmlLike,
     );
 
-    // With wrapping, the node should become taller than the single-line size would indicate.
     assert!(
         a.height > single.height + 1e-6,
         "expected wrapped label to increase node height"
     );
 
-    // Node width should be constrained by wrappingWidth plus the shape's padding rule (squareRect).
     let p = 15.0;
     assert!(
         a.width <= 60.0 + 4.0 * p + 1e-6,
@@ -2289,11 +2215,8 @@ fn flowchart_htmllabels_long_word_preserves_min_content_overflow_without_wrappin
     let session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // Mermaid HTML labels use `white-space: nowrap` initially and do not split long words. The
-    // display-table min-content width may exceed `max-width`, while height remains single-line.
     let text = "%%{init: {\"flowchart\": {\"wrappingWidth\": 60, \"htmlLabels\": true}}}%%\nflowchart TB\nA[Supercalifragilisticexpialidocious]\n";
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "theme": "default",
@@ -2322,14 +2245,11 @@ fn flowchart_htmllabels_long_word_preserves_min_content_overflow_without_wrappin
         WrapMode::HtmlLike,
     );
 
-    // Height should remain single-line in HTML mode (no long-word splitting).
     assert!(
         (a.height - (single.height + 2.0 * 15.0)).abs() < 1e-6,
         "expected long word to remain single-line in HTML mode"
     );
 
-    // The unbreakable min-content width is allowed to overflow wrappingWidth. The squareRect
-    // shape adds four padding units around the measured label width.
     let p = 15.0;
     assert!(
         a.width > 60.0 + 4.0 * p,
@@ -2348,11 +2268,8 @@ fn flowchart_svglike_long_word_is_wrapped_into_multiple_lines() {
     let _session = merman_render::environment::RenderEnvironment::deterministic()
         .begin_session()
         .unwrap();
-    // In SVG-like mode (`htmlLabels=false`), Mermaid's text wrapping logic can split long words to
-    // satisfy the width constraint, increasing height.
     let text = "%%{init: {\"htmlLabels\": false, \"flowchart\": {\"wrappingWidth\": 60, \"htmlLabels\": false}}}%%\nflowchart TB\nA[Supercalifragilisticexpialidocious]\n";
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "theme": "default",
@@ -2392,13 +2309,11 @@ fn flowchart_svglike_long_word_is_wrapped_into_multiple_lines() {
         WrapMode::SvgLike,
     );
 
-    // Height should increase vs. the single-line size.
     assert!(
         a.height > single.height + 2.0 * 15.0 + 1e-6,
         "expected long word to wrap and increase height in SVG-like mode"
     );
 
-    // Width should still respect wrappingWidth via wrapping.
     let p = 15.0;
     assert!(
         a.width <= 60.0 + 4.0 * p + 1e-6,
@@ -2465,11 +2380,8 @@ fn flowchart_subgraph_title_uses_wrapping_placeholder_metrics() {
         .begin_session()
         .unwrap();
     let title = "This is a very long subgraph title that should wrap across multiple lines for layout parity";
-    // Subgraph titles only wrap when the label type is `markdown` (Mermaid uses `createText(...)`
-    // with the default width=200).
     let text = format!("flowchart TB\nsubgraph A[\"`{title}`\"]\n  a\nend\n");
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "layout": "dagre",
@@ -2527,7 +2439,6 @@ fn flowchart_subgraph_title_wraps_long_word_in_svglike_mode() {
         "%%{{init: {{\"htmlLabels\": false, \"flowchart\": {{\"htmlLabels\": false}}}}}}%%\nflowchart TB\nsubgraph A[\"`{title}`\"]\n  a\nend\n"
     );
 
-    // Isolate label/shape rules from the release's default appearance and minimum width.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(serde_json::json!({
             "layout": "dagre",
@@ -2586,7 +2497,6 @@ fn flowchart_subgraph_title_wraps_long_word_in_svglike_mode() {
             "splitting this plain word must preserve its literal row ink height"
         );
     }
-    // Pinned createText positions rows 1.1em apart; getBBox spans the first and last ink bounds.
     let expected_height = single_height + (wrapped.lines.len() - 1) as f64 * style.font_size * 1.1;
     assert!(expected_height > single_height + 1e-6);
     assert!((cluster.title_label.height - expected_height).abs() < 1e-6);
@@ -2605,7 +2515,6 @@ B[Same label]
 classDef small font-size:50%;
 "#;
 
-    // Keep the minimum node width from hiding the measured-label relationship.
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(
             serde_json::json!({"flowchart": {"minNodeWidth": 0}}),

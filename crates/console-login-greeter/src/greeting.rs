@@ -541,7 +541,7 @@ mod tests {
   #[test]
   fn the_fingerprint_button_requires_enrollment_and_leaves_pattern_input_live() {
     let tapped = Event::Custom(GreeterEvent::Touched(Touch::Down(FINGERPRINT_BUTTON)));
-    let Ok(hidden) = run::<Greeter>(&Status::Waiting, &[tapped.clone()]);
+    let Ok(hidden) = run::<Greeter>(&Status::Waiting, std::slice::from_ref(&tapped));
     let Ok(effects) = hidden.effects();
 
     assert!(effects.is_empty());

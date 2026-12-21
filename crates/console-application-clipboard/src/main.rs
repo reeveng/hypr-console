@@ -98,7 +98,7 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn watch_session<Random: Randomness, Clipboard: WatchServices>(
   clock: &impl MonotonicClock<Instant = Instant>,
 ) -> impl Effect<(), Box<dyn std::error::Error>, (Random, Clipboard)> {
@@ -109,7 +109,7 @@ fn watch_session<Random: Randomness, Clipboard: WatchServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn session_seed<Dependency: Randomness>() -> impl Effect<u64, io::Error, Dependency> {
   |randomness: &mut Dependency| {
     let mut seed = [0; size_of::<u64>()];

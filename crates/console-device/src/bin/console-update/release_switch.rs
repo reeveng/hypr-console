@@ -54,10 +54,11 @@ pub(super) enum SwitchEffect {
 impl EffectDependencies for SwitchEffect {
   fn services(&self) -> Result<&'static [Service], Never> {
     Ok(match self {
-      Self::Activate | Self::Restore => &[Service::Process, Service::FileSystem],
-      Self::Verify | Self::ReadLiveRevision => &[Service::Process],
+      Self::Activate | Self::ReadLiveRevision | Self::Restore | Self::Finalize(_) => {
+        &[Service::Process, Service::FileSystem]
+      }
+      Self::Verify => &[Service::Process],
       Self::RecordRestore => &[Service::Process, Service::Console, Service::FileSystem],
-      Self::Finalize(_) => &[Service::Process, Service::FileSystem],
     })
   }
 }
@@ -167,6 +168,14 @@ impl SingleEffectMachine for ReleaseSwitch {
 mod tests {
   use super::*;
   use crate::{PENDING, Switch, slot_path, switch_effect};
+
+  #[test]
+  fn reading_the_live_revision_needs_checkout_metadata_and_git() {
+    let Ok(services) = SwitchEffect::ReadLiveRevision.services();
+    assert_eq!(services, [Service::Process, Service::FileSystem]);
+    let Ok(health) = SwitchEffect::Verify.services();
+    assert_eq!(health, [Service::Process]);
+  }
 
   #[test]
   fn a_failed_activation_records_restoration_before_restoring() {

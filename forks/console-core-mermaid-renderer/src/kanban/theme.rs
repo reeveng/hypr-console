@@ -18,9 +18,6 @@ use crate::family::{
 };
 use crate::resources::{OperationWorkError, OperationWorkMeter};
 
-/// Mermaid 11.16 assigns `rx = ry = 5` directly to every Kanban item. Kanban source metadata and
-/// site configuration expose no separate radius owner, so `Task.radius` can replace this value
-/// without competing with a source-owned style channel. Section geometry remains independent.
 pub(super) const MERMAID_TASK_RADIUS_PX: f64 = 5.0;
 const MERMAID_TASK_PALETTE_SLOT_COUNT: usize = 12;
 const MERMAID_BASE_FONT_SIZE_PX: f64 = 16.0;
@@ -38,7 +35,6 @@ enum KanbanFontSizeOutcome {
     UnverifiedConfig,
 }
 
-/// Resolves Kanban's inherited typography once for measurement, layout, CSS, and evidence.
 #[derive(Debug)]
 pub(crate) struct KanbanTypographyPlan {
     inherited_font_stack: InheritedFontStackPlan,
@@ -150,7 +146,6 @@ impl KanbanTypographyPlan {
     }
 }
 
-/// Kanban task geometry and evidence resolved once for concrete item occurrences.
 #[derive(Debug)]
 pub(crate) struct KanbanTaskTheme {
     item_count: usize,
@@ -165,7 +160,6 @@ pub(crate) struct KanbanTaskTheme {
     terminal_outcome: OnceLock<KanbanTaskThemeOutcome>,
 }
 
-/// Inherited typography ownership aggregated from the labels actually emitted by Kanban.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct KanbanTypographyFacts {
     visible_run_count: usize,
@@ -176,7 +170,6 @@ struct KanbanTypographyFacts {
     parse_valid: bool,
 }
 
-/// Local style facts carried by one checkpointed Kanban text terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KanbanTypographyTerminalFacts {
     pub(crate) parse_valid: bool,
@@ -328,7 +321,7 @@ impl KanbanTaskTheme {
             let style = theme.style_with_work_meter(
                 ThemeTarget::Task,
                 ThemeVariant::Default,
-                Some(item_index + 1),
+                Some(item_index.wrapping_add(1)),
                 work_meter,
             )?;
             winner_properties.extend(
@@ -345,9 +338,9 @@ impl KanbanTaskTheme {
 
             match typed_fill.as_ref() {
                 Some(fill) => {
-                    *typed_fill_rule_occurrences
+                    match (1, &mut *typed_fill_rule_occurrences
                         .entry(fill.rule_index)
-                        .or_default() += 1;
+                        .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {},
             }
@@ -360,9 +353,9 @@ impl KanbanTaskTheme {
 
             match typed_stroke.as_ref() {
                 Some(stroke) => {
-                    *typed_stroke_rule_occurrences
+                    match (1, &mut *typed_stroke_rule_occurrences
                         .entry(stroke.rule_index)
-                        .or_default() += 1;
+                        .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 ::core::option::Option::None => {},
             }
@@ -371,7 +364,7 @@ impl KanbanTaskTheme {
                 && palette_disposition == Some(FamilyThemeDisposition::TypedAdapter)
                 && matches!(style.fill_resolution().specified(), Specified::Unspecified)
             {
-                let palette_ordinal = item_index % MERMAID_TASK_PALETTE_SLOT_COUNT + 1;
+                let palette_ordinal = (item_index % MERMAID_TASK_PALETTE_SLOT_COUNT).wrapping_add(1);
                 theme
                     .series_color(ThemeTarget::Task, palette_ordinal)
                     .map(|color| KanbanTaskPaletteFill {
@@ -389,7 +382,7 @@ impl KanbanTaskTheme {
             let label_style = theme.style_with_work_meter(
                 ThemeTarget::TaskLabel,
                 ThemeVariant::Default,
-                Some(item_index + 1),
+                Some(item_index.wrapping_add(1)),
                 work_meter,
             )?;
             let has_visible_labels = occurrence.has_visible_labels();
@@ -1100,7 +1093,6 @@ fn typed_radius_px(
     }
 }
 
-/// Actual capabilities and inherited text ownership observed by the Kanban writers.
 #[derive(Debug, Default)]
 pub(crate) struct KanbanTaskThemeOutcome {
     radius_written: bool,

@@ -45,7 +45,7 @@ const MAX_CONSECUTIVE_EXCLUDED_DAYS: usize = 366;
 
 #[must_use]
 fn weekday_mask_monday_based(iso_weekday: u32) -> u8 {
-    1u8 << (iso_weekday.saturating_sub(1) as u8)
+    ::core::primitive::u8::wrapping_shl(1u8, ::core::primitive::u32::from(iso_weekday.saturating_sub(1) as u8))
 }
 
 #[must_use]
@@ -58,7 +58,7 @@ fn excluded_weekdays_mask(excludes: &[String], weekend: &str) -> u8 {
             _ => 6u32,
         };
         mask |= weekday_mask_monday_based(weekend_start);
-        mask |= weekday_mask_monday_based(weekend_start + 1);
+        mask |= weekday_mask_monday_based(::core::primitive::u32::wrapping_add(weekend_start, 1));
     }
 
     for value in excludes {
@@ -115,7 +115,7 @@ fn is_invalid_date(db: &GanttDb, date: OffsetDateTime, date_format: &str) -> boo
         let local = crate::runtime::datetime_to_local_civil(date);
         let iso = local.weekday().number_from_monday();
 
-        if iso == weekend_start || iso == weekend_start + 1 {
+        if iso == weekend_start || iso == ::core::primitive::u32::wrapping_add(weekend_start, 1) {
             return true;
         }
     }
@@ -154,7 +154,7 @@ fn fix_task_dates(
         invalid = is_invalid_date(db, start_time, date_format);
 
         if invalid {
-            consecutive_invalid_days += 1;
+            consecutive_invalid_days = consecutive_invalid_days.wrapping_add(1);
 
             if consecutive_invalid_days > MAX_CONSECUTIVE_EXCLUDED_DAYS {
                 return Err(Error::diagram_parse_fallback(

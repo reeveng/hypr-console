@@ -93,7 +93,6 @@ fn newly_cataloged_host_options_change_effective_security_policy() {
 }
 
 fn list_fixture_mmd_files(root: &Path) -> Vec<PathBuf> {
-    // Generated reference SVGs and temporary/private trees are not authored source fixtures.
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -140,8 +139,6 @@ fn normalize_model(diagram_type: &str, model: &mut Value) {
 
     obj.remove("config");
 
-    // Mermaid gantt uses local time; epoch millis are timezone-dependent and not portable as goldens.
-    // Normalize task timestamps into local ISO strings so snapshots are stable across timezones.
     if diagram_type == "gantt" {
         let date_format = obj
             .get("dateFormat")
@@ -176,8 +173,6 @@ fn normalize_model(diagram_type: &str, model: &mut Value) {
         }
     }
 
-    // Mermaid gitGraph auto-generates commit ids using random hex suffixes.
-    // Normalize these ids so snapshots are stable across runs.
     if diagram_type == "gitGraph" {
         let re = Regex::new(r"\b(\d+)-[0-9a-f]{7}\b").expect("gitGraph id regex must compile");
 
@@ -203,8 +198,6 @@ fn normalize_model(diagram_type: &str, model: &mut Value) {
         walk(&re, model);
     }
 
-    // Mermaid block diagram auto-generates internal block ids using random base36 suffixes.
-    // Normalize these ids so snapshots are stable across runs.
     if diagram_type == "block" {
         let re = Regex::new(r"id-[a-z0-9]+-(\d+)").expect("block id regex must compile");
 
@@ -252,11 +245,8 @@ fn fixtures_match_golden_snapshots() {
         fixtures_root().display()
     );
 
-    // Keep time-dependent diagrams (e.g. Gantt) deterministic for fixtures.
     let engine = MermaidEngine::new()
         .with_fixed_today(Some(CivilDate::new(2026, 2, 15).expect("valid date")))
-        // Gantt date handling follows JavaScript local-time semantics, which varies by runner timezone.
-        // Pin a fixed offset so snapshots are stable across CI environments.
         .try_with_fixed_local_offset_minutes(0)
         .expect("UTC is a valid fixed offset");
     for mmd_path in fixtures {

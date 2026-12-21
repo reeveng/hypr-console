@@ -511,15 +511,14 @@ impl<T, const LIMIT: usize> Pool<T, LIMIT> {
       Some(kept_2) => kept_2,
       None => return Ok(None),
     };
-    Ok(
-      match kept_3.iter().position(|buffer| match kind {
-        Reuse::Samples => buffer.len() >= wanted.min(LIMIT),
-        Reuse::Storage => buffer.capacity() >= wanted.min(LIMIT),
-      }) {
-        Some(at) => Some(kept_3.swap_remove(at)),
-        None => None,
-      },
-    )
+
+    match kept_3.iter().position(|buffer| match kind {
+      Reuse::Samples => buffer.len() >= wanted.min(LIMIT),
+      Reuse::Storage => buffer.capacity() >= wanted.min(LIMIT),
+    }) {
+      Some(at) => Ok(Some(kept_3.swap_remove(at))),
+      None => Ok(None),
+    }
   }
 
   pub fn put(&self, buffer: Vec<T>) -> Result<(), Never> {

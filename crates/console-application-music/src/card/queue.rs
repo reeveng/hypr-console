@@ -1,12 +1,18 @@
 //! Show the actual playback order and route queue edits through the panel actor.
+//! A stopped player can still own a queue. When the player is absent, its queue
+//! service is absent too.
 
 use console_bus::connection::{self, LocalBus};
+use console_core_internal_programs::InternalProgram;
+use console_core_number_conversion::{fixed_index, index};
+use console_core_randomness::{Randomness, SystemRandomness};
 use console_music_service::library::AlbumQueue;
 use console_music_service::{
   queue,
   queue::{Edit, Placement, Track},
 };
 use console_panel_user_interface::page::{SELECT, SHOW_IN_FILES, Subject};
+use std::path::PathBuf;
 
 use super::*;
 
@@ -22,14 +28,27 @@ pub(super) fn page(held: &Panel) -> Result<Page, Never> {
   page.with_subscription(EventGroup::Player, player::worth_asking_after)
 }
 
-fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
-  let upcoming = match connection::Effect::run(queue::tracks(), &mut LocalBus) {
-    Ok(tracks) => tracks,
-    Err(_player_unavailable) => Vec::new(),
-  };
+fn upcoming() -> Result<Option<Vec<Track>>, Never> {
+  Ok(
+    match connection::Effect::run(queue::tracks(), &mut LocalBus) {
+      Ok(tracks) => Some(tracks),
+      Err(_queue_unavailable) => None,
+    },
+  )
+}
 
-  match upcoming.split_first() {
-    Some((current, pending)) => {
+pub(super) fn stopped(held: &Panel, sound: Option<Sound>) -> Result<Vec<Row>, Never> {
+  let tracks = upcoming()?;
+  let row = fallback(sound, tracks.as_deref(), || offer_music(held))?;
+
+  Ok(vec![row])
+}
+
+fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
+  let tracks = upcoming()?;
+
+  match tracks.as_deref() {
+    Some([current, pending @ ..]) => {
       let Ok(current_name) = name(current);
       let Ok(head) = Row::naming(&current_name, Aside("Current track"));
       let mut rows = vec![head];
@@ -41,12 +60,89 @@ fn rows(held: &Panel) -> Result<Vec<Row>, Never> {
 
       Ok(rows)
     }
-    None => {
-      let Ok(empty) = Row::placeholder("The queue is empty");
+    Some([]) | None => {
+      let playing = player::LocalPlayer::run(player::playing())?;
+      let sound = playing.map(|track| track.sound);
+      let row = fallback(sound, tracks.as_deref(), || offer_music(held))?;
 
-      Ok(vec![empty])
+      Ok(vec![row])
     }
   }
+}
+
+fn fallback(
+  sound: Option<Sound>,
+  tracks: Option<&[Track]>,
+  offer: impl FnOnce() -> Result<Row, Never>,
+) -> Result<Row, Never> {
+  match (sound, tracks) {
+    (Some(Sound::Playing | Sound::Paused), _) => Row::placeholder("The queue is empty"),
+    (_, Some([_, ..])) => Row::placeholder("Not Playing"),
+    (Some(Sound::Stopped), None) => Row::placeholder("Queue unavailable"),
+    (None, None) | (None | Some(Sound::Stopped), Some([])) => offer(),
+  }
+}
+
+fn offer_music(held: &Panel) -> Result<Row, Never> {
+  let folder = music_folder()?;
+  let mut paths = looking::under(&folder, &mut LocalFiles, |at, files| {
+    console_core_atomic_writes::Effect::run(library::things(at), files)
+  })?;
+  let selected = selection()?;
+  paths.retain(|path| selected.visibility(path) == Ok(Visibility::Included));
+
+  suggestion(held, &paths, &mut SystemRandomness)
+}
+
+fn suggestion(
+  held: &Panel,
+  paths: &[PathBuf],
+  randomness: &mut impl Randomness,
+) -> Result<Row, Never> {
+  let song = random_song(paths, randomness)?;
+
+  match song {
+    Some(path) => {
+      let play = plays(held, path, Kind::ASong)?;
+
+      Row::new("Play a Random Song", Aside(""), play)
+    }
+    None => download_song(),
+  }
+}
+
+fn random_song<'a>(
+  paths: &'a [PathBuf],
+  randomness: &mut impl Randomness,
+) -> Result<Option<&'a Path>, Never> {
+  match paths {
+    [] | [_] => return Ok(paths.first().map(PathBuf::as_path)),
+    [_, _, ..] => {}
+  }
+
+  let Ok(count) = fixed_index(paths.len());
+  let mut bytes = [0; size_of::<u64>()];
+  let draw = match randomness.fill(&mut bytes) {
+    Ok(()) => u64::from_le_bytes(bytes),
+    Err(fault) => {
+      console_core_logging::warn!("could not choose a random song: {fault}");
+      0
+    }
+  };
+
+  Ok(draw.checked_rem(count).and_then(|position| {
+    let Ok(at) = index(position);
+
+    paths.get(at).map(PathBuf::as_path)
+  }))
+}
+
+fn download_song() -> Result<Row, Never> {
+  let Ok(command) =
+    console_program_contract::Command::internal(InternalProgram::Downloads, &["Audio"]);
+  let Ok(words) = running::words_of(&command);
+
+  Row::new("Download a Song", Aside(""), Handler::Run(words))
 }
 
 fn name(track: &Track) -> Result<String, Never> {
@@ -166,4 +262,71 @@ pub(super) fn edit(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
   showing.refresh();
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_actor::HostWorkers;
+
+  struct Draw(u8);
+
+  impl Randomness for Draw {
+    fn fill(&mut self, bytes: &mut [u8]) -> std::io::Result<()> {
+      bytes.fill(self.0);
+
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn an_active_song_or_a_retained_queue_prevents_the_offer() {
+    let queued = [Track {
+      entry: queue::Entry {
+        revision: 1,
+        position: 0,
+      },
+      path: PathBuf::from("queued.ogg"),
+    }];
+    let offer = || Row::text("Offered", Aside(""));
+
+    for sound in [Sound::Playing, Sound::Paused] {
+      let Ok(row) = fallback(Some(sound), Some(&[]), offer);
+      assert_eq!(row.says, "The queue is empty");
+    }
+
+    for sound in [None, Some(Sound::Stopped)] {
+      let Ok(row) = fallback(sound, Some(&queued), offer);
+      assert_eq!(row.says, "Not Playing");
+    }
+
+    let Ok(unavailable) = fallback(Some(Sound::Stopped), None, offer);
+    assert_eq!(unavailable.says, "Queue unavailable");
+  }
+
+  #[test]
+  fn an_idle_player_offers_playback_or_audio_downloads() -> Result<(), console_actor::BootError> {
+    let booted = HostWorkers::run(console_actor::boot::<Music, _>(()))?;
+    let paths = [PathBuf::from("one.flac"), PathBuf::from("two.ogg")];
+    let Ok(song) = random_song(&paths, &mut Draw(3));
+    assert_eq!(song, Some(Path::new("two.ogg")));
+
+    let Ok(play) = fallback(Some(Sound::Stopped), Some(&[]), || {
+      suggestion(&booted.actor, &paths, &mut Draw(0))
+    });
+    let Ok(download) = fallback(None, None, || suggestion(&booted.actor, &[], &mut Draw(0)));
+    let Ok(()) = HostWorkers::run(booted.scope.close());
+
+    assert_eq!(play.says, "Play a Random Song");
+    assert!(matches!(play.does, Some(Handler::Call(_))));
+    assert_eq!(download.says, "Download a Song");
+    let Ok(downloads) = InternalProgram::Downloads.name();
+    assert!(matches!(
+      download.does,
+      Some(Handler::Run(words)) if matches!(words.as_slice(), [program, tab]
+        if Path::new(program).ends_with(downloads) && tab == "Audio")
+    ));
+
+    Ok(())
+  }
 }

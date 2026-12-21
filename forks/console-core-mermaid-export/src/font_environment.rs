@@ -10,18 +10,14 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Effective font-source order admitted for one native export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExportFontMode {
-    /// Resolve only from fonts discovered on the host system.
     SystemOnly,
-    /// A caller-provided native context supplied both measurement and painting fonts.
     NativeContext,
 }
 
 impl ExportFontMode {
-    /// Returns the stable external identifier for this source order.
     pub const fn id(self) -> &'static str {
         match self {
             Self::SystemOnly => "system-only",
@@ -30,7 +26,6 @@ impl ExportFontMode {
     }
 }
 
-/// Frozen font-resolution evidence for one concrete native export target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportFontPlan {
     source_mode: ExportFontMode,
@@ -44,47 +39,38 @@ pub struct ExportFontPlan {
 }
 
 impl ExportFontPlan {
-    /// Returns the admitted source mode for the native operation.
     pub const fn source_mode(self) -> ExportFontMode {
         self.source_mode
     }
 
-    /// Returns whether the final usvg tree contains a visible glyph from a host system face.
     pub const fn used_system_fonts(self) -> bool {
         self.used_system_fonts
     }
 
-    /// Returns whether a requested font-family list needed a generic or last-resort face.
     pub const fn family_fallback_used(self) -> bool {
         self.family_fallback_used
     }
 
-    /// Returns whether a character needed a different face from the selected family face.
     pub const fn glyph_fallback_used(self) -> bool {
         self.glyph_fallback_used
     }
 
-    /// Returns whether usvg could not select any face for at least one text run.
     pub const fn unresolved_font_request(self) -> bool {
         self.unresolved_font_request
     }
 
-    /// Returns whether usvg could not find a fallback face for at least one character.
     pub const fn unresolved_glyph_fallback(self) -> bool {
         self.unresolved_glyph_fallback
     }
 
-    /// Returns the number of final font faces absent from the operation's admitted sources.
     pub const fn unclassified_face_count(self) -> usize {
         self.unclassified_face_count
     }
 
-    /// Returns the number of final positioned glyphs that resolved to `.notdef`.
     pub const fn notdef_glyph_count(self) -> usize {
         self.notdef_glyph_count
     }
 
-    /// Returns whether the concrete parsed output depends on caller-owned or system fonts.
     pub const fn is_host_dependent(self) -> bool {
         matches!(self.source_mode, ExportFontMode::NativeContext) || self.used_system_fonts
     }
@@ -114,8 +100,6 @@ impl ExportFontPlanSeed {
     ) -> Self {
         Self {
             source_mode: ExportFontMode::NativeContext,
-            // Native contexts classify faces through the operation-local observer, including
-            // COW-installed discovery faces that are absent from this initial database snapshot.
             system_fonts: context.fontdb_for_export(),
             recorder: Arc::new(FontResolutionRecorder::default()),
             native_export: Some(observer),
@@ -155,8 +139,6 @@ impl ExportFontPlanSeed {
         export_checkpoint(control)?;
         Ok(ExportFontPlan {
             source_mode: self.source_mode,
-            // Native contexts derive this from visible final glyphs and the exact resolver's
-            // operation-local admission record, not from an initial fontdb snapshot.
             used_system_fonts: evidence.used_system_fonts,
             family_fallback_used: self.recorder.family_fallback_used.load(Ordering::Relaxed)
                 || native_facts.is_some_and(|facts| facts.0),
@@ -736,7 +718,6 @@ mod tests {
         database.set_serif_family("DejaVu Serif");
         let database = Arc::new(database);
         let mut boxes = Vec::new();
-        // Quoted family names avoid svgtypes' unquoted identifier restriction for U+00DF.
         for family in [
             "'Maße Test Sans'",
             "'maße test sans'",

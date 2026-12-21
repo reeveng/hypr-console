@@ -258,7 +258,7 @@ fn a_rejected_drop_clears_the_source_action_before_reporting_the_release() -> Re
 fn a_repressed_button_cannot_revive_a_drag_serial_after_release() -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("drag-serial"))?;
   let host = host::Host::start(&directory.join("host"))?;
-  let mut server = Server::launch(Some(&directory.join("host")))?;
+  let mut server = Server::borderless(Some(&directory.join("host")))?;
   let mut client = Client::connect(&server)?;
   let origin = client.window("drag-source")?;
   let (manager, device) = connect_device(&client)?;
@@ -316,7 +316,7 @@ fn drag_through_host(completion: DragEnd) -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("drag-host"))?;
   let path = directory.join("host");
   let host = host::Host::start(&path)?;
-  let mut server = Server::launch(Some(&path))?;
+  let mut server = Server::borderless(Some(&path))?;
   let mut left = Client::connect(&server)?;
   let origin = left.window("drag-source")?;
   let mut right = Client::connect(&server)?;

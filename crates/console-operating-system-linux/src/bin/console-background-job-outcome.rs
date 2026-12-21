@@ -5,8 +5,9 @@ use std::process::ExitCode;
 
 use console_core_places::{LocalPlaces, Locations};
 use console_operating_system_linux::program_runtime::background_job::{
-  ServiceExit, ServiceReport, parse_id, record,
+  ServiceExit, ServiceReport, parse_id, queue, record,
 };
+use console_program_contract::background_job::{Id, Key};
 
 fn main() -> ExitCode {
   let arguments: Vec<_> = std::env::args().skip(1).collect();
@@ -21,16 +22,21 @@ fn main() -> ExitCode {
 }
 
 fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::Result<()> {
-  let (stage, name) = match arguments {
-    [stage, name] => (stage, name),
+  let (stage, name, key) = match arguments {
+    [stage, name] => (stage, name, None),
+    [stage, name, key] => {
+      let Id(value) = parse_id(key)?;
+
+      (stage, name, Some(Key(value)))
+    }
     _ => return Err(io::Error::other("a job report needs a stage and job name")),
   };
   let Ok(observed) = environment.variable_text("INVOCATION_ID");
   let invocation = observed.ok_or_else(|| io::Error::other("missing systemd invocation ID"))?;
   let id = parse_id(&invocation)?;
-  let report = match stage.as_str() {
-    "start" => ServiceReport::Started,
-    "finish" => {
+  let report = match (stage.as_str(), key) {
+    ("start", None) => ServiceReport::Started,
+    ("finish", scheduled) => {
       let Ok(result) = environment.variable_text("SERVICE_RESULT");
       let Ok(code) = environment.variable_text("EXIT_CODE");
       let Ok(status) = environment.variable_text("EXIT_STATUS");
@@ -41,6 +47,11 @@ fn write_report(arguments: &[String], environment: &mut impl Locations) -> io::R
         }
         _ => ServiceExit::Failed,
       };
+
+      match scheduled {
+        Some(job) => queue::finished(name, job, id, outcome)?,
+        None => {}
+      }
 
       ServiceReport::Exited(outcome)
     }

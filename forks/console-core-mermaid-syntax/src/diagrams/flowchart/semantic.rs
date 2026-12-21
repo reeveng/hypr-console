@@ -370,7 +370,7 @@ impl<'a> FlowchartSemanticContext<'a> {
                     }
 
                     for (segment_index, edge_group) in edge_groups.iter().enumerate() {
-                        if let Some(next_group) = node_groups.get(segment_index + 1)
+                        if let Some(next_group) = node_groups.get(segment_index.wrapping_add(1))
                             && let Err(error) = self.observe_node_group(
                                 next_group,
                                 &active_subgraphs,
@@ -383,11 +383,13 @@ impl<'a> FlowchartSemanticContext<'a> {
                         }
 
                         {
-                            match self.activate_edges(
+                            let activate_edges = self.activate_edges(
                                     edge_group.len(),
                                     &mut next_built_edge_index,
                                     &mut seen_edge_indices,
-                                )? {
+                                )?;
+
+                            match activate_edges {
                                 Err(error) => {
                                     return Ok(Err(error));
                                 },
@@ -398,13 +400,15 @@ impl<'a> FlowchartSemanticContext<'a> {
                 }
                 Stmt::Node(node) => {
                     {
-                        match self.observe_node_group(
+                        let observe_node_group = self.observe_node_group(
                                 std::slice::from_ref(node.as_ref()),
                                 &active_subgraphs,
                                 &mut seen_vertex_ids,
                                 &mut vertex_css,
                                 &seen_edge_indices,
-                            )? {
+                            )?;
+
+                        match observe_node_group {
                             Err(error) => {
                                 return Ok(Err(error));
                             },

@@ -209,7 +209,7 @@ fn write_channels(header: &Header, raw: &[u8], text: &[Text<'_>]) -> Result<Vec<
 
   (expected == Some(length) && size.width > 0 && size.height > 0)
     .then_some(())
-    .ok_or_else(|| PngError::Mismatched)?;
+    .ok_or(PngError::Mismatched)?;
 
   let Ok(filtered) = filters::filtered(raw, header);
   let packed = packed(&filtered)?;

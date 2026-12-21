@@ -627,7 +627,7 @@ impl TemplateServices for LocalTemplates {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn install_templates<Dependency: TemplateServices>() -> impl Effect<(), io::Error, Dependency> {
   |services: &mut Dependency| install_with(services)
 }

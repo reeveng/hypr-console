@@ -7,18 +7,12 @@ use crate::{OperationControl, OperationControlResult};
 
 use merman_model::source::SourceSpan;
 
-/// Parser-backed facts retained by one requested editor capture.
 #[derive(Debug)]
 pub enum ParsedEditorFacts {
     Available(EditorSemanticFacts),
     Unavailable,
 }
 
-/// Public shape names supported by the compiled Flowchart grammar.
-///
-/// Editor consumers use the core feature union, including when another dependency enables the
-/// shared Flowchart/Swimlane grammar independently of the editor's local feature selection.
-/// Returns an empty iterator when that grammar is not compiled.
 pub fn flowchart_shape_names() -> impl Iterator<Item = &'static str> {
     #[cfg(any(
         feature = "diagram-flowchart",
@@ -38,7 +32,6 @@ pub fn flowchart_shape_names() -> impl Iterator<Item = &'static str> {
     }
 }
 
-/// Protocol-independent symbol classification for editor-facing consumers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EditorSemanticKind {
     Class,
@@ -54,10 +47,6 @@ pub enum EditorSemanticKind {
     Variable,
 }
 
-/// Typed family semantics consumed by editor projections.
-///
-/// Parser families own this classification. Downstream editor layers must not recover it from a
-/// diagram type name or other display string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditorFamilySemantics {
     outline_kind: EditorSemanticKind,
@@ -81,22 +70,13 @@ impl EditorFamilySemantics {
     }
 }
 
-/// How downstream editor indexes should project a parser-produced symbol.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EditorSemanticRole {
-    /// Addressable diagram entity: appears in completion, navigation, and outline surfaces.
     #[default]
     Entity,
-    /// A parser-declared CSS/class definition. It participates in class completion and outline
-    /// projection, but is not a diagram-node entity or a reference/rename target.
     ClassDefinition,
-    /// A source occurrence that resolves to an addressable entity. References participate in
-    /// navigation and rename, but never become completion or outline declarations themselves.
     Reference,
-    /// Structural symbol that belongs in outline/hover, but is not a graph-node completion item.
     Outline,
-    /// Span-rich parser payload for lint or future semantic consumers; not projected into LSP
-    /// outline/completion/navigation by the migration index.
     Payload,
 }
 
@@ -210,7 +190,6 @@ impl EditorSemanticRole {
     }
 }
 
-/// A parser-produced symbol occurrence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EditorSemanticSymbol {
@@ -342,7 +321,6 @@ impl EditorSemanticSymbol {
     }
 }
 
-/// Parser-backed diagnostic emitted while producing editor-visible semantic facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorSemanticDiagnostic {
     pub message: String,
@@ -374,7 +352,6 @@ impl EditorSemanticDiagnostic {
     }
 }
 
-/// Parser-known syntax category that is expected at a source span.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EditorExpectedSyntaxKind {
     Directive,
@@ -393,7 +370,6 @@ pub enum EditorExpectedSyntaxKind {
     Payload,
 }
 
-/// Parser-produced cursor context hint for completion and other editor features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditorExpectedSyntax {
     pub kind: EditorExpectedSyntaxKind,
@@ -406,7 +382,6 @@ impl EditorExpectedSyntax {
     }
 }
 
-/// Whether editor-facing facts came from a complete family parse or a recoverable partial parse.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EditorSemanticCompleteness {
     #[default]
@@ -414,7 +389,6 @@ pub enum EditorSemanticCompleteness {
     Recovered,
 }
 
-/// Parser-produced facts used by lint, completion, and LSP without exposing a public AST.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EditorSemanticFacts {

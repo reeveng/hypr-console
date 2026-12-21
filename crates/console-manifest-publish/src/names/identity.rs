@@ -44,7 +44,7 @@ impl IdentityServices for LocalIdentity {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn forbidden_names<Dependency: IdentityServices>(
   repository: &Path,
 ) -> impl Effect<(Vec<Watched>, Vec<String>), Never, Dependency> {

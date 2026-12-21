@@ -32,9 +32,11 @@ use console_core_arguments::{Presence, Reason, ValidationError};
 use console_core_atomic_writes::LocalFiles;
 use console_core_atomic_writes::Stored;
 use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
+use console_core_state_machine::{SingleEffectMachine, portable::Effect};
+#[doc = "Uses no services."]
+#[path = "console-dictate/transcript.rs"]
+mod transcript;
 use console_input_dictation::{
   BUILD, COMMAND, FETCH, Note, RECORDING_FORMAT, VoiceActivity, cloning, compiling, configuring,
   detect_speech, fetching, languages, making, model, recording_path, serialize_note, taking,
@@ -43,12 +45,15 @@ use console_input_dictation::{
 use console_operating_system_files::transactions::{
   descriptor_metadata, open_path_descriptor, open_readable_directory,
 };
+use console_operating_system_linux::program_runtime::background_job::{BackgroundJobs, queue};
 use console_operating_system_linux::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
+use console_program_contract::background_job::{Pausable, Work};
 use console_program_lifetime::let_go;
 use console_response_times::{LocalTiming, Wait, Waiting};
 use rustix::fs::{FileType, FlockOperation, flock};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use transcript::{Reply, Transcript};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Task {
@@ -74,8 +79,65 @@ fn task(words: &[String]) -> Result<Task, ValidationError> {
   }
 }
 
+#[must_use]
+fn prepared(result: Result<(), impl std::fmt::Display>) -> Result<ExitCode, Never> {
+  Ok(match result {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(fault) => {
+      let Ok(()) = report(
+        "setup",
+        Failure {
+          summary: "Couldn’t set up dictation",
+          body: &fault.to_string(),
+        },
+      );
+      ExitCode::FAILURE
+    }
+  })
+}
+
+fn ensure_model() -> io::Result<()> {
+  let Ok(path) = model();
+  let location = path.ok_or(io::ErrorKind::NotFound)?;
+
+  let present = artifact(&location)?;
+
+  match present {
+    Artifact::Ready => Ok(()),
+    Artifact::Absent => {
+      queue::batch(&[Work::DictationModel, Work::DictationEngine])?;
+      queue::run_and_wait(&Work::DictationModel)
+    }
+  }
+}
+
+fn ensure_engine() -> io::Result<()> {
+  let Ok(path) = whisper();
+  let location = path.ok_or(io::ErrorKind::NotFound)?;
+
+  let present = artifact(&location)?;
+
+  match present {
+    Artifact::Ready => Ok(()),
+    Artifact::Absent => queue::run_and_wait(&Work::DictationEngine),
+  }
+}
+
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
+
+  match (asked.first().map(String::as_str), asked.len()) {
+    (Some("--prepare-model"), 1) => {
+      let Ok(code) = prepared(fetched());
+      return code;
+    }
+    (Some("--prepare-engine"), 1) => {
+      let Ok(code) = prepared(built());
+      return code;
+    }
+    _ => {}
+  }
+
   let task = match task(&asked) {
     Ok(task) => task,
     Err(refusal) => {
@@ -87,56 +149,17 @@ fn main() -> ExitCode {
 
   match task {
     Task::Fetch => {
-      match fetched() {
-        Ok(()) => {}
-        Err(why) => {
-          let Ok(()) = report(
-            "model",
-            Failure {
-              summary: "Couldn't download the language",
-              body: &why.to_string(),
-            },
-          );
-        }
-      }
-
-      match built() {
-        Ok(()) => {}
-        Err(why) => {
-          let Ok(()) = report(
-            "hearing",
-            Failure {
-              summary: "Couldn't set up dictation",
-              body: &why.to_string(),
-            },
-          );
-        }
-      }
-
-      ExitCode::SUCCESS
+      let result = ensure_model().and_then(|()| ensure_engine());
+      let Ok(code) = prepared(result);
+      code
     }
     Task::Build => {
-      match built() {
-        Ok(()) => {}
-        Err(why) => {
-          let Ok(()) = report(
-            "hearing",
-            Failure {
-              summary: "Couldn't set up dictation",
-              body: &why.to_string(),
-            },
-          );
-        }
-      }
-
-      ExitCode::SUCCESS
+      let Ok(code) = prepared(ensure_engine());
+      code
     }
     Task::Dictate => {
-      match microphone() {
-        Ok(Some(recorded)) => {
-          let Ok(()) = wrote_down(recorded);
-        }
-        Ok(None) => {}
+      match dictate().run(&mut (LocalAudio, LocalFiles)) {
+        Ok(()) => {}
         Err(fault) => {
           let Ok(()) = report(
             "microphone",
@@ -163,7 +186,39 @@ struct Recorded {
   waited: Waiting,
 }
 
-fn microphone() -> io::Result<Option<Recorded>> {
+#[must_use = "this effect does nothing until it is run"]
+fn dictate() -> impl Effect<(), io::Error, (LocalAudio, LocalFiles)> {
+  |(audio, files): &mut (LocalAudio, LocalFiles)| {
+    let recording = microphone(audio, files)?;
+
+    match recording {
+      Some(recorded) => {
+        let Ok(start) = Transcript::initialize(&(), None);
+        let mut context = (recorded, files);
+        let result = Transcript::run_portable_effects(start, 4, &mut context, perform);
+
+        match result {
+          Ok(Transcript::Finished) => {}
+          Ok(
+            Transcript::Preparing
+            | Transcript::Transcribing
+            | Transcript::Delivering
+            | Transcript::Cleaning,
+          )
+          | Err(_) => return Err(io::Error::other("dictation stopped before cleanup")),
+        }
+
+        let Ok(()) = LocalTiming::run(context.0.waited.finish());
+        let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+      }
+      None => {}
+    }
+
+    Ok(())
+  }
+}
+
+fn microphone(audio: &mut LocalAudio, files: &mut LocalFiles) -> io::Result<Option<Recorded>> {
   let Ok(note) = taking();
   let parent = note
     .parent()
@@ -179,7 +234,7 @@ fn microphone() -> io::Result<Option<Recorded>> {
     }
   };
 
-  let active = holder(&note)?;
+  let active = holder(&note, files)?;
 
   match active {
     Some(recorder) => {
@@ -188,7 +243,7 @@ fn microphone() -> io::Result<Option<Recorded>> {
         what: "writing it down",
       }));
 
-      stop(&recorder.process)?;
+      stop(&recorder.process).run(audio)?;
       remove_file(&note)?;
 
       let Ok(()) = LocalTiming::run(waited.mark("stopped"));
@@ -197,15 +252,15 @@ fn microphone() -> io::Result<Option<Recorded>> {
       Ok(Some(Recorded { at, waited }))
     }
     None => {
-      listen(&note)?;
+      listen(&note).run(audio)?;
 
       Ok(None)
     }
   }
 }
 
-fn holder(at: &Path) -> io::Result<Option<Recorder>> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
+fn holder(at: &Path, files: &mut LocalFiles) -> io::Result<Option<Recorder>> {
+  let Ok(held) = console_core_atomic_writes::read(at).run(files);
   let note = match held {
     Stored::Text(note) => note,
     Stored::Absent => return Ok(None),
@@ -245,39 +300,42 @@ fn recorder_from_note(note: &str) -> io::Result<Option<Recorder>> {
   Ok(Some(Recorder { process, press }))
 }
 
-fn listen(note_at: &Path) -> io::Result<()> {
-  let Ok(mut waiting) = LocalTiming::run(Waiting::on(Wait {
-    who: "console-dictate",
-    what: "listening",
-  }));
-  let press = std::process::id();
-  let Ok(into) = recording_path(press);
+#[must_use = "this effect does nothing until it is run"]
+fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
+  move |audio: &mut LocalAudio| {
+    let Ok(mut waiting) = LocalTiming::run(Waiting::on(Wait {
+      who: "console-dictate",
+      what: "listening",
+    }));
+    let press = std::process::id();
+    let Ok(into) = recording_path(press);
 
-  let mut child = LocalAudio::run(record_wav(RECORDING_FORMAT, &into))?;
-  let Ok(recorder) = child.id();
-  let saved = save_recorder(Note { recorder, press }, note_at);
+    let mut child = record_wav(RECORDING_FORMAT, &into).run(audio)?;
+    let Ok(recorder) = child.id();
+    let saved = save_recorder(Note { recorder, press }, note_at);
 
-  match saved {
-    Ok(()) => {}
-    Err(fault) => {
-      match console_program_lifetime::LocalChildren::run(child.kill()) {
-        Ok(()) => match console_program_lifetime::LocalChildren::run(child.wait()) {
-          Ok(_ended) => {}
-          Err(why) => eprintln!("console-dictate: reaping the unregistered recorder: {why}"),
-        },
-        Err(why) => eprintln!("console-dictate: stopping the unregistered recorder: {why}"),
+    match saved {
+      Ok(()) => {}
+      Err(fault) => {
+        match console_program_lifetime::LocalChildren::run(child.kill()) {
+          Ok(()) => match console_program_lifetime::LocalChildren::run(child.wait()) {
+            Ok(_ended) => {}
+            Err(why) => eprintln!("console-dictate: reaping the unregistered recorder: {why}"),
+          },
+          Err(why) => eprintln!("console-dictate: stopping the unregistered recorder: {why}"),
+        }
+
+        return Err(fault);
       }
-
-      return Err(fault);
     }
+
+    let Ok(()) = LocalTiming::run(waiting.mark("microphone"));
+    let Ok(()) = notify("Listening", UNTIL_IT_CHANGES);
+    let Ok(()) = LocalTiming::run(waiting.finish());
+    let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+
+    Ok(())
   }
-
-  let Ok(()) = LocalTiming::run(waiting.mark("microphone"));
-  let Ok(()) = notify("Listening", UNTIL_IT_CHANGES);
-  let Ok(()) = LocalTiming::run(waiting.finish());
-  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
-
-  Ok(())
 }
 
 fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
@@ -293,78 +351,84 @@ fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
     .map_err(io::Error::other)
 }
 
-fn wrote_down(Recorded { at, mut waited }: Recorded) -> Result<(), Never> {
-  let Ok(()) = read_out(&at, &mut waited);
+#[must_use = "this effect does nothing until it is run"]
+fn perform<'files>(
+  task: transcript::Task,
+) -> impl Effect<Reply, Never, (Recorded, &'files mut LocalFiles)> {
+  move |(recording, files): &mut (Recorded, &'files mut LocalFiles)| {
+    let waiting = &mut recording.waited;
+    Ok(match task {
+      transcript::Task::Prepare => match ensure_model() {
+        Ok(()) => Reply::Ready,
+        Err(why) => {
+          let Ok(()) = report(
+            "model",
+            Failure {
+              summary: "Couldn't download the language",
+              body: &why.to_string(),
+            },
+          );
+          Reply::Failed
+        }
+      },
+      transcript::Task::Transcribe => {
+        let Ok(()) = LocalTiming::run(waiting.mark("model"));
+        let Ok(()) = notify("Transcribing…", UNTIL_IT_CHANGES);
 
-  let Ok(()) = clean_file(&at);
-
-  let Ok(()) = LocalTiming::run(waited.finish());
-  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
-
-  Ok(())
-}
-
-fn read_out(recorded: &Path, waiting: &mut Waiting) -> Result<(), Never> {
-  match fetched() {
-    Ok(()) => {}
-    Err(why) => {
-      let Ok(()) = report(
-        "model",
-        Failure {
-          summary: "Couldn't download the language",
-          body: &why.to_string(),
-        },
-      );
-
-      return Ok(());
-    }
-  }
-
-  let Ok(()) = LocalTiming::run(waiting.mark("model"));
-  let Ok(()) = notify("Transcribing…", UNTIL_IT_CHANGES);
-
-  match transcribe(recorded) {
-    Err(why) => {
-      let Ok(()) = notify("Couldn't understand that", BRIEFLY);
-      let Ok(()) = report(
-        "hearing",
-        Failure {
-          summary: "Couldn't understand that",
-          body: &why.to_string(),
-        },
-      );
-    }
-    Ok(words) => match words.len() {
-      0 => {
-        let Ok(()) = LocalTiming::run(waiting.mark("heard"));
-        let Ok(()) = notify("No speech detected", BRIEFLY);
+        match transcribe(&recording.at).run(*files) {
+          Ok(words) => {
+            let Ok(()) = LocalTiming::run(waiting.mark("heard"));
+            Reply::Text(words)
+          }
+          Err(why) => {
+            let Ok(()) = notify("Couldn't understand that", BRIEFLY);
+            let Ok(()) = report(
+              "hearing",
+              Failure {
+                summary: "Couldn't understand that",
+                body: &why.to_string(),
+              },
+            );
+            Reply::Failed
+          }
+        }
       }
-      1.. => {
-        let Ok(()) = LocalTiming::run(waiting.mark("heard"));
+      transcript::Task::Silence => {
+        let Ok(()) = notify("No speech detected", BRIEFLY);
+        Reply::Delivered
+      }
+      transcript::Task::Type(words) => {
         let Ok(letters) = console_core_number_conversion::fitted::<_, u64>(words.chars().count());
         let Ok(()) = waiting.counted("letters", letters);
         let Ok(()) = write(&words);
         let Ok(()) = LocalTiming::run(waiting.mark("typed"));
         let Ok(()) = notify(&words, BRIEFLY);
+        Reply::Delivered
       }
-    },
+      transcript::Task::Clean => {
+        let Ok(()) = clean_file(&recording.at);
+        Reply::Cleaned
+      }
+    })
   }
-
-  Ok(())
 }
 
-fn stop(process: &OwnedFd) -> io::Result<()> {
-  LocalAudio::run(finish_recording(
-    process.as_fd(),
-    console_input_dictation::RECORDING_STOP_TIMEOUT,
-  ))
-  .map_err(|error| match error.kind().cmp(&io::ErrorKind::TimedOut) {
-    ::core::cmp::Ordering::Equal => io::Error::new(
-      io::ErrorKind::TimedOut,
-      "the microphone has not finished saving the recording",
-    ),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => error,
-  })
+#[must_use = "this effect does nothing until it is run"]
+fn stop(process: &OwnedFd) -> impl Effect<(), io::Error, LocalAudio> {
+  move |audio: &mut LocalAudio| {
+    finish_recording(
+      process.as_fd(),
+      console_input_dictation::RECORDING_STOP_TIMEOUT,
+    )
+    .run(audio)
+    .map_err(|error| match error.kind().cmp(&io::ErrorKind::TimedOut) {
+      ::core::cmp::Ordering::Equal => io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the microphone has not finished saving the recording",
+      ),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => error,
+    })
+  }
 }
 
 #[derive(Debug)]
@@ -392,60 +456,62 @@ impl std::fmt::Display for DictationError {
 
 impl std::error::Error for DictationError {}
 
-fn transcribe(recorded: &Path) -> Result<String, DictationError> {
-  let wav = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(recorded),
-  )
-  .map_err(DictationError::Machine)?;
+#[must_use = "this effect does nothing until it is run"]
+fn transcribe(recorded: &Path) -> impl Effect<String, DictationError, LocalFiles> {
+  move |files: &mut LocalFiles| {
+    let wav = console_core_atomic_writes::filesystem::read(recorded)
+      .run(files)
+      .map_err(DictationError::Machine)?;
 
-  let Ok(heard) = detect_speech(&wav);
+    let Ok(heard) = detect_speech(&wav);
 
-  match heard {
-    VoiceActivity::Silence => return Ok(String::new()),
-    VoiceActivity::Speech => {}
-  }
-
-  let Ok(engine) = engine();
-  let Ok(model) = model();
-
-  let model_3 = match model {
-    Some(model_2) => model_2,
-    None => return Err(DictationError::NoModel),
-  };
-
-  let Ok(language) = languages::current();
-  let Ok(arguments) = whisper_arguments(&engine, &model_3, recorded, &language);
-
-  let (program, rest) = match arguments.split_first() {
-    Some((program, rest)) => (program, rest),
-    None => return Err(DictationError::NoProgram("hear")),
-  };
-
-  let answered = console_program_lifetime::Effect::run(
-    capture_stdout(COMMAND_BUDGET),
-    {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
-      prepared_command
+    match heard {
+      VoiceActivity::Silence => return Ok(String::new()),
+      VoiceActivity::Speech => {}
     }
-    .args(rest)
-    .stdin(Stdio::null()),
-  )
-  .map_err(DictationError::Machine)?;
 
-  match answered.status.code() {
-    Some(0) => {}
-    Some(_) | None => {
-      return Err(DictationError::CommandFailed(
-        "whisper-cli",
-        answered.status,
-      ));
+    let Ok(engine) = engine();
+    let Ok(model) = model();
+
+    let model_3 = match model {
+      Some(model_2) => model_2,
+      None => return Err(DictationError::NoModel),
+    };
+
+    let Ok(language) = languages::current();
+    let Ok(arguments) = whisper_arguments(&engine, &model_3, recorded, &language);
+
+    let (program, rest) = match arguments.split_first() {
+      Some((program, rest)) => (program, rest),
+      None => return Err(DictationError::NoProgram("hear")),
+    };
+
+    let answered = console_program_lifetime::Effect::run(
+      capture_stdout(COMMAND_BUDGET),
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
+      }
+      .args(rest)
+      .stdin(Stdio::null()),
+    )
+    .map_err(DictationError::Machine)?;
+
+    match answered.status.code() {
+      Some(0) => {}
+      Some(_) | None => {
+        return Err(DictationError::CommandFailed(
+          "whisper-cli",
+          answered.status,
+        ));
+      }
     }
+
+    let transcript = String::from_utf8(answered.stdout).map_err(DictationError::Transcript)?;
+    let Ok(tidy) = tidy(&transcript);
+
+    Ok(tidy)
   }
-
-  let transcript = String::from_utf8(answered.stdout).map_err(DictationError::Transcript)?;
-  let Ok(tidy) = tidy(&transcript);
-
-  Ok(tidy)
 }
 
 fn write(words: &str) -> Result<(), Never> {
@@ -512,14 +578,13 @@ fn engine() -> Result<PathBuf, Never> {
     None => {}
   }
 
-  let Ok(mut building) = LocalInternalPrograms::run(InternalProgram::Dictate.command());
-  building
-    .arg(BUILD.spelling)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-
-  let Ok(()) = background(&mut building, "starting the setup");
+  match console_program_lifetime::Effect::run(
+    &Pausable::Schedule(Work::DictationEngine),
+    &mut BackgroundJobs,
+  ) {
+    Ok(()) => {}
+    Err(fault) => eprintln!("console-dictate: starting setup: {fault}"),
+  }
 
   let Ok(whisper_cli) = Program::WhisperCli.name();
 
@@ -566,12 +631,7 @@ fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
   }
 }
 
-fn missing_is_gone(fault: io::Error) -> io::Result<()> {
-  match fault.kind().cmp(&io::ErrorKind::NotFound) {
-    ::core::cmp::Ordering::Equal => Ok(()),
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => Err(fault),
-  }
-}
+use console_core_atomic_writes::filesystem::missing_is_gone;
 
 fn remove_file(at: &Path) -> io::Result<()> {
   console_core_atomic_writes::LocalFiles::run(
@@ -644,7 +704,7 @@ fn built() -> Result<(), BuildError> {
     None => return Err(BuildError::Nowhere),
   };
 
-  let acquired = lock_directory(parent).map_err(BuildError::Machine)?;
+  let acquired = lock_directory(&parent.join(".engine-setup")).map_err(BuildError::Machine)?;
   let _held_during_build = match acquired {
     Some(lock) => lock,
     None => return Ok(()),
@@ -802,7 +862,7 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
 
   (answered.success())
     .then_some(())
-    .ok_or_else(|| DictationError::CommandFailed("curl", answered))?;
+    .ok_or(DictationError::CommandFailed("curl", answered))?;
 
   LocalFiles::run(console_core_atomic_writes::filesystem::rename(
     coming, model,

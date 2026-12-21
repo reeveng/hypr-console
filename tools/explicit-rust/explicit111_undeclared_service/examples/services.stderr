@@ -1,0 +1,157 @@
+error: effect `Save` uses undeclared service `Service::FileSystem`
+  --> $DIR/services.rs:12:5
+   |
+LL |     Work::Save => save(),
+   |     ^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:34:34
+   |
+LL |       Self::Idle | Self::Save => &[],
+   |                                  ^^^
+note: through this call
+  --> $DIR/services.rs:12:19
+   |
+LL |     Work::Save => save(),
+   |                   ^^^^^^
+note: through this call
+  --> $DIR/services.rs:24:3
+   |
+LL |   write_file();
+   |   ^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:28:11
+   |
+LL |   let _ = std::fs::write("state", []);
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[deny(explicit111_undeclared_service)]` on by default
+
+error: effect `Report` uses undeclared service `Service::FileSystem`
+  --> $DIR/services.rs:13:5
+   |
+LL |     Work::Read(0..=255) | Work::Report => {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:36:23
+   |
+LL |       Self::Report => &[Service::Console],
+   |                       ^^^^^^^^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:14:15
+   |
+LL |       let _ = std::fs::read("report");
+   |               ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: effect `Launch` uses undeclared service `Service::Process`
+  --> $DIR/services.rs:57:5
+   |
+LL |     Other::Launch { name } => {
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:48:8
+   |
+LL |     Ok(&[Service::FileSystem])
+   |        ^^^^^^^^^^^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:58:15
+   |
+LL |       let _ = std::process::Command::new(name).status();
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: service limit excludes `Service::FileSystem`
+  --> $DIR/services.rs:77:5
+   |
+LL |     super::save();
+   |     ^^^^^^^^^^^^^
+   |
+note: limit declared here
+  --> $DIR/services.rs:75:1
+   |
+LL | mod deterministic {
+   | ^^^^^^^^^^^^^^^^^
+note: through this call
+  --> $DIR/services.rs:77:5
+   |
+LL |     super::save();
+   |     ^^^^^^^^^^^^^
+note: through this call
+  --> $DIR/services.rs:24:3
+   |
+LL |   write_file();
+   |   ^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:28:11
+   |
+LL |   let _ = std::fs::write("state", []);
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: service limit excludes `Service::FileSystem`
+  --> $DIR/services.rs:82:15
+   |
+LL |         let _ = console_core_atomic_writes::LocalFiles::run(
+   |  _______________^
+LL | |         |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+LL | |       );
+   | |_______^
+   |
+note: limit declared here
+  --> $DIR/services.rs:75:1
+   |
+LL | mod deterministic {
+   | ^^^^^^^^^^^^^^^^^
+
+error: service limit excludes `Service::FileSystem`
+  --> $DIR/services.rs:92:11
+   |
+LL |   let _ = std::fs::read("file");
+   |           ^^^^^^^^^^^^^^^^^^^^^
+   |
+note: limit declared here
+  --> $DIR/services.rs:90:1
+   |
+LL | fn restricted() {
+   | ^^^^^^^^^^^^^^^
+
+error: effect `Idle` uses undeclared service `Service::FileSystem`
+  --> $DIR/services.rs:97:5
+   |
+LL |     Work::Idle if present() => {}
+   |     ^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:34:34
+   |
+LL |       Self::Idle | Self::Save => &[],
+   |                                  ^^^
+note: through this call
+  --> $DIR/services.rs:97:19
+   |
+LL |     Work::Idle if present() => {}
+   |                   ^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:107:3
+   |
+LL |   std::path::Path::new("settings").exists()
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: effect `Report` uses undeclared service `Service::FileSystem`
+  --> $DIR/services.rs:99:5
+   |
+LL |     Work::Report => {
+   |     ^^^^^^^^^^^^
+   |
+note: services declared here
+  --> $DIR/services.rs:36:23
+   |
+LL |       Self::Report => &[Service::Console],
+   |                       ^^^^^^^^^^^^^^^^^^^
+note: service used here
+  --> $DIR/services.rs:100:15
+   |
+LL |       let _ = std::fs::OpenOptions::new().read(true).open("report");
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 8 previous errors
+

@@ -249,7 +249,10 @@ impl Type0Font {
       FontType::OpenType(t) => {
         let Ok(font_ref) = t.font_ref();
 
-        font_ref.charmap().map(character)
+        {
+          let Ok(explicit_value) = font_ref.charmap().map(character);
+          explicit_value
+        }
       }
       FontType::Cff(c) => (match console_core_glyph_names::get_reverse(character) {
         ::core::result::Result::Ok(_result_value) => ::core::option::Option::Some(_result_value),
@@ -322,7 +325,10 @@ impl Type0Font {
     let Ok(metrics) = font.glyph_metrics();
 
     match (
-      metrics.advance_width(glyph),
+      ({
+        let Ok(explicit_value) = metrics.advance_width(glyph);
+        explicit_value
+      }),
       self.widths.get(&cid_2).copied(),
     ) {
       (Some(actual_width), Some(expected_width)) => stretch_glyph(
@@ -365,7 +371,11 @@ impl Type0Font {
       FontType::OpenType(t) => {
         let Ok(font_ref) = t.font_ref();
         let Ok(weight) = console_core_number_conversion::toward_zero_u32(f64::from(
-          font_ref.attributes().weight.value().round(),
+          ({
+            let Ok(explicit_value) = font_ref.attributes().weight.value();
+            explicit_value
+          })
+          .round(),
         ));
 
         ::core::primitive::bool::then_some(weight > 0, ()).map(|()| weight)
@@ -422,7 +432,10 @@ impl Type0Font {
         FontType::OpenType(open_type) => {
           let Ok(font) = open_type.font_ref();
           let metrics = font.metrics(
-            console_core_font_metrics::instance::Size::unscaled(),
+            {
+              let Ok(explicit_value) = console_core_font_metrics::instance::Size::unscaled();
+              explicit_value
+            },
             console_core_font_metrics::instance::LocationRef::default(),
           );
           Ok(crate::Spacing::from(metrics.is_monospace))

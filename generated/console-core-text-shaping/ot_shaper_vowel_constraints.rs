@@ -1,487 +1,141 @@
-#![allow(clippy::single_match)]
-
 use super::buffer::hb_buffer_t;
-use super::script;
+use super::{GlyphInfo, Script, script};
 use crate::BufferFlags;
+use console_core_never::Never;
 
-fn output_dotted_circle(buffer: &mut hb_buffer_t) {
-  buffer.output_glyph(0x25CC);
-  {
-    let out_idx = buffer.out_len - 1;
-    buffer.out_info_mut()[out_idx].clear_continuation();
+enum VowelConstraint {
+  Pair,
+  Triple,
+  Unrestricted,
+}
+
+fn constraint(script: Script, glyphs: &[GlyphInfo]) -> Result<VowelConstraint, Never> {
+  let (a, b, suffix) = match glyphs {
+    [first, second, rest @ ..] => (first.glyph_id, second.glyph_id, rest),
+    [] | [_] => return Ok(VowelConstraint::Unrestricted),
+  };
+
+  Ok(match (script, a, b) {
+    (script::DEVANAGARI, 0x0930, 0x094D) => match suffix {
+      [
+        GlyphInfo {
+          glyph_id: 0x0907, ..
+        },
+        ..,
+      ] => VowelConstraint::Triple,
+      _ => VowelConstraint::Unrestricted,
+    },
+    (
+      script::DEVANAGARI,
+      0x0905,
+      0x093A | 0x093B | 0x093E | 0x0945 | 0x0946 | 0x0949 | 0x094A | 0x094B | 0x094C | 0x094F
+      | 0x0956 | 0x0957,
+    ) => VowelConstraint::Pair,
+    (script::DEVANAGARI, 0x0906, 0x093A | 0x0945..=0x0947 | 0x0948) => VowelConstraint::Pair,
+    (script::DEVANAGARI, 0x0909, 0x0941) => VowelConstraint::Pair,
+    (script::DEVANAGARI, 0x090F, 0x0945..=0x0947) => VowelConstraint::Pair,
+    (script::BENGALI, 0x0985, 0x09BE) => VowelConstraint::Pair,
+    (script::BENGALI, 0x098B, 0x09C3) => VowelConstraint::Pair,
+    (script::BENGALI, 0x098C, 0x09E2) => VowelConstraint::Pair,
+    (script::GURMUKHI, 0x0A05, 0x0A3E | 0x0A48 | 0x0A4C) => VowelConstraint::Pair,
+    (script::GURMUKHI, 0x0A72, 0x0A3F | 0x0A40 | 0x0A47) => VowelConstraint::Pair,
+    (script::GURMUKHI, 0x0A73, 0x0A41 | 0x0A42 | 0x0A4B) => VowelConstraint::Pair,
+    (script::GUJARATI, 0x0A85, 0x0ABE | 0x0AC5 | 0x0AC7 | 0x0AC8 | 0x0AC9 | 0x0ACB | 0x0ACC) => {
+      VowelConstraint::Pair
+    }
+    (script::GUJARATI, 0x0AC5, 0x0ABE) => VowelConstraint::Pair,
+    (script::ORIYA, 0x0B05, 0x0B3E) => VowelConstraint::Pair,
+    (script::ORIYA, 0x0B0F | 0x0B13, 0x0B57) => VowelConstraint::Pair,
+    (script::TAMIL, 0x0B85, 0x0BC2) => VowelConstraint::Pair,
+    (script::TELUGU, 0x0C12, 0x0C4C | 0x0C55) => VowelConstraint::Pair,
+    (script::TELUGU, 0x0C3F | 0x0C46 | 0x0C4A, 0x0C55) => VowelConstraint::Pair,
+    (script::KANNADA, 0x0C89 | 0x0C8B, 0x0CBE) => VowelConstraint::Pair,
+    (script::KANNADA, 0x0C92, 0x0CCC) => VowelConstraint::Pair,
+    (script::MALAYALAM, 0x0D07 | 0x0D09, 0x0D57) => VowelConstraint::Pair,
+    (script::MALAYALAM, 0x0D0E, 0x0D46) => VowelConstraint::Pair,
+    (script::MALAYALAM, 0x0D12, 0x0D3E | 0x0D57) => VowelConstraint::Pair,
+    (script::SINHALA, 0x0D85, 0x0DCF..=0x0DD1) => VowelConstraint::Pair,
+    (script::SINHALA, 0x0D8B | 0x0D8F | 0x0D94, 0x0DDF) => VowelConstraint::Pair,
+    (script::SINHALA, 0x0D8D, 0x0DD8) => VowelConstraint::Pair,
+    (script::SINHALA, 0x0D91, 0x0DCA | 0x0DD9 | 0x0DDA | 0x0DDC | 0x0DDD | 0x0DDE) => {
+      VowelConstraint::Pair
+    }
+    (script::BRAHMI, 0x11005, 0x11038) => VowelConstraint::Pair,
+    (script::BRAHMI, 0x1100B, 0x1103E) => VowelConstraint::Pair,
+    (script::BRAHMI, 0x1100F, 0x11042) => VowelConstraint::Pair,
+    (script::KHOJKI, 0x11200, 0x1122C | 0x11231 | 0x11233) => VowelConstraint::Pair,
+    (script::KHOJKI, 0x11206, 0x1122C) => VowelConstraint::Pair,
+    (script::KHOJKI, 0x1122C, 0x11230 | 0x11231) => VowelConstraint::Pair,
+    (script::KHOJKI, 0x11240, 0x1122E) => VowelConstraint::Pair,
+    (script::KHUDAWADI, 0x112B0, 0x112E0 | 0x112E5 | 0x112E6 | 0x112E7 | 0x112E8) => {
+      VowelConstraint::Pair
+    }
+    (script::TIRHUTA, 0x11481, 0x114B0) => VowelConstraint::Pair,
+    (script::TIRHUTA, 0x1148B | 0x1148D, 0x114BA) => VowelConstraint::Pair,
+    (script::TIRHUTA, 0x114AA, 0x114B5 | 0x114B6) => VowelConstraint::Pair,
+    (script::MODI, 0x11600 | 0x11601, 0x11639 | 0x1163A) => VowelConstraint::Pair,
+    (script::TAKRI, 0x11680, 0x116AD | 0x116B4 | 0x116B5) => VowelConstraint::Pair,
+    (script::TAKRI, 0x11686, 0x116B2) => VowelConstraint::Pair,
+    _ => VowelConstraint::Unrestricted,
+  })
+}
+
+fn insert_circle(buffer: &mut hb_buffer_t) -> Result<(), Never> {
+  let start = buffer.out_len;
+  let Ok(()) = buffer.output_glyph(0x25CC);
+  let Ok(range) = console_core_number_conversion::indices(start..buffer.out_len);
+  let Ok(output) = buffer.out_info_mut();
+
+  match output.get_mut(range) {
+    Some([inserted]) => inserted.clear_continuation(),
+    Some([]) => Ok(()),
+    Some(_) | None => buffer.record_limit(crate::BufferLimit::GlyphIndex),
   }
 }
 
-fn output_with_dotted_circle(buffer: &mut hb_buffer_t) {
-  output_dotted_circle(buffer);
-  buffer.next_glyph();
-}
+pub fn preprocess_text_vowel_constraints(buffer: &mut hb_buffer_t) -> Result<(), Never> {
+  use crate::explicit_answers::Membership;
 
-pub fn preprocess_text_vowel_constraints(buffer: &mut hb_buffer_t) {
-  match buffer
-    .flags
-    .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE)
-  {
-    true => {
-      return;
-    }
-    false => {}
+  match Membership::from(
+    buffer
+      .flags
+      .contains(BufferFlags::DO_NOT_INSERT_DOTTED_CIRCLE),
+  ) {
+    Membership::Included => return Ok(()),
+    Membership::Excluded => {}
   }
 
-  buffer.clear_output();
-  match buffer.script {
-    Some(script::DEVANAGARI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0905 => match buffer.cur(1).glyph_id {
-            0x093A | 0x093B | 0x093E | 0x0945 | 0x0946 | 0x0949 | 0x094A | 0x094B | 0x094C
-            | 0x094F | 0x0956 | 0x0957 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0906 => match buffer.cur(1).glyph_id {
-            0x093A | 0x0945 | 0x0946 | 0x0947 | 0x0948 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0909 => {
-            matched = 0x0941 == buffer.cur(1).glyph_id;
-          }
-          0x090F => match buffer.cur(1).glyph_id {
-            0x0945 | 0x0946 | 0x0947 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0930 => {
-            match 0x094D == buffer.cur(1).glyph_id
-              && buffer.idx + 2 < buffer.len
-              && 0x0907 == buffer.cur(2).glyph_id
-            {
-              true => {
-                buffer.next_glyph();
-                buffer.next_glyph();
-                output_dotted_circle(buffer);
-              }
-              false => {}
-            }
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
+  let Ok(()) = buffer.clear_output();
+  let script = match buffer.script {
+    Some(script) => script,
+    None => return buffer.sync(),
+  };
+  buffer.idx = 0;
+
+  for _step in 0..buffer.len.saturating_sub(1) {
+    let Ok(range) = console_core_number_conversion::indices(buffer.idx..buffer.len);
+    let pending = match buffer.info.get(range) {
+      Some([] | [_]) => break,
+      Some(glyphs) => glyphs,
+      None => {
+        let Ok(()) = buffer.record_limit(crate::BufferLimit::GlyphIndex);
+        break;
       }
+    };
+    let Ok(rule) = constraint(script, pending);
+    let Ok(()) = buffer.next_glyph();
+
+    match rule {
+      VowelConstraint::Unrestricted => continue,
+      VowelConstraint::Triple => {
+        let Ok(()) = buffer.next_glyph();
+      }
+      VowelConstraint::Pair => {}
     }
 
-    Some(script::BENGALI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0985 => {
-            matched = 0x09BE == buffer.cur(1).glyph_id;
-          }
-          0x098B => {
-            matched = 0x09C3 == buffer.cur(1).glyph_id;
-          }
-          0x098C => {
-            matched = 0x09E2 == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::GURMUKHI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0A05 => match buffer.cur(1).glyph_id {
-            0x0A3E | 0x0A48 | 0x0A4C => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0A72 => match buffer.cur(1).glyph_id {
-            0x0A3F | 0x0A40 | 0x0A47 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0A73 => match buffer.cur(1).glyph_id {
-            0x0A41 | 0x0A42 | 0x0A4B => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::GUJARATI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0A85 => match buffer.cur(1).glyph_id {
-            0x0ABE | 0x0AC5 | 0x0AC7 | 0x0AC8 | 0x0AC9 | 0x0ACB | 0x0ACC => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0AC5 => {
-            matched = 0x0ABE == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::ORIYA) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0B05 => {
-            matched = 0x0B3E == buffer.cur(1).glyph_id;
-          }
-          0x0B0F | 0x0B13 => {
-            matched = 0x0B57 == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::TAMIL) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        match 0x0B85 == buffer.cur(0).glyph_id && 0x0BC2 == buffer.cur(1).glyph_id {
-          true => {
-            buffer.next_glyph();
-            output_dotted_circle(buffer);
-          }
-          false => {}
-        }
-        buffer.next_glyph();
-      }
-    }
-
-    Some(script::TELUGU) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0C12 => match buffer.cur(1).glyph_id {
-            0x0C4C | 0x0C55 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0C3F | 0x0C46 | 0x0C4A => {
-            matched = 0x0C55 == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::KANNADA) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0C89 | 0x0C8B => {
-            matched = 0x0CBE == buffer.cur(1).glyph_id;
-          }
-          0x0C92 => {
-            matched = 0x0CCC == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::MALAYALAM) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0D07 | 0x0D09 => {
-            matched = 0x0D57 == buffer.cur(1).glyph_id;
-          }
-          0x0D0E => {
-            matched = 0x0D46 == buffer.cur(1).glyph_id;
-          }
-          0x0D12 => match buffer.cur(1).glyph_id {
-            0x0D3E | 0x0D57 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::SINHALA) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x0D85 => match buffer.cur(1).glyph_id {
-            0x0DCF | 0x0DD0 | 0x0DD1 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x0D8B | 0x0D8F | 0x0D94 => {
-            matched = 0x0DDF == buffer.cur(1).glyph_id;
-          }
-          0x0D8D => {
-            matched = 0x0DD8 == buffer.cur(1).glyph_id;
-          }
-          0x0D91 => match buffer.cur(1).glyph_id {
-            0x0DCA | 0x0DD9 | 0x0DDA | 0x0DDC | 0x0DDD | 0x0DDE => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::BRAHMI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x11005 => {
-            matched = 0x11038 == buffer.cur(1).glyph_id;
-          }
-          0x1100B => {
-            matched = 0x1103E == buffer.cur(1).glyph_id;
-          }
-          0x1100F => {
-            matched = 0x11042 == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::KHOJKI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x11200 => match buffer.cur(1).glyph_id {
-            0x1122C | 0x11231 | 0x11233 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x11206 => {
-            matched = 0x1122C == buffer.cur(1).glyph_id;
-          }
-          0x1122C => match buffer.cur(1).glyph_id {
-            0x11230 | 0x11231 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x11240 => {
-            matched = 0x1122E == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::KHUDAWADI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x112B0 => match buffer.cur(1).glyph_id {
-            0x112E0 | 0x112E5 | 0x112E6 | 0x112E7 | 0x112E8 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::TIRHUTA) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x11481 => {
-            matched = 0x114B0 == buffer.cur(1).glyph_id;
-          }
-          0x1148B | 0x1148D => {
-            matched = 0x114BA == buffer.cur(1).glyph_id;
-          }
-          0x114AA => match buffer.cur(1).glyph_id {
-            0x114B5 | 0x114B6 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::MODI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x11600 | 0x11601 => match buffer.cur(1).glyph_id {
-            0x11639 | 0x1163A => {
-              matched = true;
-            }
-            _ => {}
-          },
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    Some(script::TAKRI) => {
-      buffer.idx = 0;
-      while buffer.idx + 1 < buffer.len {
-        let mut matched = false;
-        match buffer.cur(0).glyph_id {
-          0x11680 => match buffer.cur(1).glyph_id {
-            0x116AD | 0x116B4 | 0x116B5 => {
-              matched = true;
-            }
-            _ => {}
-          },
-          0x11686 => {
-            matched = 0x116B2 == buffer.cur(1).glyph_id;
-          }
-          _ => {}
-        }
-        buffer.next_glyph();
-        match matched {
-          true => {
-            output_with_dotted_circle(buffer);
-          }
-          false => {}
-        }
-      }
-    }
-
-    _ => {}
+    let Ok(()) = insert_circle(buffer);
+    let Ok(()) = buffer.next_glyph();
   }
-  buffer.sync();
+
+  buffer.sync()
 }

@@ -16,7 +16,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         AsciiRenderOptions::unicode()
     };
-    // This example is Sequence, which admits Auto. Generic hosts must check family capabilities.
     let options = options.with_layout_profile(AsciiLayoutProfile::Auto);
     let renderer = Renderer::new().with_parse_options(merman::ParseOptions::strict());
     let output = renderer.render(RenderRequest::ascii(

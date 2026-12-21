@@ -66,7 +66,7 @@ mod tests {
     let base_script = horiz.base_script_list()?;
     let Ok(base_script_records) = base_script.base_script_records();
     assert_eq!(
-      (*match <[_]>::get(&*base_script_records, 3) {
+      (*match <[_]>::get(base_script_records, 3) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None =>
           return ::core::result::Result::Err(crate::test_support::Failure::from(

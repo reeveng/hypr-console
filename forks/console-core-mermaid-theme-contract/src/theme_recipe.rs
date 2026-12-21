@@ -6,40 +6,28 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{DiagramThemeSpecWireV1, ThemeDesignV1};
 
-/// Schema version of the portable theme recipe file.
 pub const THEME_RECIPE_SCHEMA_VERSION_V1: u32 = 1;
 
-/// A versioned, self-contained theme recipe for editing and exchange.
-///
-/// The required root `schema_version: 1` selects this complete recipe contract, including the
-/// version 1 complete specification. The `kind` tag is authoritative; payload kinds are never
-/// inferred from missing fields.
 #[derive(Debug, Clone, PartialEq)]
 #[expect(
     clippy::large_enum_variant,
     reason = "A theme recipe is a single exchange value, not a dense collection; retain its by-value payload"
 )]
 pub enum ThemeRecipeV1 {
-    /// An editable authoring design retaining shared-value bindings.
     Design {
-        /// The complete authoring design.
         design: ThemeDesignV1,
     },
-    /// A lossless complete editable theme specification.
     CompleteSpec {
-        /// The complete version 1 specification.
         complete_spec: DiagramThemeSpecWireV1,
     },
 }
 
 impl ThemeRecipeV1 {
-    /// Returns the persisted schema version for the complete recipe envelope.
     #[must_use]
     pub const fn schema_version(&self) -> u32 {
         THEME_RECIPE_SCHEMA_VERSION_V1
     }
 
-    /// Returns the stable wire tag for this recipe variant.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {

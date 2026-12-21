@@ -27,7 +27,7 @@ impl Schedule {
   pub fn status(&self) -> Result<super::SearchStatus, Never> {
     let ended = self.queued.is_empty() && !self.running.values().any(|id| *id == self.id);
     Ok(match Emptiness::from(ended) {
-      Emptiness::Empty => super::SearchStatus::Settled,
+      Emptiness::Empty => super::SearchStatus::Ready,
       Emptiness::Nonempty => super::SearchStatus::Searching,
     })
   }
@@ -212,6 +212,34 @@ fn finish(
   }
 }
 
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -245,33 +273,5 @@ mod tests {
     );
     assert_eq!(next.state.running.get(&Manager::Nix), Some(&current));
     assert_eq!(next.state.running.get(&Manager::Aur), Some(&current));
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

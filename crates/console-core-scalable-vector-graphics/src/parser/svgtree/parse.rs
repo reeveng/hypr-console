@@ -612,15 +612,14 @@ fn append_attribute<'input>(
 
   match (allows_inherit_value, &*value) {
     (crate::AllowsInheritValueAnswer::Yes, "inherit") => {
-      return Ok(
-        match {
-          let Ok(explicit_value) = resolve_inherit(parent_id, aid, doc);
-          explicit_value
-        } {
+      return Ok({
+        let Ok(explicit_value) = resolve_inherit(parent_id, aid, doc);
+
+        match explicit_value {
           crate::ResolveInheritAnswer::Yes => crate::AppendAttributeAnswer::Yes,
           crate::ResolveInheritAnswer::No => crate::AppendAttributeAnswer::No,
-        },
-      );
+        }
+      });
     }
     (_, _) => {}
   }

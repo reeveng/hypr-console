@@ -262,7 +262,7 @@ fn replace_endpoint(points: &mut Vec<P>, start: bool, value: P) {
         return;
     }
 
-    let index = if start { 0 } else { points.len() - 1 };
+    let index = if start { 0 } else { points.len().wrapping_sub(1) };
 
     if (points[index].x - value.x).abs() < 0.1 && (points[index].y - value.y).abs() < 0.1 {
         points.remove(index);
@@ -283,12 +283,12 @@ fn group_clip(points: &mut Vec<P>, shape: Shape<'_>, start: bool) -> bool {
         ::core::option::Option::None => return false,
     };
 
-    if (start && index == 0) || (!start && index == points.len() - 1) {
+    if (start && index == 0) || (!start && index == points.len().wrapping_sub(1)) {
         return false;
     }
 
     let outside_2 = &points[index];
-    let inside = &points[if start { index - 1 } else { index + 1 }];
+    let inside = &points[if start { ::core::primitive::usize::wrapping_sub(index, 1) } else { ::core::primitive::usize::wrapping_add(index, 1) }];
     let dx = outside_2.x - inside.x;
     let dy = outside_2.y - inside.y;
     let tx = if ::core::matches!(::core::primitive::f64::classify(dx), ::core::num::FpCategory::Zero) {
@@ -310,7 +310,7 @@ fn group_clip(points: &mut Vec<P>, shape: Shape<'_>, start: bool) -> bool {
     if start {
         points.splice(..index, [crossing]);
     } else {
-        points.splice(index + 1.., [crossing]);
+        points.splice(::core::primitive::usize::wrapping_add(index, 1).., [crossing]);
     }
 
     true
@@ -350,7 +350,7 @@ fn cutter(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P> {
     match out.iter().position(|p| start.outside(p)) {
         Some(index) => {
             let intersection = out
-                .get(index + 1)
+                .get(::core::primitive::usize::wrapping_add(index, 1))
                 .and_then(|next| start.departure(&out[index], next))
                 .unwrap_or_else(|| start.compute_intersection(&out[index], start_center));
             replace_endpoint(&mut out, true, intersection);
@@ -374,7 +374,7 @@ fn cutter(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P> {
         ::core::option::Option::None => {},
     }
 
-    if out.len() > 1 && distance(&out[out.len() - 1], &out[out.len() - 2]) < 2.0 {
+    if out.len() > 1 && distance(&out[out.len().wrapping_sub(1)], &out[out.len().wrapping_sub(2)]) < 2.0 {
         out.pop();
     }
 
@@ -395,16 +395,16 @@ pub(crate) fn sanitize(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P>
         (point.x - shape.node.x).abs() < 1e-6 && (point.y - shape.node.y).abs() < 1e-6
     };
     let start_center = center_approx(&previous[0], start);
-    let end_center = center_approx(&previous[previous.len() - 1], end);
+    let end_center = center_approx(&previous[previous.len().wrapping_sub(1)], end);
     let start_candidate = if start_center && previous.len() > 1 {
         &previous[1]
     } else {
         &previous[0]
     };
     let end_candidate = if end_center && previous.len() > 1 {
-        &previous[previous.len() - 2]
+        &previous[previous.len().wrapping_sub(2)]
     } else {
-        &previous[previous.len() - 1]
+        &previous[previous.len().wrapping_sub(1)]
     };
     let mut skip_start = start.node.is_cluster && start.border(start_candidate, 0.5);
     let mut skip_end = end.node.is_cluster && end.border(end_candidate, 0.5);
@@ -458,8 +458,8 @@ pub(crate) fn sanitize(points: &[P], start: Shape<'_>, end: Shape<'_>) -> Vec<P>
         .enumerate()
         .filter(|(index, point)| {
             *index == 0
-                || (point.x - clipped[index - 1].x).abs() > 1e-6
-                || (point.y - clipped[index - 1].y).abs() > 1e-6
+                || (point.x - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].x).abs() > 1e-6
+                || (point.y - clipped[::core::primitive::usize::wrapping_sub(*(index), 1)].y).abs() > 1e-6
         })
         .map(|(_, p)| p.clone())
         .collect()
@@ -486,7 +486,7 @@ pub(crate) fn marker_segment(
     let (terminal, adjacent) = if start {
         (0, 1)
     } else {
-        (points.len() - 1, points.len() - 2)
+        (points.len().wrapping_sub(1), points.len().wrapping_sub(2))
     };
 
     if distance(&points[terminal], &points[adjacent]) < 8.0_f64.max(offset * 2.0)

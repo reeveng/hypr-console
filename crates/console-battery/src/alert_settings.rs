@@ -11,12 +11,12 @@ pub trait AlertSettings {
   fn save_level(&mut self, step: Step, level: i32) -> Result<(), Never>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn levels<Provider: AlertSettings>() -> impl Effect<Levels, Never, Provider> {
   Provider::levels
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set_level<Provider: AlertSettings>(
   levels: Levels,
   step: Step,

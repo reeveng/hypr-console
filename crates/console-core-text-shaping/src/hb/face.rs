@@ -1,8 +1,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use console_core_never::Never;
 use console_core_font_reading::types::{F2Dot14, Fixed};
 use console_core_font_reading::{FontRef, TableProvider};
+use console_core_never::Never;
 
 use super::aat::AatTables;
 use super::charmap::{Charmap, cache_t};
@@ -27,7 +27,7 @@ pub(crate) enum Tracking {
   NoStyleAttributes,
 }
 
-/// Data required for shaping with a single font.
+#[doc = " Data required for shaping with a single font."]
 pub struct ShaperData {
   table_ranges: TableRanges,
   ot_cache: OtCache,
@@ -38,64 +38,70 @@ pub struct ShaperData {
 }
 
 impl ShaperData {
-  /// Creates new cached shaper data for the given font.
-  pub fn new(font: &FontRef) -> Self {
-    let ot_cache = OtCache::new(font);
-    let aat_cache = AatCache::new(font);
-    let table_ranges = TableRanges::new(font);
-    let cmap_cache = cache_t::new();
+  #[doc = " Creates new cached shaper data for the given font."]
+  #[must_use]
+  pub fn new(font: &FontRef) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(ot_cache) = OtCache::new(font);
+    let Ok(aat_cache) = AatCache::new(font);
+    let Ok(table_ranges) = TableRanges::new(font);
+    let Ok(cmap_cache) = cache_t::new();
     let tracking = match font.trak() {
       Ok(_) => match font.stat() {
         Ok(_) => Tracking::Apply,
-        Err(_) => Tracking::NoStyleAttributes,
+        Err(_missing_style_table) => Tracking::NoStyleAttributes,
       },
-      Err(_) => Tracking::NoTrackingTable,
+      Err(_missing_tracking_table) => Tracking::NoTrackingTable,
     };
-    Self {
+
+    Ok(Self {
       table_ranges,
       ot_cache,
       aat_cache,
       cmap_cache,
       tracking,
-    }
+    })
   }
 
-  fn from_font(font: &crate::font::Font) -> Self {
+  #[must_use]
+  fn from_font(
+    font: &crate::font::Font,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let tables = font.tables();
-    let ot_cache = OtCache::new(&tables);
-    let aat_cache = AatCache::new(&tables);
-    let table_ranges = TableRanges::from_tables(&tables);
-    let cmap_cache = cache_t::new();
-    let tracking = match tables.trak_data() {
-      Some(_) => match tables.stat_data() {
-        Some(_) => Tracking::Apply,
-        None => Tracking::NoStyleAttributes,
-      },
-      None => Tracking::NoTrackingTable,
+    let Ok(ot_cache) = OtCache::new(&tables);
+    let Ok(aat_cache) = AatCache::new(&tables);
+    let Ok(table_ranges) = TableRanges::from_tables(&tables);
+    let Ok(cmap_cache) = cache_t::new();
+    let tracking = match (tables.trak_data(), tables.stat_data()) {
+      (Some(_), Some(_)) => Tracking::Apply,
+      (Some(_), None) => Tracking::NoStyleAttributes,
+      (None, _) => Tracking::NoTrackingTable,
     };
-    Self {
+
+    Ok(Self {
       table_ranges,
       ot_cache,
       aat_cache,
       cmap_cache,
       tracking,
-    }
+    })
   }
 
-  /// Returns a builder for constructing a new shaper with the given
-  /// font.
-  pub fn shaper<'a>(&'a self, font: &FontRef<'a>) -> ShaperBuilder<'a> {
-    ShaperBuilder {
+  #[doc = " Returns a builder for constructing a new shaper with the given"]
+  #[doc = " font."]
+  #[must_use]
+  pub fn shaper<'a>(
+    &'a self,
+    font: &FontRef<'a>,
+  ) -> core::result::Result<ShaperBuilder<'a>, console_core_never::Never> {
+    Ok(ShaperBuilder {
       data: self,
       font: font.clone(),
       instance: None,
-    }
+    })
   }
 }
 
-const MAX_INLINE_COORDS: usize = 11;
-
-/// An instance of a variable font.
+#[doc = " An instance of a variable font."]
 #[derive(Clone, Default, Debug)]
 pub struct ShaperInstance {
   coords: Vec<F2Dot14>,
@@ -103,62 +109,82 @@ pub struct ShaperInstance {
 }
 
 impl ShaperInstance {
-  /// Creates a new shaper instance for the given font from the specified
-  /// list of variation settings.
-  ///
-  /// The setting values are in user space and the order is insignificant.
-  pub fn from_variations<V>(font: &FontRef, variations: V) -> Self
+  #[doc = " Creates a new shaper instance for the given font from the specified"]
+  #[doc = " list of variation settings."]
+  #[doc = ""]
+  #[doc = " The setting values are in user space and the order is insignificant."]
+  #[must_use]
+  pub fn from_variations<V>(
+    font: &FontRef,
+    variations: V,
+  ) -> core::result::Result<Self, console_core_never::Never>
   where
     V: IntoIterator,
     V::Item: Into<Variation>,
   {
     let mut this = Self::default();
-    this.set_variations(font, variations);
-    this
+    let Ok(()) = this.set_variations(font, variations);
+
+    Ok(this)
   }
 
-  /// Creates a new shaper instance for the given font from the specified
-  /// set of normalized coordinates.
-  ///
-  /// The sequence of coordinates is expected to be in axis order.
-  pub fn from_coords(font: &FontRef, coords: impl IntoIterator<Item = NormalizedCoord>) -> Self {
+  #[doc = " Creates a new shaper instance for the given font from the specified"]
+  #[doc = " set of normalized coordinates."]
+  #[doc = ""]
+  #[doc = " The sequence of coordinates is expected to be in axis order."]
+  #[must_use]
+  pub fn from_coords(
+    font: &FontRef,
+    coords: impl IntoIterator<Item = NormalizedCoord>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let mut this = Self::default();
-    this.set_coords(font, coords);
-    this
+    let Ok(()) = this.set_coords(font, coords);
+
+    Ok(this)
   }
 
-  /// Creates a new shaper instance for the given font using the variation
-  /// position from the named instance at the specified index.
-  pub fn from_named_instance(font: &FontRef, index: usize) -> Self {
+  #[doc = " Creates a new shaper instance for the given font using the variation"]
+  #[doc = " position from the named instance at the specified index."]
+  #[must_use]
+  pub fn from_named_instance(
+    font: &FontRef,
+    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     let mut this = Self::default();
-    this.set_named_instance(font, index);
-    this
+    let Ok(()) = this.set_named_instance(font, index);
+
+    Ok(this)
   }
 
-  /// Returns the underlying set of normalized coordinates.
-  pub fn coords(&self) -> &[F2Dot14] {
-    &self.coords
+  #[doc = " Returns the underlying set of normalized coordinates."]
+  #[must_use]
+  pub fn coords(&self) -> core::result::Result<&[F2Dot14], console_core_never::Never> {
+    Ok(&self.coords)
   }
 
-  /// Resets the instance for the given font and variation settings.
-  pub fn set_variations<V>(&mut self, font: &FontRef, variations: V)
+  #[doc = " Resets the instance for the given font and variation settings."]
+  pub fn set_variations<V>(
+    &mut self,
+    font: &FontRef,
+    variations: V,
+  ) -> core::result::Result<(), console_core_never::Never>
   where
     V: IntoIterator,
     V::Item: Into<Variation>,
   {
     self.coords.clear();
+
     match font.fvar() {
       Ok(fvar) => {
-        self.coords.resize(
-          ({
-            let Ok(axis_count) = fvar.axis_count();
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(axis_count);
-            migrated_value
-          }),
-          F2Dot14::ZERO,
-        );
+        let Ok(count) = fvar.axis_count();
+        let Ok(axis_count) = console_core_number_conversion::index(count);
+        self.coords.resize(axis_count.min(65_535), F2Dot14::ZERO);
         fvar.user_to_normalized(
-          font.avar().ok().as_ref(),
+          match font.avar() {
+            Ok(value) => Some(value),
+            Err(_missing_avar_table) => None,
+          }
+          .as_ref(),
           variations.into_iter().map(Into::into).map(|var| {
             (
               var.tag,
@@ -170,105 +196,152 @@ impl ShaperInstance {
           }),
           self.coords.as_mut_slice(),
         );
-        self.check_default();
-        self.set_feature_variations(font);
+        let Ok(()) = self.check_default();
+        let Ok(()) = self.set_feature_variations(font);
       }
-      Err(_) => {}
+      Err(_missing_fvar_table) => self.feature_variations = [None; 2],
     }
+
+    Ok(())
   }
 
-  /// Resets the instance for the given font and normalized coordinates.
-  pub fn set_coords(&mut self, font: &FontRef, coords: impl IntoIterator<Item = F2Dot14>) {
+  #[doc = " Resets the instance for the given font and normalized coordinates."]
+  pub fn set_coords(
+    &mut self,
+    font: &FontRef,
+    coords: impl IntoIterator<Item = F2Dot14>,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.coords.clear();
+
     match font.fvar() {
       Ok(fvar) => {
-        let count = ({
+        let count = {
           let Ok(axis_count) = fvar.axis_count();
-          let Ok(migrated_value) = console_core_number_conversion::wrapped_index(axis_count);
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(axis_count);
           migrated_value
-        });
-        self.coords.reserve(count);
-        self.coords.extend(coords.into_iter().take(count));
-        self.check_default();
-        self.set_feature_variations(font);
+        };
+        self.coords.reserve(
+          {
+            let Ok(position) = console_core_number_conversion::index(count);
+            position
+          }
+          .min(65_535),
+        );
+        self.coords.extend(coords.into_iter().take({
+          let Ok(position) = console_core_number_conversion::index(count);
+          position
+        }));
+        let Ok(()) = self.check_default();
+        let Ok(()) = self.set_feature_variations(font);
       }
-      Err(_) => {}
+      Err(_missing_fvar_table) => self.feature_variations = [None; 2],
     }
+
+    Ok(())
   }
 
-  /// Resets the instance for the given font using the variation
-  /// position from the named instance at the specified index.
-  pub fn set_named_instance(&mut self, font: &FontRef, index: usize) {
+  #[doc = " Resets the instance for the given font using the variation"]
+  #[doc = " position from the named instance at the specified index."]
+  pub fn set_named_instance(
+    &mut self,
+    font: &FontRef,
+    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.coords.clear();
+
     match font.fvar() {
       Ok(fvar) => {
-        if let Ok((axes, instance)) = fvar.axis_instance_arrays().and_then(|arrays| {
+        match fvar.axis_instance_arrays().and_then(|arrays| {
           let Ok(arrays_axes) = arrays.axes();
           let Ok(instances) = arrays.instances();
 
-          Ok((
-            arrays_axes,
-            instances.get(
-              ({
-                let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-                value
-              }),
-            )?,
-          ))
-        }) {
-          self.set_variations(font, {
-            let value = axes.iter().zip(instance.coordinates).map(|(axis, coord)| {
-              let Ok(axis_tag) = axis.axis_tag();
-
-              (
-                axis_tag,
-                ({
-                  let Ok(value) = ({
-                    let Ok(value) = coord.get();
-                    value
-                  })
-                  .to_f32();
-                  value
-                }),
-              )
-            });
+          let instance = instances.get({
+            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
             value
-          });
+          })?;
+          Ok((arrays_axes, instance))
+        }) {
+          Ok((axes, instance)) => {
+            let Ok(()) = self.set_variations(font, {
+              let value = axes.iter().zip(instance.coordinates).map(|(axis, coord)| {
+                let Ok(axis_tag) = axis.axis_tag();
+
+                (
+                  axis_tag,
+                  ({
+                    let Ok(value) = ({
+                      let Ok(value) = coord.get();
+                      value
+                    })
+                    .to_f32();
+                    value
+                  }),
+                )
+              });
+              value
+            });
+          }
+          Err(_invalid_axis_records) => self.feature_variations = [None; 2],
         }
       }
-      Err(_) => {}
+      Err(_missing_fvar_table) => self.feature_variations = [None; 2],
     }
+
+    Ok(())
   }
 
-  fn set_feature_variations(&mut self, font: &FontRef) {
+  fn set_feature_variations(
+    &mut self,
+    font: &FontRef,
+  ) -> core::result::Result<(), console_core_never::Never> {
     self.feature_variations = [None; 2];
-    match self.coords.is_empty() {
-      true => {
-        return;
-      }
-      false => {}
+
+    match crate::explicit_answers::Emptiness::from(self.coords.is_empty()) {
+      crate::explicit_answers::Emptiness::Empty => return Ok(()),
+      crate::explicit_answers::Emptiness::NonEmpty => {}
     }
-    self.feature_variations[0] = font
-      .gsub()
-      .ok()
-      .and_then(|t| LayoutTable::Gsub(t).feature_variation_index(&self.coords));
-    self.feature_variations[1] = font
-      .gpos()
-      .ok()
-      .and_then(|t| LayoutTable::Gpos(t).feature_variation_index(&self.coords));
+
+    *{
+      let [_explicit_part, ..] = &mut self.feature_variations;
+      _explicit_part
+    } = match font.gsub() {
+      Ok(value) => Some(value),
+      Err(_missing_gsub_table) => None,
+    }
+    .and_then(|t| {
+      let Ok(explicit_value) = LayoutTable::Gsub(t).feature_variation_index(&self.coords);
+      explicit_value
+    });
+    *{
+      let [_, _explicit_part, ..] = &mut self.feature_variations;
+      _explicit_part
+    } = match font.gpos() {
+      Ok(value) => Some(value),
+      Err(_missing_gpos_table) => None,
+    }
+    .and_then(|t| {
+      let Ok(explicit_value) = LayoutTable::Gpos(t).feature_variation_index(&self.coords);
+      explicit_value
+    });
+
+    Ok(())
   }
 
-  fn check_default(&mut self) {
-    match self.coords.iter().all(|coord| *coord == F2Dot14::ZERO) {
-      true => {
+  fn check_default(&mut self) -> core::result::Result<(), console_core_never::Never> {
+    match crate::explicit_answers::Requirements::from(
+      self.coords.iter().all(|coord| *coord == F2Dot14::ZERO),
+    ) {
+      crate::explicit_answers::Requirements::Met => {
         self.coords.clear();
       }
-      false => {}
-    }
+      crate::explicit_answers::Requirements::Unmet => {}
+    };
+
+    Ok(())
   }
 }
 
-/// Builder type for constructing a [`Shaper`](crate::Shaper).
+#[doc = " Builder type for constructing a [`Shaper`](crate::Shaper)."]
 pub struct ShaperBuilder<'a> {
   data: &'a ShaperData,
   font: FontRef<'a>,
@@ -276,49 +349,64 @@ pub struct ShaperBuilder<'a> {
 }
 
 impl<'a> ShaperBuilder<'a> {
-  /// Sets an optional instance for the shaper.
-  ///
-  /// This defines the variable font configuration.
-  pub fn instance(mut self, instance: Option<&'a ShaperInstance>) -> Self {
+  #[doc = " Sets an optional instance for the shaper."]
+  #[doc = ""]
+  #[doc = " This defines the variable font configuration."]
+  #[must_use]
+  pub fn instance(
+    mut self,
+    instance: Option<&'a ShaperInstance>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.instance = instance;
-    self
+
+    Ok(self)
   }
 
-  /// Builds the shaper with the current configuration.
-  pub fn build(self) -> crate::Shaper<'a> {
+  #[doc = " Builds the shaper with the current configuration."]
+  #[must_use]
+  pub fn build(self) -> core::result::Result<crate::Shaper<'a>, console_core_never::Never> {
     let font = self.font;
     let units_per_em = self.data.table_ranges.units_per_em;
-    let charmap = Charmap::new(&font, &self.data.table_ranges);
-    let glyph_metrics = GlyphMetrics::new(&font, &self.data.table_ranges);
-    let (coords, feature_variations) = self
-      .instance
-      .map(|instance| (instance.coords(), instance.feature_variations))
-      .unwrap_or_default();
-    let ot_tables = OtTables::new(
+    let Ok(charmap) = Charmap::new(&font, &self.data.table_ranges);
+    let Ok(glyph_metrics) = GlyphMetrics::new(&font, &self.data.table_ranges);
+    let (coords, feature_variations) = match self.instance.map(|instance| {
+      (
+        ({
+          let Ok(explicit_value) = instance.coords();
+          explicit_value
+        }),
+        instance.feature_variations,
+      )
+    }) {
+      ::core::option::Option::Some(present) => present,
+      ::core::option::Option::None => ([].as_slice(), [::core::option::Option::None; 2]),
+    };
+    let Ok(ot_tables) = OtTables::new(
       &font,
       &self.data.ot_cache,
       &self.data.table_ranges,
       coords,
       feature_variations,
     );
-    let aat_tables = AatTables::new(&font, &self.data.aat_cache, &self.data.table_ranges);
-    let font = FontKind::FontRef(FontRefData {
+    let Ok(aat_tables) = AatTables::new(&font, &self.data.aat_cache, &self.data.table_ranges);
+    let font_2 = FontKind::FontRef(FontRefData {
       font,
       glyph_metrics,
       charmap,
     });
-    Shaper {
-      font,
+
+    Ok(Shaper {
+      font: font_2,
       units_per_em,
       cmap_cache: &self.data.cmap_cache,
       ot_tables,
       aat_tables,
       tracking: self.data.tracking,
-    }
+    })
   }
 }
 
-/// Options which can be used to configure shaping.
+#[doc = " Options which can be used to configure shaping."]
 #[derive(Default)]
 pub struct ShapeOptions<'a> {
   plan: Option<&'a ShapePlan>,
@@ -329,71 +417,102 @@ pub struct ShapeOptions<'a> {
 }
 
 impl<'a> ShapeOptions<'a> {
-  /// Creates a default set of shape options ready for configuration.
-  pub fn new() -> Self {
-    Self::default()
+  #[doc = " Creates a default set of shape options ready for configuration."]
+  #[must_use]
+  pub fn new() -> core::result::Result<Self, console_core_never::Never> {
+    Ok(Self::default())
   }
 
-  /// Sets the plan to use for shaping.
-  ///
-  /// The shape plan must be compatible with the properties of the buffer
-  /// passed to shaping.
-  pub fn plan(mut self, plan: Option<&'a ShapePlan>) -> Self {
+  #[doc = " Sets the plan to use for shaping."]
+  #[doc = ""]
+  #[doc = " The shape plan must be compatible with the properties of the buffer"]
+  #[doc = " passed to shaping."]
+  #[must_use]
+  pub fn plan(
+    mut self,
+    plan: Option<&'a ShapePlan>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.plan = plan;
-    self
+
+    Ok(self)
   }
 
-  /// Sets the scale factor to use during shaping.
-  ///
-  /// The font scale is a number related to, but not the same as, font size.
-  /// Typically the client establishes a scale factor to be used between the
-  /// two. For example, 64, or 256, which would be the fractional-precision
-  /// part of the font scale. This is necessary because position and metric
-  /// values are integer types and you need to leave room for fractional
-  /// values in there.
-  ///
-  /// For example, to set the font size to 20, with 64 levels of fractional
-  /// precision you would call provide a scale of `20 * 64`.
-  ///
-  /// In the example above, even what font size 20 means is up to you. It
-  /// might be 20 pixels, or 20 points, or 20 millimeters. HarfRust does
-  /// not care about that.
-  ///
-  /// The choice of scale is yours but needs to be consistent between what
-  /// you set here, and what you expect as output as well as the values
-  /// returned by [font functions](FontFuncs).
-  ///
-  /// This defaults to `None` which means that no scale is applied-- positions
-  /// and metrics will be returned in font units.
-  pub fn scale(mut self, scale: Option<i32>) -> Self {
+  #[doc = " Sets the scale factor to use during shaping."]
+  #[doc = ""]
+  #[doc = " The font scale is a number related to, but not the same as, font size."]
+  #[doc = " Typically the client establishes a scale factor to be used between the"]
+  #[doc = " two. For example, 64, or 256, which would be the fractional-precision"]
+  #[doc = " part of the font scale. This is necessary because position and metric"]
+  #[doc = " values are integer types and you need to leave room for fractional"]
+  #[doc = " values in there."]
+  #[doc = ""]
+  #[doc = " For example, to set the font size to 20, with 64 levels of fractional"]
+  #[doc = " precision you would call provide a scale of `20 * 64`."]
+  #[doc = ""]
+  #[doc = " In the example above, even what font size 20 means is up to you. It"]
+  #[doc = " might be 20 pixels, or 20 points, or 20 millimeters. HarfRust does"]
+  #[doc = " not care about that."]
+  #[doc = ""]
+  #[doc = " The choice of scale is yours but needs to be consistent between what"]
+  #[doc = " you set here, and what you expect as output as well as the values"]
+  #[doc = " returned by [font functions](FontFuncs)."]
+  #[doc = ""]
+  #[doc = " This defaults to `None` which means that no scale is applied-- positions"]
+  #[doc = " and metrics will be returned in font units."]
+  #[must_use]
+  pub fn scale(
+    mut self,
+    scale: Option<i32>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.scale = scale.map(|s| (s, s));
-    self
+
+    Ok(self)
   }
 
-  /// Sets separate x- and y-scale factors to use during shaping.
-  ///
-  /// Each axis uses the same semantics as [`scale`](Self::scale).
-  pub fn scale_separate(mut self, scale: Option<(i32, i32)>) -> Self {
+  #[doc = " Sets separate x- and y-scale factors to use during shaping."]
+  #[doc = ""]
+  #[doc = " Each axis uses the same semantics as [`scale`](Self::scale)."]
+  #[must_use]
+  pub fn scale_separate(
+    mut self,
+    scale: Option<(i32, i32)>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.scale = scale;
-    self
+
+    Ok(self)
   }
 
-  /// Sets the size used for application of the tracking table.
-  pub fn point_size(mut self, point_size: Option<f32>) -> Self {
+  #[doc = " Sets the size used for application of the tracking table."]
+  #[must_use]
+  pub fn point_size(
+    mut self,
+    point_size: Option<f32>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.point_size = point_size;
-    self
+
+    Ok(self)
   }
 
-  /// Sets the features to apply during shaping.
-  pub fn features(mut self, features: &'a [Feature]) -> Self {
+  #[doc = " Sets the features to apply during shaping."]
+  #[must_use]
+  pub fn features(
+    mut self,
+    features: &'a [Feature],
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.features = features;
-    self
+
+    Ok(self)
   }
 
-  /// Sets optional font functions used for shaping.
-  pub fn font_funcs(mut self, funcs: Option<&'a mut (dyn FontFuncs + 'a)>) -> Self {
+  #[doc = " Sets optional font functions used for shaping."]
+  #[must_use]
+  pub fn font_funcs(
+    mut self,
+    funcs: Option<&'a mut (dyn FontFuncs + 'a)>,
+  ) -> core::result::Result<Self, console_core_never::Never> {
     self.font_funcs = funcs;
-    self
+
+    Ok(self)
   }
 }
 
@@ -401,63 +520,110 @@ impl<'a> ShapeOptions<'a> {
 pub(crate) struct Scale {
   x_mult: i64,
   y_mult: i64,
-  x_multf: f32,
-  y_multf: f32,
+  x_multf: ScaleFactor,
+  y_multf: ScaleFactor,
 }
 
 impl Default for Scale {
   fn default() -> Self {
     Self {
-      x_mult: 1 << 16,
-      y_mult: 1 << 16,
-      x_multf: 1.0,
-      y_multf: 1.0,
+      x_mult: ::core::primitive::i64::wrapping_shl(1, 16_u32),
+      y_mult: ::core::primitive::i64::wrapping_shl(1, 16_u32),
+      x_multf: ScaleFactor(1.0),
+      y_multf: ScaleFactor(1.0),
     }
   }
 }
 
-#[allow(clippy::cast_precision_loss)]
 impl Scale {
-  pub(crate) fn new(scale: Option<(i32, i32)>, upem: i32) -> Self {
-    let (Some((x_scale, y_scale)), true) = (scale, upem != 0) else {
-      return Self::default();
+  #[must_use]
+  pub(crate) fn new(
+    scale: Option<(i32, i32)>,
+    upem: i32,
+  ) -> core::result::Result<Self, console_core_never::Never> {
+    let (x_scale, y_scale) = match scale.filter(|_| upem != 0) {
+      Some(pair) => pair,
+      None => return Ok(Self::default()),
     };
-    let [x_mult, y_mult] = [x_scale, y_scale].map(|s| Self::mult_from_scale(s, upem));
-    let upem = upem as f32;
-    Self {
+
+    let [x_mult, y_mult] = [x_scale, y_scale].map(|s| {
+      let Ok(explicit_value) =
+        Self::mult_from_scale(crate::arguments::GlyphScale { scale: s, upem });
+      explicit_value
+    });
+    let ::core::result::Result::Ok(upem_2) =
+      ::console_core_number_conversion::nearest_f32_from_i64(
+        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(upem),
+      );
+
+    Ok(Self {
       x_mult,
       y_mult,
-      x_multf: x_scale as f32 / upem,
-      y_multf: y_scale as f32 / upem,
-    }
+      x_multf: ScaleFactor(
+        ({
+          let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+              x_scale,
+            ),
+          );
+          _converted_number
+        }) / upem_2,
+      ),
+      y_multf: ScaleFactor(
+        ({
+          let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+            <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+              y_scale,
+            ),
+          );
+          _converted_number
+        }) / upem_2,
+      ),
+    })
   }
 
   #[inline(always)]
-  pub(crate) fn scale_x(&self, x: i32) -> i32 {
-    Self::scale_by_mult(x, self.x_mult)
+  #[must_use]
+  pub(crate) fn scale_x(&self, x: i32) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(explicit_value) = Self::scale_by_mult(x, self.x_mult);
+
+    Ok(explicit_value)
   }
 
   #[inline(always)]
-  pub(crate) fn scale_y(&self, y: i32) -> i32 {
-    Self::scale_by_mult(y, self.y_mult)
+  #[must_use]
+  pub(crate) fn scale_y(&self, y: i32) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(explicit_value) = Self::scale_by_mult(y, self.y_mult);
+
+    Ok(explicit_value)
   }
 
-  /// Scales a fractional (font-unit) value, matching HarfBuzz's `em_scalef`
-  /// (`roundf(v * scale / upem)`).
+  #[doc = " Scales a fractional (font-unit) value, matching HarfBuzz's `em_scalef`"]
+  #[doc = " (`roundf(v * scale / upem)`)."]
   #[inline(always)]
-  pub(crate) fn scale_x_f(&self, x: f32) -> i32 {
-    let Ok(position) = Self::round_position(x * self.x_multf);
-    position
+  #[must_use]
+  pub(crate) fn scale_x_f(
+    &self,
+    FontUnits(x): FontUnits,
+  ) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(position) = Self::round_position(ScaledPosition(x * self.x_multf.0));
+
+    Ok(position)
   }
 
   #[inline(always)]
-  pub(crate) fn scale_y_f(&self, y: f32) -> i32 {
-    let Ok(position) = Self::round_position(y * self.y_multf);
-    position
+  #[must_use]
+  pub(crate) fn scale_y_f(
+    &self,
+    FontUnits(y): FontUnits,
+  ) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(position) = Self::round_position(ScaledPosition(y * self.y_multf.0));
+
+    Ok(position)
   }
 
   #[inline]
-  fn round_position(value: f32) -> Result<i32, Never> {
+  fn round_position(ScaledPosition(value): ScaledPosition) -> Result<i32, Never> {
     #[cfg(feature = "libm")]
     let rounded = libm::roundf(value);
     #[cfg(not(feature = "libm"))]
@@ -466,15 +632,47 @@ impl Scale {
     console_core_number_conversion::toward_zero_i32(f64::from(rounded))
   }
 
-  /// Scales glyph extents using HarfBuzz's corner-based float arithmetic:
-  /// floor the origin corners and ceil the far corners before deriving the
-  /// final width/height.
-  /// Shaper::scale_glyph_extents: <https://github.com/harfbuzz/harfbuzz/blob/88adc6437ef561486a5adf1822410297ef4a852b/src/hb-font.hh#L201>'
-  pub(crate) fn scale_extents(&self, mut extents: GlyphExtents) -> GlyphExtents {
-    let x1 = extents.x_bearing as f32 * self.x_multf;
-    let y1 = extents.y_bearing as f32 * self.y_multf;
-    let x2 = (extents.x_bearing + extents.width) as f32 * self.x_multf;
-    let y2 = (extents.y_bearing + extents.height) as f32 * self.y_multf;
+  #[doc = " Scales glyph extents using HarfBuzz's corner-based float arithmetic:"]
+  #[doc = " floor the origin corners and ceil the far corners before deriving the"]
+  #[doc = " final width/height."]
+  #[doc = " Shaper::scale_glyph_extents: <https://github.com/harfbuzz/harfbuzz/blob/88adc6437ef561486a5adf1822410297ef4a852b/src/hb-font.hh#L201>'"]
+  #[must_use]
+  pub(crate) fn scale_extents(
+    &self,
+    mut extents: GlyphExtents,
+  ) -> core::result::Result<GlyphExtents, console_core_never::Never> {
+    let x1 = ({
+      let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+          extents.x_bearing,
+        ),
+      );
+      _converted_number
+    }) * self.x_multf.0;
+    let y1 = ({
+      let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+          extents.y_bearing,
+        ),
+      );
+      _converted_number
+    }) * self.y_multf.0;
+    let x2 = ({
+      let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+          i32::wrapping_add(extents.x_bearing, extents.width),
+        ),
+      );
+      _converted_number
+    }) * self.x_multf.0;
+    let y2 = ({
+      let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
+        <::core::primitive::i64 as ::core::convert::From<::core::primitive::i32>>::from(
+          i32::wrapping_add(extents.y_bearing, extents.height),
+        ),
+      );
+      _converted_number
+    }) * self.y_multf.0;
     #[cfg(feature = "libm")]
     let (left, top, right, bottom) = (
       libm::floorf(x1),
@@ -485,113 +683,121 @@ impl Scale {
     #[cfg(not(feature = "libm"))]
     let (left, top, right, bottom) = (x1.floor(), y1.floor(), x2.ceil(), y2.ceil());
 
-    extents.x_bearing = ({
+    extents.x_bearing = {
       let Ok(migrated_value) = console_core_number_conversion::toward_zero_i32(f64::from(left));
       migrated_value
-    });
-    extents.y_bearing = ({
+    };
+    extents.y_bearing = {
       let Ok(migrated_value) = console_core_number_conversion::toward_zero_i32(f64::from(top));
       migrated_value
-    });
-    extents.width = ({
-      let Ok(migrated_value) = console_core_number_conversion::toward_zero_i32(f64::from(right));
-      migrated_value
-    }) - extents.x_bearing;
-    extents.height = ({
-      let Ok(migrated_value) = console_core_number_conversion::toward_zero_i32(f64::from(bottom));
-      migrated_value
-    }) - extents.y_bearing;
-    extents
+    };
+    extents.width = i32::wrapping_sub(
+      {
+        let Ok(migrated_value) =
+          console_core_number_conversion::toward_zero_i32(f64::from(right));
+        migrated_value
+      },
+      extents.x_bearing,
+    );
+    extents.height = i32::wrapping_sub(
+      {
+        let Ok(migrated_value) =
+          console_core_number_conversion::toward_zero_i32(f64::from(bottom));
+        migrated_value
+      },
+      extents.y_bearing,
+    );
+
+    Ok(extents)
   }
 
   #[inline(always)]
-  fn mult_from_scale(scale: i32, upem: i32) -> i64 {
-    match scale < 0 {
-      true => {
-        -((-({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(scale);
-          migrated_value
-        }))
-          << 16)
-          / ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(upem);
-            migrated_value
-          })
-      }
-      false => {
-        (({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(scale);
-          migrated_value
-        }) << 16)
-          / ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(upem);
-            migrated_value
-          })
-      }
-    }
-  }
-
-  #[inline(always)]
-  fn scale_by_mult(value: i32, mult: i64) -> i32 {
-    ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-        ((({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(value);
-          migrated_value
-        }) * mult
-          + 32768)
-          >> 16),
-      );
-      migrated_value
+  #[must_use]
+  fn mult_from_scale(
+    crate::arguments::GlyphScale { scale, upem }: crate::arguments::GlyphScale,
+  ) -> core::result::Result<i64, console_core_never::Never> {
+    let numerator = i64::from(scale).wrapping_shl(16);
+    Ok(match numerator.checked_div(i64::from(upem)) {
+      Some(multiplier) => multiplier,
+      None => 0,
     })
+  }
+
+  #[inline(always)]
+  #[must_use]
+  fn scale_by_mult(
+    value: i32,
+    mult: i64,
+  ) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(migrated_value) =
+      console_core_number_conversion::wrapped::<_, i32>(::core::primitive::i64::wrapping_shr(
+        i64::wrapping_add(
+          i64::wrapping_mul(
+            {
+              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i64>(value);
+              migrated_value
+            },
+            mult,
+          ),
+          32768,
+        ),
+        16_u32,
+      ));
+
+    Ok(migrated_value)
   }
 }
 
-/// Shapes the buffer content using provided options.
-///
-/// Consumes the buffer. You can then run [`GlyphBuffer::clear`] to get the [`UnicodeBuffer`] back
-/// without allocating a new one.
-///
-/// If a plan is provided, it is up to the caller to ensure that the shape plan matches the
-/// properties of the provided buffer, otherwise the shaping result will likely be incorrect.
-///
-/// # Panics
-///
-/// Will panic when debugging assertions are enabled if the buffer and plan have mismatched
-/// properties.
+#[cfg(feature = "experimental_font_api")]
+#[doc = " Shapes the buffer content using provided options."]
+#[doc = ""]
+#[doc = " Consumes the buffer. You can then run [`GlyphBuffer::clear`] to get the [`UnicodeBuffer`] back"]
+#[doc = " without allocating a new one."]
+#[doc = ""]
+#[doc = " An incompatible plan leaves the glyph buffer empty with a failed state."]
+#[must_use]
 pub fn shape(
   font: &crate::font::FontInstance,
   mut buffer: UnicodeBuffer,
   mut options: ShapeOptions<'_>,
-) -> GlyphBuffer {
-  let hb_font = match Shaper::from_font(font) {
-    Some(hb_font) => hb_font,
-    None => {
-      buffer.clear();
-      return GlyphBuffer(buffer.0);
+) -> core::result::Result<GlyphBuffer, console_core_never::Never> {
+  let hb_font = {
+    let Ok(explicit_value) = Shaper::from_font(font);
+
+    match explicit_value {
+      Some(hb_font) => hb_font,
+      None => {
+        let Ok(()) = buffer.clear();
+        return Ok(GlyphBuffer(buffer.0));
+      }
     }
   };
 
-  match options.scale.is_none() {
-    true => match font.size() {
+  match crate::explicit_answers::Presence::from(options.scale.is_some()) {
+    crate::explicit_answers::Presence::Absent => match font.size() {
       Some(ppem) => {
-        options = options.scale(Some(
-          ({
+        options = {
+          let Ok(explicit_value) = options.scale(Some({
             let Ok(migrated_value) =
-              console_core_number_conversion::toward_zero_i32(f64::from((ppem * 65536.0)));
+              console_core_number_conversion::toward_zero_i32(f64::from(ppem * 65536.0));
             migrated_value
-          }),
-        ));
+          }));
+          explicit_value
+        };
       }
       None => {}
     },
-    false => {}
+    crate::explicit_answers::Presence::Present => {}
   }
+
   hb_font.shape(buffer, options)
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
+#[expect(
+  clippy::large_enum_variant,
+  reason = "shaping from borrowed font data keeps its parsing state inline without a heap allocation per font"
+)]
 pub enum FontKind<'a> {
   FontRef(FontRefData<'a>),
   FontInstance(&'a crate::font::FontInstance, BasicFontMetrics),
@@ -612,7 +818,7 @@ pub struct BasicFontMetrics {
   pub descent: i16,
 }
 
-/// A configured shaper.
+#[doc = " A configured shaper."]
 #[derive(Clone)]
 pub struct Shaper<'a> {
   pub(crate) font: FontKind<'a>,
@@ -624,11 +830,21 @@ pub struct Shaper<'a> {
 }
 
 impl<'a> crate::Shaper<'a> {
-  pub(crate) fn from_font(font: &'a crate::font::FontInstance) -> Option<Self> {
-    let data = crate::font::interop::_get_or_init_shaping_data(font, || {
-      Box::new(ShaperData::from_font(font))
+  #[must_use]
+  pub(crate) fn from_font(
+    font: &'a crate::font::FontInstance,
+  ) -> core::result::Result<Option<Self>, console_core_never::Never> {
+    let data = match crate::font::interop::_get_or_init_shaping_data(font, || {
+      Box::new({
+        let Ok(explicit_value) = ShaperData::from_font(font);
+        explicit_value
+      })
     })
-    .downcast_ref::<ShaperData>()?;
+    .downcast_ref::<ShaperData>()
+    {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
     let metrics = BasicFontMetrics {
       units_per_em: data.table_ranges.units_per_em,
       num_glyphs: data.table_ranges.num_glyphs,
@@ -637,101 +853,113 @@ impl<'a> crate::Shaper<'a> {
     };
     let coords = font.normalized_coords();
     let feature_variations = font.feature_variations();
-    let feature_variations = [feature_variations.gsub(), feature_variations.gpos()];
+    let feature_variations_2 = [feature_variations.gsub(), feature_variations.gpos()];
     let tables = font.tables();
-    let ot_tables = OtTables::from_tables(&tables, &data.ot_cache, coords, feature_variations);
-    let aat_tables = AatTables::from_tables(&tables, &ot_tables, &data.aat_cache);
-    Some(Self {
+    let Ok(ot_tables) =
+      OtTables::from_tables(&tables, &data.ot_cache, coords, feature_variations_2);
+    let Ok(aat_tables) = AatTables::from_tables(&tables, &ot_tables, &data.aat_cache);
+
+    Ok(Some(Self {
       font: FontKind::FontInstance(font, metrics),
       units_per_em: data.table_ranges.units_per_em,
       cmap_cache: &data.cmap_cache,
       ot_tables,
       aat_tables,
       tracking: data.tracking,
-    })
+    }))
   }
 
-  /// Returns font's units per EM.
+  #[doc = " Returns font's units per EM."]
   #[inline]
-  pub fn units_per_em(&self) -> i32 {
-    ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, i32>(self.units_per_em);
-      migrated_value
-    })
+  #[must_use]
+  pub fn units_per_em(&self) -> core::result::Result<i32, console_core_never::Never> {
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(self.units_per_em);
+
+    Ok(migrated_value)
   }
 
-  /// Returns the currently active normalized coordinates.
-  pub fn coords(&self) -> &'a [NormalizedCoord] {
-    self.ot_tables.coords
+  #[doc = " Returns the currently active normalized coordinates."]
+  #[must_use]
+  pub fn coords(&self) -> core::result::Result<&'a [NormalizedCoord], console_core_never::Never> {
+    Ok(self.ot_tables.coords)
   }
 
-  /// Shapes the buffer content using provided options.
-  ///
-  /// Consumes the buffer. You can then run [`GlyphBuffer::clear`] to get the [`UnicodeBuffer`] back
-  /// without allocating a new one.
-  ///
-  /// If a plan is provided, it is up to the caller to ensure that the shape plan matches the
-  /// properties of the provided buffer, otherwise the shaping result will likely be incorrect.
-  ///
-  /// # Panics
-  ///
-  /// Will panic when debugging assertions are enabled if the buffer and plan have mismatched
-  /// properties.
-  pub fn shape(&self, buffer: UnicodeBuffer, options: ShapeOptions<'_>) -> GlyphBuffer {
-    match options.plan {
-      Some(plan) => self.shape_with_plan(plan, buffer, options),
+  #[doc = " Shapes the buffer content using provided options."]
+  #[doc = ""]
+  #[doc = " Consumes the buffer. You can then run [`GlyphBuffer::clear`] to get the [`UnicodeBuffer`] back"]
+  #[doc = " without allocating a new one."]
+  #[doc = ""]
+  #[doc = " An incompatible plan leaves the glyph buffer empty with a failed state."]
+  #[must_use]
+  pub fn shape(
+    &self,
+    buffer: UnicodeBuffer,
+    options: ShapeOptions<'_>,
+  ) -> core::result::Result<GlyphBuffer, console_core_never::Never> {
+    Ok(match options.plan {
+      Some(plan) => {
+        let Ok(explicit_value) = self.shape_with_plan(plan, buffer, options);
+        explicit_value
+      }
       None => {
-        let plan = ShapePlan::new(
+        let plan = match ShapePlan::new(
           self,
           buffer.0.direction,
           buffer.0.script,
           buffer.0.language.as_ref(),
           options.features,
-        );
-        self.shape_with_plan(&plan, buffer, options)
+        ) {
+          Ok(plan) => plan,
+          Err(limit) => return GlyphBuffer::failed(buffer, limit),
+        };
+
+        {
+          let Ok(explicit_value) = self.shape_with_plan(&plan, buffer, options);
+          explicit_value
+        }
       }
-    }
+    })
   }
 
+  #[must_use]
   fn shape_with_plan(
     &self,
     plan: &ShapePlan,
     buffer: UnicodeBuffer,
     options: ShapeOptions<'_>,
-  ) -> GlyphBuffer {
-    let mut buffer = buffer.0;
-    buffer.enter();
+  ) -> core::result::Result<GlyphBuffer, console_core_never::Never> {
+    match crate::explicit_answers::PatternMatch::from(
+      buffer.0.direction == plan.direction
+        && (match buffer.0.script {
+          ::core::option::Option::Some(option_value) => option_value,
+          ::core::option::Option::None => script::UNKNOWN,
+        }) == match plan.script {
+          ::core::option::Option::Some(option_value) => option_value,
+          ::core::option::Option::None => script::UNKNOWN,
+        },
+    ) {
+      crate::explicit_answers::PatternMatch::Matched => {}
+      crate::explicit_answers::PatternMatch::Mismatched => {
+        return GlyphBuffer::failed(buffer, crate::BufferLimit::InvalidPlan);
+      }
+    }
 
-    assert_eq!(
-      buffer.direction, plan.direction,
-      "Buffer direction does not match plan direction: {:?} != {:?}",
-      buffer.direction, plan.direction
-    );
-    assert_eq!(
-      buffer.script.unwrap_or(script::UNKNOWN),
-      plan.script.unwrap_or(script::UNKNOWN),
-      "Buffer script does not match plan script: {:?} != {:?}",
-      buffer.script.unwrap_or(script::UNKNOWN),
-      plan.script.unwrap_or(script::UNKNOWN)
-    );
+    let mut buffer_2 = buffer.0;
+    let Ok(()) = buffer_2.enter();
 
-    match buffer.len > 0 {
-      true => {
-        let target_direction = buffer.direction;
-        let scale = Scale::new(
-          options.scale,
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(self.units_per_em);
-            migrated_value
-          }),
-        );
-        let mut font_funcs = FontFuncsDispatch::new(self, scale, options.font_funcs);
-        OtShapeContext {
+    match crate::explicit_answers::UpperBound::from(buffer_2.len > 0) {
+      crate::explicit_answers::UpperBound::Above => {
+        let target_direction = buffer_2.direction;
+        let Ok(scale) = Scale::new(options.scale, {
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, i32>(self.units_per_em);
+          migrated_value
+        });
+        let Ok(mut font_funcs) = FontFuncsDispatch::new(self, scale, options.font_funcs);
+        let Ok(()) = OtShapeContext {
           plan,
           face: self,
-          buffer: &mut buffer,
+          buffer: &mut buffer_2,
           target_direction,
           features: options.features,
           point_size: options.point_size,
@@ -739,60 +967,91 @@ impl<'a> crate::Shaper<'a> {
         }
         .shape_internal();
       }
-      false => {}
+      crate::explicit_answers::UpperBound::NotAbove => {}
     }
 
-    buffer.leave();
+    let Ok(()) = buffer_2.leave();
 
-    GlyphBuffer(buffer)
+    Ok(GlyphBuffer(buffer_2))
   }
 
-  pub(crate) fn glyph_names(&self) -> GlyphNames<'a> {
-    GlyphNames::new(&self.font)
+  #[must_use]
+  pub(crate) fn glyph_names(
+    &self,
+  ) -> core::result::Result<GlyphNames<'a>, console_core_never::Never> {
+    let Ok(explicit_value) = GlyphNames::new(&self.font);
+
+    Ok(explicit_value)
   }
 
-  pub(crate) fn glyph_metrics(&self) -> GlyphMetrics<'a> {
-    match &self.font {
+  #[must_use]
+  pub(crate) fn glyph_metrics(
+    &self,
+  ) -> core::result::Result<GlyphMetrics<'a>, console_core_never::Never> {
+    Ok(match &self.font {
       FontKind::FontRef(data) => data.glyph_metrics.clone(),
       FontKind::FontInstance(instance, metrics) => {
-        GlyphMetrics::from_tables(&instance.tables(), metrics)
+        let Ok(explicit_value) = GlyphMetrics::from_tables(&instance.tables(), metrics);
+        explicit_value
       }
-    }
+    })
   }
 
-  pub(crate) fn layout_table(&self, table_index: TableIndex) -> Option<LayoutTable<'a>> {
-    match table_index {
-      TableIndex::GSUB => self
+  #[must_use]
+  pub(crate) fn layout_table(
+    &self,
+    table_index: TableIndex,
+  ) -> core::result::Result<Option<LayoutTable<'a>>, console_core_never::Never> {
+    Ok(match table_index {
+      TableIndex::Substitution => self
         .ot_tables
         .gsub
         .as_ref()
         .map(|table| LayoutTable::Gsub(table.table.clone())),
-      TableIndex::GPOS => self
+      TableIndex::Positioning => self
         .ot_tables
         .gpos
         .as_ref()
         .map(|table| LayoutTable::Gpos(table.table.clone())),
-    }
+    })
   }
 
-  pub(crate) fn layout_tables(&self) -> impl Iterator<Item = (TableIndex, LayoutTable<'a>)> + '_ {
-    TableIndex::iter().filter_map(move |idx| self.layout_table(idx).map(|table| (idx, table)))
+  #[must_use = "iterators are lazy and must be consumed"]
+  pub(crate) fn layout_tables(
+    &self,
+  ) -> core::result::Result<
+    impl Iterator<Item = (TableIndex, LayoutTable<'a>)> + '_,
+    console_core_never::Never,
+  > {
+    Ok(
+      ({
+        let Ok(explicit_value) = TableIndex::iter();
+        explicit_value
+      })
+      .filter_map(move |idx| {
+        ({
+          let Ok(explicit_value) = self.layout_table(idx);
+          explicit_value
+        })
+        .map(|table| (idx, table))
+      }),
+    )
   }
 }
 
-/// Glyph ink extents in font units.
-///
-/// This matches HarfBuzz's glyph extents layout and semantics.
+#[doc = " Glyph ink extents in font units."]
+#[doc = ""]
+#[doc = " This matches HarfBuzz's glyph extents layout and semantics."]
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct GlyphExtents {
-  /// Horizontal bearing from glyph origin to the left side of the ink box.
+  #[doc = " Horizontal bearing from glyph origin to the left side of the ink box."]
   pub x_bearing: i32,
-  /// Vertical bearing from glyph origin to the top of the ink box.
+  #[doc = " Vertical bearing from glyph origin to the top of the ink box."]
   pub y_bearing: i32,
-  /// Width of the glyph ink box.
+  #[doc = " Width of the glyph ink box."]
   pub width: i32,
-  /// Height of the glyph ink box.
+  #[doc = " Height of the glyph ink box."]
   pub height: i32,
 }
 
@@ -802,17 +1061,47 @@ mod tests {
 
   #[test]
   fn extents_scale_from_corners_like_harfbuzz() {
-    let scale = Scale::new(Some((1500, 1500)), 1000);
+    let Ok(scale) = Scale::new(Some((1500, 1500)), 1000);
     let extents = GlyphExtents {
       x_bearing: 1,
       y_bearing: 4,
       width: 3,
       height: -2,
     };
-    let scaled = scale.scale_extents(extents);
+    let Ok(scaled) = scale.scale_extents(extents);
     assert_eq!(scaled.x_bearing, 1);
     assert_eq!(scaled.y_bearing, 6);
     assert_eq!(scaled.width, 5);
     assert_eq!(scaled.height, -3);
   }
 }
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit067_no_unit_less_quantity",
+  expect(
+    explicit067_no_unit_less_quantity,
+    reason = "FontUnits is the newtype for fractional design grid measurements"
+  )
+)]
+pub(crate) struct FontUnits(pub(crate) f32);
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit067_no_unit_less_quantity",
+  expect(
+    explicit067_no_unit_less_quantity,
+    reason = "The scale factor is a dimensionless multiplier"
+  )
+)]
+struct ScaleFactor(f32);
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+  dylint_lib = "explicit067_no_unit_less_quantity",
+  expect(
+    explicit067_no_unit_less_quantity,
+    reason = "ScaledPosition distinguishes fractional output coordinates from the design grid"
+  )
+)]
+struct ScaledPosition(f32);

@@ -9,7 +9,9 @@ use console_core_external_programs::Program;
 use console_core_internal_programs::UpdateAuthentication;
 use console_core_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_time::{Effect, MonotonicClock};
-use console_login_session::{Request, Rules, authenticate, authenticate_without_secret};
+use console_login_session::{
+  BorrowedSecret, Request, Rules, authenticate, authenticate_without_secret,
+};
 use console_login_window::Availability;
 use console_login_window::stored_pattern::{self, Hash, Matched, StoredPattern};
 use console_operating_system_wall_clock::WallClock;
@@ -32,6 +34,7 @@ pub(super) struct Order {
 pub(super) enum Action {
   Install(String),
   Undo(String),
+  SystemUpgrade,
 }
 
 struct CredentialBytes(Vec<u8>);
@@ -46,6 +49,7 @@ impl Drop for CredentialBytes {
 pub(super) enum Input {
   Pattern,
   Selected,
+  SystemUpgrade,
 }
 
 pub(super) enum Configuration {
@@ -56,7 +60,7 @@ pub(super) enum Configuration {
 const INVALID: &str = "invalid update approval request";
 
 impl Order {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(super) fn read<Dependency: PipeService>(
     format: Input,
     input: OwnedFd,
@@ -85,7 +89,7 @@ impl Order {
     let submitted = request.strip_suffix('\n').ok_or(INVALID)?;
     let (requested, credentials) = submitted.split_once('\n').ok_or(INVALID)?;
     let (method, secret) = match format {
-      Input::Pattern => (UpdateAuthentication::Pattern, credentials),
+      Input::Pattern | Input::SystemUpgrade => (UpdateAuthentication::Pattern, credentials),
       Input::Selected => {
         let (key, secret) = credentials.split_once('\n').ok_or(INVALID)?;
         let Ok(found) = UpdateAuthentication::from_key(key);
@@ -93,15 +97,21 @@ impl Order {
         (method, secret)
       }
     };
-    let action = match PrefixMatch::from(requested.starts_with("undo:")) {
-      PrefixMatch::Found => {
-        let _slot = undo_target(requested).map_err(|_| INVALID)?;
-        Action::Undo(requested.to_owned())
+    let action = match (format, requested) {
+      (Input::SystemUpgrade, console_core_internal_programs::SYSTEM_UPGRADE_REQUEST) => {
+        Action::SystemUpgrade
       }
-      PrefixMatch::Missing => {
-        let _version = recorded_version(requested).map_err(|_| INVALID)?;
-        Action::Install(requested.to_owned())
-      }
+      (Input::SystemUpgrade, _) => return Err(UpdateError::from(INVALID)),
+      (Input::Pattern | Input::Selected, _) => match requested.split_once(':') {
+        Some(("undo", _)) => {
+          let _slot = undo_target(requested).map_err(|_| INVALID)?;
+          Action::Undo(requested.to_owned())
+        }
+        Some(_) | None => {
+          let _version = recorded_version(requested).map_err(|_| INVALID)?;
+          Action::Install(requested.to_owned())
+        }
+      },
     };
 
     match method {
@@ -228,7 +238,8 @@ fn pam_credential_available(method: UpdateAuthentication) -> Result<Availability
     UpdateAuthentication::Fingerprint => {
       let Ok(now) =
         console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
-      let Ok(available) = console_login_window::fingerprint::enrolled_for(person, now);
+      let Ok(available) = console_login_window::fingerprint::enrolled_for(person, now)
+        .run(&mut console_login_window::fingerprint::LocalBus);
       available
     }
     UpdateAuthentication::Password => {
@@ -330,7 +341,7 @@ fn remove(path: &Path) -> Result<(), UpdateError> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn verify<'request, 'clock, Dependency: WallClock>(
   releases: &'request Path,
   order: &'request Order,
@@ -370,9 +381,11 @@ fn verify_with(
   };
   let verified = match order.method {
     UpdateAuthentication::Pattern | UpdateAuthentication::Password => {
-      authenticate(request, secret)
+      console_login_session::LocalPam::run(authenticate(request, BorrowedSecret(secret)))
     }
-    UpdateAuthentication::Fingerprint => authenticate_without_secret(request),
+    UpdateAuthentication::Fingerprint => {
+      console_login_session::LocalPam::run(authenticate_without_secret(request))
+    }
   };
 
   match verified {
@@ -467,15 +480,42 @@ mod tests {
   use super::*;
 
   #[test]
-  fn only_the_release_tag_and_distinct_dots_are_accepted() {
+  fn system_upgrades_have_one_target_and_a_separate_approval_entry_point() {
+    let valid = "system-upgrade\naidc\n";
     assert!(matches!(
-      Order::parse(Input::Pattern, "console-v0.1.7\naidc\n"),
-      Ok(_)
+      Order::parse(Input::SystemUpgrade, valid),
+      Ok(Order {
+        action: Action::SystemUpgrade,
+        method: UpdateAuthentication::Pattern,
+        ..
+      })
     ));
     assert!(matches!(
-      Order::parse(Input::Pattern, "legion-go-v0.1.2\naidc\n"),
-      Ok(_)
+      Order::parse(Input::Pattern, valid),
+      Err(fault) if fault.to_string() == INVALID
     ));
+    assert!(matches!(
+      Order::parse(Input::Selected, "system-upgrade\npattern\naidc\n"),
+      Err(fault) if fault.to_string() == INVALID
+    ));
+
+    for request in [
+      "console-v0.1.7\naidc\n",
+      "system-upgrade --config other\naidc\n",
+      "system-upgrade\naaaa\n",
+      "system-upgrade\naidc\nextra\n",
+    ] {
+      assert!(matches!(
+        Order::parse(Input::SystemUpgrade, request),
+        Err(fault) if fault.to_string() == INVALID
+      ));
+    }
+  }
+
+  #[test]
+  fn only_the_release_tag_and_distinct_dots_are_accepted() -> Result<(), super::UpdateError> {
+    let _ = Order::parse(Input::Pattern, "console-v0.1.7\naidc\n")?;
+    let _ = Order::parse(Input::Pattern, "legion-go-v0.1.2\naidc\n")?;
 
     for request in [
       "legion-go-v0.1.2\naabca\n",
@@ -488,6 +528,8 @@ mod tests {
         matches!(Order::parse(Input::Pattern, request), Err(fault) if fault.to_string() == INVALID)
       );
     }
+
+    Ok(())
   }
 
   #[test]
@@ -537,19 +579,5 @@ mod tests {
   fn enrollment_accepts_the_login_windows_hash_format() -> Result<(), UpdateError> {
     let hash = stored_pattern::hashed("abcd")?;
     validate(&hash.0)
-  }
-}
-
-enum PrefixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for PrefixMatch {
-  fn from(prefix_matches: bool) -> Self {
-    match prefix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

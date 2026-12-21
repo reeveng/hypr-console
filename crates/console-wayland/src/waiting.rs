@@ -58,7 +58,7 @@ impl From<WaylandError> for SocketFault {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn flush<'connection>() -> impl Effect<Flushed, DispatchError, &'connection Connection> {
   |connection: &mut &'connection Connection| send_pending(connection)
 }
@@ -77,7 +77,7 @@ pub struct EventDispatch<'session, State> {
   pub state: &'session mut State,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn wait<'session, State>(
   also: &[BorrowedFd<'_>],
   until: Option<Duration>,
@@ -89,7 +89,7 @@ pub fn wait<'session, State>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[doc = "Report the zero-based index in `also` if exactly one extra descriptor woke the poll alone. None also covers timeouts and dispatch without polling."]
 pub fn wait_with_source<'session, State>(
   also: &[BorrowedFd<'_>],
@@ -118,7 +118,7 @@ impl Activity {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn wait_with_activity<'session, State>(
   also: &[BorrowedFd<'_>],
   until: Option<Duration>,
@@ -254,7 +254,9 @@ fn ready(
 ) -> Result<(PollFlags, Activity), WaitError> {
   match poll(watched, deadline) {
     Ok(count) => {
-      let host = watched.first().map_or_else(PollFlags::empty, PollFd::revents);
+      let host = watched
+        .first()
+        .map_or_else(PollFlags::empty, PollFd::revents);
       let source = match (count, Membership::from(host.is_empty())) {
         (1, Membership::Excluded) => Activity::Host,
         (1, Membership::Included) => {

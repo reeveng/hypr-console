@@ -103,7 +103,7 @@ mod tests {
       });
       assert_eq!(
         {
-          let advance_delta = crate::test_support::fixture_value(
+          crate::test_support::fixture_value(
             hvar.advance_width_delta(
               gid,
               &[({
@@ -112,8 +112,7 @@ mod tests {
               })],
             ),
             "fixture value",
-          )?;
-          advance_delta
+          )?
         },
         ({
           let Ok(explicit_value) = Fixed::from_f64(100.0);

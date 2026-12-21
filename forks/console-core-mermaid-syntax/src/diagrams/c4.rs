@@ -538,8 +538,8 @@ fn parse_title_spanned_c4(line: &str, line_start: usize) -> Option<SpannedText> 
         return None;
     }
 
-    let keyword_start = line_start + line.len() - trimmed.len();
-    let rest_start = keyword_start + "title".len();
+    let keyword_start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0) - ::core::num::Wrapping(trimmed.len())).0;
+    let rest_start = keyword_start.wrapping_add("title".len());
     let value = spanned_trimmed_c4(rest, rest_start);
     Some(value)
 }
@@ -550,10 +550,10 @@ fn parse_acc_title_spanned_c4(line: &str, line_start: usize) -> Option<SpannedTe
     let after_keyword = trimmed.strip_prefix("accTitle")?;
     let whitespace = leading_whitespace_len(after_keyword);
     let rest = after_keyword.trim_start().strip_prefix(':')?;
-    let keyword_start = line_start + line.len() - trimmed.len();
-    let keyword_end = keyword_start + "accTitle".len();
-    let colon = keyword_end + whitespace;
-    let value = spanned_trimmed_c4(rest, colon + 1);
+    let keyword_start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0) - ::core::num::Wrapping(trimmed.len())).0;
+    let keyword_end = keyword_start.wrapping_add("accTitle".len());
+    let colon = keyword_end.wrapping_add(whitespace);
+    let value = spanned_trimmed_c4(rest, colon.wrapping_add(1));
     Some(value)
 }
 
@@ -567,8 +567,8 @@ fn parse_acc_description_stmt_spanned_c4(line: &str, line_start: usize) -> Optio
         return None;
     }
 
-    let keyword_start = line_start + line.len() - trimmed.len();
-    let rest_start = keyword_start + "accDescription".len();
+    let keyword_start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0) - ::core::num::Wrapping(trimmed.len())).0;
+    let rest_start = keyword_start.wrapping_add("accDescription".len());
     let value = spanned_trimmed_c4(rest, rest_start);
     Some(value)
 }
@@ -578,13 +578,13 @@ fn spanned_trimmed_c4(source: &str, source_start: usize) -> SpannedText {
     let leading = leading_whitespace_len(source);
     let value = source[leading..].trim_end();
     let start = if value.is_empty() {
-        source_start + source.len()
+        (::core::num::Wrapping(source_start) + ::core::num::Wrapping(source.len())).0
     } else {
-        source_start + leading
+        (::core::num::Wrapping(source_start) + ::core::num::Wrapping(leading)).0
     };
     SpannedText {
         text: value.to_string(),
-        span: SourceSpan::new(start, start + value.len()),
+        span: SourceSpan::new(start, (::core::num::Wrapping(start) + ::core::num::Wrapping(value.len())).0),
     }
 }
 
@@ -596,8 +596,8 @@ fn parse_acc_descr_spanned_c4(
 ) -> OperationControlResult<Option<SpannedAccDescr>> {
     control.checkpoint()?;
     let trimmed = line.trim_start();
-    let keyword_start = line_start + line.len() - trimmed.len();
-    let keyword_end = keyword_start + "accDescr".len();
+    let keyword_start = (::core::num::Wrapping((::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0) - ::core::num::Wrapping(trimmed.len())).0;
+    let keyword_end = keyword_start.wrapping_add("accDescr".len());
 
     let after_keyword = {
         let optional_after_keyword = trimmed.strip_prefix("accDescr");
@@ -610,11 +610,11 @@ fn parse_acc_descr_spanned_c4(
 
     let whitespace = leading_whitespace_len(after_keyword);
     let rest = &after_keyword[whitespace..];
-    let rest_start = keyword_end + whitespace;
+    let rest_start = keyword_end.wrapping_add(whitespace);
 
     match rest.strip_prefix(':') {
         Some(after) => {
-            let value = spanned_trimmed_c4(after, rest_start + 1);
+            let value = spanned_trimmed_c4(after, rest_start.wrapping_add(1));
             return Ok(Some(SpannedAccDescr {
                 value,
                 closed: true,
@@ -632,12 +632,12 @@ fn parse_acc_descr_spanned_c4(
         }
     };
 
-    let content_start = rest_start + 1;
+    let content_start = rest_start.wrapping_add(1);
 
     match rest_2.find('}') {
         Some(end) => {
             let value = spanned_trimmed_c4(&rest_2[..end], content_start);
-            lines.resume_same_line_at(content_start + end + 1);
+            lines.resume_same_line_at(content_start.wrapping_add(end).wrapping_add(1));
             return Ok(Some(SpannedAccDescr {
                 value,
                 closed: true,
@@ -673,7 +673,7 @@ fn parse_acc_descr_spanned_c4(
                     span_end = Some(before.span.end);
                 }
 
-                lines.resume_same_line_at(segment_start + close_pos + 1);
+                lines.resume_same_line_at(::core::primitive::usize::wrapping_add(segment_start, close_pos).wrapping_add(1));
                 closed = true;
                 break;
             },
@@ -1147,8 +1147,8 @@ fn parse_macro_stmt_spanned(t: &str, stmt_start: usize) -> Result<Option<Spanned
         return Ok(None);
     }
 
-    let after = &t_2[paren + 1..];
-    let args_start = stmt_start + paren + 1;
+    let after = &t_2[::core::primitive::usize::wrapping_add(paren, 1)..];
+    let args_start = ::core::primitive::usize::wrapping_add((::core::num::Wrapping(stmt_start) + ::core::num::Wrapping(paren)).0, 1);
 
     let Some(end_paren) = find_c4_closing_paren(after) else {
         return Err(Error::diagram_parse_fallback(
@@ -1160,7 +1160,7 @@ fn parse_macro_stmt_spanned(t: &str, stmt_start: usize) -> Result<Option<Spanned
     let args_raw = &after[..end_paren];
     let parsed_args = parse_args_csv_spanned(args_raw, args_start);
 
-    let trailing_raw = &after[end_paren + 1..];
+    let trailing_raw = &after[end_paren.wrapping_add(1)..];
     let trailing_whitespace = leading_whitespace_len(trailing_raw);
     let rest = &trailing_raw[trailing_whitespace..];
     let mut has_lbrace = false;
@@ -1185,10 +1185,10 @@ fn parse_macro_stmt_spanned(t: &str, stmt_start: usize) -> Result<Option<Spanned
     Ok(Some(SpannedMacroStmt {
         name,
         args,
-        span: SourceSpan::new(stmt_start, stmt_start + t_2.len()),
+        span: SourceSpan::new(stmt_start, (::core::num::Wrapping(stmt_start) + ::core::num::Wrapping(t_2.len())).0),
         args_span: SourceSpan::new(
-            stmt_start + paren + 1,
-            stmt_start + paren + 1 + args_raw.len(),
+            ::core::primitive::usize::wrapping_add((::core::num::Wrapping(stmt_start) + ::core::num::Wrapping(paren)).0, 1),
+            ::core::primitive::usize::wrapping_add((::core::num::Wrapping(stmt_start) + ::core::num::Wrapping(paren)).0, 1).wrapping_add(args_raw.len()),
         ),
         has_lbrace,
     }))
@@ -1227,7 +1227,8 @@ fn parse_args_csv_spanned(input: &str, base_offset: usize) -> Result<Vec<Spanned
             ::core::option::Option::None => break,
         };
 
-        cursor += comma_offset + 1;
+        match (::core::primitive::usize::wrapping_add(comma_offset, 1), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         cur = rest;
     }
 
@@ -1244,18 +1245,18 @@ fn parse_arg_spanned(seg: &str, seg_base: usize) -> Result<SpannedArg> {
         .char_indices()
         .rev()
         .find(|(_, ch)| !ch.is_whitespace())
-        .map(|(idx, ch)| idx + ch.len_utf8()) {
+        .map(|(idx, ch)| (::core::num::Wrapping(idx) + ::core::num::Wrapping(ch.len_utf8())).0) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => trimmed_start,
     };
     let trimmed = &seg[trimmed_start..trimmed_end];
-    let value_base = seg_base + trimmed_start;
+    let value_base = (::core::num::Wrapping(seg_base) + ::core::num::Wrapping(trimmed_start)).0;
 
     if trimmed.is_empty() {
         return Ok(SpannedArg {
             value: SpannedArgValue::Text(SpannedText {
                 text: String::new(),
-                span: SourceSpan::new(value_base, seg_base + trimmed_end),
+                span: SourceSpan::new(value_base, (::core::num::Wrapping(seg_base) + ::core::num::Wrapping(trimmed_end)).0),
             }),
         });
     }
@@ -1276,7 +1277,7 @@ fn parse_arg_spanned(seg: &str, seg_base: usize) -> Result<SpannedArg> {
     Ok(SpannedArg {
         value: SpannedArgValue::Text(SpannedText {
             text: trimmed.to_string(),
-            span: SourceSpan::new(value_base, value_base + trimmed.len()),
+            span: SourceSpan::new(value_base, (::core::num::Wrapping(value_base) + ::core::num::Wrapping(trimmed.len())).0),
         }),
     })
 }
@@ -1295,7 +1296,7 @@ fn try_parse_kv_spanned(seg: &str, seg_base: usize) -> Result<Option<SpannedArg>
         ));
     };
 
-    let key_source = spanned_trimmed_c4(&rest[..eq], seg_base + 1);
+    let key_source = spanned_trimmed_c4(&rest[..eq], (::core::num::Wrapping(seg_base) + ::core::num::Wrapping(1)).0);
     let key = key_source.text.as_str();
 
     if key.is_empty() {
@@ -1305,15 +1306,15 @@ fn try_parse_kv_spanned(seg: &str, seg_base: usize) -> Result<Option<SpannedArg>
         ));
     }
 
-    let equals = seg_base + 1 + eq;
+    let equals = (::core::num::Wrapping((::core::num::Wrapping(seg_base) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(eq)).0;
 
-    let val_raw = rest[eq + 1..].trim_start();
-    let leading_ws = rest[eq + 1..]
+    let val_raw = rest[eq.wrapping_add(1)..].trim_start();
+    let leading_ws = rest[eq.wrapping_add(1)..]
         .char_indices()
         .find(|(_, ch)| !ch.is_whitespace())
         .map(|(idx, _)| idx)
-        .unwrap_or(rest[eq + 1..].len());
-    let value = parse_quoted_spanned(val_raw, equals + 1 + leading_ws)?;
+        .unwrap_or(rest[eq.wrapping_add(1)..].len());
+    let value = parse_quoted_spanned(val_raw, equals.wrapping_add(1).wrapping_add(leading_ws))?;
     Ok(Some(SpannedArg {
         value: SpannedArgValue::Named(SpannedNamedArg {
             key: key.to_string(),
@@ -1340,10 +1341,10 @@ fn parse_quoted_spanned(input: &str, input_base: usize) -> Result<SpannedText> {
     };
 
     let value = &rest[..end];
-    let value_span = SourceSpan::new(input_base + 1, input_base + 1 + value.len());
+    let value_span = SourceSpan::new((::core::num::Wrapping(input_base) + ::core::num::Wrapping(1)).0, (::core::num::Wrapping((::core::num::Wrapping(input_base) + ::core::num::Wrapping(1)).0) + ::core::num::Wrapping(value.len())).0);
     let closing_quote = value_span.end;
-    let trailing_raw = &rest[end + 1..];
-    let trailing = spanned_trimmed_c4(trailing_raw, closing_quote + 1);
+    let trailing_raw = &rest[end.wrapping_add(1)..];
+    let trailing = spanned_trimmed_c4(trailing_raw, closing_quote.wrapping_add(1));
 
     if !trailing.text.is_empty() {
         return Err(Error::diagram_parse_fallback(
@@ -2005,7 +2006,7 @@ fn javascript_parse_int(input: &str) -> Option<i64> {
     }
 
     let magnitude = match i128::from_str_radix(&digits[..digit_count], radix) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
-    let signed = if negative { -magnitude } else { magnitude };
+    let signed = if negative { ::core::primitive::i128::wrapping_neg(magnitude) } else { magnitude };
 
     match i64::try_from(signed) { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }
 }
@@ -2136,8 +2137,8 @@ fn parse_c4_semantic_source(
         }
 
         saw_header_line = true;
-        let start = line_start + line.len() - line.trim_start().len();
-        let span = SourceSpan::new(start, start + header.len());
+        let start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(line.len())).0.wrapping_sub(line.trim_start().len());
+        let span = SourceSpan::new(start, start.wrapping_add(header.len()));
 
         if is_c4_header(header) {
             db.set_c4_type(header, config);
@@ -2178,7 +2179,7 @@ fn parse_c4_semantic_source(
 
         saw_statement_after_header = true;
 
-        let statement_start = line_start + raw.len() - raw.trim_start().len();
+        let statement_start = (::core::num::Wrapping(line_start) + ::core::num::Wrapping(raw.len())).0.wrapping_sub(raw.trim_start().len());
 
         match pending_boundary.take() {
             Some(declaration) => {
@@ -2200,7 +2201,7 @@ fn parse_c4_semantic_source(
         }
 
         if t == "}" {
-            let closing_span = SourceSpan::new(statement_start, statement_start + 1);
+            let closing_span = SourceSpan::new(statement_start, statement_start.wrapping_add(1));
 
             let Some(frame) = boundary_frames.pop() else {
                 issues.push(c4_parse_issue(
@@ -2344,7 +2345,9 @@ fn parse_c4_semantic_source(
             ::core::option::Option::None => {},
         }
 
-        match parse_acc_descr_spanned_c4(&mut lines, raw, line_start, control)? {
+        let acc_descr_spanned_c4 = parse_acc_descr_spanned_c4(&mut lines, raw, line_start, control)?;
+
+        match acc_descr_spanned_c4 {
             Some(acc_descr) => {
                 if c4_other_statement_is_allowed(
                     &mut boundary_frames,
@@ -2392,7 +2395,7 @@ fn parse_c4_semantic_source(
         }
 
         let stmt_start = statement_start;
-        let statement_span = SourceSpan::new(stmt_start, stmt_start + t.len());
+        let statement_span = SourceSpan::new(stmt_start, stmt_start.wrapping_add(t.len()));
 
         match parse_direction_stmt_facts_c4(
                 raw,
@@ -2577,7 +2580,9 @@ fn apply_c4_semantic_statements(
         }
 
         let statement = &frame.statements[frame.next_statement];
-        frame.next_statement += 1;
+
+        match (1, &mut frame.next_statement) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let parent_boundary = frame.parent_boundary.clone();
 
         match statement {
@@ -2741,17 +2746,17 @@ fn strip_inline_comment(line: &str) -> &str {
         match b {
             b'"' => {
                 in_quotes = !in_quotes;
-                idx += 1;
+                idx = idx.wrapping_add(1);
                 continue;
             },
             _ => {},
         }
 
-        if !in_quotes && b == b'%' && match <[_]>::get(&*bytes, idx + 1) { ::core::option::Option::Some(&checked_element) => checked_element == b'%', ::core::option::Option::None => false } {
+        if !in_quotes && b == b'%' && match <[_]>::get(&*bytes, idx.wrapping_add(1)) { ::core::option::Option::Some(&checked_element) => checked_element == b'%', ::core::option::Option::None => false } {
             return &line[..idx];
         }
 
-        idx += 1;
+        idx = idx.wrapping_add(1);
     }
 
     line
@@ -2780,7 +2785,7 @@ fn split_next_arg(input: &str) -> (&str, Option<(usize, &str)>) {
         match c {
             '"' => in_quotes = !in_quotes,
             ',' if !in_quotes => {
-                return (&input[..i], Some((i, &input[i + 1..])));
+                return (&input[..i], Some((i, &input[::core::primitive::usize::wrapping_add(i, 1)..])));
             }
             _ => {}
         }

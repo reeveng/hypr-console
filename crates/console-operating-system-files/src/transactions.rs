@@ -83,7 +83,10 @@ pub fn metadata_at(directory: impl AsFd, at: &Path) -> io::Result<rustix::fs::St
 #[cfg(target_os = "linux")]
 #[cfg_attr(
   dylint_lib = "explicit108_owned_host_operations",
-  expect(explicit108_owned_host_operations, reason = "the platform filesystem transaction uses the same pinned directory to compare the socket entry and unlink it")
+  expect(
+    explicit108_owned_host_operations,
+    reason = "the platform filesystem transaction uses the same pinned directory to compare the socket entry and unlink it"
+  )
 )]
 pub fn remove_if_same_entry(
   directory: std::os::fd::BorrowedFd<'_>,

@@ -448,7 +448,6 @@ fn complete_cyberpunk_xy_scene_fits_default_native_filter_budget() {
     let pdf = document
         .export_pdf(&PdfOptions::default(), OperationControl::new())
         .unwrap();
-    // Eight bars, two lines, fifteen axis labels and three titles each retain one shadow.
     let expected_filters = 8 + 2 + 15 + 3;
     assert_eq!(
         png.export_report().conversion().filtered_groups,

@@ -222,6 +222,20 @@ pub(crate) fn skip_name_like(
   }
 }
 
+enum Membership {
+  Included,
+  Excluded,
+}
+
+impl ::core::convert::From<bool> for Membership {
+  fn from(included: bool) -> Self {
+    match included {
+      true => Self::Included,
+      false => Self::Excluded,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use crate::object::Name;
@@ -363,19 +377,5 @@ mod tests {
       read::<Name<'_>>(b"/k1 ").map(|name| name.as_deref().map(<[u8]>::to_vec)),
       Ok(Some(b"k1".to_vec()))
     );
-  }
-}
-
-enum Membership {
-  Included,
-  Excluded,
-}
-
-impl ::core::convert::From<bool> for Membership {
-  fn from(included: bool) -> Self {
-    match included {
-      true => Self::Included,
-      false => Self::Excluded,
-    }
   }
 }

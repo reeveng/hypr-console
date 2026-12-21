@@ -55,9 +55,7 @@ pub(in crate::svg::parity) struct LineHopCrossing<'a> {
 pub(in crate::svg::parity) struct LineHopPath<'a> {
     pub(in crate::svg::parity) edge_id: &'a str,
     pub(in crate::svg::parity) path: String,
-    /// At least one arc or gap survived the available-radius checks.
     pub(in crate::svg::parity) has_hops: bool,
-    /// A crossing triggered after-paint processing, even if all visible hops were suppressed.
     pub(in crate::svg::parity) was_rewritten: bool,
 }
 
@@ -158,7 +156,7 @@ fn sorting_work_units(items: usize) -> usize {
         ::core::cmp::Ordering::Greater => {},
     }
 
-    let passes = (usize::BITS - items.saturating_sub(1).leading_zeros()) as usize;
+    let passes = ::core::primitive::u32::wrapping_sub(usize::BITS, items.saturating_sub(1).leading_zeros()) as usize;
     items.saturating_mul(passes)
 }
 
@@ -381,10 +379,6 @@ pub(in crate::svg::parity) fn process_edges_with_line_hops<'a>(
         .collect())
 }
 
-/// Return ELK paths rewritten for a crossing, even when nearby bends suppress every visible hop.
-/// Callers supply draw-projected points before marker offsets and retain their
-/// original paths for labels, marker placement, and all non-crossing edges.
-/// Curve eligibility applies after intersection discovery, as in Mermaid.
 pub(in crate::svg::parity) fn elk_line_hop_paths<'a>(
     config: &serde_json::Value,
     edges: &[LineHopEdge<'a>],
@@ -423,9 +417,6 @@ pub(in crate::svg::parity) fn elk_line_hop_paths<'a>(
         .collect())
 }
 
-/// Mirror lineJump.ts's after-paint mask rewrite, including its dashed-prefix behavior.
-/// The first matching mask supplies the second and fourth numbers, even when that
-/// fourth number belongs to a repeated dash pattern. Every declaration is replaced.
 pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
     original_style: &'a str,
     hopped_d: &str,
@@ -439,9 +430,9 @@ pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
 
     #[must_use]
     fn value_start(style: &str, property_start: usize) -> Option<usize> {
-        let suffix = style[property_start + PROPERTY.len()..].trim_start_matches(js_space);
+        let suffix = style[(::core::num::Wrapping(property_start) + ::core::num::Wrapping(PROPERTY.len())).0..].trim_start_matches(js_space);
         let value = suffix.strip_prefix(':')?;
-        Some(style.len() - value.len())
+        Some(style.len().wrapping_sub(value.len()))
     }
 
     #[must_use]
@@ -515,16 +506,16 @@ pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
     let mut search = 0;
 
     while let Some(relative) = original_style[search..].find(PROPERTY) {
-        let start = search + relative;
+        let start = ::core::primitive::usize::wrapping_add(search, relative);
 
         let Some(value) = value_start(original_style, start) else {
-            search = start + PROPERTY.len();
+            search = start.wrapping_add(PROPERTY.len());
             continue;
         };
 
         let end = original_style[value..]
             .find(';')
-            .map_or(original_style.len(), |end| value + end + 1);
+            .map_or(original_style.len(), |end| value.wrapping_add(end).wrapping_add(1));
         rewritten.push_str(&original_style[copied..start]);
         rewritten.push_str(&replacement);
         copied = end;
@@ -539,7 +530,7 @@ pub(in crate::svg::parity) fn rewrite_style_after_line_hop<'a>(
 
     while let Some(index) = remaining_2.find(';') {
         cleaned.push_str(&remaining_2[..=index]);
-        remaining_2 = &remaining_2[index + 1..];
+        remaining_2 = &remaining_2[::core::primitive::usize::wrapping_add(index, 1)..];
         let trimmed = remaining_2.trim_start_matches(js_space);
 
         if trimmed.starts_with(';') {
@@ -626,7 +617,7 @@ fn crossing_sits_in_rounded_corner(edge: LineHopEdge<'_>, index: usize, t: f64) 
     let points = edge.points;
 
     let (start, end) = {
-        let outcome_start = (points.get(index), points.get(index + 1));
+        let outcome_start = (points.get(index), points.get((::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0));
 
         match outcome_start {
             (Some(matched_start), Some(matched_end)) => (matched_start, matched_end),
@@ -646,7 +637,7 @@ fn crossing_sits_in_rounded_corner(edge: LineHopEdge<'_>, index: usize, t: f64) 
     }
 
     points
-        .get(index + 2)
+        .get((::core::num::Wrapping(index) + ::core::num::Wrapping(2)).0)
         .and_then(|next| compute_rounded_corner(start, end, next))
         .is_some_and(|corner| length - distance < corner.cut_length)
 }
@@ -725,8 +716,8 @@ fn apply_marker_offsets(points: &[LayoutPoint], edge: LineHopEdge<'_>) -> Vec<La
 
     match marker_offset_for(edge.arrow_type_end).filter(|offset| !::core::matches!(::core::primitive::f64::classify(*offset), ::core::num::FpCategory::Zero)) {
         Some(offset) => {
-            let last_index = points.len() - 1;
-            let previous = &points[last_index - 1];
+            let last_index = points.len().wrapping_sub(1);
+            let previous = &points[last_index.wrapping_sub(1)];
             let end = &points[last_index];
             let angle = (end.y - previous.y).atan2(end.x - previous.x);
             offset_points[last_index].x = end.x - offset * angle.cos();
@@ -867,10 +858,10 @@ fn rewrite_edge_path(
 
         let segment_start_consumed = if rounded && segment_index > 0 {
             compute_rounded_corner(
-                &points[segment_index - 1],
+                &points[segment_index.wrapping_sub(1)],
                 &points[segment_index],
                 points
-                    .get(segment_index + 1)
+                    .get(segment_index.wrapping_add(1))
                     .unwrap_or(&points[segment_index]),
             )
             .map_or(0.0, |corner| corner.cut_length)
@@ -878,13 +869,13 @@ fn rewrite_edge_path(
             0.0
         };
 
-        let upcoming_corner = if rounded && segment_index < segments.len() - 1 {
+        let upcoming_corner = if rounded && segment_index < segments.len().wrapping_sub(1) {
             compute_rounded_corner(
                 &points[segment_index],
-                &points[segment_index + 1],
+                &points[segment_index.wrapping_add(1)],
                 points
-                    .get(segment_index + 2)
-                    .unwrap_or(&points[segment_index + 1]),
+                    .get(segment_index.wrapping_add(2))
+                    .unwrap_or(&points[segment_index.wrapping_add(1)]),
             )
         } else {
             None
@@ -913,7 +904,7 @@ fn rewrite_edge_path(
         });
 
         for index in 0..segment_jumps.len().saturating_sub(1) {
-            let (before, after) = segment_jumps.split_at_mut(index + 1);
+            let (before, after) = segment_jumps.split_at_mut(index.wrapping_add(1));
             let first = &mut before[index];
             let second = &mut after[0];
             let gap = second.distance - first.distance;

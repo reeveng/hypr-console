@@ -285,8 +285,8 @@ fn options(
       None => {
         let rest = remaining.as_slice();
         let candidate = match configuration.command {
-          Command::Flag(flag) => Some(rest).filter(|_| current == flag),
-          Command::Trailing => Some(core::slice::from_ref(current)).filter(|_| rest.is_empty()),
+          Command::Flag(flag) => (current == flag).then_some(rest),
+          Command::Trailing => rest.is_empty().then_some(core::slice::from_ref(current)),
         };
         let Ok(found) = match candidate {
           Some(words) => prompt(words),

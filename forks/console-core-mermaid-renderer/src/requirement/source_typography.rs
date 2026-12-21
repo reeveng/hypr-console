@@ -12,7 +12,6 @@ use crate::text::{TextMeasurer, TextMetrics, TextStyle, WrapMode};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-/// Source declarations are retained once, including when opaque render measurements replay them.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RequirementNodeTypography {
     source: Option<Arc<SourceTypography>>,
@@ -72,7 +71,9 @@ fn static_font_weight(value: &str) -> bool {
 fn static_font_size_px(value: &str) -> Option<f64> {
     let mut parser = cssparser::Parser::new(value);
 
-    match parser.next().ok()? {
+    let next = parser.next().ok()?;
+
+    match next {
         cssparser::Token::Number { value: value_2, .. } if ::core::matches!(::core::primitive::f32::classify(*value_2), ::core::num::FpCategory::Zero) => {}
         cssparser::Token::Dimension { unit, .. } if unit.eq_ignore_ascii_case("px") => {}
         _ => return None,
@@ -133,7 +134,7 @@ impl RequirementNodeTypography {
         }
 
         let retained_bytes = std::mem::size_of::<SourceTypography>()
-            .checked_add(2 * std::mem::size_of::<usize>())
+            .checked_add(std::mem::size_of::<usize>().wrapping_mul(2))
             .and_then(|bytes| bytes.checked_add(source.font_family.map_or(0, str::len)))
             .and_then(|bytes| bytes.checked_add(source.font_size.map_or(0, str::len)))
             .and_then(|bytes| bytes.checked_add(source.font_weight.map_or(0, str::len)))
@@ -266,8 +267,6 @@ impl RequirementNodeTypography {
     }
 }
 
-/// SVG first-row styles override Markdown attributes after createText has wrapped its words.
-/// HTML and wrapping retain their original probes.
 pub(crate) struct RequirementNodeMeasurer<'a> {
     inner: &'a dyn TextMeasurer,
     source: Option<&'a SourceTypography>,

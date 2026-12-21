@@ -7,7 +7,6 @@ use serde_json::Value;
 
 pub(crate) const C4_DEFAULT_FONT_FAMILY: &str = r#""Open Sans", sans-serif"#;
 
-/// Mermaid emits one CSS rule for every C4 element type, including external variants.
 pub(crate) const C4_ELEMENT_TYPES: &[&str] = &[
     "person",
     "external_person",
@@ -43,8 +42,6 @@ const DEFAULT_USE_MAX_WIDTH: bool = true;
 const DEFAULT_BOUNDARY_FONT_SIZE: f64 = 14.0;
 const DEFAULT_MESSAGE_FONT_SIZE: f64 = 12.0;
 
-/// The C4 renderer supports the same global look vocabulary as Mermaid, while keeping the
-/// implementation-owned behavior explicit at the family boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum C4Look {
     Classic,

@@ -63,8 +63,6 @@ fn usecase_math_measurement_and_output_share_the_operation_backend() {
         .unwrap();
     assert!(rendered.svg().contains("<span>rendered formula</span>"));
 
-    // Markdown <br/> splits math delimiters; unlike a plain label it must not
-    // acquire a math requirement or invoke the backend on a literal fragment.
     let parsed = MermaidEngine::new()
         .with_site_config(
             merman_core::presentation::SourcePresentationConfig::from_value(

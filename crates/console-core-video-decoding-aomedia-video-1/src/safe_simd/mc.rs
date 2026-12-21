@@ -312,10 +312,8 @@ fn avg_16bpc_avx2_safe(
     i32::wrapping_shl(1, i32::cast_unsigned(intermediate_bits)),
     ::core::primitive::i32::wrapping_mul(8192, 2),
   );
-  let max =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(max) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max);
 
   let rnd_vec = _mm256_set1_epi32(rnd);
   let zero = _mm256_setzero_si256();
@@ -359,12 +357,10 @@ fn avg_16bpc_avx2_safe(
         <i32 as ::core::convert::From<::core::primitive::i16>>::from(*first),
         <i32 as ::core::convert::From<::core::primitive::i16>>::from(*second),
       );
-      let output_sample =
-        match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+      let ::core::result::Result::Ok(output_sample) =
+        ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
           i32::wrapping_shr(i32::wrapping_add(sum, rnd), i32::cast_unsigned(sh)).clamp(0, max),
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        };
+        );
       *target = output_sample;
     }
   }
@@ -401,10 +397,8 @@ fn avg_16bpc_avx512_safe(
     i32::wrapping_shl(1, i32::cast_unsigned(intermediate_bits)),
     ::core::primitive::i32::wrapping_mul(8192, 2),
   );
-  let max =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(max) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max);
 
   let rnd_vec = _mm512_set1_epi32(rnd);
   let zero = _mm512_setzero_si512();
@@ -480,12 +474,10 @@ fn avg_16bpc_avx512_safe(
         <i32 as ::core::convert::From<::core::primitive::i16>>::from(*first),
         <i32 as ::core::convert::From<::core::primitive::i16>>::from(*second),
       );
-      let output_sample =
-        match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
+      let ::core::result::Result::Ok(output_sample) =
+        ::console_core_number_conversion::wrapped::<_, ::core::primitive::u16>(
           i32::wrapping_shr(i32::wrapping_add(sum, rnd), i32::cast_unsigned(sh)).clamp(0, max),
-        ) {
-          ::core::result::Result::Ok(converted_position) => converted_position,
-        };
+        );
       *target = output_sample;
     }
   }
@@ -721,10 +713,8 @@ fn w_avg_16bpc_avx2_safe(
     i32::wrapping_shl(8, i32::cast_unsigned(intermediate_bits)),
     ::core::primitive::i32::wrapping_mul(8192, 16),
   );
-  let max =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(max) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max);
   let inv_weight = i32::wrapping_sub(16, weight);
 
   let rnd_vec = _mm256_set1_epi32(rnd);
@@ -825,10 +815,8 @@ fn w_avg_16bpc_avx512_safe(
     i32::wrapping_shl(8, i32::cast_unsigned(intermediate_bits)),
     ::core::primitive::i32::wrapping_mul(8192, 16),
   );
-  let max =
-    match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max) {
-      ::core::result::Result::Ok(converted_position) => converted_position,
-    };
+  let ::core::result::Result::Ok(max) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(bitdepth_max);
   let inv_weight = i32::wrapping_sub(16, weight);
 
   let rnd_vec = _mm512_set1_epi32(rnd);
@@ -1345,10 +1333,10 @@ fn blend_8bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_bytes = loadu_128!(checked_value, [u8; 16]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_bytes = loadu_128!(checked_value_2, [u8; 16]);
-      let checked_value_3 = <[_]>::get(&*mask_row, col..(Wrapping(col) + Wrapping(16)).0)
-        .ok_or(Rav1dError::EINVAL)?;
+      let checked_value_3 =
+        <[_]>::get(mask_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let mask_bytes = loadu_128!(checked_value_3, [u8; 16]);
 
       let dst_16 = _mm256_cvtepu8_epi16(dst_bytes);
@@ -1379,9 +1367,9 @@ fn blend_8bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_5 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
-      let checked_value_6 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
-      let checked_value_7 = <[_]>::get(&*mask_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_7 = <[_]>::get(mask_row, col).ok_or(Rav1dError::EINVAL)?;
       let m = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -1451,7 +1439,7 @@ fn blend_16bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_16 = loadu_128!(checked_value, [u16; 8]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_16 = loadu_128!(checked_value_2, [u16; 8]);
       let dst_32 = _mm256_cvtepu16_epi32(dst_16);
       let tmp_32 = _mm256_cvtepu16_epi32(tmp_16);
@@ -1461,7 +1449,7 @@ fn blend_16bpc_avx2_safe(
       {
         let checked_copy_destination =
           <[_]>::first_chunk_mut::<8>(&mut mask_pad).ok_or(Rav1dError::EINVAL)?;
-        let checked_copy_source = <[_]>::get(&*mask_row, col..)
+        let checked_copy_source = <[_]>::get(mask_row, col..)
           .and_then(<[_]>::first_chunk::<8>)
           .ok_or(Rav1dError::EINVAL)?;
         *checked_copy_destination = *checked_copy_source;
@@ -1492,9 +1480,9 @@ fn blend_16bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_4 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
-      let checked_value_5 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_5 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
-      let checked_value_6 = <[_]>::get(&*mask_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = <[_]>::get(mask_row, col).ok_or(Rav1dError::EINVAL)?;
       let m = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -1575,10 +1563,10 @@ fn blend_v_8bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_bytes = loadu_128!(checked_value, [u8; 16]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_bytes = loadu_128!(checked_value_2, [u8; 16]);
-      let checked_value_3 = <[_]>::get(&*obmc_mask, col..(Wrapping(col) + Wrapping(16)).0)
-        .ok_or(Rav1dError::EINVAL)?;
+      let checked_value_3 =
+        <[_]>::get(obmc_mask, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let mask_bytes = loadu_128!(checked_value_3, [u8; 16]);
 
       let dst_16 = _mm256_cvtepu8_epi16(dst_bytes);
@@ -1607,9 +1595,9 @@ fn blend_v_8bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_6 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
-      let checked_value_7 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_7 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
-      let checked_value_8 = <[_]>::get(&*obmc_mask, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_8 = <[_]>::get(obmc_mask, col).ok_or(Rav1dError::EINVAL)?;
       let m = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_8);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -1688,7 +1676,7 @@ fn blend_h_8bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_bytes = loadu_128!(checked_value, [u8; 16]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(16)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_bytes = loadu_128!(checked_value_2, [u8; 16]);
 
       let dst_16 = _mm256_cvtepu8_epi16(dst_bytes);
@@ -1715,7 +1703,7 @@ fn blend_h_8bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_5 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
-      let checked_value_6 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -1801,7 +1789,7 @@ fn blend_v_16bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_16 = loadu_128!(checked_value, [u16; 8]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_16 = loadu_128!(checked_value_2, [u16; 8]);
       let dst_32 = _mm256_cvtepu16_epi32(dst_16);
       let tmp_32 = _mm256_cvtepu16_epi32(tmp_16);
@@ -1811,7 +1799,7 @@ fn blend_v_16bpc_avx2_safe(
       {
         let checked_copy_destination =
           <[_]>::first_chunk_mut::<8>(&mut mask_pad).ok_or(Rav1dError::EINVAL)?;
-        let checked_copy_source = <[_]>::get(&*obmc_mask, col..)
+        let checked_copy_source = <[_]>::get(obmc_mask, col..)
           .and_then(<[_]>::first_chunk::<8>)
           .ok_or(Rav1dError::EINVAL)?;
         *checked_copy_destination = *checked_copy_source;
@@ -1841,9 +1829,9 @@ fn blend_v_16bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_5 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
-      let checked_value_6 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_6);
-      let checked_value_7 = <[_]>::get(&*obmc_mask, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_7 = <[_]>::get(obmc_mask, col).ok_or(Rav1dError::EINVAL)?;
       let m = <u32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_7);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -1921,7 +1909,7 @@ fn blend_h_16bpc_avx2_safe(
         <[_]>::get(&*dst_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let dst_16 = loadu_128!(checked_value, [u16; 8]);
       let checked_value_2 =
-        <[_]>::get(&*tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
+        <[_]>::get(tmp_row, col..(Wrapping(col) + Wrapping(8)).0).ok_or(Rav1dError::EINVAL)?;
       let tmp_16 = loadu_128!(checked_value_2, [u16; 8]);
       let dst_32 = _mm256_cvtepu16_epi32(dst_16);
       let tmp_32 = _mm256_cvtepu16_epi32(tmp_16);
@@ -1946,7 +1934,7 @@ fn blend_h_16bpc_avx2_safe(
       let Ok(col) = console_core_number_conversion::index(column);
       let checked_value_5 = <[_]>::get(&*dst_row, col).ok_or(Rav1dError::EINVAL)?;
       let a = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
-      let checked_value_6 = <[_]>::get(&*tmp_row, col).ok_or(Rav1dError::EINVAL)?;
+      let checked_value_6 = <[_]>::get(tmp_row, col).ok_or(Rav1dError::EINVAL)?;
       let b = <u32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_6);
       let output_sample = ::core::primitive::u32::wrapping_shr(
         u32::wrapping_add(
@@ -2256,7 +2244,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
   sh: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let coeff0 = _mm256_set1_epi32(
     ::core::primitive::i32::wrapping_shl(
@@ -2335,7 +2323,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(4)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2345,7 +2333,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a0 = loadu_64!(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(5)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2355,7 +2343,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a1 = loadu_64!(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(2)).0..(Wrapping(column_index) + Wrapping(6)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2365,7 +2353,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a2 = loadu_64!(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(3)).0..(Wrapping(column_index) + Wrapping(7)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2375,7 +2363,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a3 = loadu_64!(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(4)).0..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2385,7 +2373,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a4 = loadu_64!(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(5)).0..(Wrapping(column_index) + Wrapping(9)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2395,7 +2383,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a5 = loadu_64!(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(6)).0..(Wrapping(column_index) + Wrapping(10)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2405,7 +2393,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a6 = loadu_64!(checked_value_8);
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(7)).0..(Wrapping(column_index) + Wrapping(11)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2415,7 +2403,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a7 = loadu_64!(checked_value_9);
     let checked_value_10 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(8)).0..(Wrapping(column_index) + Wrapping(12)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2425,7 +2413,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a8 = loadu_64!(checked_value_10);
     let checked_value_11 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(9)).0..(Wrapping(column_index) + Wrapping(13)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2435,7 +2423,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a9 = loadu_64!(checked_value_11);
     let checked_value_12 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(10)).0..(Wrapping(column_index) + Wrapping(14)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2445,7 +2433,7 @@ fn h_filter_8tap_16bpc_avx2_inner(
     })?;
     let a10 = loadu_64!(checked_value_12);
     let checked_value_13 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(11)).0..(Wrapping(column_index) + Wrapping(15)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2571,10 +2559,10 @@ fn v_filter_8tap_16bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2584,11 +2572,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r0 = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2598,11 +2586,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r1 = loadu_256!(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &(*{
+      {
         let checked_value_38 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_38
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2612,11 +2600,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r2 = loadu_256!(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &(*{
+      {
         let checked_value_39 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_39
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2626,11 +2614,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r3 = loadu_256!(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &(*{
+      {
         let checked_value_40 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_40
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2640,11 +2628,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r4 = loadu_256!(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &(*{
+      {
         let checked_value_41 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_41
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2654,11 +2642,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r5 = loadu_256!(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &(*{
+      {
         let checked_value_42 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_42
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2668,11 +2656,11 @@ fn v_filter_8tap_16bpc_avx2_inner(
     })?;
     let r6 = loadu_256!(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &(*{
+      {
         let checked_value_43 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_43
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2747,27 +2735,26 @@ fn v_filter_8tap_16bpc_avx2_inner(
     let mut sum = 0i32;
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
-      match (
-        i32::wrapping_mul(*coeff_element, *{
-          let checked_value_44 = <[_]>::get(
-            &(*{
-              let checked_value_19 =
-                <[_]>::get(&*mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
-              checked_value_19
-            }),
-            column_index,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
-          checked_value_44
-        }),
-        &mut sum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          i32::wrapping_mul(*coeff_element, *{
+            let checked_value_44 = <[_]>::get(
+              {
+                let checked_value_19 =
+                  <[_]>::get(mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
+                checked_value_19
+              },
+              column_index,
+            )
+            .ok_or(Rav1dError::EINVAL)?;
+            checked_value_44
+          }),
+          &mut sum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -2846,10 +2833,10 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2859,11 +2846,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r0 = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2873,11 +2860,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r1 = loadu_256!(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &(*{
+      {
         let checked_value_38 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_38
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2887,11 +2874,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r2 = loadu_256!(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &(*{
+      {
         let checked_value_39 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_39
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2901,11 +2888,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r3 = loadu_256!(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &(*{
+      {
         let checked_value_40 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_40
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2915,11 +2902,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r4 = loadu_256!(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &(*{
+      {
         let checked_value_41 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_41
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2929,11 +2916,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r5 = loadu_256!(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &(*{
+      {
         let checked_value_42 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_42
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -2943,11 +2930,11 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     })?;
     let r6 = loadu_256!(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &(*{
+      {
         let checked_value_43 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_43
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3021,27 +3008,26 @@ fn v_filter_8tap_16bpc_prep_avx2_inner(
     let mut sum = 0i32;
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
-      match (
-        i32::wrapping_mul(*coeff_element, *{
-          let checked_value_44 = <[_]>::get(
-            &(*{
-              let checked_value_19 =
-                <[_]>::get(&*mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
-              checked_value_19
-            }),
-            column_index,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
-          checked_value_44
-        }),
-        &mut sum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          i32::wrapping_mul(*coeff_element, *{
+            let checked_value_44 = <[_]>::get(
+              {
+                let checked_value_19 =
+                  <[_]>::get(mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
+                checked_value_19
+              },
+              column_index,
+            )
+            .ok_or(Rav1dError::EINVAL)?;
+            checked_value_44
+          }),
+          &mut sum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -3080,7 +3066,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     bias: prep_bias,
   } = scale;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let coeff0 = _mm256_set1_epi32(
     ::core::primitive::i32::wrapping_shl(
@@ -3160,7 +3146,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(4)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3170,7 +3156,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a0 = loadu_64!(checked_value_2);
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(5)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3180,7 +3166,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a1 = loadu_64!(checked_value_3);
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(2)).0..(Wrapping(column_index) + Wrapping(6)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3190,7 +3176,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a2 = loadu_64!(checked_value_4);
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(3)).0..(Wrapping(column_index) + Wrapping(7)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3200,7 +3186,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a3 = loadu_64!(checked_value_5);
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(4)).0..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3210,7 +3196,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a4 = loadu_64!(checked_value_6);
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(5)).0..(Wrapping(column_index) + Wrapping(9)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3220,7 +3206,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a5 = loadu_64!(checked_value_7);
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(6)).0..(Wrapping(column_index) + Wrapping(10)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3230,7 +3216,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a6 = loadu_64!(checked_value_8);
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(7)).0..(Wrapping(column_index) + Wrapping(11)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3240,7 +3226,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a7 = loadu_64!(checked_value_9);
     let checked_value_10 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(8)).0..(Wrapping(column_index) + Wrapping(12)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3250,7 +3236,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a8 = loadu_64!(checked_value_10);
     let checked_value_11 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(9)).0..(Wrapping(column_index) + Wrapping(13)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3260,7 +3246,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a9 = loadu_64!(checked_value_11);
     let checked_value_12 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(10)).0..(Wrapping(column_index) + Wrapping(14)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3270,7 +3256,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let a10 = loadu_64!(checked_value_12);
     let checked_value_13 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(11)).0..(Wrapping(column_index) + Wrapping(15)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3365,7 +3351,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     bias: prep_bias,
   } = scale;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let coeff: [i32; 8] = [
     <i32 as ::core::convert::From<::core::primitive::i8>>::from(match filter {
       &[element, ..] => element,
@@ -3434,7 +3420,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3444,7 +3430,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p0 = _mm256_cvtepu16_epi32(loadu_128!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(stride_u) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping(stride_u) + Wrapping(column_index)).0) + Wrapping(8)).0,
     )
@@ -3455,7 +3441,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p1 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_2));
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(2) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(2) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3468,7 +3454,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p2 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_3));
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(3) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(3) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3481,7 +3467,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p3 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_4));
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(4) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(4) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3494,7 +3480,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p4 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_5));
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(5) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(5) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3507,7 +3493,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p5 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_6));
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(6) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(6) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3520,7 +3506,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
     })?;
     let p6 = _mm256_cvtepu16_epi32(loadu_128!(checked_value_7));
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(7) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(7) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(8))
@@ -3572,19 +3558,19 @@ fn v_filter_8tap_16bpc_prep_direct_avx2_inner(
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
       let checked_value_10 = <[_]>::get(
-        &*src_2,
+        src_2,
         (Wrapping((Wrapping(i) * Wrapping(stride_u)).0) + Wrapping(column_index)).0,
       )
       .ok_or(Rav1dError::EINVAL)?;
       let px = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_10);
 
-      match (i32::wrapping_mul(*coeff_element, px), &mut sum) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) =
+          (i32::wrapping_mul(*coeff_element, px), &mut sum);
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -3619,7 +3605,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
   sh: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let c0 = _mm512_set1_epi32(<i32 as ::core::convert::From<::core::primitive::i8>>::from(
     match filter {
@@ -3674,7 +3660,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3684,7 +3670,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_2));
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(17)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3694,7 +3680,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p1 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_3));
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(2)).0..(Wrapping(column_index) + Wrapping(18)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3704,7 +3690,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p2 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_4));
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(3)).0..(Wrapping(column_index) + Wrapping(19)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3714,7 +3700,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p3 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_5));
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(4)).0..(Wrapping(column_index) + Wrapping(20)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3724,7 +3710,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p4 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_6));
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(5)).0..(Wrapping(column_index) + Wrapping(21)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3734,7 +3720,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p5 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_7));
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(6)).0..(Wrapping(column_index) + Wrapping(22)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3744,7 +3730,7 @@ fn h_filter_8tap_16bpc_avx512_inner(
     })?;
     let p6 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_8));
     let checked_value_9 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(7)).0..(Wrapping(column_index) + Wrapping(23)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -3867,80 +3853,80 @@ fn v_filter_8tap_16bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = loadu_512!(checked_value, [i32; 16]);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r1 = loadu_512!(checked_value_2, [i32; 16]);
     let checked_value_3 = <[_]>::get(
-      &(*{
+      {
         let checked_value_38 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_38
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r2 = loadu_512!(checked_value_3, [i32; 16]);
     let checked_value_4 = <[_]>::get(
-      &(*{
+      {
         let checked_value_39 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_39
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r3 = loadu_512!(checked_value_4, [i32; 16]);
     let checked_value_5 = <[_]>::get(
-      &(*{
+      {
         let checked_value_40 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_40
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r4 = loadu_512!(checked_value_5, [i32; 16]);
     let checked_value_6 = <[_]>::get(
-      &(*{
+      {
         let checked_value_41 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_41
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r5 = loadu_512!(checked_value_6, [i32; 16]);
     let checked_value_7 = <[_]>::get(
-      &(*{
+      {
         let checked_value_42 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_42
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r6 = loadu_512!(checked_value_7, [i32; 16]);
     let checked_value_8 = <[_]>::get(
-      &(*{
+      {
         let checked_value_43 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_43
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -3977,27 +3963,26 @@ fn v_filter_8tap_16bpc_avx512_inner(
     let mut sum = 0i32;
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
-      match (
-        i32::wrapping_mul(*coeff_element, *{
-          let checked_value_44 = <[_]>::get(
-            &(*{
-              let checked_value_19 =
-                <[_]>::get(&*mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
-              checked_value_19
-            }),
-            column_index,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
-          checked_value_44
-        }),
-        &mut sum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          i32::wrapping_mul(*coeff_element, *{
+            let checked_value_44 = <[_]>::get(
+              {
+                let checked_value_19 =
+                  <[_]>::get(mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
+                checked_value_19
+              },
+              column_index,
+            )
+            .ok_or(Rav1dError::EINVAL)?;
+            checked_value_44
+          }),
+          &mut sum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -4091,80 +4076,80 @@ fn v_filter_8tap_16bpc_prep_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y.wrapping_add(0)).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = loadu_512!(checked_value, [i32; 16]);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r1 = loadu_512!(checked_value_2, [i32; 16]);
     let checked_value_3 = <[_]>::get(
-      &(*{
+      {
         let checked_value_38 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(2)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_38
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r2 = loadu_512!(checked_value_3, [i32; 16]);
     let checked_value_4 = <[_]>::get(
-      &(*{
+      {
         let checked_value_39 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(3)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_39
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r3 = loadu_512!(checked_value_4, [i32; 16]);
     let checked_value_5 = <[_]>::get(
-      &(*{
+      {
         let checked_value_40 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(4)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_40
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r4 = loadu_512!(checked_value_5, [i32; 16]);
     let checked_value_6 = <[_]>::get(
-      &(*{
+      {
         let checked_value_41 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(5)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_41
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r5 = loadu_512!(checked_value_6, [i32; 16]);
     let checked_value_7 = <[_]>::get(
-      &(*{
+      {
         let checked_value_42 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(6)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_42
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r6 = loadu_512!(checked_value_7, [i32; 16]);
     let checked_value_8 = <[_]>::get(
-      &(*{
+      {
         let checked_value_43 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(7)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_43
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -4201,27 +4186,26 @@ fn v_filter_8tap_16bpc_prep_avx512_inner(
     let mut sum = 0i32;
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
-      match (
-        i32::wrapping_mul(*coeff_element, *{
-          let checked_value_44 = <[_]>::get(
-            &(*{
-              let checked_value_19 =
-                <[_]>::get(&*mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
-              checked_value_19
-            }),
-            column_index,
-          )
-          .ok_or(Rav1dError::EINVAL)?;
-          checked_value_44
-        }),
-        &mut sum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          i32::wrapping_mul(*coeff_element, *{
+            let checked_value_44 = <[_]>::get(
+              {
+                let checked_value_19 =
+                  <[_]>::get(mid, (Wrapping(y) + Wrapping(i)).0).ok_or(Rav1dError::EINVAL)?;
+                checked_value_19
+              },
+              column_index,
+            )
+            .ok_or(Rav1dError::EINVAL)?;
+            checked_value_44
+          }),
+          &mut sum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -4260,7 +4244,7 @@ fn h_filter_8tap_16bpc_prep_direct_avx512_inner(
     bias: prep_bias,
   } = scale;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let [a, b, c, d, e, f, g, h] = filter.map(|weight| _mm512_set1_epi32(i32::from(weight)));
 
@@ -4354,7 +4338,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     bias: prep_bias,
   } = scale;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let c0 = _mm512_set1_epi32(<i32 as ::core::convert::From<::core::primitive::i8>>::from(
     match filter {
@@ -4412,7 +4396,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -4422,7 +4406,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu16_epi32(loadu_256!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(stride_u) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping(stride_u) + Wrapping(column_index)).0) + Wrapping(16)).0,
     )
@@ -4433,7 +4417,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p1 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_2));
     let checked_value_3 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(2) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(2) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4446,7 +4430,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p2 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_3));
     let checked_value_4 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(3) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(3) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4459,7 +4443,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p3 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_4));
     let checked_value_5 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(4) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(4) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4472,7 +4456,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p4 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_5));
     let checked_value_6 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(5) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(5) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4485,7 +4469,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p5 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_6));
     let checked_value_7 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(6) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(6) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4498,7 +4482,7 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     })?;
     let p6 = _mm512_cvtepu16_epi32(loadu_256!(checked_value_7));
     let checked_value_8 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping((Wrapping(7) * Wrapping(stride_u)).0) + Wrapping(column_index)).0
         ..(Wrapping((Wrapping((Wrapping(7) * Wrapping(stride_u)).0) + Wrapping(column_index)).0)
           + Wrapping(16))
@@ -4543,26 +4527,25 @@ fn v_filter_8tap_16bpc_prep_direct_avx512_inner(
     let mut sum = 0i32;
 
     for (i, coeff_element) in <[_]>::iter(&coeff).enumerate() {
-      match (
-        i32::wrapping_mul(
-          *coeff_element,
-          <i32 as ::core::convert::From<::core::primitive::u16>>::from(*{
-            let checked_value_18 = <[_]>::get(
-              &*src_2,
-              (Wrapping((Wrapping(i) * Wrapping(stride_u)).0) + Wrapping(column_index)).0,
-            )
-            .ok_or(Rav1dError::EINVAL)?;
-            checked_value_18
-          }),
-        ),
-        &mut sum,
-      ) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+          i32::wrapping_mul(
+            *coeff_element,
+            <i32 as ::core::convert::From<::core::primitive::u16>>::from(*{
+              let checked_value_18 = <[_]>::get(
+                src_2,
+                (Wrapping((Wrapping(i) * Wrapping(stride_u)).0) + Wrapping(column_index)).0,
+              )
+              .ok_or(Rav1dError::EINVAL)?;
+              checked_value_18
+            }),
+          ),
+          &mut sum,
+        );
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
 
@@ -4938,11 +4921,10 @@ fn h_filter_bilin_8bpc_avx2_inner(
   sh: u8,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
-  let mx_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(mx_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, mx_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(mx_2);
 
@@ -4972,7 +4954,7 @@ fn h_filter_bilin_8bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -4982,7 +4964,7 @@ fn h_filter_bilin_8bpc_avx2_inner(
     })?;
     let src_lo = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(33)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -5029,10 +5011,10 @@ fn h_filter_bilin_8bpc_avx2_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_5 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_5 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let checked_value_6 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5079,10 +5061,9 @@ fn h_bilin_8bpc_put_avx2_inner(
   mx: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
-  let mx_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src_2 = src;
+  let ::core::result::Result::Ok(mx_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, mx_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(mx_2);
   let coeffs = _mm256_set1_epi16(
@@ -5101,7 +5082,7 @@ fn h_bilin_8bpc_put_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -5111,7 +5092,7 @@ fn h_bilin_8bpc_put_avx2_inner(
     })?;
     let src_lo = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(33)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -5151,10 +5132,10 @@ fn h_bilin_8bpc_put_avx2_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5194,11 +5175,10 @@ fn v_bilin_8bpc_direct_avx2_inner(
   my: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src0_2 = &*src0;
-  let src1_2 = &*src1;
-  let my_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src0_2 = src0;
+  let src1_2 = src1;
+  let ::core::result::Result::Ok(my_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, my_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(my_2);
   let coeffs = _mm256_set1_epi16(
@@ -5216,7 +5196,7 @@ fn v_bilin_8bpc_direct_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src0_2,
+      src0_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -5226,7 +5206,7 @@ fn v_bilin_8bpc_direct_avx2_inner(
     })?;
     let s0 = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &*src1_2,
+      src1_2,
       column_index..(Wrapping(column_index) + Wrapping(32)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -5262,9 +5242,9 @@ fn v_bilin_8bpc_direct_avx2_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_4 = <[_]>::get(&*src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
-    let checked_value_5 = <[_]>::get(&*src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_5 = <[_]>::get(src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5304,10 +5284,9 @@ fn h_filter_bilin_8bpc_avx512_inner(
   sh: u8,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
-  let mx_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src_2 = src;
+  let ::core::result::Result::Ok(mx_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, mx_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(mx_2);
   let coeffs = _mm512_set1_epi16(
@@ -5337,13 +5316,13 @@ fn h_filter_bilin_8bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let src_lo = loadu_512!(checked_value, [u8; 64]);
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(65)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -5386,10 +5365,10 @@ fn h_filter_bilin_8bpc_avx512_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_5 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_5 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let checked_value_6 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5437,9 +5416,8 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
   sh: u8,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let my_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(my) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let ::core::result::Result::Ok(my_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i32>(my);
   let coeff0 = i32::wrapping_sub(16, my_2);
   let coeff1 = my_2;
 
@@ -5462,7 +5440,7 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
 
     let checked_value = <[_]>::get(
       &*(*{
-        let checked_value_36 = <[_]>::get(&*mid, 0).ok_or(Rav1dError::EINVAL)?;
+        let checked_value_36 = <[_]>::get(mid, 0).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
       }),
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
@@ -5475,7 +5453,7 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
     let row0 = _mm512_cvtepi16_epi32(loadu_256!(checked_value));
     let checked_value_2 = <[_]>::get(
       &*(*{
-        let checked_value_37 = <[_]>::get(&*mid, 1).ok_or(Rav1dError::EINVAL)?;
+        let checked_value_37 = <[_]>::get(mid, 1).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
       }),
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
@@ -5511,7 +5489,7 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
 
     let checked_value_38 = <[_]>::get(
       &*(*{
-        let checked_value_18 = <[_]>::get(&*mid, 0).ok_or(Rav1dError::EINVAL)?;
+        let checked_value_18 = <[_]>::get(mid, 0).ok_or(Rav1dError::EINVAL)?;
         checked_value_18
       }),
       column_index,
@@ -5520,7 +5498,7 @@ fn v_filter_bilin_8bpc_prep_avx512_inner(
     let r0 = <i32 as ::core::convert::From<::core::primitive::i16>>::from(*checked_value_38);
     let checked_value_39 = <[_]>::get(
       &*(*{
-        let checked_value_20 = <[_]>::get(&*mid, 1).ok_or(Rav1dError::EINVAL)?;
+        let checked_value_20 = <[_]>::get(mid, 1).ok_or(Rav1dError::EINVAL)?;
         checked_value_20
       }),
       column_index,
@@ -5560,10 +5538,9 @@ fn h_bilin_8bpc_put_avx512_inner(
   mx: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
-  let mx_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src_2 = src;
+  let ::core::result::Result::Ok(mx_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(mx);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, mx_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(mx_2);
   let coeffs = _mm512_set1_epi16(
@@ -5581,13 +5558,13 @@ fn h_bilin_8bpc_put_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let src_lo = loadu_512!(checked_value, [u8; 64]);
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(65)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -5614,10 +5591,10 @@ fn h_bilin_8bpc_put_avx512_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5657,11 +5634,10 @@ fn v_bilin_8bpc_direct_avx512_inner(
   my: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src0_2 = &*src0;
-  let src1_2 = &*src1;
-  let my_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src0_2 = src0;
+  let src1_2 = src1;
+  let ::core::result::Result::Ok(my_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, my_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(my_2);
   let coeffs = _mm512_set1_epi16(
@@ -5679,13 +5655,13 @@ fn v_bilin_8bpc_direct_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src0_2,
+      src0_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let s0 = loadu_512!(checked_value, [u8; 64]);
     let checked_value_2 = <[_]>::get(
-      &*src1_2,
+      src1_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -5712,9 +5688,9 @@ fn v_bilin_8bpc_direct_avx512_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_4 = <[_]>::get(&*src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_4);
-    let checked_value_5 = <[_]>::get(&*src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_5 = <[_]>::get(src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -5754,11 +5730,10 @@ fn v_bilin_8bpc_prep_direct_avx512_inner(
   my: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src0_2 = &*src0;
-  let src1_2 = &*src1;
-  let my_2 = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my) {
-    ::core::result::Result::Ok(converted_position) => converted_position,
-  };
+  let src0_2 = src0;
+  let src1_2 = src1;
+  let ::core::result::Result::Ok(my_2) =
+    ::console_core_number_conversion::wrapped::<_, ::core::primitive::i8>(my);
   let coeff0 = ::core::primitive::i8::cast_unsigned(i8::wrapping_sub(16, my_2));
   let coeff1 = ::core::primitive::i8::cast_unsigned(my_2);
   let coeffs = _mm512_set1_epi16(
@@ -5777,13 +5752,13 @@ fn v_bilin_8bpc_prep_direct_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(x);
 
     let checked_value = <[_]>::get(
-      &*src0_2,
+      src0_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let s0 = loadu_512!(checked_value, [u8; 64]);
     let checked_value_2 = <[_]>::get(
-      &*src1_2,
+      src1_2,
       column_index..(Wrapping(column_index) + Wrapping(64)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -5823,9 +5798,9 @@ fn v_bilin_8bpc_prep_direct_avx512_inner(
   for x in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(x);
 
-    let checked_value_5 = <[_]>::get(&*src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_5 = <[_]>::get(src0_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_5);
-    let checked_value_6 = <[_]>::get(&*src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_6 = <[_]>::get(src1_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u8>>::from(*checked_value_6);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(
@@ -6056,7 +6031,7 @@ fn h_bilin_16bpc_avx2_inner(
   mx: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
 
   let w0 = _mm256_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm256_set1_epi32(mx);
@@ -6067,7 +6042,7 @@ fn h_bilin_16bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6077,7 +6052,7 @@ fn h_bilin_16bpc_avx2_inner(
     })?;
     let p0_7 = loadu_128!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(9)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6109,10 +6084,10 @@ fn h_bilin_16bpc_avx2_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     *{
       let checked_value_18 =
@@ -6158,10 +6133,10 @@ fn v_bilin_16bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6171,11 +6146,11 @@ fn v_bilin_16bpc_avx2_inner(
     })?;
     let r0 = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6211,20 +6186,20 @@ fn v_bilin_16bpc_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_38 = <[_]>::get(
-      &(*{
-        let checked_value_18 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_18 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_18
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = *checked_value_38;
     let checked_value_39 = <[_]>::get(
-      &(*{
+      {
         let checked_value_20 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_20
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -6281,10 +6256,10 @@ fn v_bilin_16bpc_prep_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6294,11 +6269,11 @@ fn v_bilin_16bpc_prep_avx2_inner(
     })?;
     let r0 = loadu_256!(checked_value);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6334,20 +6309,20 @@ fn v_bilin_16bpc_prep_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_38 = <[_]>::get(
-      &(*{
-        let checked_value_18 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_18 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_18
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = *checked_value_38;
     let checked_value_39 = <[_]>::get(
-      &(*{
+      {
         let checked_value_20 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_20
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -6388,7 +6363,7 @@ fn h_bilin_16bpc_put_avx2_inner(
 ) -> Rav1dResult {
   let WordBilinearPhase(mx) = phase;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let w0 = _mm256_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm256_set1_epi32(mx);
   let rnd = _mm256_set1_epi32(8);
@@ -6402,7 +6377,7 @@ fn h_bilin_16bpc_put_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6412,7 +6387,7 @@ fn h_bilin_16bpc_put_avx2_inner(
     })?;
     let p0 = _mm256_cvtepu16_epi32(loadu_128!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(9)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6447,10 +6422,10 @@ fn h_bilin_16bpc_put_avx2_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(i32::wrapping_sub(16, mx), x0),
@@ -6572,7 +6547,7 @@ fn h_bilin_16bpc_prep_direct_avx2_inner(
 ) -> Rav1dResult {
   let WordBilinearPhase(mx) = phase;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let w0 = _mm256_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm256_set1_epi32(mx);
   let rnd = _mm256_set1_epi32(8);
@@ -6585,7 +6560,7 @@ fn h_bilin_16bpc_prep_direct_avx2_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(8)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6595,7 +6570,7 @@ fn h_bilin_16bpc_prep_direct_avx2_inner(
     })?;
     let p0 = _mm256_cvtepu16_epi32(loadu_128!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(9)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6630,10 +6605,10 @@ fn h_bilin_16bpc_prep_direct_avx2_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(i32::wrapping_sub(16, mx), x0),
@@ -6758,7 +6733,7 @@ fn h_bilin_16bpc_avx512_inner(
   mx: i32,
 ) -> Rav1dResult {
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let w0 = _mm512_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm512_set1_epi32(mx);
 
@@ -6768,7 +6743,7 @@ fn h_bilin_16bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6778,7 +6753,7 @@ fn h_bilin_16bpc_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu16_epi32(loadu_256!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(17)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -6803,10 +6778,10 @@ fn h_bilin_16bpc_avx512_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     *{
       let checked_value_18 =
@@ -6852,20 +6827,20 @@ fn v_bilin_16bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = loadu_512!(checked_value, [i32; 16]);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -6895,20 +6870,20 @@ fn v_bilin_16bpc_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_38 = <[_]>::get(
-      &(*{
-        let checked_value_18 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_18 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_18
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = *checked_value_38;
     let checked_value_39 = <[_]>::get(
-      &(*{
+      {
         let checked_value_20 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_20
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -6965,20 +6940,20 @@ fn v_bilin_16bpc_prep_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &(*{
-        let checked_value_36 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_36 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_36
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = loadu_512!(checked_value, [i32; 16]);
     let checked_value_2 = <[_]>::get(
-      &(*{
+      {
         let checked_value_37 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_37
-      }),
+      },
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -7008,20 +6983,20 @@ fn v_bilin_16bpc_prep_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value_38 = <[_]>::get(
-      &(*{
-        let checked_value_18 = <[_]>::get(&*mid, y).ok_or(Rav1dError::EINVAL)?;
+      {
+        let checked_value_18 = <[_]>::get(mid, y).ok_or(Rav1dError::EINVAL)?;
         checked_value_18
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
     let r0 = *checked_value_38;
     let checked_value_39 = <[_]>::get(
-      &(*{
+      {
         let checked_value_20 =
-          <[_]>::get(&*mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+          <[_]>::get(mid, (Wrapping(y) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
         checked_value_20
-      }),
+      },
       column_index,
     )
     .ok_or(Rav1dError::EINVAL)?;
@@ -7062,7 +7037,7 @@ fn h_bilin_16bpc_put_avx512_inner(
 ) -> Rav1dResult {
   let WordBilinearPhase(mx) = phase;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let w0 = _mm512_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm512_set1_epi32(mx);
   let rnd = _mm512_set1_epi32(8);
@@ -7076,7 +7051,7 @@ fn h_bilin_16bpc_put_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -7086,7 +7061,7 @@ fn h_bilin_16bpc_put_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu16_epi32(loadu_256!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(17)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -7119,10 +7094,10 @@ fn h_bilin_16bpc_put_avx512_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(i32::wrapping_sub(16, mx), x0),
@@ -7242,7 +7217,7 @@ fn h_bilin_16bpc_prep_direct_avx512_inner(
 ) -> Rav1dResult {
   let WordBilinearPhase(mx) = phase;
   let dst_2 = &mut *dst;
-  let src_2 = &*src;
+  let src_2 = src;
   let w0 = _mm512_set1_epi32(i32::wrapping_sub(16, mx));
   let w1 = _mm512_set1_epi32(mx);
   let rnd = _mm512_set1_epi32(8);
@@ -7255,7 +7230,7 @@ fn h_bilin_16bpc_prep_direct_avx512_inner(
     let Ok(column_index) = console_core_number_conversion::index(col);
 
     let checked_value = <[_]>::get(
-      &*src_2,
+      src_2,
       column_index..(Wrapping(column_index) + Wrapping(16)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -7265,7 +7240,7 @@ fn h_bilin_16bpc_prep_direct_avx512_inner(
     })?;
     let p0 = _mm512_cvtepu16_epi32(loadu_256!(checked_value));
     let checked_value_2 = <[_]>::get(
-      &*src_2,
+      src_2,
       (Wrapping(column_index) + Wrapping(1)).0..(Wrapping(column_index) + Wrapping(17)).0,
     )
     .ok_or(crate::src::error::Rav1dError::EINVAL)
@@ -7298,10 +7273,10 @@ fn h_bilin_16bpc_prep_direct_avx512_inner(
   for col in vector_columns..width {
     let Ok(column_index) = console_core_number_conversion::index(col);
 
-    let checked_value_4 = <[_]>::get(&*src_2, column_index).ok_or(Rav1dError::EINVAL)?;
+    let checked_value_4 = <[_]>::get(src_2, column_index).ok_or(Rav1dError::EINVAL)?;
     let x0 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_4);
     let checked_value_5 =
-      <[_]>::get(&*src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
+      <[_]>::get(src_2, (Wrapping(column_index) + Wrapping(1)).0).ok_or(Rav1dError::EINVAL)?;
     let x1 = <i32 as ::core::convert::From<::core::primitive::u16>>::from(*checked_value_5);
     let pixel = i32::wrapping_add(
       i32::wrapping_mul(i32::wrapping_sub(16, mx), x0),
@@ -7965,7 +7940,6 @@ fn with_motion_destination<BD: BitDepth, Context>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn avg_dispatch<BD: BitDepth>(
   dst: PicOffset,
   tmp1: &CompoundPrediction,
@@ -8066,7 +8040,6 @@ fn avg_dispatch_inner<BD: BitDepth>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn w_avg_dispatch<BD: BitDepth>(
   dst: PicOffset,
   tmp1: &CompoundPrediction,
@@ -8177,7 +8150,6 @@ fn w_avg_dispatch_inner<BD: BitDepth>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn mask_dispatch<BD: BitDepth>(
   dst: PicOffset,
   tmp1: &CompoundPrediction,
@@ -8284,7 +8256,6 @@ fn mask_dispatch_inner<BD: BitDepth>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn blend_dispatch<BD: BitDepth>(
   dst: PicOffset,
   tmp: &InterIntraPrediction<BD::Pixel>,
@@ -8355,7 +8326,6 @@ fn blend_dispatch_inner<BD: BitDepth>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn blend_dir_dispatch<BD: BitDepth>(
   axis: BlendAxis,
   dst: PicOffset,
@@ -8562,7 +8532,6 @@ fn prep_8tap_16bpc_dispatch_inner(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[must_use]
 pub fn mc_put_dispatch<BD: BitDepth>(
   filter: Filter2d,
   dst: PicOffset,

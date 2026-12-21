@@ -22,7 +22,7 @@ pub enum Availability {
 pub enum Verification {
   Pending,
   Accepted,
-  Refused,
+  Denied,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,16 +32,14 @@ pub(crate) enum PamService {
   LongPassword,
 }
 
-pub(crate) trait AuthenticationFiles {
+pub trait AuthenticationFiles {
   fn configured_type(&mut self, name: &str) -> rustix::io::Result<FileType>;
 }
 
-pub(crate) struct LocalAuthenticationFiles;
+pub struct LocalAuthenticationFiles;
 
 impl LocalAuthenticationFiles {
-  pub(crate) fn run<Value, Error>(
-    effect: impl Effect<Value, Error, Self>,
-  ) -> Result<Value, Error> {
+  pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
     effect.run(&mut Self)
   }
 }
@@ -55,7 +53,7 @@ impl PamService {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn availability<Dependency: AuthenticationFiles>(
     self,
   ) -> impl Effect<Availability, Never, Dependency> {
@@ -82,7 +80,7 @@ impl AuthenticationFiles for LocalAuthenticationFiles {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn worker_path<Dependency: LoginResources>() -> impl Effect<PathBuf, io::Error, Dependency> {
   const WORKER: &str = {
     let Ok(name) = InternalProgram::LoginWindow.name();

@@ -37,11 +37,6 @@ pub struct FlowchartModel {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub dropped_subgraph_members: Vec<FlowDroppedSubgraphMember>,
-    /// Mermaid's effective CSS source for subgraph vertices that share an ID with a group.
-    ///
-    /// This is a parser-owned semantic fact rather than compatibility JSON. It is kept out of
-    /// serialization because Mermaid's public model exposes the group's own classes and styles,
-    /// while terminal consumers still need the later vertex declaration to reproduce its paint.
     #[doc(hidden)]
     #[serde(skip)]
     pub subgraph_vertex_styles: FlowchartSubgraphStyles,
@@ -55,10 +50,6 @@ pub struct FlowchartModel {
     pub warning_facts: Vec<DiagramWarningFact>,
 }
 
-/// CSS provenance for vertices whose ID also names a subgraph.
-///
-/// Each entry binds a complete CSS source to a canonical declaration ordinal. Cloning
-/// preserves shared storage; inserting a new source uses copy-on-write ownership.
 #[doc(hidden)]
 #[derive(Debug, Clone, Default)]
 pub struct FlowchartSubgraphStyles {
@@ -100,9 +91,6 @@ impl FlowchartSubgraphStyles {
             .is_some_and(|sources| sources.contains_key(id))
     }
 
-    /// Records a complete vertex CSS source for one canonical subgraph declaration.
-    ///
-    /// A later entry with the same ID replaces the previous source, including its ordinal.
     pub fn insert(
         &mut self,
         id: String,
@@ -121,10 +109,6 @@ impl FlowchartSubgraphStyles {
         );
     }
 
-    /// Checks each retained CSS source against its canonical declaration owner.
-    ///
-    /// Same-ID insertion already selects the latest source, including its ordinal. Validation
-    /// checks that retained entry without imposing uniqueness on the model's subgraph IDs.
     pub fn validate_for_model_controlled(
         &self,
         model: &FlowchartModel,
@@ -159,7 +143,6 @@ impl FlowchartSubgraphStyles {
         Ok(Ok(()))
     }
 
-    /// Returns the retained string bytes, excluding shared allocation overhead.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         self.sources.iter().flat_map(|sources| sources.iter()).fold(
@@ -178,7 +161,6 @@ impl FlowchartSubgraphStyles {
     }
 }
 
-/// Complete class and inline-style source for a same-ID subgraph vertex.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct FlowSubgraphVertexStyle {
     pub classes: Vec<String>,
@@ -193,7 +175,6 @@ struct FlowSubgraphVertexStyleSource {
 }
 
 impl FlowchartModel {
-    /// Returns the largest valid step, including timed gaps and concurrent equal steps.
     #[must_use]
     pub fn step_count(&self) -> f64 {
         self.edges
@@ -203,10 +184,6 @@ impl FlowchartModel {
             .fold(0.0, f64::max)
     }
 
-    /// Returns the effective CSS source for one canonical subgraph.
-    ///
-    /// A vertex declaration replaces the group's CSS source; it is not merged with that source.
-    /// The canonical ordinal prevents same-ID subgraphs from borrowing another owner's CSS.
     #[must_use]
     pub fn effective_subgraph_css<'a>(
         &'a self,
@@ -217,7 +194,6 @@ impl FlowchartModel {
             .effective_subgraph_css(declaration_ordinal, subgraph)
     }
 
-    /// Returns whether parsing observed a FlowDB vertex with this subgraph ID.
     #[must_use]
     pub fn contains_subgraph_vertex(&self, id: &str) -> bool {
         self.subgraph_vertex_styles.contains_subgraph_vertex(id)
@@ -240,11 +216,6 @@ pub struct FlowEdgeDefaults {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowNode {
     pub id: String,
-    /// Records whether this node was authored by the user or synthesized solely as a subgraph
-    /// routing endpoint.
-    ///
-    /// Renderers must use this fact instead of inferring provenance from the node's visible
-    /// fields. A bare authored node can otherwise be indistinguishable from an endpoint anchor.
     #[serde(default, skip_serializing_if = "FlowNodeProvenance::is_authored")]
     pub provenance: FlowNodeProvenance,
     pub label: Option<String>,
@@ -305,7 +276,6 @@ impl FlowNodeProvenance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-/// Marker attached to one semantic endpoint of a Flowchart edge.
 pub enum FlowEdgeMarker {
     #[default]
     None,
@@ -316,7 +286,6 @@ pub enum FlowEdgeMarker {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-/// Visible stroke pattern, independent from whether the edge is painted.
 pub enum FlowEdgeStroke {
     #[default]
     Normal,
@@ -326,7 +295,6 @@ pub enum FlowEdgeStroke {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-/// Whether the edge is painted or retained only as a layout constraint.
 pub enum FlowEdgeVisibility {
     #[default]
     Visible,
@@ -342,21 +310,16 @@ pub struct FlowEdge {
     #[serde(default, rename = "labelType")]
     pub label_type: Option<String>,
     #[serde(default, rename = "type")]
-    /// Mermaid-compatible aggregate edge type retained for legacy JSON consumers.
     pub edge_type: Option<String>,
     #[serde(default)]
-    /// Authored full/end operator retained for compatibility and source inspection.
     pub arrow: String,
     #[serde(default, rename = "startMarker")]
-    /// Typed marker owned by the source endpoint.
     pub start_marker: FlowEdgeMarker,
     #[serde(default, rename = "endMarker")]
-    /// Typed marker owned by the target endpoint.
     pub end_marker: FlowEdgeMarker,
     #[serde(default, rename = "isUserDefinedId")]
     pub is_user_defined_id: bool,
     #[serde(default)]
-    /// Mermaid-compatible stroke string retained for legacy JSON consumers.
     pub stroke: Option<String>,
     #[serde(default, rename = "strokeKind")]
     pub stroke_kind: FlowEdgeStroke,
@@ -378,10 +341,9 @@ pub struct FlowEdge {
 }
 
 impl FlowEdge {
-    /// Matches JavaScript's `Number.isInteger(step) && step > 0`, without a safe-integer cap.
     #[must_use]
     pub fn is_valid_step(step: f64) -> bool {
-        step.is_finite() && step >= 1.0 && step.fract() == 0.0
+        step.is_finite() && step >= 1.0 && ::core::matches!(::core::primitive::f64::classify(step.fract()), ::core::num::FpCategory::Zero)
     }
 }
 
@@ -447,12 +409,24 @@ impl<'de> Deserialize<'de> for FlowEdge {
             label_type: wire.label_type,
             edge_type: wire.edge_type,
             arrow: wire.arrow,
-            start_marker: wire.start_marker.unwrap_or(legacy_start_marker),
-            end_marker: wire.end_marker.unwrap_or(legacy_end_marker),
+            start_marker: match wire.start_marker {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => legacy_start_marker,
+            },
+            end_marker: match wire.end_marker {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => legacy_end_marker,
+            },
             is_user_defined_id: wire.is_user_defined_id,
             stroke: wire.stroke,
-            stroke_kind: wire.stroke_kind.unwrap_or(legacy_stroke_kind),
-            visibility: wire.visibility.unwrap_or(legacy_visibility),
+            stroke_kind: match wire.stroke_kind {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => legacy_stroke_kind,
+            },
+            visibility: match wire.visibility {
+                ::core::option::Option::Some(option_value) => option_value,
+                ::core::option::Option::None => legacy_visibility,
+            },
             interpolate: wire.interpolate,
             classes: wire.classes,
             style: wire.style,
@@ -474,30 +448,30 @@ fn markers_from_compatibility_fields(
     edge_type: Option<&str>,
     label_is_present: bool,
 ) -> (FlowEdgeMarker, FlowEdgeMarker) {
-    let arrow = arrow.trim();
+    let arrow_2 = arrow.trim();
     let compatibility_marker = edge_type.and_then(marker_from_compatibility_edge_type);
     let end_marker = compatibility_marker.unwrap_or_else(|| {
-        arrow
+        arrow_2
             .chars()
             .next_back()
             .and_then(marker_from_end_char)
             .unwrap_or_default()
     });
     let start_marker = match {
-        ::core::primitive::bool::then_some(edge_type.is_some_and(|edge_type| edge_type.starts_with("double_")), ())
+        ::core::primitive::bool::then_some(edge_type.is_some_and(|edge_type_2| edge_type_2.starts_with("double_")), ())
     } {
         ::core::option::Option::Some(()) => {
             compatibility_marker.unwrap_or_default()
         },
         ::core::option::Option::None => match ::core::primitive::bool::then_some(label_is_present, ()) {
             ::core::option::Option::Some(()) => {
-                // Mermaid's split-label lexer can leave the label's final `o` or `x` at the beginning of
-                // the compatibility `arrow` field (for example `--No-->` becomes `o-->`). Only an
-                // unlabeled edge proves that `arrow` contains the complete authored operator.
+
+
+
                 FlowEdgeMarker::None
             },
             ::core::option::Option::None => {
-                arrow
+                arrow_2
                     .chars()
                     .next()
                     .and_then(marker_from_start_char)
@@ -562,7 +536,6 @@ fn visibility_from_compatibility_field(stroke: Option<&str>) -> FlowEdgeVisibili
     }
 }
 
-/// A member retained by an earlier unrelated subgraph instead of a later declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlowDroppedSubgraphMember {
     pub node: String,
@@ -577,8 +550,8 @@ pub struct FlowSubgraph {
     pub id: String,
     pub title: String,
     pub dir: Option<String>,
-    // Kept as parser-internal provenance for the ASCII adapter. Mermaid 11.17.2 no longer
-    // exposes this rollback-era field in the render model or compatibility JSON.
+
+
     #[serde(skip)]
     pub has_explicit_dir: bool,
     #[serde(default, rename = "labelType")]
@@ -588,7 +561,6 @@ pub struct FlowSubgraph {
     #[serde(default)]
     pub styles: Vec<String>,
     pub nodes: Vec<String>,
-    /// Opaque subgraph metadata forwarded to layout engines, including `algorithm`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<serde_json::Value>,
 }

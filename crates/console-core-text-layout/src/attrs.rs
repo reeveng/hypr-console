@@ -724,7 +724,9 @@ impl AttrsList {
   ) -> Result<(), console_core_never::Never> {
     match self.spans.last_mut() {
       Some((previous, previous_attrs)) => {
-        match Equality::from(previous.end == range.start && *previous_attrs == attrs) {
+        let adjacent = previous.end == range.start;
+
+        match Equality::from(adjacent && *previous_attrs == attrs) {
           Equality::Equal => {
             previous.end = range.end;
             return Ok(());

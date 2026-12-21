@@ -169,11 +169,6 @@ impl SequenceBaseTypography {
     }
 }
 
-/// Private terminal text surfaces that share public Sequence typography targets.
-///
-/// Public theme targets intentionally remain role-oriented. This internal seam keeps terminal
-/// Mermaid ownership and writer receipts local to the selector arm that actually consumes the
-/// fill, without duplicating font resolution or layout measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum SequenceTextSurface {
     ParticipantLabel,

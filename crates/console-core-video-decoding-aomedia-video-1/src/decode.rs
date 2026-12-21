@@ -77,7 +77,7 @@ use crate::src::internal::Rav1dTaskContext;
 use crate::src::internal::Rav1dTileState;
 use crate::src::internal::ScalableMotionParams;
 use crate::src::internal::TileStateRef;
-use crate::src::internal::{Bxy, DecoderFlush, FlushState, WorkerHealth};
+use crate::src::internal::{Bxy, DecoderFlush, FlushState, Scheduler, WorkerHealth};
 use crate::src::internal::{Rav1dTileStateContext, Rav1dTileStateTiling};
 use crate::src::internal::{RightEdgePixels, RightEdgeRows};
 use crate::src::intra_edge::EdgeIndex;
@@ -1546,18 +1546,19 @@ fn read_vartx_tree(
       };
       let masks = read_variable_partitions(tile, &mut neighbors, frame_extent, rect, luma)?;
 
-      match {
+      {
         let Ok(active_trace) = debug_block_info(frame, task.b);
-        active_trace
-      } {
-        BlockTrace::Enabled => {
-          let [root_mask, child_mask] = masks;
-          println!(
-            "Post-vartxtree[{root_mask}/{child_mask}]: r={}",
-            tile.msac.rng
-          );
+
+        match active_trace {
+          BlockTrace::Enabled => {
+            let [root_mask, child_mask] = masks;
+            println!(
+              "Post-vartxtree[{root_mask}/{child_mask}]: r={}",
+              tile.msac.rng
+            );
+          }
+          BlockTrace::Disabled => {}
         }
-        BlockTrace::Disabled => {}
       }
 
       (luma, chroma, masks)
@@ -2081,12 +2082,10 @@ fn obmc_lowest_px(
         })?;
         let [reference, _] = block.r#ref.r#ref;
 
-        match {
-          ::core::cmp::Ord::cmp(
-            &::core::convert::identity(reference),
-            &::core::convert::identity(0),
-          )
-        } {
+        match ::core::cmp::Ord::cmp(
+          &::core::convert::identity(reference),
+          &::core::convert::identity(0),
+        ) {
           ::core::cmp::Ordering::Greater => {
             let start = t.b.y;
             track_overlap_neighbor(
@@ -2201,17 +2200,18 @@ fn read_block_cdef(
     let Ok(()) = entry.set(decoded);
   }
 
-  match {
+  {
     let Ok(active_trace) = debug_block_info(f, t.b);
-    active_trace
-  } {
-    BlockTrace::Enabled => {
-      let Ok(position) = console_core_number_conversion::index(t.cur_sb_cdef_idx);
-      let entry = indices.get(position).ok_or(EINVAL)?;
-      let Ok(index) = entry.get();
-      console_core_logging::trace!("Post-cdef_idx[{index}]: r={}", msac.rng);
+
+    match active_trace {
+      BlockTrace::Enabled => {
+        let Ok(position) = console_core_number_conversion::index(t.cur_sb_cdef_idx);
+        let entry = indices.get(position).ok_or(EINVAL)?;
+        let Ok(index) = entry.get();
+        console_core_logging::trace!("Post-cdef_idx[{index}]: r={}", msac.rng);
+      }
+      BlockTrace::Disabled => {}
     }
-    BlockTrace::Disabled => {}
   }
 
   Ok(())
@@ -5814,14 +5814,15 @@ fn read_block_skip_modes(
         Ok(EntropyBit::One)
       ));
 
-      match {
+      {
         let Ok(active_trace) = debug_block_info(f, t.b);
-        active_trace
-      } {
-        BlockTrace::Enabled => {
-          println!("Post-skipmode[{}]: r={}", b.skip_mode, ts_c_2.msac.rng);
+
+        match active_trace {
+          BlockTrace::Enabled => {
+            println!("Post-skipmode[{}]: r={}", b.skip_mode, ts_c_2.msac.rng);
+          }
+          BlockTrace::Disabled => {}
         }
-        BlockTrace::Disabled => {}
       }
     }
     _ => {
@@ -5861,14 +5862,15 @@ fn read_block_skip_modes(
         Ok(EntropyBit::One)
       ));
 
-      match {
+      {
         let Ok(active_trace) = debug_block_info(f, t.b);
-        active_trace
-      } {
-        BlockTrace::Enabled => {
-          println!("Post-skip[{}]: r={}", b.skip, ts_c_2.msac.rng);
+
+        match active_trace {
+          BlockTrace::Enabled => {
+            println!("Post-skip[{}]: r={}", b.skip, ts_c_2.msac.rng);
+          }
+          BlockTrace::Disabled => {}
         }
-        BlockTrace::Disabled => {}
       }
     }
   }
@@ -7781,7 +7783,7 @@ fn decode_partition(
     level: bl,
     edge: edge_index,
   } = cursor;
-  let ts = &*match f.tile(t.tile_index) {
+  let ts = match f.tile(t.tile_index) {
     Ok(indexed_value) => indexed_value,
     Err(_invalid_slot) => return ::core::result::Result::Err(()),
   };
@@ -7840,7 +7842,7 @@ fn decode_partition(
       bx8 = i32::wrapping_shr(t.b.x & 31, 1_u32);
       by8 = i32::wrapping_shr(t.b.y & 31, 1_u32);
 
-      let ta = &*match f.above_context(t.above_index) {
+      let ta = match f.above_context(t.above_index) {
         Ok(indexed_value) => indexed_value,
         Err(_invalid_slot) => return ::core::result::Result::Err(()),
       };
@@ -9258,7 +9260,9 @@ fn mark_tile_row_starts(
       console_core_number_conversion::index(u32::from(tile_row).wrapping_add(1));
     let limit = tiling.row_start_sb.get(next_tile).copied().ok_or(EINVAL)?;
 
-    for y in sby..u32::from(limit) {
+    let following = sby..u32::from(limit);
+
+    for y in following {
       let Ok(row) = console_core_number_conversion::index(y);
       let marker = markers.get_mut(row).ok_or(EINVAL)?;
       *marker = 0;
@@ -9965,7 +9969,6 @@ fn rav1d_decode_frame_main(c: &Rav1dContext, f: &mut Rav1dFrameData) -> Rav1dRes
     Rav1dContextTaskType::Single(task) => task,
     Rav1dContextTaskType::Worker => return Err(EINVAL),
   };
-  let mut task = thread.lock();
   let header = f.frame_hdr()?;
   let row_starts = header.tiling.row_start_sb;
   let rows = u32::from(header.tiling.rows);
@@ -9983,6 +9986,7 @@ fn rav1d_decode_frame_main(c: &Rav1dContext, f: &mut Rav1dFrameData) -> Rav1dRes
   let Ok(row_boundaries) = console_core_number_conversion::index(rows.wrapping_add(1));
   let boundaries = row_starts.get(..row_boundaries).ok_or(EINVAL)?;
   let Ok(stop) = c.stop_token();
+  let mut task = thread.lock();
 
   for (tile_row, row_bounds) in (0_u32..).zip(boundaries.windows(2)) {
     let [start, end] = <[u16; 2]>::try_from(row_bounds).map_err(|_incomplete_row| EINVAL)?;
@@ -10111,6 +10115,7 @@ pub(crate) fn rav1d_decode_frame_exit(
   drop(mem::take(&mut frame.seq_hdr));
   drop(mem::take(&mut frame.frame_hdr));
   frame.tiles.clear();
+  drop(frame);
   *tasks.retval.lock() = match checked {
     Ok(()) => None,
     Err(error) => Some(error),
@@ -10136,7 +10141,7 @@ pub(crate) fn rav1d_publish_tile_cdf(
 fn recover_frame_workers(
   context: &Rav1dContext,
   frame: &Rav1dFrameContext,
-  mut scheduler: MutexGuard<'_, ()>,
+  mut scheduler: MutexGuard<'_, Scheduler>,
 ) -> Result<(), console_core_never::Never> {
   let control = &context.task_thread;
   context
@@ -10795,7 +10800,7 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
       (frame, delayed, Some(scheduler))
     }
     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => (
-      &*match <[_]>::get(&*c.fc, 0) {
+      match <[_]>::get(&*c.fc, 0) {
         ::core::option::Option::Some(indexed_value_3) => indexed_value_3,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::src::error::Rav1dError::EINVAL);

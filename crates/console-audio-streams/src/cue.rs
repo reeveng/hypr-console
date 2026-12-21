@@ -83,7 +83,7 @@ impl CuePlayback for LocalAudio {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn play_cue<Dependency: CuePlayback>(
   format: Pcm,
   samples: &[u8],
@@ -139,7 +139,7 @@ fn play_with(
       | Effect::Stop(_) => Reply::InvalidEffect,
     },
   ) {
-    Ok(Phase::Done(result)) => result,
+    Ok(Phase::Finished(result)) => result,
     Ok(Phase::Starting(_) | Phase::Writing | Phase::Reaping(_)) | Err(_) => {
       Err(CueError::Incomplete)
     }
@@ -166,7 +166,7 @@ enum Phase<'a> {
   Starting(&'a [u8]),
   Writing,
   Reaping(Result<(), CueError>),
-  Done(Result<(), CueError>),
+  Finished(Result<(), CueError>),
 }
 
 enum Operation<'a> {
@@ -225,12 +225,14 @@ impl<'a> SingleEffectMachine for Cue<'a> {
         (Phase::Writing, Some(Operation::Write { child, samples }))
       }
       (Phase::Starting(_), Reply::Started(Err(fault))) => {
-        (Phase::Done(Err(CueError::Start(fault))), None)
+        (Phase::Finished(Err(CueError::Start(fault))), None)
       }
       (Phase::Writing, Reply::Written { child, result }) => {
         (Phase::Reaping(result), Some(Operation::Reap(child)))
       }
-      (Phase::Reaping(result), Reply::Reaped(reaped)) => (Phase::Done(result.and(reaped)), None),
+      (Phase::Reaping(result), Reply::Reaped(reaped)) => {
+        (Phase::Finished(result.and(reaped)), None)
+      }
       (
         phase,
         Reply::Started(_) | Reply::Written { .. } | Reply::Reaped(_) | Reply::InvalidEffect,
@@ -311,6 +313,9 @@ mod tests {
     let Ok(after) = Cue::handle(first.state, Reply::Started(Err(fault)));
 
     assert!(after.effect.is_none());
-    assert!(matches!(after.state, Phase::Done(Err(CueError::Start(_)))));
+    assert!(matches!(
+      after.state,
+      Phase::Finished(Err(CueError::Start(_)))
+    ));
   }
 }

@@ -14,7 +14,8 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_web_engine::DownloadState;
 use console_input_key_symbols::Keysym;
-use console_input_text::{InputDeletion, TextField};
+use console_input_text::{InputDeletion, TextField, Typed};
+use console_panel_user_interface::field::menu;
 use console_panel_user_interface::keys::{self, TabMotion};
 use console_panel_user_interface::strip::{TabFace, Tabs};
 use console_panel_user_interface::ui::painting::{self, Frame, Run};
@@ -200,6 +201,7 @@ pub struct Toolbar {
   font: Font,
   renderers: &'static [Renderer],
   address: TextField,
+  pub(crate) edit_menu: menu::Menu,
   preedit: Option<Composition>,
   layout: [Rectangle<i32>; CONTROLS.len()],
   tabs: Vec<TabLabel>,
@@ -242,6 +244,7 @@ impl Toolbar {
       font,
       renderers,
       address: TextField::default(),
+      edit_menu: menu::Menu::default(),
       preedit: None,
       layout: placement,
       tabs: Vec::new(),
@@ -350,6 +353,7 @@ impl Toolbar {
   }
 
   pub fn blur(&mut self, committed: &str) -> Result<(), Never> {
+    let Ok(()) = self.edit_menu.close();
     self.focus = None;
     self.editing = Editing::Inactive;
     self.preedit = None;
@@ -367,10 +371,40 @@ impl Toolbar {
 
   pub(crate) fn edit(&mut self) -> Result<(), Never> {
     self.focus = Some(ADDRESS);
+    let Ok(press) = edit_press(Keysym::a, CONTROL);
+    let Ok(_) = self.address.typed_press(press);
     self.editing = Editing::Selected;
     self.preedit = None;
 
     Ok(())
+  }
+
+  pub(crate) fn context_address(&mut self, at: Point<i32>) -> Result<Option<()>, Never> {
+    let Ok(address) = self.at(Control::Address);
+    let Ok(hit) = under(at, &[address]);
+
+    match (hit, self.editing) {
+      (None, _) => return Ok(None),
+      (Some(_), Editing::Inactive) => {
+        let Ok(()) = self.edit();
+      }
+      (Some(_), Editing::Draft | Editing::Selected) => {}
+    }
+
+    Ok(Some(()))
+  }
+
+  pub(crate) fn menu_place(&self) -> Result<Option<Point<i32>>, Never> {
+    let Ok(address) = self.at(Control::Address);
+    Ok((self.editing != Editing::Inactive).then_some(address.origin))
+  }
+
+  pub(crate) fn menu_action(&mut self, input: menu::Effect) -> Result<Action, Never> {
+    let Ok((action, _)) = edit_command(&mut self.address, input);
+    let Ok(selected) = self.address.selected_text();
+    self.editing = selected.map_or(Editing::Draft, |_| Editing::Selected);
+    self.preedit = None;
+    Ok(action)
   }
 
   pub(crate) fn prompt(
@@ -481,6 +515,21 @@ impl Toolbar {
   }
 
   pub fn paint_settings(&mut self, pixels: &mut [u8], frame: Frame) -> Result<(), Never> {
+    match self.edit_menu.is_open() {
+      Ok(Some(())) => {
+        let mut shapes = Vec::new();
+        let Ok(()) = self.edit_menu.paint(&mut shapes, &self.palette);
+
+        match painting::over(pixels, frame, &shapes) {
+          Ok(()) => {}
+          Err(fault) => console_core_logging::error!("could not paint edit menu: {fault}"),
+        }
+
+        return Ok(());
+      }
+      Ok(None) => {}
+    }
+
     match self.settings.paint(
       pixels,
       frame,
@@ -659,7 +708,6 @@ impl Toolbar {
       }
       (Editing::Draft, _) => {}
       (Editing::Selected, _) => {
-        self.address = TextField::default();
         self.editing = Editing::Draft;
       }
     }
@@ -693,17 +741,15 @@ impl Toolbar {
   pub fn text(&mut self, text: &str) -> Result<(), Never> {
     match self.editing {
       Editing::Inactive => return Ok(()),
-      Editing::Draft => {}
-      Editing::Selected => {
-        self.address = TextField::default();
-        self.editing = Editing::Draft;
-      }
+      Editing::Draft | Editing::Selected => {}
     }
 
     self.preedit = None;
+    let Ok(changed) = self.address.paste(text);
 
-    for character in text.chars().filter(|character| !character.is_control()) {
-      let Ok(_) = self.address.insert(character);
+    match changed {
+      Typed::Edited => self.editing = Editing::Draft,
+      Typed::Moved | Typed::None => {}
     }
 
     Ok(())
@@ -834,24 +880,13 @@ impl Toolbar {
   fn edit_key(&mut self, key: Keysym, mods: u32) -> Result<Action, Never> {
     self.preedit = None;
     Ok(match (mods, key, self.editing) {
-      (CONTROL, Keysym::a, _) => {
-        self.editing = Editing::Selected;
-        Action::Handled
-      }
-      (CONTROL, Keysym::v, _) => Action::Paste,
-      (CONTROL, Keysym::c | Keysym::x, Editing::Selected) => {
-        let Ok(address) = self.address.text();
-        let copied = address.to_owned();
-
-        match key {
-          Keysym::x => {
-            self.address = TextField::default();
-            self.editing = Editing::Draft;
-          }
-          _ => {}
-        }
-
-        Action::Copy(copied)
+      (CONTROL, Keysym::a | Keysym::c | Keysym::x | Keysym::v | Keysym::z | Keysym::y, _) => {
+        let Ok(press) = edit_press(key, mods);
+        let Ok(shortcut) = menu::Effect::shortcut(press);
+        return match shortcut {
+          Some(effect) => self.menu_action(effect),
+          None => Ok(Action::Handled),
+        };
       }
       (
         0 | SHIFT,
@@ -864,20 +899,8 @@ impl Toolbar {
         _,
       )
       | (CONTROL | CONTROL_SHIFT, Keysym::BackSpace, _) => {
-        match (self.editing, key) {
-          (Editing::Selected, Keysym::BackSpace | Keysym::Delete) => {
-            self.address = TextField::default()
-          }
-          (Editing::Selected, Keysym::Left) => {
-            let Ok(_) = self.address.moved_to(0);
-          }
-          (Editing::Selected, Keysym::Right) => {}
-          _ => {
-            let Ok(press) = edit_press(key, mods);
-            let Ok(_) = self.address.typed_press(press);
-          }
-        }
-
+        let Ok(press) = edit_press(key, mods);
+        let Ok(_) = self.address.typed_press(press);
         self.editing = Editing::Draft;
         Action::Handled
       }
@@ -1504,6 +1527,45 @@ impl Toolbar {
   }
 }
 
+pub(crate) fn edit_command(
+  field: &mut TextField,
+  effect: menu::Effect,
+) -> Result<(Action, Typed), Never> {
+  use menu::Effect;
+
+  Ok(match effect {
+    Effect::Redraw => (Action::Handled, Typed::None),
+    Effect::Paste => (Action::Paste, Typed::None),
+    Effect::CopyAll => {
+      let Ok(text) = field.text();
+
+      match text {
+        "" => (Action::Handled, Typed::None),
+        _ => (Action::Copy(text.to_owned()), Typed::None),
+      }
+    }
+    Effect::Copy | Effect::Cut => {
+      let Ok(selected) = field.selected_text();
+      let copied = match selected {
+        Some(text) => text.to_owned(),
+        None => return Ok((Action::Handled, Typed::None)),
+      };
+      let Ok(typed) = match effect {
+        Effect::Cut => field.delete_selection(),
+        Effect::Copy | Effect::CopyAll | Effect::Paste | Effect::Redraw | Effect::Edit(_) => {
+          Ok(Typed::None)
+        }
+      };
+      (Action::Copy(copied), typed)
+    }
+    Effect::Edit(edit) => {
+      let Ok(press) = edit.press();
+      let Ok(typed) = field.typed_press(press);
+      (Action::Handled, typed)
+    }
+  })
+}
+
 fn positive(value: u32) -> Result<i32, Never> {
   fitted(value)
 }
@@ -2075,6 +2137,40 @@ mod tests {
       ..TextInputChange::default()
     });
     assert_eq!(toolbar.address.text(), Ok("字"));
+    Ok(())
+  }
+
+  #[test]
+  fn context_actions_use_the_address_draft_and_preserve_undo() -> Result<(), palette::PaletteError>
+  {
+    let mut toolbar = Toolbar::with_renderers(Renderer::ALL.as_slice())?;
+    let address = "https://example.org/";
+    let Ok(_) = toolbar.address(address);
+    let Ok(back) = toolbar.at(Control::Back);
+    let Ok(field) = toolbar.at(Control::Address);
+    assert_eq!(toolbar.context_address(back.origin), Ok(None));
+    assert_eq!(toolbar.context_address(field.origin), Ok(Some(())));
+    assert_eq!(
+      toolbar.key(Keysym::c, CONTROL, address),
+      Ok(Action::Copy(address.to_owned()))
+    );
+    let Ok(()) = toolbar.text("draft");
+    assert_eq!(toolbar.context_address(field.origin), Ok(Some(())));
+    assert_eq!(
+      toolbar.menu_action(menu::Effect::CopyAll),
+      Ok(Action::Copy("draft".to_owned()))
+    );
+    assert_eq!(toolbar.address.selected_text(), Ok(None));
+    let Ok(_) = toolbar.key(Keysym::a, CONTROL, address);
+    assert_eq!(
+      toolbar.key(Keysym::x, CONTROL, address),
+      Ok(Action::Copy("draft".to_owned()))
+    );
+    assert_eq!(toolbar.address.text(), Ok(""));
+    let Ok(_) = toolbar.key(Keysym::z, CONTROL, address);
+    assert_eq!(toolbar.address.selected_text(), Ok(Some("draft")));
+    let Ok(_) = toolbar.key(Keysym::y, CONTROL, address);
+    assert_eq!(toolbar.address.text(), Ok(""));
     Ok(())
   }
 

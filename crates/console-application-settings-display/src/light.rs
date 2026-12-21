@@ -56,7 +56,7 @@ impl Sensor {
     Ok(self.at.join(RAW))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn now<Files: FileSystem>(&self) -> impl Effect<Option<Lit>, Never, Files> {
     move |files: &mut Files| {
       let Ok(at) = self.reading();
@@ -71,7 +71,7 @@ impl Sensor {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Files: FileSystem>(at: &Path) -> impl Effect<Option<Sensor>, Never, Files> {
   move |files: &mut Files| {
     let sensor = Sensor {
@@ -95,7 +95,7 @@ pub fn read<Files: FileSystem>(at: &Path) -> impl Effect<Option<Sensor>, Never, 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn find_sensor<Files: FileSystem>(under: &Path) -> impl Effect<Option<Sensor>, Never, Files> {
   move |files: &mut Files| choose_sensor(under, files)
 }
@@ -127,7 +127,7 @@ fn choose_sensor(under: &Path, files: &mut impl FileSystem) -> Result<Option<Sen
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Files: FileSystem>() -> impl Effect<Option<Sensor>, Never, Files> {
   find_sensor(Path::new(UNDER))
 }

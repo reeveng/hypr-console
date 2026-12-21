@@ -11,21 +11,18 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Computed identifiers needed only by the Flowchart-backed renderer.
 #[derive(Debug, Clone, Default)]
 pub struct AgentflowVisuals {
     node_dom_indices: HashMap<String, usize>,
 }
 
 impl AgentflowVisuals {
-    /// Freezes the complete set of family-assigned DOM ordinals without rebuilding the graph.
     #[must_use]
     pub fn from_node_dom_indices(node_dom_indices: HashMap<String, usize>) -> Self {
         Self { node_dom_indices }
     }
 }
 
-/// One canonical graph plus operation-requested rendering state.
 #[derive(Debug, Clone)]
 pub struct AgentflowDiagramRenderModel {
     pub model: AgentflowDiagramModel,
@@ -48,10 +45,7 @@ impl std::ops::DerefMut for AgentflowDiagramRenderModel {
 
 impl Serialize for AgentflowDiagramRenderModel {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let fields = 8
-            + usize::from(self.title.is_some())
-            + usize::from(self.acc_title.is_some())
-            + usize::from(self.acc_descr.is_some());
+        let fields = ::core::primitive::usize::wrapping_add(8, usize::from(self.title.is_some())).wrapping_add(usize::from(self.acc_title.is_some())).wrapping_add(usize::from(self.acc_descr.is_some()));
         let mut record = serializer.serialize_struct("AgentflowDiagramRenderModel", fields)?;
         record.serialize_field(
             "presentation",
@@ -259,11 +253,6 @@ impl Serialize for FullNode<'_> {
 }
 
 impl AgentflowDiagramRenderModel {
-    /// Projects the domain graph into the shared flow layout model.
-    ///
-    /// Agentflow owns its semantic JSON and diagnostics, while Mermaid 12 uses the unified
-    /// flow renderer for node geometry and ELK/Dagre routing. Keeping this adapter explicit
-    /// prevents the compatibility model from silently acquiring Flowchart-only fields.
     #[must_use]
     pub fn to_flowchart_model(
         &self,
@@ -323,7 +312,7 @@ impl AgentflowDiagramRenderModel {
                     label: edge.label.clone(),
                     label_type: None,
                     edge_type: Some(edge.edge_type.clone()),
-                    arrow: arrow.into(),
+                    arrow: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(arrow),
                     start_marker: FlowEdgeMarker::None,
                     end_marker,
                     is_user_defined_id: edge.is_user_defined_id,
@@ -346,7 +335,10 @@ impl AgentflowDiagramRenderModel {
             .iter()
             .map(|graph| FlowSubgraph {
                 id: graph.id.clone(),
-                title: graph.title.clone().unwrap_or_default(),
+                title: match graph.title.clone() {
+                    ::core::option::Option::Some(option_value) => option_value,
+                    ::core::option::Option::None => ::std::string::String::new(),
+                },
                 dir: graph.direction.clone(),
                 has_explicit_dir: graph.direction.is_some(),
                 label_type: None,
@@ -356,8 +348,8 @@ impl AgentflowDiagramRenderModel {
                     .nodes
                     .iter()
                     .filter(|child| {
-                        // Hidden containers never enter Agentflow's parent database. Project only
-                        // admitted parent assignments so a backend cannot recreate a hidden parent.
+
+
                         containment.parents.get(child.as_str()).copied() == Some(graph.id.as_str())
                     })
                     .cloned()
@@ -367,7 +359,7 @@ impl AgentflowDiagramRenderModel {
             })
             .collect();
         let mut model = FlowchartModel {
-            keyword: "agentflow-beta".into(),
+            keyword: <::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("agentflow-beta"),
             direction: Some(self.direction.clone()),
             acc_title: self.acc_title.clone(),
             acc_descr: self.acc_descr.clone(),
@@ -439,7 +431,6 @@ impl AgentflowDiagramRenderModel {
         (model, context)
     }
 
-    /// Borrows the exact labels and kinds selected by the concrete Flowchart adapter.
     #[doc(hidden)]
     #[must_use]
     pub fn render_label_sources(&self) -> AgentflowRenderLabelSources<'_> {
@@ -450,7 +441,6 @@ impl AgentflowDiagramRenderModel {
     }
 }
 
-/// Operation-local label view; canonical labels are never copied for typography admission.
 #[doc(hidden)]
 pub struct AgentflowRenderLabelSources<'a> {
     model: &'a AgentflowDiagramRenderModel,
@@ -498,7 +488,10 @@ impl AgentflowRenderLabelSources<'_> {
     pub fn subgraph_labels(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.model.sub_graphs.iter().map(|graph| {
             (
-                graph.title.as_deref().unwrap_or_default(),
+                match graph.title.as_deref() {
+                    ::core::option::Option::Some(option_value) => option_value,
+                    ::core::option::Option::None => "",
+                },
                 self.model
                     .authored
                     .subgraph_label_types
@@ -530,7 +523,7 @@ fn flow_node(
         constraint: None,
         asset_width: None,
         asset_height: None,
-        classes: vec![kind.css_class().into()],
+        classes: vec![<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(kind.css_class())],
         styles: Vec::new(),
         link: None,
         link_target: None,

@@ -1,7 +1,3 @@
-/// Mermaid 11.17.2's flowchart and class `UNICODE_TEXT` token is an explicit BMP range list.
-///
-/// Keep this source-backed instead of using Rust's broader `is_alphabetic`, because the pinned
-/// Mermaid lexer rejects supplementary-plane letters and combining marks outside this list.
 const MERMAID_UNICODE_TEXT_RANGES: &[(u32, u32)] = &[
     (0xAA, 0xAA),
     (0xB5, 0xB5),

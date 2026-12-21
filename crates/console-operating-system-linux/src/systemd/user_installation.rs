@@ -81,7 +81,7 @@ where
 }
 
 #[doc = "Hold a caller-supplied install lock while writing files and activating a systemd user unit."]
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn install_user_service<ServiceProvider, Failure>(
   unit: &str,
   at: &Path,

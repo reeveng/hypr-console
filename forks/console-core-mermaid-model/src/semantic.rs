@@ -2,26 +2,17 @@
 
 use crate::MermaidConfig;
 
-/// Configuration and declared source metadata used to interpret a diagram's meaning.
-///
-/// This value can be assembled by callers; possessing it does not certify source admission.
 #[derive(Debug, Clone)]
 pub struct SemanticMetadata {
     pub diagram_type: String,
-    /// Source-authored config projection used by Mermaid's public parse metadata. It follows
-    /// upstream secure keys unless the host explicitly supplies its own `secure` policy.
     pub config: MermaidConfig,
-    /// Effective semantic config after the site's secure-key and CSS-value admission, before
-    /// theme materialization.
     pub semantic_config: MermaidConfig,
     pub title: Option<String>,
 }
 
-/// A typed semantic result for the selected built-in diagram families.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum SemanticDiagramModel {
-    /// Canonical infrastructure model for an explicit or suppressed parser error.
     Error(crate::families::error::ErrorDiagramModel),
     #[cfg(any(
         feature = "diagram-flowchart",
@@ -96,7 +87,6 @@ pub enum SemanticDiagramModel {
 }
 
 impl SemanticDiagramModel {
-    /// Consumes the model and returns its source-mapped semantic warning facts.
     #[must_use]
     pub fn into_warning_facts(self) -> Vec<crate::warnings::DiagramWarningFact> {
         #[allow(unreachable_patterns)]
@@ -118,7 +108,6 @@ impl SemanticDiagramModel {
     }
 }
 
-/// Metadata and canonical family data returned by semantic construction.
 #[derive(Debug)]
 pub struct ParsedSemanticDiagram {
     pub metadata: SemanticMetadata,

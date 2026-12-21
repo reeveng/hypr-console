@@ -86,7 +86,7 @@ fn run(memory: &mut Reserved, trap_stack: Address) -> Result<Outcome, Failure> {
 fn enter(context: &mut Context, root: u64, trap_stack: Address) -> Result<(), Failure> {
   let Ok(mut controls) = BootstrapProcessor::run(RestrictedExecution::acquire());
   let trap = context
-    .resume(root, trap_stack)
+    .restore(root, trap_stack)
     .run(&mut controls)
     .map_err(|_| Failure::Execution)?;
 

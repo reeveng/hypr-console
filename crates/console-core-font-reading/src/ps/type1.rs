@@ -46,12 +46,13 @@ impl Type1Font {
 
   #[must_use]
   fn new_impl(data: &[u8]) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let raw_dicts = match {
+    let raw_dicts = {
       let Ok(explicit_value) = RawDicts::new(data);
-      explicit_value
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return Ok(None),
+      }
     };
 
     let Ok(type1font) = Self::from_dicts(raw_dicts.base, &raw_dicts.private);
@@ -503,7 +504,7 @@ impl Type1Font {
     name
   }
 
-  #[must_use]
+  #[must_use = "iterators are lazy and must be consumed"]
   #[cfg_attr(
     dylint_lib = "explicit002_infallible_result",
     expect(
@@ -777,12 +778,13 @@ impl<'a> RawDicts<'a> {
           Ok(HeaderValidity::Invalid) => return Ok(None),
         }
 
-        let start = match {
+        let start = {
           let Ok(explicit_value) = find_eexec_data(data);
-          explicit_value
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+
+          match explicit_value {
+            Some(explicit_value_2) => explicit_value_2,
+            None => return Ok(None),
+          }
         };
         let Ok(value_33) = console_core_number_conversion::index(start);
 
@@ -882,7 +884,7 @@ fn decode_pfb_tag(
   Ok(Some((segment, u32::from_le_bytes(length))))
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn decode_pfb_binary_segments(data: &[u8]) -> Result<impl Iterator<Item = &[u8]> + '_, Never> {
   let ::core::result::Result::Ok(max_segments) =
     ::console_core_number_conversion::fixed_index(data.len().wrapping_div(6));
@@ -986,7 +988,7 @@ fn find_linefeed(bytes: Option<&[u8]>, from: u64) -> Result<u64, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn decode_hex(data: &[u8]) -> Result<impl Iterator<Item = u8> + '_, Never> {
   let input = data.iter().copied();
   Ok(
@@ -1019,7 +1021,7 @@ const EEXEC_SEED: u32 = 55665;
 
 const CHARSTRING_SEED: u32 = 4330;
 
-#[must_use]
+#[must_use = "iterators are lazy and must be consumed"]
 fn decrypt(
   bytes: impl Iterator<Item = u8>,
   mut seed: u32,
@@ -1507,13 +1509,12 @@ impl<'a> Parser<'a> {
       None => return Ok(None),
     };
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     Ok(Some(byte))
@@ -1694,13 +1695,12 @@ impl<'a> Parser<'a> {
 
     let end = self.pos;
 
-    match (1, &mut self.pos) {
-      (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-        *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
-          *explicit_arithmetic_place,
-          explicit_arithmetic_amount,
-        )
-      }
+    {
+      let (explicit_arithmetic_amount, explicit_arithmetic_place) = (1, &mut self.pos);
+      *explicit_arithmetic_place = ::core::primitive::u64::wrapping_add(
+        *explicit_arithmetic_place,
+        explicit_arithmetic_amount,
+      )
     };
 
     let Ok(value_58) = console_core_number_conversion::indices(
@@ -1728,15 +1728,16 @@ impl<'a> Parser<'a> {
         Ok(None) => break,
       };
 
-      match {
+      {
         let Ok(explicit_value) = byte_spacing(c);
-        explicit_value
-      } {
-        ByteSpacing::Whitespace => {}
-        ByteSpacing::NonWhitespace => match c {
-          b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F' => {}
-          _ => break,
-        },
+
+        match explicit_value {
+          ByteSpacing::Whitespace => {}
+          ByteSpacing::NonWhitespace => match c {
+            b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F' => {}
+            _ => break,
+          },
+        }
       }
     }
 
@@ -1960,12 +1961,13 @@ impl Parser<'_> {
     len_iv: i64,
   ) -> core::result::Result<Option<Subrs>, console_core_never::Never> {
     let mut subrs = Subrs::default();
-    let next = match {
+    let next = {
       let Ok(explicit_value) = self.next();
-      explicit_value
-    } {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+
+      match explicit_value {
+        Some(explicit_value_2) => explicit_value_2,
+        None => return Ok(None),
+      }
     };
     let _: u64 = match next {
       Token::Raw(b"[") => {
@@ -2006,25 +2008,22 @@ impl Parser<'_> {
         Ok(crate::Presence::Absent) => break,
       }
 
-      let own_next = match {
+      let own_next = {
         let Ok(explicit_value) = self.next();
-        explicit_value
-      } {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+
+        match explicit_value {
+          Some(explicit_value_3) => explicit_value_3,
+          None => return Ok(None),
+        }
       };
 
       let (n, data) = {
-        let outcome_n_2 = (
-          own_next,
-          (match {
-            let Ok(explicit_value) = self.next();
-            explicit_value
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
-          }),
-        );
+        let Ok(next_token) = self.next();
+        let data_token = match next_token {
+          Some(token) => token,
+          None => return Ok(None),
+        };
+        let outcome_n_2 = (own_next, data_token);
 
         match outcome_n_2 {
           (Token::Int(matched_n_2), Token::Binary(matched_data_2)) => {
@@ -2190,12 +2189,13 @@ impl Parser<'_> {
       }
 
       let data = {
-        let outcome_data = match {
+        let outcome_data = {
           let Ok(explicit_value) = self.next();
-          explicit_value
-        } {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+
+          match explicit_value {
+            Some(explicit_value_2) => explicit_value_2,
+            None => return Ok(None),
+          }
         };
 
         match outcome_data {
@@ -2338,12 +2338,13 @@ impl Parser<'_> {
           weights.push(value_27)
         }
         Token::Raw(raw) => {
-          let fixed = match {
+          let fixed = {
             let Ok(explicit_value) = decode_fixed(raw, 0);
-            explicit_value
-          } {
-            Some(explicit_value) => explicit_value,
-            None => return Ok(None),
+
+            match explicit_value {
+              Some(explicit_value_2) => explicit_value_2,
+              None => return Ok(None),
+            }
           };
 
           weights.push(fixed)
@@ -2582,12 +2583,13 @@ fn decode_int_prefix(
     Some(explicit_value) => explicit_value,
     None => return Ok(None),
   };
-  let int = match {
+  let int = {
     let Ok(explicit_value) = decode_int(checked_value);
-    explicit_value
-  } {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(explicit_value_2) => explicit_value_2,
+      None => return Ok(None),
+    }
   };
 
   Ok(Some((
@@ -2597,7 +2599,7 @@ fn decode_int_prefix(
 }
 
 enum FixedExponent {
-  Missing,
+  Absent,
   Parsed(i32),
   Invalid,
   Underflow,
@@ -2612,7 +2614,7 @@ fn decode_fixed_exponent(
 
   match bytes.get(marker) {
     Some(b'e' | b'E') => {}
-    Some(_) | None => return Ok(FixedExponent::Missing),
+    Some(_) | None => return Ok(FixedExponent::Absent),
   }
 
   let Ok(parsed) = decode_int_prefix(bytes, at.wrapping_add(1));
@@ -2758,7 +2760,7 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
   let Ok(exponent) = decode_fixed_exponent(bytes, next);
 
   match exponent {
-    FixedExponent::Missing => {}
+    FixedExponent::Absent => {}
     FixedExponent::Parsed(scale) => {
       power_ten = match power_ten.checked_add(scale) {
         Some(sum) => sum,
@@ -2851,13 +2853,12 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
 
       decimal = value_25;
 
-      match (decimal, &mut integral) {
-        (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-          *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
-            *explicit_arithmetic_place,
-            explicit_arithmetic_amount,
-          )
-        }
+      {
+        let (explicit_arithmetic_amount, explicit_arithmetic_place) = (decimal, &mut integral);
+        *explicit_arithmetic_place = ::core::primitive::i32::wrapping_add(
+          *explicit_arithmetic_place,
+          explicit_arithmetic_amount,
+        )
       };
     }
   }
@@ -2865,6 +2866,20 @@ fn decode_fixed(bytes: &[u8], initial_power_ten: i32) -> Result<Option<Fixed>, N
   let Ok(value_20) = Fixed::from_bits(::core::primitive::i32::wrapping_mul(integral, sign));
 
   Ok(Some(value_20))
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -2891,18 +2906,19 @@ mod tests {
     assert_eq!(len, 513);
 
     let binary_segment = [0x80, 0x02, 0x01, 0x03, 0x00, 0x00];
-    let (tag_2, len_2) = match {
+    let (tag_2, len_2) = {
       let Ok(explicit_value) = decode_pfb_tag(&binary_segment, 0);
-      explicit_value
-    } {
-      ::core::option::Option::Some(read_value) => read_value,
-      ::core::option::Option::None => {
-        return ::core::result::Result::Err(::core::concat!(
-          ::core::file!(),
-          ":",
-          ::core::line!(),
-          ": expected Some, found None"
-        ));
+
+      match explicit_value {
+        ::core::option::Option::Some(read_value) => read_value,
+        ::core::option::Option::None => {
+          return ::core::result::Result::Err(::core::concat!(
+            ::core::file!(),
+            ":",
+            ::core::line!(),
+            ": expected Some, found None"
+          ));
+        }
       }
     };
     assert_eq!(tag_2, PfbSegment::Binary);
@@ -3083,7 +3099,8 @@ mod tests {
 
   #[test]
   fn read_pfb_raw_dicts() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB);
+    let Ok(raw_dicts) =
+      RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3102,7 +3119,8 @@ mod tests {
 
   #[test]
   fn read_pfa_raw_dicts() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) =
+      RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3295,7 +3313,8 @@ mod tests {
 
   #[test]
   fn parse_base_dict_prefix() -> ::core::result::Result<(), &'static str> {
-    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) =
+      RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = match raw_dicts {
       ::core::option::Option::Some(read_value) => read_value,
       ::core::option::Option::None => {
@@ -3434,7 +3453,8 @@ mod tests {
 
   #[test]
   fn parse_subrs() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) =
+      RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = crate::test_support::fixture_value(raw_dicts, "fixture value")?;
     let Ok(mut parser) = Parser::new(&dicts.private);
     let mut subrs = None;
@@ -3566,7 +3586,8 @@ mod tests {
 
   #[test]
   fn parse_charstrings() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(raw_dicts) = RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
+    let Ok(raw_dicts) =
+      RawDicts::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA);
     let dicts = crate::test_support::fixture_value(raw_dicts, "fixture value")?;
     let Ok(mut parser) = Parser::new(&dicts.private);
     let mut charstrings = None;
@@ -4129,14 +4150,13 @@ mod tests {
       let fixture_value = crate::test_support::fixture_value(subr, "fixture value")?;
 
       assert_eq!(fixture_value, {
-        let fixture_subroutine = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           font.subr({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(subr_idx);
             migrated_value
           }),
           "fixture value",
-        )?;
-        fixture_subroutine
+        )?
       })
     }
 
@@ -4175,19 +4195,5 @@ mod tests {
     }
 
     Ok(())
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

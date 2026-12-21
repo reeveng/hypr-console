@@ -10,7 +10,6 @@ mod root;
 mod settings;
 mod viewport;
 
-/// Non-billing terminal replay shared by Architecture SVG emission passes.
 #[derive(Clone, Copy)]
 pub(super) struct ArchitectureEmitCheckpoints<'a> {
     work_meter: &'a crate::resources::OperationWorkMeter,

@@ -81,7 +81,7 @@ impl BookmarkStorage for LocalBookmarks {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     Base::State
@@ -137,7 +137,7 @@ pub fn of(said: &str) -> Result<Option<Bookmark>, Never> {
   }))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn write<Dependency: BookmarkStorage>(
   song: &Path,
   at: crate::Seconds,
@@ -163,7 +163,7 @@ pub fn write<Dependency: BookmarkStorage>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: BookmarkStorage>() -> impl Effect<Option<Bookmark>, Never, Dependency> {
   move |storage: &mut Dependency| {
     let Ok(where_) = where_().run(storage.places());
@@ -296,7 +296,7 @@ fn decode_queue(text: &str) -> Result<Option<SavedQueue>, Never> {
   }))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn read_queue<Dependency: BookmarkStorage>()
 -> impl Effect<Option<SavedQueue>, Never, Dependency> {
   move |storage: &mut Dependency| {
@@ -319,7 +319,7 @@ pub(crate) enum QueueSaved {
   No,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn write_queue<Dependency: BookmarkStorage>(
   queue: &SavedQueue,
 ) -> impl Effect<QueueSaved, Never, Dependency> {

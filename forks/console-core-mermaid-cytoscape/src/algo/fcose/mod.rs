@@ -14,11 +14,6 @@ pub use crate::work::{NoopWorkControl, WorkControl};
 const GEOMETRY_EPSILON: f64 = 1e-9;
 const DEFAULT_FCOSE_ITERATIONS: usize = 2500;
 
-/// Checked execution schedule for one FCoSE invocation.
-///
-/// The schedule preserves the existing CoSE loop contract: every run has an effective maximum of
-/// `max(configured, nodes * 5)`, while the loop body executes at most `maximum - 1` times because
-/// the historical termination check happens before the first tranche at `total == maximum`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FcoseIterationSchedule {
     configured_iterations: usize,
@@ -30,11 +25,6 @@ pub struct FcoseIterationSchedule {
 }
 
 impl FcoseIterationSchedule {
-    /// Normalize a JavaScript-style numeric `numIter` and construct a checked graph schedule.
-    ///
-    /// Finite positive values are rounded. Missing, non-finite, and values below one retain the
-    /// established 2500-iteration fallback. Values outside `usize` and any derived arithmetic
-    /// overflow fail closed.
     pub fn from_configured_number(
         configured: Option<f64>,
         node_count: usize,
@@ -48,7 +38,7 @@ impl FcoseIterationSchedule {
     pub fn normalize_configured_number(
         configured: Option<f64>,
     ) -> std::result::Result<usize, WorkFailure> {
-        let configured = {
+        let configured_2 = {
             let optional_configured = configured.filter(|value| value.is_finite() && *value >= 1.0);
 
             match optional_configured {
@@ -56,7 +46,7 @@ impl FcoseIterationSchedule {
                 ::core::option::Option::None => return Ok(DEFAULT_FCOSE_ITERATIONS),
             }
         };
-        let rounded = configured.round();
+        let rounded = configured_2.round();
 
         match {
             ::core::primitive::bool::then_some(rounded >= usize::MAX as f64, ())
@@ -104,10 +94,6 @@ impl FcoseIterationSchedule {
         )
     }
 
-    /// Builds a checked schedule from an already-normalized iteration count and graph cardinality.
-    ///
-    /// Adapters can use this before materializing an [`IndexedGraph`] when their source counts are
-    /// a conservative upper bound of the eventual indexed graph.
     pub fn from_normalized_counts(
         configured_iterations: usize,
         node_count: usize,
@@ -123,11 +109,6 @@ impl FcoseIterationSchedule {
         )
     }
 
-    /// Builds a checked schedule when leaf and compound cardinalities are both known.
-    ///
-    /// Unlike [`Self::from_normalized_counts`], this avoids reserving a deep ancestry table for a
-    /// flat graph. The bound remains conservative because an inclusion chain can contain at most
-    /// every compound plus one leaf.
     pub fn from_normalized_graph_counts(
         configured_iterations: usize,
         leaf_count: usize,
@@ -154,7 +135,7 @@ impl FcoseIterationSchedule {
         edge_count: usize,
         rerun: bool,
     ) -> std::result::Result<Self, WorkFailure> {
-        let configured_iterations = match configured_iterations {
+        let configured_iterations_2 = match configured_iterations {
             0 => {
                 DEFAULT_FCOSE_ITERATIONS
             },
@@ -165,7 +146,7 @@ impl FcoseIterationSchedule {
         let node_iteration_floor = node_count
             .checked_mul(5)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
-        let effective_max_iterations = configured_iterations.max(node_iteration_floor);
+        let effective_max_iterations = configured_iterations_2.max(node_iteration_floor);
         let run_count = match ::core::primitive::bool::then_some(rerun, ()) {
             ::core::option::Option::Some(()) => { 2 },
             ::core::option::Option::None => { 1 },
@@ -173,18 +154,19 @@ impl FcoseIterationSchedule {
         let graph_work_units = node_count
             .checked_add(edge_count)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
+        let work_units_with_compound_count = CompoundTopology::work_units_with_compound_count(
+            node_count,
+            edge_count,
+            compound_count,
+        )?;
         let setup_work_units = graph_work_units
-            .checked_add(CompoundTopology::work_units_with_compound_count(
-                node_count,
-                edge_count,
-                compound_count,
-            )?)
+            .checked_add(work_units_with_compound_count)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
 
         match node_count {
             0 => {
                 return Ok(Self {
-                    configured_iterations,
+                    configured_iterations: configured_iterations_2,
                     effective_max_iterations,
                     run_count,
                     setup_work_units,
@@ -208,7 +190,7 @@ impl FcoseIterationSchedule {
             .ok_or(WorkFailure::ArithmeticOverflow)?;
 
         Ok(Self {
-            configured_iterations,
+            configured_iterations: configured_iterations_2,
             effective_max_iterations,
             run_count,
             setup_work_units,
@@ -248,10 +230,6 @@ impl FcoseIterationSchedule {
     }
 }
 
-/// Cardinalities that distinguish raw constraint input from the filtered runtime projection.
-///
-/// Mermaid/Cytoscape preserves alignment order and duplicates, so both remain part of the work
-/// shape even when they refer to the same node repeatedly.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct FcoseConstraintWorkShape {
     input_group_count: usize,
@@ -412,11 +390,6 @@ impl FcoseConstraintWorkShape {
     }
 }
 
-/// Complete predictable FCoSE work admitted before simulation allocation.
-///
-/// Relative-placement ancestry clones are convergence/data-shape dependent and are charged
-/// exactly at their allocation sites, like spectral convergence tranches; they are deliberately
-/// excluded from this predictable maximum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FcoseWorkPlan {
     schedule: FcoseIterationSchedule,
@@ -537,8 +510,8 @@ impl FcoseWorkPlan {
     }
 }
 
-// FCoSE only needs these two-dimensional operations. Keep their scalar evaluation order explicit:
-// the covariance and transform checkpoints are sensitive to floating-point accumulation drift.
+
+
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Vec2 {
     x: f64,
@@ -595,8 +568,8 @@ impl Mat2 {
 
     #[must_use]
     fn transform(self, vector: Vec2) -> Vec2 {
-        // The replaced fixed-size GEMV path initialized from column zero, then evaluated each
-        // later column term before the accumulated value. Preserve that operand order for parity.
+
+
         Vec2::new(
             self.m01 * vector.y + self.m00 * vector.x,
             self.m11 * vector.y + self.m10 * vector.x,
@@ -609,8 +582,8 @@ impl Mat2 {
     }
 }
 
-// Mermaid 11.16 leaves these Cytoscape 3.33.3 bbox phases at their defaults. Keep body, label,
-// parent, and final antialiasing expansion separate because they do not share the same outset.
+
+
 const CYTOSCAPE_EDGE_BODY_WIDTH_PX: f64 = 3.0;
 const CYTOSCAPE_EDGE_LABEL_MARGIN_OF_ERROR_PX: f64 = 2.0;
 const CYTOSCAPE_PARENT_BODY_BORDER_WIDTH_PX: f64 = 1.0;
@@ -626,11 +599,6 @@ pub enum FcoseRandomSource {
     Mulberry32,
 }
 
-/// Randomness policy for an FCoSE layout invocation.
-///
-/// This is separate from [`FcoseOptions`] and [`IndexedFcoseOptions`] so callers that construct
-/// those public option types with struct literals remain source-compatible as new random modes are
-/// added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FcoseRandomPolicy {
@@ -641,7 +609,6 @@ pub struct FcoseRandomPolicy {
 }
 
 impl FcoseRandomPolicy {
-    /// Use a deterministic seed for every layout invocation.
     #[must_use]
     pub const fn seeded(source: FcoseRandomSource, seed: u64) -> Self {
         Self {
@@ -652,40 +619,33 @@ impl FcoseRandomPolicy {
         }
     }
 
-    /// Override the number of random values consumed before the first FCoSE draw.
     #[must_use]
     pub const fn with_seed_offset(mut self, seed_offset: usize) -> Self {
         self.seed_offset = Some(seed_offset);
         self
     }
 
-    /// Restart a deterministic random stream before each FCoSE rerun.
-    ///
     #[must_use]
     pub const fn with_reset_seed_each_run(mut self, reset: bool) -> Self {
         self.reset_seed_each_run = reset;
         self
     }
 
-    /// Return the configured PRNG implementation.
     #[must_use]
     pub const fn source(self) -> FcoseRandomSource {
         self.source
     }
 
-    /// Return the required deterministic seed.
     #[must_use]
     pub const fn seed(self) -> u64 {
         self.seed
     }
 
-    /// Return the explicit pre-layout draw offset, if one was configured.
     #[must_use]
     pub const fn seed_offset(self) -> Option<usize> {
         self.seed_offset
     }
 
-    /// Return whether deterministic streams restart before each rerun.
     #[must_use]
     pub const fn resets_seed_each_run(self) -> bool {
         self.reset_seed_each_run
@@ -701,7 +661,6 @@ impl FcoseRandomPolicy {
 pub struct IndexedGraph {
     pub nodes: Vec<IndexedNode>,
     pub edges: Vec<IndexedEdge>,
-    /// Optional compound nodes. Parent references in nodes and compounds point into this vector.
     pub compounds: Vec<IndexedCompound>,
 }
 
@@ -733,9 +692,9 @@ impl IndexedGraph {
             }
         }
 
-        // Reject cyclic compound ownership before SimGraph or spectral hierarchy materialization.
-        // Public IndexedGraph callers can otherwise construct a self/indirect parent cycle that
-        // makes every parent-chain walk non-terminating despite a finite work budget.
+
+
+
         let mut state = vec![0u8; self.compounds.len()];
         let mut path: Vec<usize> = Vec::new();
 
@@ -792,11 +751,9 @@ impl IndexedGraph {
 
 #[derive(Debug, Clone, Copy)]
 pub struct IndexedNode {
-    /// Parent compound index, if any.
     pub parent: Option<usize>,
     pub width: f64,
     pub height: f64,
-    /// Initial center position.
     pub x: f64,
     pub y: f64,
     pub bounds_extras: BoundsExtras,
@@ -804,7 +761,6 @@ pub struct IndexedNode {
 
 #[derive(Debug, Clone, Copy)]
 pub struct IndexedCompound {
-    /// Parent compound index, if any.
     pub parent: Option<usize>,
 }
 
@@ -830,9 +786,7 @@ pub struct IndexedFcoseOptions {
     pub node_separation: Option<f64>,
     pub num_iter: Option<usize>,
     pub default_edge_length: Option<f64>,
-    /// Alignment groups use FCoSE element indices: leaves first, then compounds.
     pub alignment_constraint: Option<IndexedAlignmentConstraint>,
-    /// Relative constraints use FCoSE element indices: leaves first, then compounds.
     pub relative_placement_constraint: Vec<IndexedRelativePlacementConstraint>,
     pub compound_padding: Option<f64>,
     pub relocate_center: Option<(f64, f64)>,
@@ -858,9 +812,7 @@ impl Default for IndexedFcoseOptions {
 
 #[derive(Debug, Clone, Default)]
 pub struct IndexedAlignmentConstraint {
-    /// Elements in each inner vec share the same y coordinate.
     pub horizontal: Vec<Vec<usize>>,
-    /// Elements in each inner vec share the same x coordinate.
     pub vertical: Vec<Vec<usize>>,
 }
 
@@ -877,10 +829,6 @@ pub struct IndexedRelativePlacementConstraint {
 pub struct IndexedLayoutResult {
     pub node_positions: Vec<Point>,
     pub compound_positions: Vec<Point>,
-    /// Final layout-base compound rectangles after the last bounds update and relocation.
-    ///
-    /// These are the internal compound node rects used by the FCoSE port, not Cytoscape
-    /// `node.boundingBox()` values.
     pub compound_bounds: Vec<LayoutRect>,
 }
 
@@ -888,8 +836,6 @@ pub fn layout(graph: &Graph, opts: &FcoseOptions) -> Result<LayoutResult> {
     layout_with_random_policy(graph, opts, FcoseRandomPolicy::xorshift(opts.random_seed))
 }
 
-/// Lay out a graph with an explicit random policy while preserving [`FcoseOptions`]' stable
-/// struct-literal API.
 pub fn layout_with_random_policy(
     graph: &Graph,
     opts: &FcoseOptions,
@@ -935,7 +881,6 @@ pub fn layout_indexed(
     layout_indexed_with_random_policy(graph, opts, FcoseRandomPolicy::xorshift(opts.random_seed))
 }
 
-/// Lay out an indexed graph with an explicit random policy.
 pub fn layout_indexed_with_random_policy(
     graph: &IndexedGraph,
     opts: &IndexedFcoseOptions,
@@ -950,7 +895,6 @@ pub fn layout_indexed_with_random_policy(
     )
 }
 
-/// Lay out an indexed graph with explicit randomness and caller-owned work accounting.
 pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Sized>(
     graph: &IndexedGraph,
     opts: &IndexedFcoseOptions,
@@ -965,8 +909,8 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
     let edge_count = graph.edges.len();
     let (input_group_count, input_relative_count) = FcoseConstraintWorkShape::input_headers(opts)?;
 
-    // Check 1 protects graph validation and the group-header scan without inspecting any node,
-    // edge, alignment member, or relative endpoint. Checks are non-consuming by contract.
+
+
     let header_scan_bound = node_count
         .checked_add(edge_count)
         .and_then(|units| units.checked_add(input_group_count))
@@ -976,7 +920,7 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
     graph.validate()?;
 
     let input_member_count = FcoseConstraintWorkShape::input_member_count(opts)?;
-    // Check 2 protects the member/endpoint projection used to derive retained runtime shape.
+
     let input_scan_bound = header_scan_bound
         .checked_add(input_member_count)
         .and_then(|units| units.checked_add(input_relative_count))
@@ -1007,9 +951,9 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
         random_seed_offset,
         random_policy.reset_seed_each_run,
     )?;
-    // Check 3 admits the complete predictable schedule, including compound-topology construction,
-    // before SimGraph/Constraints allocation. Spectral convergence and relative-projection clone
-    // work remain exact dynamic charges.
+
+
+
     work_control.check(work_plan.maximum_work_units())?;
     work_control.charge(work_plan.setup_work_units())?;
     let mut sim = SimGraph::from_indexed(graph);
@@ -1021,12 +965,14 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
         ::core::primitive::bool::then_some(opts.randomize && sim.leaf_count > 0, ())
     } {
         ::core::option::Option::Some(()) => {
-            Some(spectral::SpectralTopology::build(
+            let build = spectral::SpectralTopology::build(
                 &sim.nodes[..sim.leaf_count],
                 &sim.edges,
                 &sim.compound_parent,
                 work_control,
-            )?)
+            )?;
+
+            Some(build)
         },
         ::core::option::Option::None => {
             None
@@ -1039,7 +985,7 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
         work_plan.random_seed_offset_work_units(),
         work_control,
     )?;
-    let mut owner_bounds = OwnerBounds::new(sim.nodes.len() + 1);
+    let mut owner_bounds = OwnerBounds::new(sim.nodes.len().wrapping_add(1));
 
     for run_idx in 0..schedule.run_count() {
         reset_fcose_random_for_run(
@@ -1049,8 +995,8 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
             work_plan.random_seed_offset_work_units(),
             work_control,
         )?;
-        // Mirror upstream component center bookkeeping (`eles.boundingBox()` before layout) by
-        // ensuring compound rects wrap their current children before we compute `orig_center`.
+
+
         let compound_padding = match opts.compound_padding {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0.0,
@@ -1076,25 +1022,25 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
 
         sim.update_bounds(&mut owner_bounds);
 
-        // Mimic fcose's `aux.relocateComponent(...)`: keep the final component center aligned to
-        // the original component center to avoid arbitrary global translations affecting viewBox
-        // parity.
-        //
-        // Upstream uses Cytoscape `eles.boundingBox()` to capture the pre-layout component center,
-        // and then relocates the final node rects to that center. Importantly, compounds are part
-        // of that bbox, and compound sizes include padding (and may include label sizing depending
-        // on style). Using leaves-only centers creates deterministic root drift for group-heavy
-        // diagrams (e.g. architecture groups-within-groups).
-        //
-        // Mermaid Architecture runs Cytoscape FCoSE twice (`layout.run()` in `layoutstop`). The
-        // selected random policy determines whether a deterministic stream restarts per run or
-        // remains continuous.
-        // Upstream Cytoscape FCoSE keeps the final component aligned to the *pre-layout*
-        // `options.eles.boundingBox()` center (nodes + edges + labels).
-        //
-        // Important: In proof/default quality, `aux.relocateComponent(...)` computes the
-        // "current" bbox from layout-base node rects (`node.getRect()`), which excludes labels
-        // when `nodeDimensionsIncludeLabels: false`.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         let orig_center = match opts
             .relocate_center
             .or_else(|| sim.bounding_box_center_eles(run_idx)) {
@@ -1111,8 +1057,8 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
             work_control,
         })?;
 
-        // Ensure compound node rectangles reflect the final child placements before we compute the
-        // "current" component bounding box for relocation (`aux.relocateComponent(...)` parity).
+
+
         sim.update_bounds(&mut owner_bounds);
 
         let new_center = match sim.bounding_box_center_rects() {
@@ -1124,7 +1070,7 @@ pub fn layout_indexed_with_random_policy_and_work_control<W: WorkControl + ?Size
         sim.translate(dx, dy);
 
         match {
-            ::core::primitive::bool::then_some(run_idx + 1 < schedule.run_count(), ())
+            ::core::primitive::bool::then_some(run_idx.wrapping_add(1) < schedule.run_count(), ())
         } {
             ::core::option::Option::Some(()) => {
                 sim.update_bounds(&mut owner_bounds);
@@ -1233,7 +1179,7 @@ fn graph_to_indexed(graph: &Graph, opts: &FcoseOptions) -> (IndexedGraph, Indexe
     let mut compound_id_to_idx: FixedMap<&str, usize> = FixedMap::default();
     compound_id_to_idx.reserve(graph.compounds.len().saturating_mul(2));
     let mut element_id_to_idx: FixedMap<&str, usize> = FixedMap::default();
-    element_id_to_idx.reserve((graph.nodes.len() + graph.compounds.len()).saturating_mul(2));
+    element_id_to_idx.reserve(graph.nodes.len().wrapping_add(graph.compounds.len()).saturating_mul(2));
 
     for (idx, n) in graph.nodes.iter().enumerate() {
         node_id_to_idx.insert(n.id.as_str(), idx);
@@ -1242,7 +1188,7 @@ fn graph_to_indexed(graph: &Graph, opts: &FcoseOptions) -> (IndexedGraph, Indexe
 
     for (idx, c) in graph.compounds.iter().enumerate() {
         compound_id_to_idx.insert(c.id.as_str(), idx);
-        element_id_to_idx.insert(c.id.as_str(), graph.nodes.len() + idx);
+        element_id_to_idx.insert(c.id.as_str(), graph.nodes.len().wrapping_add(idx));
     }
 
     let indexed_graph = IndexedGraph {
@@ -1370,9 +1316,9 @@ struct SimNode {
     width: f64,
     height: f64,
     bounds_extras: BoundsExtras,
-    // layout-base `LNode.estimatedSize` (stable across updateBounds mutations).
+
     estimated_size: f64,
-    // Top-left anchored rectangle (layout-base `LNode.rect` style).
+
     left: f64,
     top: f64,
 
@@ -1383,14 +1329,14 @@ struct SimNode {
     gravitation_fx: f64,
     gravitation_fy: f64,
 
-    // layout-base `LNode.noOfChildren` weight (leaf descendants count).
+
     no_of_children: f64,
 
-    // Compound padding (Cytoscape style `padding`, mapped onto layout-base `paddingLeft/...`).
-    // Used as a margin when computing child graph bounds.
+
+
     padding: f64,
 
-    // layout-base FR-grid repulsion caches a per-node "surrounding" list, refreshed periodically.
+
     surrounding: Vec<usize>,
     grid_start_x: i64,
     grid_finish_x: i64,
@@ -1457,7 +1403,7 @@ impl SimNode {
 
 #[must_use]
 fn imath_sign(value: f64) -> f64 {
-    // layout-base `IMath.sign`: returns 1, -1, or 0 (and yields 0 for NaN).
+
     match {
         ::core::primitive::bool::then_some(value > 0.0, ())
     } {
@@ -1491,13 +1437,6 @@ struct SimEdge {
     label_height: Option<f64>,
 }
 
-/// The static compound graph projection used by the CoSE kernel.
-///
-/// Cytoscape/layout-base computes each edge's lowest common ancestor and the two immediate
-/// children below that ancestor before the spring embedder starts.  The previous Rust path
-/// rebuilt a temporary mark array for every edge on every rerun and independently rescanned all
-/// owner graphs to decide where gravity applies.  Keep those source-backed facts together so the
-/// hierarchy is built once and reused by both runs and every iteration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct EdgeProjection {
     lca_owner_idx: usize,
@@ -1512,22 +1451,11 @@ struct CompoundTopology {
 }
 
 impl CompoundTopology {
-    /// Return a conservative setup tranche for the temporary binary-lifting table, edge
-    /// projections, and one global connectivity union-find.
-    ///
-    /// This count-only entry point assumes the deepest possible compound chain. Callers that know
-    /// the compound cardinality should use [`Self::work_units_with_compound_count`] to avoid
-    /// charging a flat graph for a `log V` ancestry table.
     #[cfg(test)]
     fn work_units(node_count: usize, edge_count: usize) -> std::result::Result<usize, WorkFailure> {
         Self::work_units_with_compound_count(node_count, edge_count, node_count)
     }
 
-    /// Return a conservative topology tranche for a known compound cardinality.
-    ///
-    /// Ancestry projection is O((V + E) log D), where `D <= compounds + 1`, while union-find
-    /// parent scans retain an independent O((V + E) log V) worst-case bound. Peak temporary space
-    /// is O(V log D + E), and retained topology is O(V + E) after the ancestry table is dropped.
     fn work_units_with_compound_count(
         node_count: usize,
         edge_count: usize,
@@ -1548,7 +1476,7 @@ impl CompoundTopology {
                 node_count
             },
             ::core::cmp::Ordering::Less => {
-                compound_count + 1
+                (::core::num::Wrapping(compound_count) + ::core::num::Wrapping(1)).0
             },
         };
         let ancestry_levels = Self::lifting_level_count(max_inclusion_depth);
@@ -1569,10 +1497,10 @@ impl CompoundTopology {
             .and_then(|units| units.checked_add(find_work_units))
             .ok_or(WorkFailure::ArithmeticOverflow)?;
 
-        // Parent/depth initialization and the lifting table itself are both charged.  The
-        // connectivity term covers DSU initialization, owner scans, and `levels(V)` parent-slot
-        // visits for each of at most `2E + V` find calls. Union-by-size bounds the uncompressed
-        // parent height; path halving can only reduce the executed work.
+
+
+
+
         owner_count
             .checked_mul(2)
             .and_then(|units| units.checked_add(lifting_slots))
@@ -1601,7 +1529,7 @@ impl CompoundTopology {
                 1
             },
             ::core::cmp::Ordering::Greater => {
-                (usize::BITS - cardinality.leading_zeros()) as usize
+                ::core::primitive::u32::wrapping_sub(usize::BITS, cardinality.leading_zeros()) as usize
             },
         }
     }
@@ -1631,7 +1559,7 @@ impl CompoundTopology {
             ::core::option::Option::None => 1,
         };
         let levels = Self::lifting_level_count(max_inclusion_depth);
-        let owner_count = node_count + 1;
+        let owner_count = node_count.wrapping_add(1);
         let mut depth = vec![0usize; owner_count];
 
         for (idx, value) in inclusion_depth.iter().copied().enumerate().take(node_count) {
@@ -1649,7 +1577,7 @@ impl CompoundTopology {
         ancestors.push(first_ancestor);
 
         for level in 1..levels {
-            let previous = &ancestors[level - 1];
+            let previous = &ancestors[level.wrapping_sub(1)];
             let mut current = vec![root_owner_idx; owner_count];
 
             for idx in 0..owner_count {
@@ -1701,9 +1629,9 @@ impl CompoundTopology {
                 ::core::option::Option::None => {},
             }
 
-            // An LCA projection is always made of immediate children of that owner graph.  The
-            // guard keeps malformed private test fixtures fail-closed without changing public
-            // graph validation behavior.
+
+
+
             match {
                 ::core::primitive::bool::then_some(nodes[source].owner_idx == projection.lca_owner_idx
                 && nodes[target].owner_idx == projection.lca_owner_idx, ())
@@ -1779,7 +1707,7 @@ impl CompoundAncestry {
                 ::core::option::Option::None => {},
             }
 
-            distance >>= 1;
+            distance = distance.wrapping_shr(1_u32);
             level = level.saturating_add(1);
         }
 
@@ -1829,41 +1757,41 @@ impl CompoundAncestry {
 
     #[must_use]
     fn child_below(&self, node_idx: usize, ancestor: usize) -> usize {
-        let node_idx = node_idx.min(self.root_owner_idx);
+        let node_idx_2 = node_idx.min(self.root_owner_idx);
 
-        match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(self.parent_of(node_idx)), &::core::convert::identity(ancestor)); _explicit_ordering } {
+        match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(self.parent_of(node_idx_2)), &::core::convert::identity(ancestor)); _explicit_ordering } {
             ::core::cmp::Ordering::Equal => {
-                return node_idx;
+                return node_idx_2;
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {},
         }
 
         let desired_depth = self.depth[ancestor].saturating_add(1);
-        let distance = self.depth[node_idx].saturating_sub(desired_depth);
-        self.lift(node_idx, distance)
+        let distance = self.depth[node_idx_2].saturating_sub(desired_depth);
+        self.lift(node_idx_2, distance)
     }
 
     #[must_use]
     fn project_edge(&self, source: usize, target: usize) -> EdgeProjection {
-        let source = source.min(self.root_owner_idx);
-        let target = target.min(self.root_owner_idx);
-        let source_owner = self.parent_of(source);
-        let target_owner = self.parent_of(target);
+        let source_2 = source.min(self.root_owner_idx);
+        let target_2 = target.min(self.root_owner_idx);
+        let source_owner = self.parent_of(source_2);
+        let target_owner = self.parent_of(target_2);
         let lca_owner_idx = self.lca(source_owner, target_owner);
         let source_in_lca = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(source_owner), &::core::convert::identity(lca_owner_idx)); _explicit_ordering } {
             ::core::cmp::Ordering::Equal => {
-                source
+                source_2
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-                self.child_below(source, lca_owner_idx)
+                self.child_below(source_2, lca_owner_idx)
             },
         };
         let target_in_lca = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(target_owner), &::core::convert::identity(lca_owner_idx)); _explicit_ordering } {
             ::core::cmp::Ordering::Equal => {
-                target
+                target_2
             },
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-                self.child_below(target, lca_owner_idx)
+                self.child_below(target_2, lca_owner_idx)
             },
         };
         EdgeProjection {
@@ -1962,10 +1890,9 @@ fn owner_local_pair_work(
     children_by_owner
         .iter()
         .try_fold(0usize, |work, children| {
-            let pairs = children
+            let pairs = ::core::primitive::usize::wrapping_div(children
                 .len()
-                .checked_mul(children.len().saturating_sub(1))?
-                / 2;
+                .checked_mul(children.len().saturating_sub(1))?, 2);
             work.checked_add(pairs)
         })
         .ok_or(WorkFailure::ArithmeticOverflow)
@@ -1977,7 +1904,7 @@ fn for_each_owner_local_pair(
 ) {
     for children in children_by_owner {
         for (offset, &first) in children.iter().enumerate() {
-            for &second in &children[offset + 1..] {
+            for &second in &children[offset.wrapping_add(1)..] {
                 visit(first, second);
             }
         }
@@ -2038,7 +1965,10 @@ impl Constraints {
             node_count,
             &self.align_vertical,
             self.relative.iter().filter_map(|constraint| {
-                Some((constraint.left?, constraint.right?, constraint.gap))
+                let left = constraint.left?;
+                let right = constraint.right?;
+
+                Some((left, right, constraint.gap))
             }),
             "horizontal",
         )?;
@@ -2046,7 +1976,10 @@ impl Constraints {
             node_count,
             &self.align_horizontal,
             self.relative.iter().filter_map(|constraint| {
-                Some((constraint.top?, constraint.bottom?, constraint.gap))
+                let top = constraint.top?;
+                let bottom = constraint.bottom?;
+
+                Some((top, bottom, constraint.gap))
             }),
             "vertical",
         )
@@ -2146,7 +2079,7 @@ fn validate_axis_constraint_graph(
 
         while let Some((node, next_edge)) = stack.pop() {
             if let Some(&next) = outgoing[node].get(next_edge) {
-                stack.push((node, next_edge + 1));
+                stack.push((node, ::core::primitive::usize::wrapping_add(next_edge, 1)));
 
                 match {
                     ::core::primitive::bool::then_some(!visited[next], ())
@@ -2193,7 +2126,7 @@ fn validate_axis_constraint_graph(
             }
         }
 
-        component_id += 1;
+        component_id = component_id.wrapping_add(1);
     }
 
     match {
@@ -2274,7 +2207,7 @@ impl ConstraintRuntime {
         total_iterations: usize,
         rng: &mut FcoseRandom,
     ) {
-        // Alignments (match `cose-base` updateDisplacements): average displacements per group.
+
         for group in &c.align_vertical {
             match {
                 ::core::primitive::bool::then_some(group.len() <= 1, ())
@@ -2321,10 +2254,10 @@ impl ConstraintRuntime {
             }
         }
 
-        // Relative placements (match `cose-base` relax-movement mode).
-        // Upstream keeps `nodeToTempPositionMap*` as a persistent accumulator across iterations:
-        // it starts from node centers and is advanced by the chosen displacements each tick.
-        // Do not re-seed from node centers here, or the relaxation order differs.
+
+
+
+
         match {
             ::core::primitive::bool::then_some(total_iterations.is_multiple_of(10), ())
         } {
@@ -2357,7 +2290,7 @@ impl AxisConstraintRuntime {
         let mut dummy_to_nodes: Vec<Vec<usize>> = Vec::with_capacity(d);
 
         for (i, group) in axis_alignment_groups.iter().enumerate() {
-            let dummy_key = n + i;
+            let dummy_key = n.wrapping_add(i);
             dummy_to_nodes.push(group.clone());
 
             for &idx in group {
@@ -2372,7 +2305,7 @@ impl AxisConstraintRuntime {
             }
         }
 
-        let key_count = n + d;
+        let key_count = n.wrapping_add(d);
         let mut rel_map: Vec<Vec<AxisRelAdj>> = vec![Vec::new(); key_count];
         let mut nodes_in_relative_set: IndexSet<usize> = IndexSet::new();
 
@@ -2467,7 +2400,7 @@ impl AxisConstraintRuntime {
                     }
                 },
                 ::core::option::Option::None => {
-                    let dummy_idx = key - n;
+                    let dummy_idx = key.wrapping_sub(n);
                     let first = match self.dummy_to_nodes[dummy_idx]
                         .first()
                         .copied() {
@@ -2498,16 +2431,16 @@ impl AxisConstraintRuntime {
             ::core::option::Option::None => {},
         }
 
-        // Upstream (`cose-base`) uses:
-        //
-        // `for (i = len - 1; i >= (2 * len / 3); i--)`
-        //
-        // where `(2 * len / 3)` is a JS Number (not integer division). Therefore the effective
-        // lower bound is `ceil(2 * len / 3)`.
-        let start = (2 * len).div_ceil(3);
+
+
+
+
+
+
+        let start = len.wrapping_mul(2).div_ceil(3);
 
         for i in (start..len).rev() {
-            let j = rng.next_usize(i + 1);
+            let j = rng.next_usize(::core::primitive::usize::wrapping_add(i, 1));
             self.nodes_in_relative.swap(i, j);
         }
     }
@@ -2526,7 +2459,7 @@ impl AxisConstraintRuntime {
                     }
                 },
                 ::core::option::Option::None => {
-                    let dummy_idx = key - n;
+                    let dummy_idx = (::core::num::Wrapping(key) - ::core::num::Wrapping(n)).0;
                     let first = match self.dummy_to_nodes[dummy_idx]
                         .first()
                         .copied() {
@@ -2608,7 +2541,7 @@ impl AxisConstraintRuntime {
                     }
                 },
                 ::core::option::Option::None => {
-                    let dummy_idx = key - n;
+                    let dummy_idx = (::core::num::Wrapping(key) - ::core::num::Wrapping(n)).0;
 
                     'inner_for_2: for &idx in &self.dummy_to_nodes[dummy_idx] {
                         match {
@@ -2633,11 +2566,11 @@ impl AxisConstraintRuntime {
 
 #[must_use]
 fn map_indexed_align_lists(groups: &[Vec<usize>], node_count: usize) -> Vec<Vec<usize>> {
-    // Preserve Mermaid/Cytoscape ordering (and duplicates) for alignment arrays.
-    //
-    // Upstream `ConstraintHandler` uses the *first* node id in each alignment group as the seed
-    // for dummy-node positions in the relative-placement enforcement phase. Sorting/deduping
-    // here changes that seed and can shift the entire layout in parity-root mode.
+
+
+
+
+
     let mut out: Vec<Vec<usize>> = Vec::new();
 
     for g in groups {
@@ -2663,19 +2596,19 @@ struct SimGraph {
     compound_topology: CompoundTopology,
     compound_parent: Vec<Option<usize>>,
     leaf_count: usize,
-    // Owner graph identity for repulsion/gravity: each node belongs to the child graph of its
-    // parent compound, or the root graph.
+
+
     root_owner_idx: usize,
-    // Immediate children list for each owner graph (owner idx is a compound node idx, or
-    // `root_owner_idx` for the root graph).
+
+
     children_by_owner: Vec<Vec<usize>>,
-    // Reusable mark array for repulsion grid neighborhood deduplication.
+
     surrounding_seen: Vec<u32>,
-    // Compound node indices in descending inclusion depth (deepest first), for updateBounds.
+
     compounds_deep_first: Vec<usize>,
-    // Estimated size for each owner graph (static; computed from node sizes).
+
     owner_estimated_size: Vec<f64>,
-    // layout-base `LNode.inclusionTreeDepth` (root-level nodes depth=1).
+
     inclusion_depth: Vec<usize>,
 }
 
@@ -2727,27 +2660,27 @@ impl SimGraph {
     const DEFAULT_EDGE_LENGTH: f64 = 50.0;
     const DEFAULT_SPRING_STRENGTH: f64 = 0.45;
     const DEFAULT_REPULSION_STRENGTH: f64 = 4500.0;
-    // cytoscape-fcose default (overrides layout-base default 0.4 via `options.gravity`).
+
     const DEFAULT_GRAVITY_STRENGTH: f64 = 0.25;
-    const DEFAULT_COMPOUND_GRAVITY_STRENGTH: f64 = 1.0; // layout-base `FDLayoutConstants.DEFAULT_COMPOUND_GRAVITY_STRENGTH`
-    const DEFAULT_GRAVITY_RANGE_FACTOR: f64 = 3.8; // layout-base `FDLayoutConstants.DEFAULT_GRAVITY_RANGE_FACTOR`
-    const DEFAULT_COMPOUND_GRAVITY_RANGE_FACTOR: f64 = 1.5; // layout-base `FDLayoutConstants.DEFAULT_COMPOUND_GRAVITY_RANGE_FACTOR`
-    const DEFAULT_GRAPH_MARGIN: f64 = 15.0; // layout-base `LayoutConstants.DEFAULT_GRAPH_MARGIN`
-    const EMPTY_COMPOUND_NODE_SIZE: f64 = 40.0; // layout-base `LayoutConstants.EMPTY_COMPOUND_NODE_SIZE`
-    const SIMPLE_NODE_SIZE: f64 = 40.0; // layout-base `LayoutConstants.SIMPLE_NODE_SIZE`
-    const PER_LEVEL_IDEAL_EDGE_LENGTH_FACTOR: f64 = 0.1; // layout-base `FDLayoutConstants.PER_LEVEL_IDEAL_EDGE_LENGTH_FACTOR`
-    const DEFAULT_COOLING_FACTOR_INCREMENTAL: f64 = 0.3; // layout-base `FDLayoutConstants.DEFAULT_COOLING_FACTOR_INCREMENTAL`
-    const FINAL_TEMPERATURE: f64 = 0.04; // cose-base `CoSELayout.initSpringEmbedder()`
-    const GRID_CALCULATION_CHECK_PERIOD: usize = 10; // layout-base `FDLayoutConstants.GRID_CALCULATION_CHECK_PERIOD`
+    const DEFAULT_COMPOUND_GRAVITY_STRENGTH: f64 = 1.0;
+    const DEFAULT_GRAVITY_RANGE_FACTOR: f64 = 3.8;
+    const DEFAULT_COMPOUND_GRAVITY_RANGE_FACTOR: f64 = 1.5;
+    const DEFAULT_GRAPH_MARGIN: f64 = 15.0;
+    const EMPTY_COMPOUND_NODE_SIZE: f64 = 40.0;
+    const SIMPLE_NODE_SIZE: f64 = 40.0;
+    const PER_LEVEL_IDEAL_EDGE_LENGTH_FACTOR: f64 = 0.1;
+    const DEFAULT_COOLING_FACTOR_INCREMENTAL: f64 = 0.3;
+    const FINAL_TEMPERATURE: f64 = 0.04;
+    const GRID_CALCULATION_CHECK_PERIOD: usize = 10;
 
     const CONVERGENCE_CHECK_PERIOD: usize = 100;
-    const MAX_NODE_DISPLACEMENT_INCREMENTAL: f64 = 100.0; // layout-base `FDLayoutConstants.MAX_NODE_DISPLACEMENT_INCREMENTAL`
+    const MAX_NODE_DISPLACEMENT_INCREMENTAL: f64 = 100.0;
 
     #[must_use]
     fn from_indexed(graph: &IndexedGraph) -> Self {
         let leaf_count = graph.nodes.len();
         let compound_count = graph.compounds.len();
-        let mut nodes: Vec<SimNode> = Vec::with_capacity(leaf_count + compound_count);
+        let mut nodes: Vec<SimNode> = Vec::with_capacity(leaf_count.wrapping_add(compound_count));
 
         for n in &graph.nodes {
             let w = n.width.max(1.0);
@@ -2781,7 +2714,7 @@ impl SimGraph {
         let compound_parent: Vec<Option<usize>> =
             graph.compounds.iter().map(|c| c.parent).collect();
 
-        // Materialize compound nodes as layout nodes (Cytoscape parent nodes).
+
         for c in &graph.compounds {
             nodes.push(SimNode {
                 parent: c.parent,
@@ -2857,12 +2790,12 @@ impl SimGraph {
 
         let root_owner_idx = nodes.len();
 
-        // Resolve owner graph identities (`node.getOwner()` in layout-base): nodes repel only
-        // within the same owner graph (i.e. same parent compound).
+
+
         for n in &mut nodes {
             let owner_idx = match n
                 .parent
-                .map(|p| leaf_count + p)
+                .map(|p| leaf_count.wrapping_add(p))
                 .filter(|idx| *idx < root_owner_idx) {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => root_owner_idx,
@@ -2870,17 +2803,17 @@ impl SimGraph {
             n.owner_idx = owner_idx;
         }
 
-        let mut children_by_owner: Vec<Vec<usize>> = vec![Vec::new(); nodes.len() + 1];
+        let mut children_by_owner: Vec<Vec<usize>> = vec![Vec::new(); nodes.len().wrapping_add(1)];
 
-        // Preserve Cytoscape insertion order within each owner graph:
-        // - parent (compound) nodes are created before non-parent nodes
-        // - within each category, relative order follows Mermaid's `addGroups(...)` and
-        //   `addServices/addJunctions(...)` array iteration order
-        //
-        // This ordering is observable in `graphManager.getGraphs()/getAllNodes()` iteration and
-        // affects deterministic parity for FR-grid repulsion (processed set ordering).
+
+
+
+
+
+
+
         for compound_idx in 0..compound_count {
-            let idx = leaf_count + compound_idx;
+            let idx = leaf_count.wrapping_add(compound_idx);
             let owner = match nodes
                 .get(idx)
                 .map(|n| n.owner_idx) {
@@ -2916,8 +2849,8 @@ impl SimGraph {
             }
         }
 
-        // Compute compound inclusion depths (root-level nodes depth=1), and build a stable
-        // deepest-first compound node order for updateBounds.
+
+
         let mut inclusion_depth: Vec<usize> = vec![1; nodes.len()];
 
         fn depth_of(idx: usize, nodes: &[SimNode], memo: &mut [Option<usize>]) -> usize {
@@ -2979,7 +2912,7 @@ impl SimGraph {
 
             let mut depth = base_depth;
 
-            while let Some(node_idx) = path.pop() {
+            for node_idx in ::core::iter::from_fn(|| path.pop()) {
                 depth = depth.saturating_add(1);
                 memo[node_idx] = Some(depth);
             }
@@ -3003,10 +2936,10 @@ impl SimGraph {
             .collect();
         compounds_deep_first.sort_by_key(|&idx| std::cmp::Reverse(inclusion_depth[idx]));
 
-        // `LNode.getNoOfChildren()` is a scalar subtree weight: leaves and empty compounds count
-        // as one, while non-empty compounds sum the weights of their immediate children. Keep the
-        // postorder scalar only; materializing every compound-to-leaf relation turns a deep
-        // compound chain into quadratic setup memory and per-iteration displacement work.
+
+
+
+
         let mut no_of_children: Vec<usize> = vec![1; nodes.len()];
 
         for &cidx in &compounds_deep_first {
@@ -3018,7 +2951,7 @@ impl SimGraph {
                 .max(1);
         }
 
-        // Compute estimated sizes (used for gravity ranges, and to match layout-base defaults).
+
         let mut est_size: Vec<f64> = vec![0.0; nodes.len()];
 
         for (idx, nodes_element) in <[_]>::iter(&nodes).enumerate() {
@@ -3032,7 +2965,7 @@ impl SimGraph {
             }
         }
 
-        // Deepest-first postorder (children first).
+
         for &cidx in &compounds_deep_first {
             let children = &children_by_owner[cidx];
             let sum: f64 = children.iter().map(|&ch| est_size[ch]).sum();
@@ -3049,9 +2982,9 @@ impl SimGraph {
             est_size[cidx] = size;
         }
 
-        // layout-base `LNode.calcEstimatedSize()` also sets compound node `rect.width/height` to
-        // the estimated size. This is later overwritten by `updateBounds()`, but it affects
-        // early spring-embedder iterations (repulsion ranges, smart ideal edge length, etc.).
+
+
+
         for &cidx in &compounds_deep_first {
             let s = est_size[cidx].max(1.0);
             nodes[cidx].width = s;
@@ -3063,14 +2996,14 @@ impl SimGraph {
         }
 
         let mut owner_estimated_size: Vec<f64> =
-            vec![Self::EMPTY_COMPOUND_NODE_SIZE; nodes.len() + 1];
+            vec![Self::EMPTY_COMPOUND_NODE_SIZE; nodes.len().wrapping_add(1)];
 
-        // For compound owners, estimated size is the compound node's estimated size.
+
         for &cidx in &compounds_deep_first {
             owner_estimated_size[cidx] = est_size[cidx].max(1.0);
         }
 
-        // Root owner estimated size is computed from its immediate children.
+
         {
             let children = &children_by_owner[root_owner_idx];
             let sum: f64 = children.iter().map(|&ch| est_size[ch]).sum();
@@ -3106,7 +3039,7 @@ impl SimGraph {
             leaf_count,
             root_owner_idx,
             children_by_owner,
-            surrounding_seen: vec![0; leaf_count + compound_count],
+            surrounding_seen: vec![0; leaf_count.wrapping_add(compound_count)],
             compounds_deep_first,
             owner_estimated_size,
             inclusion_depth,
@@ -3182,20 +3115,20 @@ impl SimGraph {
         let mut max_x = f64::NEG_INFINITY;
         let mut max_y = f64::NEG_INFINITY;
 
-        // Nodes (incl. labels). Cytoscape `eles.boundingBox()` treats compound nodes as wrappers
-        // around their child graphs, and `compound-sizing-wrt-labels: include` causes descendant
-        // label extents to affect compound bounds.
-        //
-        // Model this by:
-        // - using leaf `bound_*` as the base primitive; Architecture supplies compound-child
-        //   extras for grouped leaves and final-element extras for top-level leaves
-        // - computing compound bboxes bottom-up from immediate children (so compound padding
-        //   stacks across deep nesting, as observed in Mermaid/Cytoscape)
-        // - applying layout-base/cose-base child-graph padding, then Cytoscape's centered parent
-        //   half-border and final whole-bbox expansion
-        //
-        // This keeps layout rects (used by the spring embedder) unchanged while making the
-        // relocation origin (`eles.boundingBox()` center) match upstream.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         #[derive(Debug, Clone, Copy)]
         struct Bb {
             x1: f64,
@@ -3285,7 +3218,7 @@ impl SimGraph {
 
             match children {
                 [] => {
-                    // Empty compound: fall back to its rect (no label extras tracked for compounds).
+
                     bbs[cidx] = Some(Bb {
                         x1: n.left,
                         y1: n.top,
@@ -3352,16 +3285,16 @@ impl SimGraph {
             max_y = max_y.max(bb.y2);
         }
 
-        // Edges: Cytoscape `eles.boundingBox()` includes edge geometry. For Mermaid Architecture,
-        // edge endpoints are manually specified as `{ 0/50%/100% }` offsets (see
-        // `source-endpoint`/`target-endpoint` in Mermaid's Cytoscape stylesheet).
-        //
-        // Cytoscape resolves those endpoints by adding the pixel offset to `node.position()`
-        // (even though `position()` represents the node center for normal geometry). Mermaid then
-        // reuses that same `position()` value as the SVG top-left `translate(x,y)` for the icon.
-        //
-        // In our port we mirror upstream by treating `SimNode.center_{x,y}` as that top-left
-        // anchor, and compute endpoint points as offsets from it (not as shape intersections).
+
+
+
+
+
+
+
+
+
+
         #[must_use]
         fn endpoint(n: &SimNode, anchor: Option<Anchor>) -> (f64, f64) {
             let ox = n.center_x();
@@ -3428,7 +3361,7 @@ impl SimGraph {
                     ::core::option::Option::Some(()) => {
                         let t = ((target - acc) / len).clamp(0.0, 1.0);
                         let (x0, y0) = points[i];
-                        let (x1, y1) = points[i + 1];
+                        let (x1, y1) = points[i.wrapping_add(1)];
                         return Some((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
                     },
                     ::core::option::Option::None => {},
@@ -3465,12 +3398,12 @@ impl SimGraph {
             let mut edge_bounds = Bb::centered(sx, sy, CYTOSCAPE_EDGE_BODY_HALF_WIDTH_PX)
                 .union(Bb::centered(tx, ty, CYTOSCAPE_EDGE_BODY_HALF_WIDTH_PX));
 
-            // Mermaid styles XY edges as Cytoscape `curve-style: segments` with
-            // `segment-weights: 0` and `segment-distances: 0.5px` in the pre-layout state. Other
-            // diagonal edges remain `curve-style: straight`; their labels stay at the straight
-            // midpoint even after Mermaid writes segment weights/distances during run chaining.
+
+
+
+
             match {
-                ::core::primitive::bool::then_some(e.curve_style_segments && run_idx == 0 && sx != tx && sy != ty, ())
+                ::core::primitive::bool::then_some(e.curve_style_segments && run_idx == 0 && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&sx, &tx) != ::core::option::Option::Some(::core::cmp::Ordering::Equal) && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&sy, &ty) != ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
             } {
                 ::core::option::Option::Some(()) => {
                     const SEG_DIST: f64 = 0.5;
@@ -3482,16 +3415,16 @@ impl SimGraph {
                         ::core::primitive::bool::then_some(len.is_finite() && len > 0.0, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            // Left-hand perpendicular, normalized.
+
                             let off_x = (-dy / len) * SEG_DIST;
                             let off_y = (dx / len) * SEG_DIST;
-                            // `segment-weights: 0` => base point at source endpoint.
+
                             let px = sx + off_x;
                             let py = sy + off_y;
                             path_points.insert(1, (px, py));
-                            // Cytoscape's pre-layout `segments` curve places the edge label near the
-                            // segment control point. Using that point for bbox purposes matches the
-                            // upstream `edge.boundingBox()` extents for diagonal Architecture edges.
+
+
+
                             label_point_override = Some((px, py));
                             edge_bounds =
                                 edge_bounds.union(Bb::centered(px, py, CYTOSCAPE_EDGE_BODY_HALF_WIDTH_PX));
@@ -3502,10 +3435,10 @@ impl SimGraph {
                 ::core::option::Option::None => {},
             }
 
-            // After the first run, Mermaid updates segment weights/distances for `edge.segments`
-            // so XY edges become orthogonal with a single bend at either `(sx, ty)` or `(tx, sy)`.
+
+
             match {
-                ::core::primitive::bool::then_some(e.curve_style_segments && run_idx > 0 && sx != tx && sy != ty, ())
+                ::core::primitive::bool::then_some(e.curve_style_segments && run_idx > 0 && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&sx, &tx) != ::core::option::Option::Some(::core::cmp::Ordering::Equal) && <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&sy, &ty) != ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
             } {
                 ::core::option::Option::Some(()) => {
                     let (bx, by) = match e.a_anchor {
@@ -3513,10 +3446,10 @@ impl SimGraph {
                         _ => (tx, sy),
                     };
                     path_points.insert(1, (bx, by));
-                    // After Mermaid updates segment weights/distances, the SVG renderer treats this
-                    // bend point as the "midpoint" of the orthogonal polyline. Cytoscape's edge label
-                    // placement for the same style is closest to this bend as well, so retain it as
-                    // this relocation bbox phase's label point.
+
+
+
+
                     label_point_override = Some((bx, by));
                     edge_bounds =
                         edge_bounds.union(Bb::centered(bx, by, CYTOSCAPE_EDGE_BODY_HALF_WIDTH_PX));
@@ -3524,23 +3457,23 @@ impl SimGraph {
                 ::core::option::Option::None => {},
             }
 
-            // Edge labels: Cytoscape includes label geometry inside `edge.boundingBox()`, and
-            // `eles.boundingBox()` unions it into the overall component bbox.
+
+
             match (e.label_width, e.label_height) {
                 (Some(lw), Some(lh)) => {
-                    let lw = lw.max(0.0);
-                    let lh = lh.max(0.0);
+                    let lw_2 = lw.max(0.0);
+                    let lh_2 = lh.max(0.0);
 
                     match {
-                        ::core::primitive::bool::then_some(lw.is_finite() && lw > 0.0 && lh.is_finite() && lh > 0.0, ())
+                        ::core::primitive::bool::then_some(lw_2.is_finite() && lw_2 > 0.0 && lh_2.is_finite() && lh_2 > 0.0, ())
                     } {
                         ::core::option::Option::Some(()) => {
                             let mp = label_point_override.or_else(|| polyline_midpoint(&path_points));
 
                             match mp {
                                 Some((mx, my)) => {
-                                    let hw = lw / 2.0;
-                                    let hh = lh / 2.0;
+                                    let hw = lw_2 / 2.0;
+                                    let hh = lh_2 / 2.0;
                                     edge_bounds = edge_bounds.union(Bb {
                                         x1: mx - hw - CYTOSCAPE_EDGE_LABEL_MARGIN_OF_ERROR_PX,
                                         y1: my - hh - CYTOSCAPE_EDGE_LABEL_MARGIN_OF_ERROR_PX,
@@ -3557,12 +3490,12 @@ impl SimGraph {
                 (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {},
             }
 
-            // Cytoscape expands the completed edge element bbox after body and label union.
-            let edge_bounds = edge_bounds.inflate(CYTOSCAPE_FINAL_ELEMENT_BBOX_EXPANSION_PX);
-            min_x = min_x.min(edge_bounds.x1);
-            min_y = min_y.min(edge_bounds.y1);
-            max_x = max_x.max(edge_bounds.x2);
-            max_y = max_y.max(edge_bounds.y2);
+
+            let edge_bounds_2 = edge_bounds.inflate(CYTOSCAPE_FINAL_ELEMENT_BBOX_EXPANSION_PX);
+            min_x = min_x.min(edge_bounds_2.x1);
+            min_y = min_y.min(edge_bounds_2.y1);
+            max_x = max_x.max(edge_bounds_2.x2);
+            max_y = max_y.max(edge_bounds_2.y2);
         }
 
         match {
@@ -3580,16 +3513,16 @@ impl SimGraph {
     fn update_bounds(&mut self, bounds: &mut OwnerBounds) {
         debug_assert_eq!(self.root_owner_idx, self.nodes.len());
 
-        let owner_count = self.nodes.len() + 1;
+        let owner_count = self.nodes.len().wrapping_add(1);
         bounds.reset(owner_count);
         let left = &mut bounds.left;
         let right = &mut bounds.right;
         let top = &mut bounds.top;
         let bottom = &mut bounds.bottom;
 
-        // Mirror layout-base `graphManager.updateBounds()`:
-        // - update child compound bounds first
-        // - then compute each graph bounds with a margin derived from parent compound padding
+
+
+
         for &cidx in &self.compounds_deep_first {
             let children = &self.children_by_owner[cidx];
 
@@ -3597,7 +3530,7 @@ impl SimGraph {
                 ::core::primitive::bool::then_some(children.is_empty(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    // Empty compound: keep its current rect as-is.
+
                     left[cidx] = self.nodes[cidx].left - self.nodes[cidx].padding;
                     right[cidx] = self.nodes[cidx].right() + self.nodes[cidx].padding;
                     top[cidx] = self.nodes[cidx].top - self.nodes[cidx].padding;
@@ -3630,14 +3563,14 @@ impl SimGraph {
             top[cidx] = min_y;
             bottom[cidx] = max_y;
 
-            // Update compound node rect to wrap its child graph.
+
             self.nodes[cidx].left = min_x;
             self.nodes[cidx].top = min_y;
             self.nodes[cidx].width = (max_x - min_x).max(1.0);
             self.nodes[cidx].height = (max_y - min_y).max(1.0);
         }
 
-        // Root graph bounds (margin defaults to LayoutConstants.DEFAULT_GRAPH_MARGIN).
+
         {
             let children = &self.children_by_owner[self.root_owner_idx];
 
@@ -3675,15 +3608,15 @@ impl SimGraph {
 
     #[must_use]
     fn all_nodes_layout_order(&self) -> Vec<usize> {
-        // layout-base `graphManager.getAllNodes()` returns a flat list created by concatenating
-        // `graph.getNodes()` over `graphManager.getGraphs()` in graph creation order. Graphs are
-        // created recursively: root graph first, then each compound's child graph when that
-        // compound node is encountered.
-        //
-        // Reconstruct that order by visiting owner graphs in pre-order, following the
-        // `children_by_owner` inclusion tree.
+
+
+
+
+
+
+
         let mut out: Vec<usize> = Vec::with_capacity(self.nodes.len());
-        let mut visited_graph: Vec<bool> = vec![false; self.nodes.len() + 1];
+        let mut visited_graph: Vec<bool> = vec![false; self.nodes.len().wrapping_add(1)];
         let mut stack = vec![self.root_owner_idx];
 
         while let Some(owner) = stack.pop() {
@@ -3747,12 +3680,12 @@ impl SimGraph {
         displacements.fill((0.0, 0.0));
         propagated_by_owner.fill((0.0, 0.0));
 
-        // Port `CoSELayout.moveNodes()` and `CoSENode.calculateDisplacement()` without
-        // materializing every compound-to-leaf relationship. Upstream processes owner graphs in
-        // pre-order: a compound propagates its clamped displacement recursively to leaf
-        // descendants, while nested compounds do not inherit that displacement themselves.
-        // `propagated_by_owner` stores the ordered sum of ancestor compound displacements for the
-        // leaves in each child graph, reducing propagation from O(sum(descendant leaves)) to O(N).
+
+
+
+
+
+
         for &idx in all_nodes_in_layout_order {
             let node = {
                 let optional_node = self.nodes.get(idx);
@@ -3857,9 +3790,9 @@ impl SimGraph {
         } = context;
         let schedule = work_plan.schedule();
 
-        // `cytoscape-fcose` constructs a fresh CoSELayout for every `layout.run()`. Keep the
-        // generation-based FR-grid deduplication scratch run-local as well; reusing markers while
-        // restarting the generation counter can silently drop repulsion pairs on the second run.
+
+
+
         self.surrounding_seen.fill(0);
 
         match {
@@ -3871,18 +3804,18 @@ impl SimGraph {
             ::core::option::Option::None => {},
         }
 
-        // Recompute per-edge ideal lengths (layout-base `FDLayout.calcIdealEdgeLengths`).
-        // This must be re-applied on each run because Mermaid runs FCoSE twice.
-        //
-        // Important: the "global" default edge length constant (used for several heuristics) is
-        // derived from the *base* `idealEdgeLength` option before the smart inter-graph
-        // adjustments are applied. Reset first so the second run starts from the same baseline.
+
+
+
+
+
+
         self.reset_edge_ideal_lengths();
 
-        // layout-base/CoSE uses a *global* `DEFAULT_EDGE_LENGTH` for multiple heuristics (minimum
-        // repulsion distance, overlap separation buffer, repulsion grid range, convergence
-        // thresholds, etc.). In upstream Cytoscape FCoSE this value is derived from the
-        // `idealEdgeLength` option (before per-edge nesting/smart adjustments).
+
+
+
+
         let default_edge_length = opts
             .default_edge_length
             .filter(|v| v.is_finite() && *v > 0.0)
@@ -3902,12 +3835,12 @@ impl SimGraph {
         let half_default_edge_length = default_edge_length / 2.0;
 
         self.adjust_intergraph_ideal_edge_lengths();
-        // CoSE updates `MIN_REPULSION_DIST` based on the effective `DEFAULT_EDGE_LENGTH` when
-        // `idealEdgeLength` is set. For Mermaid Architecture this is always set (as a function),
-        // so we scale the minimum repulsion distance with the average ideal length.
+
+
+
         let min_repulsion_dist = (default_edge_length / 10.0).max(0.0005);
 
-        // Apply uniform compound padding (Cytoscape style `padding`).
+
         let compound_padding = match opts.compound_padding {
             ::core::option::Option::Some(option_value) => option_value,
             ::core::option::Option::None => 0.0,
@@ -3924,53 +3857,54 @@ impl SimGraph {
             }
         }
 
-        // FCoSE performs a spectral initialization when `randomize=true`. Mermaid 11.15 sets
-        // Architecture's default to `false`, while cytoscape-fcose's library default is `true`.
+
+
         let mut spectral_applied = false;
 
         match spectral_topology {
-            Some(spectral_topology) => {
+            Some(spectral_topology_2) => {
                 let node_separation = match opts
                     .node_separation
                     .filter(|v| v.is_finite() && *v > 0.0) {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => 75.0,
                 };
-                spectral_applied = spectral::apply_spectral_start_positions(
+                let apply_spectral_start_positions = spectral::apply_spectral_start_positions(
                     &mut self.nodes[..self.leaf_count],
                     &self.edges,
-                    spectral_topology,
+                    spectral_topology_2,
                     node_separation,
                     rng,
                     work_control,
                 )?;
+                spectral_applied = apply_spectral_start_positions;
             },
             ::core::option::Option::None => {},
         }
 
         let gravity_constant = Self::DEFAULT_GRAVITY_STRENGTH;
 
-        // Upstream CoSE applies gravitational forces only to nodes that belong to a *disconnected*
-        // owner graph (see `CoSELayout.calculateNodesToApplyGravitationTo()`), where "connected"
-        // is evaluated in the compound graph using `LEdge.getOtherEndInGraph(...)` (i.e. edges
-        // incident to descendants can connect immediate children via ancestor lifting).
-        //
-        // Applying gravity to all nodes (a common simplification) makes sparse cross-compound
-        // Architecture graphs significantly more compact than Mermaid/Cytoscape, which in turn
-        // changes the root `viewBox/max-width` in parity-root comparisons.
-        // Match `cose-base` repulsion cutoff (`CoSELayout.calcRepulsionRange()`):
-        //
-        // `repulsionRange = 2 * (level + 1) * idealEdgeLength`
-        //
-        // Cytoscape FCoSE runs the compound graph in a single CoSE pass with `level=0`, so this
-        // reduces to `2 * idealEdgeLength`.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         let repulsion_range = (2.0 * default_edge_length).max(1.0);
 
-        // layout-base uses the FR-grid repulsion variant by default, which caches each node's
-        // surrounding set and refreshes it every `GRID_CALCULATION_CHECK_PERIOD` iterations.
+
+
         let mut repulsion_grid: Option<RepulsionGrid> = None;
 
-        // Fallback for degenerate cases where spectral is skipped (e.g. very small graphs).
+
         match {
             ::core::primitive::bool::then_some(opts.randomize && self.edges.is_empty() && !spectral_applied, ())
         } {
@@ -3980,10 +3914,10 @@ impl SimGraph {
             ::core::option::Option::None => {},
         }
 
-        // Upstream `cose-base` runs a dedicated constraint handler before the spring embedder.
-        // This can rotate/reflect the draft layout and enforce alignment/relative-placement
-        // constraints in position space, which strongly affects overall orientation and the
-        // parity-root root viewport.
+
+
+
+
         let has_constraints = !constraints.align_horizontal.is_empty()
             || !constraints.align_vertical.is_empty()
             || !constraints.relative.is_empty();
@@ -4006,12 +3940,12 @@ impl SimGraph {
         let displacement_threshold_per_node = (3.0 * default_edge_length) / 100.0;
         let total_displacement_threshold = displacement_threshold_per_node * n;
 
-        // cytoscape-fcose postprocessing (`cose.js`) forces CoSE incremental mode on by setting
-        // `LayoutConstants.DEFAULT_INCREMENTAL = true`. This means we start with the incremental
-        // cooling factor and max displacement values, even when `randomize=true`.
-        //
-        // This is a major contributor to parity-root `viewBox/max-width` stability for sparse
-        // graphs (notably the Architecture fixtures).
+
+
+
+
+
+
         let initial_cooling_factor = Self::DEFAULT_COOLING_FACTOR_INCREMENTAL;
         let mut cooling_factor = initial_cooling_factor;
         let max_node_displacement = Self::MAX_NODE_DISPLACEMENT_INCREMENTAL;
@@ -4026,13 +3960,13 @@ impl SimGraph {
 
         let mut processed_generation: Vec<u32> = vec![0; self.nodes.len()];
         let mut disps: Vec<(f64, f64)> = vec![(0.0, 0.0); self.nodes.len()];
-        let mut propagated_displacements: Vec<(f64, f64)> = vec![(0.0, 0.0); self.nodes.len() + 1];
+        let mut propagated_displacements: Vec<(f64, f64)> = vec![(0.0, 0.0); self.nodes.len().wrapping_add(1)];
         let all_nodes_in_layout_order = self.all_nodes_layout_order();
         let mut current_processed_generation: u32 = 0;
         let mut surrounding_seen_generation: u32 = 1;
 
         loop {
-            total_iterations += 1;
+            total_iterations = total_iterations.wrapping_add(1);
 
             match {
                 ::core::primitive::bool::then_some(total_iterations == max_iterations, ())
@@ -4047,7 +3981,7 @@ impl SimGraph {
                 ::core::primitive::bool::then_some(total_iterations.is_multiple_of(Self::CONVERGENCE_CHECK_PERIOD), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    let oscilating = total_iterations > (max_iterations / 3)
+                    let oscilating = total_iterations > max_iterations.wrapping_div(3)
                         && (last_total_displacement - old_total_displacement).abs() < 2.0;
                     let converged = last_total_displacement < total_displacement_threshold;
 
@@ -4078,15 +4012,15 @@ impl SimGraph {
 
             let mut total_displacement = 0.0f64;
 
-            // Match `cose-base` tick order: update compound bounds (with padding) before forces.
+
             self.update_bounds(owner_bounds);
 
-            // Spring forces (per-edge ideal lengths).
+
             'over_e_2: for e in &self.edges {
-                // layout-base spring forces act between the edge's actual endpoints
-                // (`edge.getSource()/getTarget()`), even for inter-graph edges. LCA-lifted
-                // endpoints are used for *ideal edge length* adjustments, not for force
-                // application.
+
+
+
+
                 let (a, b) = (e.a, e.b);
 
                 match {
@@ -4121,8 +4055,8 @@ impl SimGraph {
                 let mut lx = bx - ax;
                 let mut ly = by - ay;
 
-                // layout-base `LEdge.updateLength()` clamps very small deltas to {-1, 0, 1}
-                // using `IMath.sign`, to avoid divide-by-zero instability.
+
+
                 match {
                     ::core::primitive::bool::then_some(lx.abs() < 1.0, ())
                 } {
@@ -4144,7 +4078,7 @@ impl SimGraph {
                 let len = (lx * lx + ly * ly).sqrt();
 
                 match {
-                    ::core::primitive::bool::then_some(len == 0.0, ())
+                    ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(len), ::core::num::FpCategory::Zero), ())
                 } {
                     ::core::option::Option::Some(()) => {
                         continue 'over_e_2;
@@ -4152,9 +4086,9 @@ impl SimGraph {
                     ::core::option::Option::None => {},
                 }
 
-                // In Cytoscape CoSE/FCoSE, the spring force is scaled by the effective
-                // `edgeElasticity` option. Mermaid Architecture sets this to `0.45` for
-                // same-parent edges and `0.001` for edges that cross a group boundary.
+
+
+
                 let spring_force = e.elasticity * (len - e.ideal_length.max(1.0));
                 let sfx = spring_force * (lx / len);
                 let sfy = spring_force * (ly / len);
@@ -4164,10 +4098,10 @@ impl SimGraph {
                 self.nodes[b].spring_fy -= sfy;
             }
 
-            // Repulsion forces (layout-base FR grid variant, with cached surrounding lists).
-            //
-            // Upstream refreshes the grid + surrounding lists when `totalIterations % 10 == 1`,
-            // then reuses those "stale" surrounding lists for the next 9 iterations.
+
+
+
+
             let refresh_surrounding = (total_iterations % Self::GRID_CALCULATION_CHECK_PERIOD) == 1;
             current_processed_generation = current_processed_generation.wrapping_add(1);
 
@@ -4187,7 +4121,7 @@ impl SimGraph {
                         owner_bounds.top[self.root_owner_idx],
                         owner_bounds.bottom[self.root_owner_idx],
                     );
-                    repulsion_grid = RepulsionGrid::build_or_reuse(
+                    let build_or_reuse = RepulsionGrid::build_or_reuse(
                         repulsion_grid,
                         l,
                         t,
@@ -4198,6 +4132,7 @@ impl SimGraph {
                         &all_nodes_in_layout_order,
                         work_control,
                     )?;
+                    repulsion_grid = build_or_reuse;
                 },
                 ::core::option::Option::None => {},
             }
@@ -4266,11 +4201,11 @@ impl SimGraph {
                                 node_j_center_x,
                                 node_j_center_y,
                             );
-                            // Apply a symmetric pairwise force.
-                            //
-                            // Unlike `i < j` index-based deduping, upstream CoSE/FCoSE dedupes via a
-                            // processed set in `getAllNodes()` order. Here `surrounding` is already
-                            // filtered by `processed`, so we must not skip pairs where `j < i`.
+
+
+
+
+
                             self.nodes[i].repulsion_fx += rfx;
                             self.nodes[i].repulsion_fy += rfy;
                             self.nodes[j].repulsion_fx -= rfx;
@@ -4281,9 +4216,9 @@ impl SimGraph {
                     }
                 },
                 ::core::option::Option::None => {
-                    // Fallback: unbounded repulsion for every same-owner pair. layout-base scans the
-                    // flat `getAllNodes()` list and discards cross-owner pairs; grouping by owner keeps
-                    // the same within-owner insertion order while avoiding those discarded scans.
+
+
+
                     let pair_work = owner_local_pair_work(&self.children_by_owner)?;
                     admit_dynamic_work(work_control, pair_work)?;
                     let (nodes, children_by_owner) = (&mut self.nodes, &self.children_by_owner);
@@ -4310,15 +4245,15 @@ impl SimGraph {
                 },
             }
 
-            // Gravity forces (layout-base `FDLayout.calcGravitationalForce`), per owner graph.
+
             let owner_connected = &self.compound_topology.owner_connected;
 
-            'over_n_2: for n in &mut self.nodes {
-                n.gravitation_fx = 0.0;
-                n.gravitation_fy = 0.0;
+            'over_n_2: for n_2 in &mut self.nodes {
+                n_2.gravitation_fx = 0.0;
+                n_2.gravitation_fy = 0.0;
 
                 match {
-                    ::core::primitive::bool::then_some(match owner_connected.get(n.owner_idx).copied() {
+                    ::core::primitive::bool::then_some(match owner_connected.get(n_2.owner_idx).copied() {
                         ::core::option::Option::Some(option_value) => option_value,
                         ::core::option::Option::None => true,
                     }, ())
@@ -4329,7 +4264,7 @@ impl SimGraph {
                     ::core::option::Option::None => {},
                 }
 
-                let owner = n.owner_idx;
+                let owner = n_2.owner_idx;
                 let (l, r, t, b) = (
                     match owner_bounds.left.get(owner).copied() {
                         ::core::option::Option::Some(option_value) => option_value,
@@ -4361,10 +4296,10 @@ impl SimGraph {
                 let cx = (l + r) / 2.0;
                 let cy = (t + b) / 2.0;
 
-                let dx = n.center_x() - cx;
-                let dy = n.center_y() - cy;
-                let abs_dx = dx.abs() + n.half_w();
-                let abs_dy = dy.abs() + n.half_h();
+                let dx = n_2.center_x() - cx;
+                let dy = n_2.center_y() - cy;
+                let abs_dx = dx.abs() + n_2.half_w();
+                let abs_dy = dy.abs() + n_2.half_h();
 
                 let (range_factor, compound_mul) = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(owner), &::core::convert::identity(self.root_owner_idx)); _explicit_ordering } {
                     ::core::cmp::Ordering::Equal => {
@@ -4389,19 +4324,19 @@ impl SimGraph {
                     && (abs_dx > estimated || abs_dy > estimated), ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        n.gravitation_fx = -gravity_constant * dx * compound_mul;
-                        n.gravitation_fy = -gravity_constant * dy * compound_mul;
+                        n_2.gravitation_fx = -gravity_constant * dx * compound_mul;
+                        n_2.gravitation_fy = -gravity_constant * dy * compound_mul;
                     },
                     ::core::option::Option::None => {},
                 }
             }
 
-            // Move nodes (with constraints applied to displacements).
-            //
-            // Upstream `cose-base` computes displacements from forces, then applies constraint
-            // handling that *updates those displacements* (rather than hard-projecting node
-            // positions after the move). Hard projection tends to over-separate constrained nodes
-            // and can noticeably inflate root viewBox/max-width in parity-root mode.
+
+
+
+
+
+
             let max_d = cooling_factor * max_node_displacement;
             self.calculate_displacements(
                 &all_nodes_in_layout_order,
@@ -4420,12 +4355,12 @@ impl SimGraph {
                 },
             }
 
-            for (idx, n) in self.nodes.iter_mut().enumerate() {
+            for (idx, n_3) in self.nodes.iter_mut().enumerate() {
                 let (mdx, mdy) = match disps.get(idx).copied() {
                     ::core::option::Option::Some(option_value) => option_value,
                     ::core::option::Option::None => (0.0, 0.0),
                 };
-                let is_non_empty_compound = n.is_compound
+                let is_non_empty_compound = n_3.is_compound
                     && !self
                         .children_by_owner
                         .get(idx)
@@ -4435,25 +4370,25 @@ impl SimGraph {
                     ::core::primitive::bool::then_some(!is_non_empty_compound, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        n.move_by(mdx, mdy);
+                        n_3.move_by(mdx, mdy);
                         total_displacement += mdx.abs() + mdy.abs();
                     },
                     ::core::option::Option::None => {},
                 }
 
-                n.spring_fx = 0.0;
-                n.spring_fy = 0.0;
-                n.repulsion_fx = 0.0;
-                n.repulsion_fy = 0.0;
-                n.gravitation_fx = 0.0;
-                n.gravitation_fy = 0.0;
+                n_3.spring_fx = 0.0;
+                n_3.spring_fy = 0.0;
+                n_3.repulsion_fx = 0.0;
+                n_3.repulsion_fy = 0.0;
+                n_3.gravitation_fx = 0.0;
+                n_3.gravitation_fy = 0.0;
             }
 
             last_total_displacement = total_displacement;
         }
 
-        // Ensure compound rectangles reflect the final leaf positions before callers compute
-        // component bbox/centering (e.g. `aux.relocateComponent(...)` parity).
+
+
         self.update_bounds(owner_bounds);
         Ok(())
     }
@@ -4508,7 +4443,7 @@ impl SimGraph {
                 },
             };
 
-            // layout-base `DEFAULT_USE_SMART_IDEAL_EDGE_LENGTH_CALCULATION = true`.
+
             let size_src = match nodes
                 .get(src_in_lca)
                 .map(|n| n.estimated_size) {
@@ -4531,7 +4466,7 @@ impl SimGraph {
                 ::core::option::Option::Some(option_value) => option_value,
                 ::core::option::Option::None => 1,
             }.max(1);
-            let hops = (src_depth + tgt_depth).saturating_sub(2 * lca_depth);
+            let hops = ::core::primitive::usize::wrapping_add(src_depth, tgt_depth).saturating_sub(lca_depth.wrapping_mul(2));
             e.ideal_length += original * Self::PER_LEVEL_IDEAL_EDGE_LENGTH_FACTOR * (hops as f64);
 
             match {
@@ -4555,7 +4490,7 @@ impl SimGraph {
             ::core::option::Option::None => {},
         }
 
-        // Keep starts close to the origin (we relocate later).
+
         let jitter = (0.01 * scale).max(0.01);
 
         for n in self.nodes.iter_mut() {
@@ -4582,9 +4517,9 @@ fn handle_constraints_pre_layout<W: WorkControl + ?Sized>(
     let mut x: Vec<f64> = nodes.iter().map(|n| n.center_x()).collect();
     let mut y: Vec<f64> = nodes.iter().map(|n| n.center_y()).collect();
 
-    // Match `cose-base` ConstraintHandler: rotate/reflect the draft layout using an orthogonal
-    // Procrustes transform derived from alignment constraints, then vote-based reflection for
-    // relative placement directionality.
+
+
+
     match {
         ::core::primitive::bool::then_some(!c.align_vertical.is_empty() || !c.align_horizontal.is_empty(), ())
     } {
@@ -4617,18 +4552,18 @@ fn handle_constraints_pre_layout<W: WorkControl + ?Sized>(
             ::core::primitive::bool::then_some(!c.relative.is_empty(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // `ConstraintHandler` also applies a relative-only transform when there are no alignment
-                // constraints: it finds the largest weakly-connected component in the relative-placement
-                // DAG and uses it to derive a Procrustes rotation (plus a reflection vote).
-                //
-                // This has an outsized effect on overall orientation and thus the parity-root viewport.
+
+
+
+
+
                 handle_relative_only_transform(&mut x, &mut y, &c.relative);
             },
             ::core::option::Option::None => {},
         },
     }
 
-    // Enforce alignment constraints in position space.
+
     for group in &c.align_vertical {
         match {
             ::core::primitive::bool::then_some(group.len() <= 1, ())
@@ -4675,7 +4610,7 @@ fn handle_constraints_pre_layout<W: WorkControl + ?Sized>(
         }
     }
 
-    // Enforce relative placement constraints in position space.
+
     match {
         ::core::primitive::bool::then_some(!c.relative.is_empty(), ())
     } {
@@ -4964,7 +4899,7 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
     }
 
     match {
-        ::core::primitive::bool::then_some(largest_sz * 2 < present_count, ())
+        ::core::primitive::bool::then_some(largest_sz.wrapping_mul(2) < present_count, ())
     } {
         ::core::option::Option::Some(()) => {
             apply_reflection_for_relative_placement(x, y, rel);
@@ -4990,7 +4925,7 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
     let mut nodes_sorted: Vec<usize> = largest.clone();
     nodes_sorted.sort_unstable();
 
-    // Apply reflection votes based only on edges inside the dominant component (upstream behavior).
+
     let mut in_comp_constraints: Vec<RelConstraint> = Vec::new();
     let mut dag_h: Vec<Vec<Edge>> = vec![Vec::new(); n_total];
     let mut dag_v: Vec<Vec<Edge>> = vec![Vec::new(); n_total];
@@ -5025,8 +4960,8 @@ fn handle_relative_only_transform(x: &mut [f64], y: &mut [f64], rel: &[RelConstr
 
     apply_reflection_for_relative_placement(x, y, &in_comp_constraints);
 
-    // Build axis DAGs and compute an "appropriate" coordinate per node using a topological
-    // relaxation similar to `findAppropriatePositionForRelativePlacement`.
+
+
     let pos_h = find_appropriate_positions(&nodes_sorted, &in_comp, &dag_h, Axis::Horizontal, x, y);
     let pos_v = find_appropriate_positions(&nodes_sorted, &in_comp, &dag_v, Axis::Vertical, x, y);
 
@@ -5158,7 +5093,7 @@ fn procrustes_transform_from_pairs(source: &[Vec2], target: &[Vec2]) -> Option<M
     mean_s.scale_in_place(inv_n);
     mean_t.scale_in_place(inv_n);
 
-    // `ConstraintHandler` forms `tempMatrix = A'B` where A is target, B is source (mean-centered).
+
     let mut m = Mat2::default();
 
     for (s, t) in source.iter().zip(target.iter()) {
@@ -5176,14 +5111,14 @@ fn procrustes_transform_from_pairs(source: &[Vec2], target: &[Vec2]) -> Option<M
         ::core::option::Option::None => {},
     }
 
-    // Mirror layout-base `ConstraintHandler`:
-    //
-    // - `tempMatrix = A'B` where A is target, B is source (mean-centered)
-    // - `SVD(tempMatrix) = U S V'` (JamaJS-derived routine in layout-base)
-    // - `transformationMatrix = V U'`
-    //
-    // Use the same JamaJS-derived SVD port we already depend on for spectral layout, to avoid
-    // subtle numeric drift that can break parity on symmetric constraint sets.
+
+
+
+
+
+
+
+
     let m_in = vec![vec![m.m00, m.m01], vec![m.m10, m.m11]];
     let svd = spectral::svd_jama(&m_in)?;
 
@@ -5199,7 +5134,7 @@ fn procrustes_transform_from_pairs(source: &[Vec2], target: &[Vec2]) -> Option<M
     let u = &svd.u;
     let v = &svd.v;
 
-    // T = V * U^T
+
     let t00 = v[0][0] * u[0][0] + v[0][1] * u[0][1];
     let t01 = v[0][0] * u[1][0] + v[0][1] * u[1][1];
     let t10 = v[1][0] * u[0][0] + v[1][1] * u[0][1];
@@ -5222,10 +5157,10 @@ fn procrustes_transform_from_pairs(source: &[Vec2], target: &[Vec2]) -> Option<M
         && m.m00 > m.m11, ())
     } {
         ::core::option::Option::Some(()) => {
-            // Upstream JamaJS keeps an observable half-machine-epsilon tail for the already-satisfied
-            // L-shaped Architecture alignment that drives `group_port_edges_017`. Applying that tail
-            // broadly creates new root lattice drift, so this stays limited to the measured degenerate
-            // covariance shape instead of changing the shared SVD routine.
+
+
+
+
             let skew = f64::EPSILON / 2.0;
             return Some(Mat2::new(1.0, skew, -skew, 1.0));
         },
@@ -5248,10 +5183,10 @@ fn apply_reflection_for_relative_placement(x: &mut [f64], y: &mut [f64], rel: &[
                     ::core::primitive::bool::then_some(x[left] - x[right] >= 0.0, ())
                 } {
                     ::core::option::Option::Some(()) => {
-                        reflect_on_y += 1;
+                        reflect_on_y = ::core::primitive::i32::wrapping_add(reflect_on_y, 1);
                     },
                     ::core::option::Option::None => {
-                        not_reflect_on_y += 1;
+                        not_reflect_on_y = ::core::primitive::i32::wrapping_add(not_reflect_on_y, 1);
                     },
                 }
             },
@@ -5261,10 +5196,10 @@ fn apply_reflection_for_relative_placement(x: &mut [f64], y: &mut [f64], rel: &[
                         ::core::primitive::bool::then_some(y[top] - y[bottom] >= 0.0, ())
                     } {
                         ::core::option::Option::Some(()) => {
-                            reflect_on_x += 1;
+                            reflect_on_x = ::core::primitive::i32::wrapping_add(reflect_on_x, 1);
                         },
                         ::core::option::Option::None => {
-                            not_reflect_on_x += 1;
+                            not_reflect_on_x = ::core::primitive::i32::wrapping_add(not_reflect_on_x, 1);
                         },
                     }
                 },
@@ -5855,12 +5790,12 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
         ::core::option::Option::None => {},
     }
 
-    // Dummy mappings for alignment constraints (per-axis, matching `ConstraintHandler`).
+
     let mut dummy_to_nodes_for_vertical_alignment: Vec<Vec<usize>> = Vec::new();
     let mut node_to_dummy_for_vertical_alignment: Vec<Option<usize>> = vec![None; n];
 
     for (i, group) in c.align_vertical.iter().enumerate() {
-        let dummy = n + i;
+        let dummy = (::core::num::Wrapping(n) + ::core::num::Wrapping(i)).0;
         dummy_to_nodes_for_vertical_alignment.push(group.clone());
 
         for &idx in group {
@@ -5884,7 +5819,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
     let mut node_to_dummy_for_horizontal_alignment: Vec<Option<usize>> = vec![None; n];
 
     for (i, group) in c.align_horizontal.iter().enumerate() {
-        let dummy = n + i;
+        let dummy = (::core::num::Wrapping(n) + ::core::num::Wrapping(i)).0;
         dummy_to_nodes_for_horizontal_alignment.push(group.clone());
 
         for &idx in group {
@@ -6065,7 +6000,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
                 }
             },
             ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-                dummy[key - n]
+                dummy[(::core::num::Wrapping(key) - ::core::num::Wrapping(n)).0]
             },
         }
     }
@@ -6104,7 +6039,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
 
         for (&_k, neigh) in dag.iter() {
             for n2 in neigh {
-                *in_deg.entry(n2.id).or_default() += 1;
+                match (1, &mut *in_deg.entry(n2.id).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
         }
 
@@ -6125,7 +6060,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
             past.insert(k, IndexSet::from([k]));
         }
 
-        // Align sources of each component (enforcement path, empty fixed-node set).
+
         for component in component_sources {
             match {
                 ::core::primitive::bool::then_some(component.is_empty(), ())
@@ -6191,7 +6126,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
             }
         }
 
-        // Readjust position after enforcement.
+
         let mut sink_nodes: IndexSet<usize> = IndexSet::new();
 
         for (&k, neigh) in dag.iter() {
@@ -6302,7 +6237,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
                         x[key] = v;
                     },
                     ::core::option::Option::None => {
-                        let di = key - n;
+                        let di = ::core::primitive::usize::wrapping_sub(key, n);
 
                         for &idx in &dummy_to_nodes_for_vertical_alignment[di] {
                             x[idx] = v;
@@ -6343,7 +6278,7 @@ fn enforce_relative_placement<W: WorkControl + ?Sized>(
                         y[key] = v;
                     },
                     ::core::option::Option::None => {
-                        let di = key - n;
+                        let di = ::core::primitive::usize::wrapping_sub(key, n);
 
                         for &idx in &dummy_to_nodes_for_horizontal_alignment[di] {
                             y[idx] = v;
@@ -6366,7 +6301,7 @@ fn apply_constraints_to_displacements(
     disps: &mut [(f64, f64)],
     max_d: f64,
 ) {
-    // Alignments: enforce exact alignment by adjusting displacements to a shared target line.
+
     for group in &c.align_horizontal {
         match {
             ::core::primitive::bool::then_some(group.len() <= 1, ())
@@ -6431,8 +6366,8 @@ fn apply_constraints_to_displacements(
         }
     }
 
-    // Relative placements: iteratively relax displacements to satisfy minimum center gaps.
-    // This is a small, deterministic approximation of `cose-base` constraint handling.
+
+
     for _ in 0..4 {
         let mut changed = false;
 
@@ -6488,7 +6423,7 @@ fn apply_constraints_to_displacements(
         }
     }
 
-    // Re-apply per-axis displacement caps (matching the upstream `calculateDisplacement` clamp).
+
     match {
         ::core::primitive::bool::then_some(max_d.is_finite() && max_d > 0.0, ())
     } {
@@ -6544,7 +6479,7 @@ impl FcoseRandom {
         }
 
         let idx = (self.next_f64_unit() * (upper as f64)).floor() as usize;
-        idx.min(upper - 1)
+        idx.min((::core::num::Wrapping(upper) - ::core::num::Wrapping(1)).0)
     }
 }
 
@@ -6598,8 +6533,8 @@ fn reset_fcose_random_for_run<W: WorkControl + ?Sized>(
         ::core::option::Option::None => {},
     }
 
-    // Admission precedes both resetting the stream and consuming the configured offset, so a
-    // rejected rerun cannot partially mutate caller-observable deterministic state.
+
+
     match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(seed_offset), &::core::convert::identity(0)); _explicit_ordering } {
         ::core::cmp::Ordering::Greater => {
             work_control.charge(seed_offset)?;
@@ -6625,17 +6560,17 @@ impl XorShift64Star {
 
     fn next_u64(&mut self) -> u64 {
         let mut x = self.state;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
+        x ^= ::core::primitive::u64::wrapping_shr(x, 12_u32);
+        x ^= ::core::primitive::u64::wrapping_shl(x, 25_u32);
+        x ^= ::core::primitive::u64::wrapping_shr(x, 27_u32);
         self.state = x;
         x.wrapping_mul(0x2545F4914F6CDD1D_u64)
     }
 
     fn next_f64_unit(&mut self) -> f64 {
-        // Map to [0, 1) with 53 bits of precision.
-        let u = self.next_u64() >> 11;
-        (u as f64) / ((1u64 << 53) as f64)
+
+        let u = ::core::primitive::u64::wrapping_shr(self.next_u64(), 11_u32);
+        (u as f64) / (::core::primitive::u64::wrapping_shl(1u64, 53_u32) as f64)
     }
 }
 
@@ -6653,9 +6588,9 @@ impl Mulberry32 {
     fn next_f64_unit(&mut self) -> f64 {
         self.state = self.state.wrapping_add(0x6d2b_79f5);
         let mut value = self.state;
-        value = (value ^ (value >> 15)).wrapping_mul(value | 1);
-        value ^= value.wrapping_add((value ^ (value >> 7)).wrapping_mul(value | 61));
-        let output = value ^ (value >> 14);
+        value = (value ^ ::core::primitive::u32::wrapping_shr(value, 15_u32)).wrapping_mul(value | 1);
+        value ^= value.wrapping_add((value ^ ::core::primitive::u32::wrapping_shr(value, 7_u32)).wrapping_mul(value | 61));
+        let output = value ^ ::core::primitive::u32::wrapping_shr(value, 14_u32);
         f64::from(output) / 4_294_967_296.0
     }
 }
@@ -8535,10 +8470,10 @@ mod tests {
 
     #[test]
     fn xorshift64star_next_f64_unit_matches_seeded_upstream_baseline() {
-        // Mirrors the JS prelude in `xtask` used to generate deterministic upstream SVGs:
-        //
-        // - xorshift64* (same shift/multiply constants)
-        // - `Math.random = () => Number(nextU64() >> 11n) / 2^53`
+
+
+
+
         let mut rng = XorShift64Star::new(1);
         let expected = [
             0.28083505005035947,
@@ -8558,9 +8493,9 @@ mod tests {
 
     #[test]
     fn xorshift64star_next_usize_matches_js_floor_random_times_upper() {
-        // For seed=1, the first `Math.random()` value is ~0.2808 so `floor(r * 3) == 0`.
-        // Using `% 3` on the underlying u64 yields `1`, which would diverge from the upstream
-        // spectral sampling path for small graphs.
+
+
+
         let mut rng = FcoseRandom::XorShift64Star(XorShift64Star::new(1));
         assert_eq!(rng.next_usize(3), 0);
     }
@@ -8631,10 +8566,10 @@ mod tests {
 
     #[test]
     fn repulsion_grid_surrounding_excludes_processed_nodes() {
-        // Build a tiny 1D-ish layout:
-        //
-        // - node0 and node1 are exactly within range
-        // - node2 is far outside range
+
+
+
+
         let repulsion_range = 10.0;
         let mut nodes = vec![
             node_at(0.0, 0.0, 10.0, 10.0),
@@ -9134,8 +9069,8 @@ mod tests {
         use super::{Constraints, RelConstraint, apply_constraints_to_displacements};
 
         let nodes = vec![
-            node_at(0.0, 0.0, 10.0, 10.0),  // center_x = 5
-            node_at(20.0, 0.0, 10.0, 10.0), // center_x = 25
+            node_at(0.0, 0.0, 10.0, 10.0),
+            node_at(20.0, 0.0, 10.0, 10.0),
         ];
         let mut disps = vec![(0.0, 0.0); nodes.len()];
 
@@ -9158,11 +9093,11 @@ mod tests {
 
     #[test]
     fn rect_clip_points_matches_layout_base_igeometry_getintersection2() {
-        // Expected values computed via layout-base@2.0.1:
-        //
-        // `IGeometry.getIntersection(rectA, rectB, out)` where:
-        // - rectA = (-274.090946,-129.901919,80,80)
-        // - rectB = (512.630977,-782.722296,80,80)
+
+
+
+
+
         let a = node_at(-274.090_946, -129.901_919, 80.0, 80.0);
         let b = node_at(512.630_977, -782.722_296, 80.0, 80.0);
         let (ax, ay, bx, by) = super::rect_clip_points(&a, &b);
@@ -9205,19 +9140,19 @@ mod tests {
 
     #[test]
     fn constraint_handler_preserves_group_port_second_run_tiny_gap() {
-        // Browser evidence for `stress_architecture_group_port_edges_017`, run=1:
-        // Cytoscape/cose-base constraint handling leaves a 7.1e-15 positive gap between the
-        // computed `inner` compound top and `out1` bottom after the next `updateBounds()` pass.
-        // That tiny positive gap is enough for layout-base `RectangleD.intersects(...)` to return
-        // false and for `inner/out1` repulsion to take the vertical clipping path.
+
+
+
+
+
         let mut nodes = vec![
-            // in1
+
             node_at(-47.406_611_585_551_886, 59.051_469_403_565_15, 80.0, 80.0),
-            // in2
+
             node_at(152.618_759_300_584_88, 59.051_469_403_565_15, 80.0, 80.0),
-            // out1
+
             node_at(-47.406_611_585_551_886, -162.051_469_403_565_14, 80.0, 80.0),
-            // ext
+
             node_at(-312.618_759_300_584_9, -162.051_469_403_565_14, 80.0, 80.0),
         ];
         let constraints = Constraints {
@@ -9300,17 +9235,17 @@ mod tests {
 
     #[test]
     fn constraint_procrustes_transform_matches_upstream_fixture_025_checkpoint() {
-        // Ground truth extracted via `tools/debug/arch_probe_fcose_vs_upstream_025.js`:
-        //
-        // - `draft.debug.recomputed`: raw spectral coordinates (pre-relocation)
-        //
-        // Upstream `ConstraintHandler` applies a Procrustes + reflection transform directly to the
-        // raw coordinates; component relocation (`aux.relocateComponent(componentCenter, ...)`) is
-        // performed later by cytoscape-fcose and shows up in `draft.pos` / `fromSpectral.*`.
-        //
-        // This test intentionally isolates the transform-only step on `draft.debug.recomputed`.
-        //
-        // This test guards against subtle transpose/sign mistakes in our Procrustes port.
+
+
+
+
+
+
+
+
+
+
+
         let ids = ["a", "b", "c", "d", "e", "f"];
         let draft = [
             (-69.77618192016361, 79.87553327881355),
@@ -9432,7 +9367,7 @@ mod tests {
 
 #[must_use]
 fn rects_intersect(a: &SimNode, b: &SimNode) -> bool {
-    // Mirror layout-base `RectangleD.intersects`: touching edges count as intersection.
+
     !(a.right() < b.left || a.bottom() < b.top || b.right() < a.left || b.bottom() < a.top)
 }
 
@@ -9457,7 +9392,7 @@ fn get_cardinal_direction(slope: f64, slope_prime: f64, line: i32) -> i32 {
             line
         },
         ::core::option::Option::None => {
-            1 + (line % 4)
+            ::core::primitive::i32::wrapping_add(1, ::core::primitive::i32::wrapping_rem(line, 4))
         },
     }
 }
@@ -9490,9 +9425,9 @@ fn rect_intersection_points(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64, bo
 #[inline]
 #[must_use]
 fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, f64, f64, f64) {
-    // Port of layout-base `IGeometry.getIntersection2(rectA, rectB, result)`.
-    //
-    // result[0-1] contains clip point on rectA; result[2-3] contains clip point on rectB.
+
+
+
     let p1x = a.center_x();
     let p1y = a.center_y();
     let p2x = b.center_x();
@@ -9518,7 +9453,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
     let mut clip_by = p2y;
 
     match {
-        ::core::primitive::bool::then_some(p1x == p2x, ())
+        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1x, &p2x) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
     } {
         ::core::option::Option::Some(()) => {
             match {
@@ -9538,7 +9473,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
             }
         },
         ::core::option::Option::None => match {
-            ::core::primitive::bool::then_some(p1y == p2y, ())
+            ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&p1y, &p2y) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
         } {
             ::core::option::Option::Some(()) => {
                 match {
@@ -9585,7 +9520,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
                         }
                     },
                     ::core::option::Option::None => match {
-                        ::core::primitive::bool::then_some(slope_a == slope_prime, ())
+                        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_a, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             match {
@@ -9627,7 +9562,7 @@ fn rect_intersection_points_no_overlap_check(a: &SimNode, b: &SimNode) -> (f64, 
                         }
                     },
                     ::core::option::Option::None => match {
-                        ::core::primitive::bool::then_some(slope_b == slope_prime, ())
+                        ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&slope_b, &slope_prime) == ::core::option::Option::Some(::core::cmp::Ordering::Equal), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             match {
@@ -9778,14 +9713,14 @@ fn calc_repulsion_force_overlapping(
     let repulsion_fx = 2.0 * ox;
     let repulsion_fy = 2.0 * oy;
 
-    // layout-base: scale overlap separation by a children constant so large compounds move
-    // more slowly than leaves (and to reduce oscillation).
+
+
     let denom = (a.no_of_children + b.no_of_children).max(1.0);
     let children_constant = (a.no_of_children * b.no_of_children) / denom;
 
-    // Return a force delta to be applied as:
-    // - nodeA += rfx/rfy
-    // - nodeB -= rfx/rfy
+
+
+
     (
         -children_constant * repulsion_fx,
         -children_constant * repulsion_fy,
@@ -9827,7 +9762,7 @@ fn calc_repulsion_force_non_overlapping_from_points(
     let dist = dist_sq.sqrt();
 
     match {
-        ::core::primitive::bool::then_some(dist_sq == 0.0, ())
+        ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(dist_sq), ::core::num::FpCategory::Zero), ())
     } {
         ::core::option::Option::Some(()) => {
             return (0.0, 0.0);
@@ -9835,9 +9770,9 @@ fn calc_repulsion_force_non_overlapping_from_points(
         ::core::option::Option::None => {},
     }
 
-    // layout-base:
-    // `(nodeA.nodeRepulsion/2 + nodeB.nodeRepulsion/2) * noOfChildrenA * noOfChildrenB / dist^2`.
-    // Default node repulsion is 4500 for both nodes.
+
+
+
     let repulsion_force = SimGraph::DEFAULT_REPULSION_STRENGTH * children_product / dist_sq;
     let repulsion_fx = repulsion_force * dx / dist;
     let repulsion_fy = repulsion_force * dy / dist;
@@ -9937,9 +9872,9 @@ struct GridScanBounds {
 impl GridScanBounds {
     #[must_use]
     fn cell_count(self) -> u128 {
-        let width = (self.finish_x as i128 - self.start_x as i128 + 1) as u128;
-        let height = (self.finish_y as i128 - self.start_y as i128 + 1) as u128;
-        width * height
+        let width = ::core::primitive::i128::cast_unsigned(::core::primitive::i128::wrapping_add(::core::primitive::i128::wrapping_sub(<i128 as ::core::convert::From<::core::primitive::i64>>::from(self.finish_x), <i128 as ::core::convert::From<::core::primitive::i64>>::from(self.start_x)), 1));
+        let height = ::core::primitive::i128::cast_unsigned(::core::primitive::i128::wrapping_add(::core::primitive::i128::wrapping_sub(<i128 as ::core::convert::From<::core::primitive::i64>>::from(self.finish_y), <i128 as ::core::convert::From<::core::primitive::i64>>::from(self.start_y)), 1));
+        ::core::primitive::u128::wrapping_mul(width, height)
     }
 }
 
@@ -9951,10 +9886,10 @@ impl GridNodeBounds {
         repulsion_range: f64,
     ) -> std::result::Result<Self, WorkFailure> {
         Ok(Self {
-            start_x: grid_coordinate((node.left - left) / repulsion_range)?,
-            finish_x: grid_coordinate((node.right() - left) / repulsion_range)?,
-            start_y: grid_coordinate((node.top - top) / repulsion_range)?,
-            finish_y: grid_coordinate((node.bottom() - top) / repulsion_range)?,
+            start_x: { let checked_value = grid_coordinate((node.left - left) / repulsion_range)?; checked_value },
+            finish_x: { let checked_value_2 = grid_coordinate((node.right() - left) / repulsion_range)?; checked_value_2 },
+            start_y: { let checked_value_3 = grid_coordinate((node.top - top) / repulsion_range)?; checked_value_3 },
+            finish_y: { let checked_value_4 = grid_coordinate((node.bottom() - top) / repulsion_range)?; checked_value_4 },
         })
     }
 
@@ -9993,9 +9928,9 @@ impl GridNodeBounds {
                 ::core::option::Option::None => return 0,
             }
         };
-        let width = (finish_x as i128 - start_x as i128 + 1) as u128;
-        let height = (finish_y as i128 - start_y as i128 + 1) as u128;
-        width * height
+        let width = ::core::primitive::i128::cast_unsigned(::core::primitive::i128::wrapping_add(::core::primitive::i128::wrapping_sub(<i128 as ::core::convert::From<::core::primitive::i64>>::from(finish_x), <i128 as ::core::convert::From<::core::primitive::i64>>::from(start_x)), 1));
+        let height = ::core::primitive::i128::cast_unsigned(::core::primitive::i128::wrapping_add(::core::primitive::i128::wrapping_sub(<i128 as ::core::convert::From<::core::primitive::i64>>::from(finish_y), <i128 as ::core::convert::From<::core::primitive::i64>>::from(start_y)), 1));
+        ::core::primitive::u128::wrapping_mul(width, height)
     }
 }
 
@@ -10043,12 +9978,14 @@ fn implicit_grid_work_units(node_entry_count: u128) -> Option<u128> {
             1
         },
         ::core::cmp::Ordering::Greater => {
-            128u128.checked_sub((node_entry_count - 1).leading_zeros() as u128)?
+            128u128.checked_sub(<u128 as ::core::convert::From<::core::primitive::u32>>::from(::core::primitive::u128::wrapping_sub(node_entry_count, 1).leading_zeros()))?
         },
     };
-    node_entry_count
-        .checked_mul(node_entry_count)?
-        .checked_mul(comparison_levels)?
+    let checked_value = node_entry_count
+        .checked_mul(node_entry_count)?;
+    let checked_value_2 = checked_value
+        .checked_mul(comparison_levels)?;
+    checked_value_2
         .checked_add(node_entry_count)
 }
 
@@ -10103,11 +10040,11 @@ impl RepulsionGridPlan {
             ::core::option::Option::None => {},
         }
 
-        let width = width.max(1.0);
-        let height = height.max(1.0);
+        let width_2 = width.max(1.0);
+        let height_2 = height.max(1.0);
 
-        let size_x = grid_dimension(width, repulsion_range)?;
-        let size_y = grid_dimension(height, repulsion_range)?;
+        let size_x = grid_dimension(width_2, repulsion_range)?;
+        let size_y = grid_dimension(height_2, repulsion_range)?;
         let total_cell_count = (size_x as u128)
             .checked_mul(size_y as u128)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
@@ -10115,9 +10052,10 @@ impl RepulsionGridPlan {
         let mut node_entry_count = 0u128;
 
         for &idx in node_order {
-            node_entry_count = node_entry_count
+            let checked_value = node_entry_count
                 .checked_add(1)
                 .ok_or(WorkFailure::ArithmeticOverflow)?;
+            node_entry_count = checked_value;
             let node = {
                 let optional_node = nodes.get(idx);
 
@@ -10127,17 +10065,17 @@ impl RepulsionGridPlan {
                 }
             };
             let bounds = GridNodeBounds::from_node(node, left, top, repulsion_range)?;
-            // Saturation marks Dense/Sparse as unavailable while leaving the independent
-            // implicit representation eligible. The selected concrete cost is still required to
-            // fit `usize` below.
+
+
+
             cell_reference_count =
                 cell_reference_count.saturating_add(bounds.cell_reference_count(size_x, size_y));
         }
 
-        // Dense storage preserves the upstream shape for compact graphs. Sparse storage omits
-        // empty cells but keeps each cell's insertion order. When a single large rectangle would
-        // itself touch more cells than an exact all-node candidate pass, the implicit form derives
-        // the same first-hit `(x, y, insertion-order)` sequence without materializing those cells.
+
+
+
+
         let candidates = [
             (
                 RepulsionGridStorageKind::Dense,
@@ -10154,7 +10092,7 @@ impl RepulsionGridPlan {
         ];
         let (storage_kind, selected_work) = candidates
             .into_iter()
-            .filter_map(|(kind, work)| work.map(|work| (kind, work)))
+            .filter_map(|(kind, work)| work.map(|work_2| (kind, work_2)))
             .min_by_key(|(_, work)| *work)
             .ok_or(WorkFailure::ArithmeticOverflow)?;
 
@@ -10271,7 +10209,7 @@ impl RepulsionGrid {
                 } {
                     ::core::option::Option::Some(()) => {
                         cells
-                            .try_reserve_exact(target - cells.len())
+                            .try_reserve_exact((::core::num::Wrapping(target) - ::core::num::Wrapping(cells.len())).0)
                             .map_err(|_| WorkFailure::ArithmeticOverflow)?;
                         cells.resize_with(target, Vec::new);
                     },
@@ -10373,10 +10311,10 @@ impl RepulsionGrid {
             ::core::option::Option::None => {},
         }
 
-        let x = usize::try_from(x).ok()?;
-        let y = usize::try_from(y).ok()?;
-        let size_y = usize::try_from(self.size_y).ok()?;
-        x.checked_mul(size_y)?.checked_add(y)
+        let x_2 = match usize::try_from(x) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }?;
+        let y_2 = match usize::try_from(y) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }?;
+        let size_y = match usize::try_from(self.size_y) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None }?;
+        x_2.checked_mul(size_y)?.checked_add(y_2)
     }
 
     #[must_use]
@@ -10442,7 +10380,7 @@ impl RepulsionGrid {
         let implicit_work = allow_implicit_promotion
             .then(|| implicit_grid_work_units(node_order.len() as u128))
             .flatten()
-            .and_then(|work| usize::try_from(work).ok());
+            .and_then(|work| match usize::try_from(work) { ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_), ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None });
         let mut scan_cell_counts = Vec::new();
         scan_cell_counts
             .try_reserve_exact(node_order.len())
@@ -10465,8 +10403,8 @@ impl RepulsionGrid {
             ::core::primitive::bool::then_some(implicit_work.is_some_and(|work| total_scan_cell_work > work as u128), ())
         } {
             ::core::option::Option::Some(()) => {
-                let implicit_work = implicit_work.expect("checked by is_some_and");
-                admit_dynamic_work(work_control, implicit_work)?;
+                let implicit_work_2 = implicit_work.expect("checked by is_some_and");
+                admit_dynamic_work(work_control, implicit_work_2)?;
                 return self.switch_to_implicit(node_order);
             },
             ::core::option::Option::None => {},
@@ -10496,9 +10434,9 @@ impl RepulsionGrid {
                     ::core::option::Option::None => continue,
                 }
             };
-            let scan_cell_count =
+            let scan_cell_count_2 =
                 usize::try_from(scan_cell_count).map_err(|_| WorkFailure::ArithmeticOverflow)?;
-            admit_dynamic_work(work_control, scan_cell_count)?;
+            admit_dynamic_work(work_control, scan_cell_count_2)?;
 
             let mut visits = 0u128;
 
@@ -10516,17 +10454,18 @@ impl RepulsionGrid {
             ::core::primitive::bool::then_some(implicit_work.is_some_and(|work| total_candidate_visits > work as u128), ())
         } {
             ::core::option::Option::Some(()) => {
-                let implicit_work = implicit_work.expect("checked by is_some_and");
-                admit_dynamic_work(work_control, implicit_work)?;
+                let implicit_work_3 = implicit_work.expect("checked by is_some_and");
+                admit_dynamic_work(work_control, implicit_work_3)?;
                 return self.switch_to_implicit(node_order);
             },
             ::core::option::Option::None => {},
         }
 
-        self.candidate_visit_counts = candidate_visit_counts_u128
+        let collect = candidate_visit_counts_u128
             .into_iter()
             .map(|visits| usize::try_from(visits).map_err(|_| WorkFailure::ArithmeticOverflow))
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        self.candidate_visit_counts = collect;
         self.materialized_refresh_prepared = true;
         Ok(())
     }
@@ -10541,12 +10480,12 @@ impl RepulsionGrid {
         repulsion_range: f64,
         node_order: &[usize],
     ) -> std::result::Result<Self, WorkFailure> {
-        let mut grid = grid.unwrap_or_else(|| Self::new(plan.storage_kind));
-        grid.reset(plan, node_order)?;
+        let mut grid_2 = grid.unwrap_or_else(|| Self::new(plan.storage_kind));
+        grid_2.reset(plan, node_order)?;
 
-        // Mirror layout-base `addNodeToGrid`: visit nodes in `getAllNodes()` order and preserve
-        // insertion order within every materialized cell. The implicit representation stores only
-        // the bounds; its query path reconstructs the same first-hit cell order.
+
+
+
         for &idx in node_order {
             let node = {
                 let optional_node = nodes.get(idx);
@@ -10559,17 +10498,17 @@ impl RepulsionGrid {
             let bounds = GridNodeBounds::from_node(node, left, top, repulsion_range)?;
 
             match nodes.get_mut(idx) {
-                Some(node) => {
-                    node.grid_start_x = bounds.start_x;
-                    node.grid_finish_x = bounds.finish_x;
-                    node.grid_start_y = bounds.start_y;
-                    node.grid_finish_y = bounds.finish_y;
+                Some(node_2) => {
+                    node_2.grid_start_x = bounds.start_x;
+                    node_2.grid_finish_x = bounds.finish_x;
+                    node_2.grid_start_y = bounds.start_y;
+                    node_2.grid_finish_y = bounds.finish_y;
                 },
                 ::core::option::Option::None => {},
             }
 
             let (start_x, finish_x) = {
-                let optional_start_x = bounds.clipped_x(grid.size_x);
+                let optional_start_x = bounds.clipped_x(grid_2.size_x);
 
                 match optional_start_x {
                     Some((matched_start_x, matched_finish_x)) => (matched_start_x, matched_finish_x),
@@ -10577,7 +10516,7 @@ impl RepulsionGrid {
                 }
             };
             let (start_y, finish_y) = {
-                let optional_start_y = bounds.clipped_y(grid.size_y);
+                let optional_start_y = bounds.clipped_y(grid_2.size_y);
 
                 match optional_start_y {
                     Some((matched_start_y, matched_finish_y)) => (matched_start_y, matched_finish_y),
@@ -10585,25 +10524,26 @@ impl RepulsionGrid {
                 }
             };
 
-            match &mut grid.cells {
+            match &mut grid_2.cells {
                 RepulsionGridCells::Dense(cells) => {
-                    let size_y = usize::try_from(grid.size_y)
+                    let size_y = usize::try_from(grid_2.size_y)
                         .map_err(|_| WorkFailure::ArithmeticOverflow)?;
 
                     for gx in start_x..=finish_x {
-                        let gx =
+                        let gx_2 =
                             usize::try_from(gx).map_err(|_| WorkFailure::ArithmeticOverflow)?;
 
                         for gy in start_y..=finish_y {
-                            let gy =
+                            let gy_2 =
                                 usize::try_from(gy).map_err(|_| WorkFailure::ArithmeticOverflow)?;
-                            let cell_idx = gx
+                            let cell_idx = gx_2
                                 .checked_mul(size_y)
-                                .and_then(|base| base.checked_add(gy))
+                                .and_then(|base| base.checked_add(gy_2))
                                 .ok_or(WorkFailure::ArithmeticOverflow)?;
-                            cells
+                            let cell = cells
                                 .get_mut(cell_idx)
-                                .ok_or(WorkFailure::ArithmeticOverflow)?
+                                .ok_or(WorkFailure::ArithmeticOverflow)?;
+                            cell
                                 .push(idx);
                         }
                     }
@@ -10619,7 +10559,7 @@ impl RepulsionGrid {
             }
         }
 
-        Ok(grid)
+        Ok(grid_2)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -10647,13 +10587,13 @@ impl RepulsionGrid {
             return Ok(None);
         };
 
-        // The plan is computed without mutating node grid coordinates. Reject before allocating
-        // the selected representation or populating any cell.
+
+
         admit_dynamic_work(work_control, plan.work_units())?;
-        let mut grid =
+        let mut grid_2 =
             Self::build_from_plan(grid, plan, left, top, nodes, repulsion_range, node_order)?;
-        grid.prepare_refresh(nodes, node_order, true, work_control)?;
-        Ok(Some(grid))
+        grid_2.prepare_refresh(nodes, node_order, true, work_control)?;
+        Ok(Some(grid_2))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -10767,8 +10707,8 @@ impl RepulsionGrid {
         let (node, right) = rest
             .split_first_mut()
             .expect("node_idx checked against nodes len");
-        let left: &[SimNode] = left;
-        let right: &[SimNode] = right;
+        let left_2: &[SimNode] = left;
+        let right_2: &[SimNode] = right;
         let surrounding = &mut node.surrounding;
         surrounding.clear();
 
@@ -10801,10 +10741,10 @@ impl RepulsionGrid {
 
             let other_node = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(other), &::core::convert::identity(node_idx)); _explicit_ordering } {
                 ::core::cmp::Ordering::Less => {
-                    &left[other]
+                    &left_2[other]
                 },
                 ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-                    &right[other - node_idx - 1]
+                    &right_2[::core::primitive::usize::wrapping_sub((::core::num::Wrapping(other) - ::core::num::Wrapping(node_idx)).0, 1)]
                 },
             };
 
@@ -10880,7 +10820,7 @@ fn calc_separation_amount_with_centers(
 
     let (dir_x, dir_y) = decide_directions_for_overlapping_nodes(a, b);
 
-    // Port of layout-base `IGeometry.calcSeparationAmount` overlap logic used by FDLayout.
+
     let mut overlap_x = a.right().min(b.right()) - a.left.max(b.left);
     let mut overlap_y = a.bottom().min(b.bottom()) - a.top.max(b.top);
 

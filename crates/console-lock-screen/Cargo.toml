@@ -21,7 +21,6 @@ console-core-computer-concepts.workspace = true
 console-battery.workspace = true
 console-bus.workspace = true
 console-compositor = { workspace = true, features = ["lock-notify"] }
-console-compositor-core.workspace = true
 console-concurrency.workspace = true
 console-core-atomic-writes.workspace = true
 console-core-color.workspace = true

@@ -2,7 +2,6 @@ use serde_json::Value;
 
 use crate::config::{config_css_number_or_string, config_f64, config_f64_css_px, config_string};
 
-/// Operation-local values shared by Tree View measurement and SVG emission.
 #[derive(Debug)]
 pub(crate) struct TreeViewCssBinding {
     pub(crate) font_family: String,

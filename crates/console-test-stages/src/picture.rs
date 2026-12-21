@@ -39,7 +39,7 @@ pub struct PatchWidth(pub f64);
 
 pub(crate) enum Capture {
   Pending,
-  Taken(Picture),
+  Success(Picture),
 }
 
 pub struct Picture {

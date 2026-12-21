@@ -133,8 +133,8 @@ input_limit_descriptors! {
 
 const PROFILE_VALUES: [[Option<usize>; RESOURCE_PROFILE_COUNT]; INPUT_RESOURCE_LIMIT_COUNT] = [
     [Some(2 * MIB), Some(MIB), Some(16 * MIB), None],
-    // Policy defaults, not Mermaid syntax limits. They deliberately preserve the
-    // aggregate headroom of the previous per-family cardinality budgets.
+
+
     [Some(32_000), Some(16_000), Some(200_000), None],
     [Some(2 * MIB), Some(MIB), Some(16 * MIB), None],
     [Some(256), Some(128), Some(1_024), None],
@@ -236,24 +236,22 @@ impl InputResourcePolicy {
         Ok(self)
     }
 
-    /// Returns the pointwise minimum of two policies while preserving this policy's host profile.
     #[must_use]
     pub fn meet(&self, restriction: &Self) -> Self {
         let mut effective_values = [None; INPUT_RESOURCE_LIMIT_COUNT];
         let mut index = 0;
 
-        while index < INPUT_RESOURCE_LIMIT_COUNT {
+        for _ in (::core::ops::Range { start: index, end: INPUT_RESOURCE_LIMIT_COUNT }) {
             effective_values[index] = minimum_ceiling(
                 self.effective_values[index],
                 restriction.effective_values[index],
             );
-            index += 1;
+            index = (::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0;
         }
 
         self.with_effective_values(effective_values)
     }
 
-    /// Applies a request policy only when every requested ceiling is at least as strict.
     pub fn restrict_with(
         &self,
         restriction: &Self,
@@ -287,7 +285,7 @@ impl InputResourcePolicy {
         let mut explicit_overrides = [None; INPUT_RESOURCE_LIMIT_COUNT];
         let mut index = 0;
 
-        while index < INPUT_RESOURCE_LIMIT_COUNT {
+        for _ in (::core::ops::Range { start: index, end: INPUT_RESOURCE_LIMIT_COUNT }) {
             match {
                 ::core::primitive::bool::then_some(effective_values[index] != self.base_values[index], ())
             } {
@@ -297,7 +295,7 @@ impl InputResourcePolicy {
                 ::core::option::Option::None => {},
             }
 
-            index += 1;
+            index = (::core::num::Wrapping(index) + ::core::num::Wrapping(1)).0;
         }
 
         Self {
@@ -314,8 +312,13 @@ impl InputResourcePolicy {
         id: InputResourceLimitId,
         actual: usize,
     ) -> Result<(), InputResourceLimitExceeded> {
-        let Some(max) = self.value(id) else {
-            return Ok(());
+        let max = {
+            let optional_max = self.value(id);
+
+            match optional_max {
+                Some(matched_max) => matched_max,
+                ::core::option::Option::None => return Ok(()),
+            }
         };
 
         match {
@@ -335,7 +338,7 @@ impl InputResourcePolicy {
             profile: self.profile,
             explicit_overrides: self
                 .explicit_overrides()
-                .map(|(id, value)| InputResourceLimitOverride { id, value })
+                .map(|(id_2, value)| InputResourceLimitOverride { id: id_2, value })
                 .collect(),
         })
     }
@@ -344,7 +347,6 @@ impl InputResourcePolicy {
         self.check_source_byte_count(source.len())
     }
 
-    /// Checks the original byte length of an immutable prepared source.
     pub fn check_source_byte_count(
         &self,
         source_bytes: usize,
@@ -446,7 +448,7 @@ pub struct InputResourcePolicyRestrictionError {
 #[must_use]
 const fn minimum_ceiling(left: Option<usize>, right: Option<usize>) -> Option<usize> {
     match (left, right) {
-        (Some(left), Some(right)) => Some(if left < right { left } else { right }),
+        (Some(left_2), Some(right_2)) => Some(if left_2 < right_2 { left_2 } else { right_2 }),
         (Some(value), None) | (None, Some(value)) => Some(value),
         (None, None) => None,
     }
@@ -456,7 +458,7 @@ const fn minimum_ceiling(left: Option<usize>, right: Option<usize>) -> Option<us
 const fn loosens_ceiling(ceiling: Option<usize>, requested: Option<usize>) -> bool {
     match (ceiling, requested) {
         (Some(_), None) => true,
-        (Some(ceiling), Some(requested)) => requested > ceiling,
+        (Some(ceiling_2), Some(requested_2)) => requested_2 > ceiling_2,
         (None, _) => false,
     }
 }

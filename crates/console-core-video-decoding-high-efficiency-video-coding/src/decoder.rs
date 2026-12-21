@@ -120,13 +120,13 @@ enum PictureBoundary {
 
 enum FormatChange {
   Unchanged,
-  Changed,
+  Modified,
 }
 
 impl From<bool> for FormatChange {
   fn from(changed: bool) -> Self {
     match changed {
-      true => Self::Changed,
+      true => Self::Modified,
       false => Self::Unchanged,
     }
   }
@@ -587,7 +587,7 @@ impl Decoder {
     });
 
     match FormatChange::from(changed) {
-      FormatChange::Changed => {
+      FormatChange::Modified => {
         let Ok(()) = self.dpb.flush(&mut outs);
       }
       FormatChange::Unchanged => {}

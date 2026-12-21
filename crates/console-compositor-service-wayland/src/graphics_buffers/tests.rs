@@ -1,7 +1,7 @@
 //! Drive graphics buffer creation and surface commits through a private Wayland connection.
 
 use super::{Format, Importer, Layout, Pixels};
-use crate::desktop::{Desktop, OUTPUT};
+use crate::desktop::{Desktop, OUTPUT, TilingAppearance};
 use console_compositor_core::output::OutputId;
 use console_core_atomic_writes::{filesystem, run_shared};
 use console_core_computer_concepts::Equality;
@@ -221,7 +221,7 @@ console_wayland::client::delegate_noop!(Events: ignore wl_surface::WlSurface);
 console_wayland::client::delegate_noop!(Events: ignore xdg_wm_base::XdgWmBase);
 console_wayland::client::delegate_noop!(Events: ignore xdg_toplevel::XdgToplevel);
 
-struct Wire {
+struct TestConnection {
   desktop: Desktop,
   server: Display<Desktop>,
   connection: Connection,
@@ -230,7 +230,7 @@ struct Wire {
   events: Events,
 }
 
-impl Wire {
+impl TestConnection {
   #[cfg_attr(
     dylint_lib = "explicit081_no_shared_ownership",
     expect(
@@ -307,7 +307,7 @@ impl Wire {
 
 #[test]
 fn graphics_formats_are_only_advertised_with_an_importer() -> TestResult<()> {
-  let wire = Wire::open(None)?;
+  let wire = TestConnection::open(None)?;
   assert!(
     !wire
       .events
@@ -321,7 +321,9 @@ fn graphics_formats_are_only_advertised_with_an_importer() -> TestResult<()> {
 #[test]
 fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_buffer()
 -> TestResult<()> {
-  let mut wire = Wire::open(Some(Box::new(Import)))?;
+  let mut wire = TestConnection::open(Some(Box::new(Import)))?;
+  let Ok(appearance) = TilingAppearance::borderless();
+  let Ok(()) = wire.desktop.configure_tiling(appearance);
   let manager = wire.bind::<ZwpLinuxDmabufV1>(3)?;
   wire.exchange()?;
   let code = u32::from_le_bytes(*b"AB24");
@@ -382,7 +384,10 @@ fn a_client_can_fall_back_after_import_failure_then_commit_an_inverted_graphics_
   assert_committed_buffer_transform(&mut wire, &surface)
 }
 
-fn map_buffer(wire: &mut Wire, buffer: &wl_buffer::WlBuffer) -> TestResult<wl_surface::WlSurface> {
+fn map_buffer(
+  wire: &mut TestConnection,
+  buffer: &wl_buffer::WlBuffer,
+) -> TestResult<wl_surface::WlSurface> {
   let compositor = wire.bind::<wl_compositor::WlCompositor>(4)?;
   let shell = wire.bind::<xdg_wm_base::XdgWmBase>(3)?;
   let queue = wire.queue.handle();
@@ -401,7 +406,7 @@ fn map_buffer(wire: &mut Wire, buffer: &wl_buffer::WlBuffer) -> TestResult<wl_su
 }
 
 fn assert_committed_buffer_transform(
-  wire: &mut Wire,
+  wire: &mut TestConnection,
   surface: &wl_surface::WlSurface,
 ) -> TestResult<()> {
   use crate::presentation::{Cursor, FrameLayout, paint_scene};
@@ -420,33 +425,36 @@ fn assert_committed_buffer_transform(
 
   match Equality::from(painted == [9, 8, 7, 255, 12, 11, 10, 255, 3, 2, 1, 255, 6, 5, 4, 255]) {
     Equality::Equal => {}
-    Equality::Unequal => return Err(Box::<dyn std::error::Error>::from(
-      format!("an uncommitted transform changed the visible pixels to {painted:?}"),
-    )),
+    Equality::Unequal => {
+      return Err(Box::<dyn std::error::Error>::from(format!(
+        "an uncommitted transform changed the visible pixels to {painted:?}"
+      )));
+    }
   }
 
   surface.commit();
   wire.exchange()?;
   let Ok(()) = paint_scene(&wire.desktop, display, &mut painted, layout, Cursor::Hidden);
 
-  match Equality::from(painted == [3, 2, 1, 255, 9, 8, 7, 255, 6, 5, 4, 255, 12, 11, 10, 255]
-    && wire.events.released.len() == 1)
-  {
+  match Equality::from(
+    painted == [3, 2, 1, 255, 9, 8, 7, 255, 6, 5, 4, 255, 12, 11, 10, 255]
+      && wire.events.released.len() == 1,
+  ) {
     Equality::Equal => Ok(()),
-    Equality::Unequal => Err(Box::<dyn std::error::Error>::from(
-      format!("the committed transform yielded {painted:?} and {:?} releases", wire.events.released),
-    )),
+    Equality::Unequal => Err(Box::<dyn std::error::Error>::from(format!(
+      "the committed transform yielded {painted:?} and {:?} releases",
+      wire.events.released
+    ))),
   }
 }
 
 #[test]
 fn nested_windows_keep_only_the_latest_graphics_buffer_until_draw() -> TestResult<()> {
-  let mut wire = Wire::open(Some(Box::new(Import)))?;
+  let mut wire = TestConnection::open(Some(Box::new(Import)))?;
   let Ok(()) = wire.desktop.pace_buffers_with_host();
   let manager = wire.bind::<ZwpLinuxDmabufV1>(3)?;
-  let create = |fixture: &mut Wire, value| -> TestResult<wl_buffer::WlBuffer> {
-    let descriptor =
-      rustix::fs::memfd_create("paced-graphics", rustix::fs::MemfdFlags::CLOEXEC)?;
+  let create = |fixture: &mut TestConnection, value| -> TestResult<wl_buffer::WlBuffer> {
+    let descriptor = rustix::fs::memfd_create("paced-graphics", rustix::fs::MemfdFlags::CLOEXEC)?;
     let source = File::from(descriptor);
     source.write_all_at(&[value; 16], 0)?;
     let parameters = manager.create_params(&fixture.queue.handle(), ());
@@ -460,7 +468,11 @@ fn nested_windows_keep_only_the_latest_graphics_buffer_until_draw() -> TestResul
     fixture.exchange()?;
     parameters.destroy();
 
-    let buffer = fixture.events.imported.take().ok_or("missing graphics buffer")?;
+    let buffer = fixture
+      .events
+      .imported
+      .take()
+      .ok_or("missing graphics buffer")?;
 
     Ok(buffer)
   };

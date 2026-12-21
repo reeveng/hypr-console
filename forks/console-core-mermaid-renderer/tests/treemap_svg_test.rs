@@ -960,7 +960,6 @@ fn treemap_text_palette_uses_final_fill_ownership() {
             0,
             1,
         ),
-        // Clear shadows the palette but the Clear rule itself remains unsupported.
         (Some(Specified::Clear), false, 1, 1),
         (None, true, 0, 1),
         (None, false, 1, 0),

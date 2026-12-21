@@ -87,10 +87,12 @@ fn sanitize_style_elements_with_admission<E>(
         };
 
         let close_end = scanner.cursor();
-        admit(out.len().saturating_add(content_start - cursor))?;
+        admit(out.len().saturating_add(content_start.wrapping_sub(cursor)))?;
         out.push_str(&svg[cursor..content_start]);
 
-        match decode_xml_style_text_with_checkpoints(&svg[content_start..close_2.start()], checkpoint)? {
+        let xml_style_text_with_checkpoints = decode_xml_style_text_with_checkpoints(&svg[content_start..close_2.start()], checkpoint)?;
+
+        match xml_style_text_with_checkpoints {
             Some(logical_css) => {
                 let sanitized = sanitize_css_with_checkpoints(&logical_css, checkpoint)?;
                 let mut encoded_len = 0usize;
@@ -112,7 +114,7 @@ fn sanitize_style_elements_with_admission<E>(
                 admit(
                     out.len()
                         .saturating_add(encoded_len)
-                        .saturating_add(close_end - close_2.start()),
+                        .saturating_add(close_end.wrapping_sub(close_2.start())),
                 )?;
 
                 'inner_for_2: for (index, character) in sanitized.chars().enumerate() {
@@ -133,12 +135,12 @@ fn sanitize_style_elements_with_admission<E>(
             ::core::option::Option::None => {},
         }
 
-        admit(out.len().saturating_add(close_end - close_2.start()))?;
+        admit(out.len().saturating_add(close_end.wrapping_sub(close_2.start())))?;
         out.push_str(&svg[close_2.start()..close_end]);
         cursor = close_end;
     }
 
-    admit(out.len().saturating_add(svg.len() - cursor))?;
+    admit(out.len().saturating_add(svg.len().wrapping_sub(cursor)))?;
     out.push_str(&svg[cursor..]);
     checkpoint()?;
     Ok(out)
@@ -200,10 +202,12 @@ pub(in crate::svg::pipeline) fn validate_resvg_css_stylesheet_with_checkpoints<E
     css: &str,
     checkpoint: &mut impl FnMut() -> std::result::Result<(), E>,
 ) -> std::result::Result<(), CssValidationError<E>> {
-    run_with_css_control(checkpoint, |control| {
+    let map_err = run_with_css_control(checkpoint, |control| {
         process_stylesheet_with_control(css, CssProcessingMode::Validate, control).map(|_| ())
     })
-    .map_err(CssValidationError::Checkpoint)?
+    .map_err(CssValidationError::Checkpoint)?;
+
+    map_err
     .map_err(CssValidationError::Invalid)
 }
 
@@ -228,7 +232,7 @@ pub(in crate::svg::pipeline) fn validate_resvg_css_declaration_list_with_checkpo
     css: &str,
     checkpoint: &mut impl FnMut() -> std::result::Result<(), E>,
 ) -> std::result::Result<(), CssValidationError<E>> {
-    run_with_css_control(checkpoint, |control| {
+    let map_err = run_with_css_control(checkpoint, |control| {
         let mut parser = Parser::new(css);
         rewrite_declaration_list(
             &mut parser,
@@ -239,7 +243,9 @@ pub(in crate::svg::pipeline) fn validate_resvg_css_declaration_list_with_checkpo
         .map(|_| ())
         .map_err(format_parse_error)
     })
-    .map_err(CssValidationError::Checkpoint)?
+    .map_err(CssValidationError::Checkpoint)?;
+
+    map_err
     .map_err(CssValidationError::Invalid)
 }
 
@@ -333,7 +339,7 @@ impl CssNestingDepth {
             return Err(ParseError::custom(CssViolation::NestingLimit));
         }
 
-        Ok(Self(self.0 + 1))
+        Ok(Self(::core::primitive::u8::wrapping_add(self.0, 1)))
     }
 }
 
@@ -501,7 +507,9 @@ impl<'i> QualifiedRuleParser<'i> for ResvgCssRuleParser<'_, '_> {
     ) -> std::result::Result<Self::Prelude, ParseError<Self::Error>> {
         let prelude = rewrite_component_values(input, self.mode, self.depth, self.control)?;
 
-        if selector_contains_root(&prelude, self.depth, self.control).map_err(ParseError::custom)? {
+        let map_err = selector_contains_root(&prelude, self.depth, self.control).map_err(ParseError::custom)?;
+
+        if map_err {
             if self.mode == CssProcessingMode::Validate {
                 return Err(ParseError::custom(CssViolation::RootSelector));
             }
@@ -752,7 +760,7 @@ fn rewrite_component_values(
 
 
                 let raw = input.slice(token_start..token_end);
-                output.push_str(&raw[..raw.len() - 1]);
+                output.push_str(&raw[..raw.len().wrapping_sub(1)]);
                 output.push('\u{FFFD}');
             }
             _ => output.push_str(input.slice(token_start..token_end)),
@@ -772,7 +780,7 @@ fn ensure_source_closed_token(
     control.step()?;
 
 
-    let mut probe = String::with_capacity(raw_token.len() + 1);
+    let mut probe = String::with_capacity(raw_token.len().wrapping_add(1));
     probe.push_str(raw_token);
     probe.push(' ');
 
@@ -794,7 +802,9 @@ fn ensure_source_closed_block(
 ) -> std::result::Result<(), ParseError<CssViolation>> {
     let raw_block = input.slice(token_start..input.position());
 
-    if source_ends_with_close(raw_block, close, control).map_err(ParseError::custom)?
+    let map_err = source_ends_with_close(raw_block, close, control).map_err(ParseError::custom)?;
+
+    if map_err
         && source_closes_initial_block(raw_block, close, control).map_err(ParseError::custom)?
     {
         return Ok(());
@@ -829,7 +839,7 @@ fn source_closes_initial_block(
     const SENTINEL: &str = "__merman_css_closed_block_sentinel__";
 
     control.observe()?;
-    let mut probe = String::with_capacity(raw_block.len() + SENTINEL.len() + 1);
+    let mut probe = String::with_capacity(raw_block.len().wrapping_add(SENTINEL.len()).wrapping_add(1));
     probe.push_str(raw_block);
     probe.push(' ');
     probe.push_str(SENTINEL);

@@ -13,7 +13,7 @@ use std::mem::size_of;
 pub fn number_value(value: f64) -> Value {
     match {
         ::core::primitive::bool::then_some(value.is_finite()
-        && value.fract() == 0.0
+        && ::core::matches!(::core::primitive::f64::classify(value.fract()), ::core::num::FpCategory::Zero)
         && value >= i64::MIN as f64
         && value < i64::MAX as f64, ())
     } {
@@ -21,9 +21,11 @@ pub fn number_value(value: f64) -> Value {
             Value::Number(Number::from(value as i64))
         },
         ::core::option::Option::None => {
-            Number::from_f64(value)
-                .map(Value::Number)
-                .unwrap_or(Value::Null)
+            match (Number::from_f64(value)
+                .map(Value::Number), Value::Null) {
+                (::core::option::Option::Some(present), alternate) => { ::core::mem::drop(alternate); present },
+                (::core::option::Option::None, alternate) => alternate,
+            }
         },
     }
 }
@@ -40,7 +42,7 @@ pub fn clone_value_nonrecursive_with_control(
     control: &OperationControl,
 ) -> OperationControlResult<Value> {
     clone_value_nonrecursive_controlled(value, usize::MAX, usize::MAX, control)
-        .map(|value| value.expect("unbounded config cloning cannot exceed its budget"))
+        .map(|value_2| value_2.expect("unbounded config cloning cannot exceed its budget"))
 }
 
 pub fn clone_value_nonrecursive_controlled(
@@ -77,7 +79,7 @@ pub fn clone_value_nonrecursive_controlled(
                     ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {},
                 }
 
-                let value = match current {
+                let value_4 = match current {
                     Value::Null => Value::Null,
                     Value::Bool(v) => Value::Bool(*v),
                     Value::Number(v) => Value::Number(v.clone()),
@@ -96,8 +98,8 @@ pub fn clone_value_nonrecursive_controlled(
 
                             {
                                 match cloned.remove(&std::ptr::from_ref(item)) {
-                                    Some(value) => {
-                                        out.push(value);
+                                    Some(value_2) => {
+                                        out.push(value_2);
                                     },
                                     ::core::option::Option::None => {},
                                 };
@@ -120,8 +122,8 @@ pub fn clone_value_nonrecursive_controlled(
 
                             {
                                 match cloned.remove(&std::ptr::from_ref(child)) {
-                                    Some(value) => {
-                                        out.insert(key.clone(), value);
+                                    Some(value_3) => {
+                                        out.insert(key.clone(), value_3);
                                     },
                                     ::core::option::Option::None => {},
                                 };
@@ -131,7 +133,7 @@ pub fn clone_value_nonrecursive_controlled(
                         Value::Object(out)
                     }
                 };
-                cloned.insert(current_ptr, value);
+                cloned.insert(current_ptr, value_4);
             },
             ::core::option::Option::None => {
                 let has_children = matches!(current, Value::Array(items) if !items.is_empty())
@@ -186,9 +188,11 @@ pub fn clone_value_nonrecursive_controlled(
     }
 
     Ok(Some(
-        cloned
-            .remove(&std::ptr::from_ref(value))
-            .unwrap_or(Value::Null),
+        match (cloned
+            .remove(&std::ptr::from_ref(value)), Value::Null) {
+            (::core::option::Option::Some(present), alternate) => { ::core::mem::drop(alternate); present },
+            (::core::option::Option::None, alternate) => alternate,
+        },
     ))
 }
 
@@ -211,12 +215,11 @@ fn value_structural_weight(value: &Value) -> usize {
 #[must_use]
 fn value_clone_weight(value: &Value) -> usize {
     size_of::<Value>().saturating_add(match value {
-        Value::String(value) => value.len(),
+        Value::String(value_2) => value_2.len(),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => 0,
     })
 }
 
-/// Estimates the allocation weight of an owned JSON value without recursive traversal.
 #[must_use]
 pub fn estimated_value_owned_heap_bytes(value: &Value) -> usize {
     let mut retained_bytes = 0usize;
@@ -262,8 +265,13 @@ pub fn drop_value_nonrecursive(mut value: Value) {
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
 
-        let Some(child) = next.or_else(|| pending.pop()) else {
-            break;
+        let child = {
+            let optional_child = next.or_else(|| pending.pop());
+
+            match optional_child {
+                Some(matched_child) => matched_child,
+                ::core::option::Option::None => break,
+            }
         };
 
         value = child;

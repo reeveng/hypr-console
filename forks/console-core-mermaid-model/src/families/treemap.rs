@@ -8,7 +8,6 @@ mod complexity;
 mod tests;
 pub use complexity::TreemapComplexity;
 
-/// Declared compatibility output presence; manual values emit their model by default.
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TreemapOutputPresence {
@@ -38,7 +37,6 @@ pub struct TreemapDiagramModel {
     pub acc_descr: Option<String>,
     pub title: Option<String>,
     pub root: TreemapNode,
-    /// Flat records; child IDs are indices into this vector.
     pub nodes: Vec<TreemapNode>,
     pub classes: std::collections::BTreeMap<String, TreemapClassDef>,
 }
@@ -56,7 +54,6 @@ pub struct TreemapClassDef {
 #[derive(Debug, Clone, Default)]
 pub struct TreemapVisuals {
     pub root_styles: Option<Vec<String>>,
-    /// Explicit full-model overrides, indexed by canonical node ID.
     pub node_styles: Vec<Option<Vec<String>>>,
 }
 
@@ -97,16 +94,15 @@ impl TreemapDiagramRenderModel {
     #[must_use]
     pub fn compiled_styles(&self, index: Option<usize>) -> Option<&[String]> {
         match index {
-            Some(index) => self
+            Some(index_2) => self
                 .visuals
                 .node_styles
-                .get(index)
+                .get(index_2)
                 .and_then(Option::as_deref),
             None => self.visuals.root_styles.as_deref(),
         }
     }
 
-    /// Assembles declared full-output data without granting source provenance.
     #[must_use]
     pub fn from_parts(
         semantic: TreemapDiagramModel,
@@ -140,8 +136,13 @@ impl TreemapDiagramRenderModel {
                     for &child in children.iter().rev() {
                         control.checkpoint()?;
 
-                        let Some(record) = self.nodes.get(child) else {
-                            return Ok(Err("treemap child ID is out of range"));
+                        let record = {
+                            let optional_record = self.nodes.get(child);
+
+                            match optional_record {
+                                Some(matched_record) => matched_record,
+                                ::core::option::Option::None => return Ok(Err("treemap child ID is out of range")),
+                            }
                         };
 
                         match {

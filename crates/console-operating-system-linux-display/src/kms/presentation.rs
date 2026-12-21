@@ -228,7 +228,12 @@ mod tests {
 
     let Ok(()) = flips.complete(slow, Duration::ZERO, 1);
     let Ok(events) = flips.finish_batch();
-    assert_eq!(events.and_then(|mut items| items.pop()).map(|item| item.controller), Some(slow));
+    assert_eq!(
+      events
+        .and_then(|mut items| items.pop())
+        .map(|item| item.controller),
+      Some(slow)
+    );
     Ok(())
   }
 

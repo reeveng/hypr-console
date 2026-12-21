@@ -1,7 +1,6 @@
 use super::super::*;
 use crate::requirement::RequirementCssBinding;
 
-/// Values emitted by the Requirement stylesheet writer for terminal evidence.
 #[derive(Debug)]
 pub(super) struct RequirementCssEmission {
     pub(super) css: String,

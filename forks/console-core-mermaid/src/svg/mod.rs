@@ -72,7 +72,6 @@ pub use merman_render::{
     layout_elk_available, math_available,
 };
 
-/// Binary export APIs accept only terminally validated [`ResvgCompatibleSvg`] values.
 #[cfg(any(
     feature = "native-fonts",
     feature = "png",
@@ -83,7 +82,7 @@ pub mod export {
     pub use merman_export::*;
 }
 
-/// Converts arbitrary text into a conservative SVG `id` token.
+#[must_use]
 pub fn sanitize_svg_id(raw: &str) -> String {
     merman_render::svg::sanitize_svg_id(raw)
 }

@@ -65,7 +65,9 @@ fn next_tight_tree_edge(
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(frame.next_incoming), &::core::convert::identity(frame.incoming_end)); _explicit_ordering } {
                 ::core::cmp::Ordering::Less => {
                     let position = frame.next_incoming;
-                    frame.next_incoming += 1;
+
+                    match (1, &mut frame.next_incoming) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     let (v_ix, w_ix, _key, label) = g.in_edge_entry_ix_at(frame.v_ix, position)?;
                     return Some(TightTreeEdge {
                         v_ix,
@@ -79,7 +81,9 @@ fn next_tight_tree_edge(
             match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(frame.next_outgoing), &::core::convert::identity(frame.outgoing_end)); _explicit_ordering } {
                 ::core::cmp::Ordering::Less => {
                     let position = frame.next_outgoing;
-                    frame.next_outgoing += 1;
+
+                    match (1, &mut frame.next_outgoing) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                     let (v_ix, w_ix, _key, label) = g.out_edge_entry_ix_at(frame.v_ix, position)?;
                     return Some(TightTreeEdge {
                         v_ix,
@@ -95,12 +99,14 @@ fn next_tight_tree_edge(
         ::core::option::Option::None => {},
     }
 
-    // Graphlib `nodeEdges(v)` is canonical incoming edges followed by canonical outgoing edges.
-    // The undirected CSR stores global incident order, so scan that shared slice twice and filter
-    // by the canonical endpoint without allocating a second adjacency index.
+
+
+
     while frame.next_incoming < frame.incoming_end {
         let position = frame.next_incoming;
-        frame.next_incoming += 1;
+
+        match (1, &mut frame.next_incoming) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let (v_ix, w_ix, _key, label) = g.undirected_edge_entry_ix_at(frame.v_ix, position)?;
 
         match {
@@ -119,7 +125,9 @@ fn next_tight_tree_edge(
 
     while frame.next_outgoing < frame.outgoing_end {
         let position = frame.next_outgoing;
-        frame.next_outgoing += 1;
+
+        match (1, &mut frame.next_outgoing) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let (v_ix, w_ix, _key, label) = g.undirected_edge_entry_ix_at(frame.v_ix, position)?;
 
         match {
@@ -168,7 +176,7 @@ pub(crate) fn feasible_tree_controlled(
             ::core::primitive::bool::then_some(ix >= rank_by_ix.len(), ())
         } {
             ::core::option::Option::Some(()) => {
-                rank_by_ix.resize(ix + 1, 0);
+                rank_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), 0);
             },
             ::core::option::Option::None => {},
         }
@@ -204,8 +212,8 @@ pub(crate) fn feasible_tree_controlled(
                 ::core::primitive::bool::then_some(ix >= in_tree_by_ix.len(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    in_tree_by_ix.resize(ix + 1, false);
-                    rank_by_ix.resize(ix + 1, 0);
+                    in_tree_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), false);
+                    rank_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), 0);
                 },
                 ::core::option::Option::None => {},
             }
@@ -236,8 +244,8 @@ pub(crate) fn feasible_tree_controlled(
         }
 
         let Some((slack, in_v)) = find_min_slack_edge(g, &rank_by_ix, &in_tree_by_ix) else {
-            // Disconnected graphs can occur in downstream usage. Dagre effectively works
-            // per component; here we create a forest by starting a new component root.
+
+
             let mut next_root: Option<(usize, String)> = None;
             g.for_each_node_ix(|ix, id, _lbl| {
                 match next_root {
@@ -261,7 +269,7 @@ pub(crate) fn feasible_tree_controlled(
 
                 next_root = Some((ix, id.to_string()));
             });
-            let (ix, next_root) = match next_root {
+            let (ix, next_root_2) = match next_root {
                 Some((matched_ix, matched_next_root)) => (matched_ix, matched_next_root),
                 ::core::option::Option::None => break,
             };
@@ -270,21 +278,21 @@ pub(crate) fn feasible_tree_controlled(
                 ::core::primitive::bool::then_some(ix >= in_tree_by_ix.len(), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    in_tree_by_ix.resize(ix + 1, false);
-                    rank_by_ix.resize(ix + 1, 0);
+                    in_tree_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), false);
+                    rank_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), 0);
                 },
                 ::core::option::Option::None => {},
             }
 
             in_tree_by_ix[ix] = true;
             tree_g_ixs.push(ix);
-            t.set_node(next_root, tree::TreeNodeLabel::default());
+            t.set_node(next_root_2, tree::TreeNodeLabel::default());
             continue;
         };
 
         let delta = match ::core::primitive::bool::then_some(in_v, ()) {
             ::core::option::Option::Some(()) => { slack },
-            ::core::option::Option::None => { -slack },
+            ::core::option::Option::None => { ::core::primitive::i128::wrapping_neg(slack) },
         };
         shift_ranks(g, &mut rank_by_ix, &tree_g_ixs, delta)?;
     }
@@ -295,12 +303,12 @@ pub(crate) fn feasible_tree_controlled(
 fn feasible_tree_setup_work_units(
     g: &Graph<NodeLabel, EdgeLabel, GraphLabel>,
 ) -> Result<usize, WorkError> {
-    // Rank state and the owner-local DFS frame buffers use a bounded number of node-slot passes.
+
     let node_work = checked_mul(g.node_slot_count(), 10)?;
-    // Rank validation scans every slot once. A stale shared CSR cache performs two additional slot
-    // scans, then initializes one flat entry per directed endpoint (or two per undirected edge)
-    // before filling those entries. Materialization begins only after the complete setup tranche
-    // is accepted.
+
+
+
+
     let edge_work = match {
         ::core::primitive::bool::then_some(g.is_adjacency_cache_current(), ())
     } {
@@ -316,9 +324,9 @@ fn feasible_tree_setup_work_units(
     };
     let numeric_node_work =
         checked_ordered_key_updates(g.node_count(), g.array_index_node_count())?;
-    // The undirected feasible tree preserves Graphlib's counted predecessor/successor Object.keys
-    // state while it is assembled. Every tree edge is selected from `g`, so the source graph's
-    // numeric endpoint-property count is a sound upper bound for all ordered adjacency inserts.
+
+
+
     let numeric_adjacency_work =
         checked_ordered_key_updates(g.node_count(), g.pinned_array_index_adjacency_entry_count())?;
     checked_add(
@@ -418,7 +426,7 @@ fn tight_tree(
             };
 
             match {
-                ::core::primitive::bool::then_some(w_rank - v_rank - edge.minlen != 0, ())
+                ::core::primitive::bool::then_some(::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(w_rank, v_rank), edge.minlen) != 0, ())
             } {
                 ::core::option::Option::Some(()) => {
                     continue 'inner_while_2;
@@ -488,11 +496,11 @@ fn find_min_slack_edge(
             ::core::option::Option::None => 0,
         };
         let minlen = lbl.minlen as i128;
-        let slack = w_rank - v_rank - minlen;
+        let slack = ::core::primitive::i128::wrapping_sub(::core::primitive::i128::wrapping_sub(w_rank, v_rank), minlen);
 
         match &best {
             Some((best_slack, _)) if slack >= *best_slack => {}
-            _ => best = Some((slack, in_v)),
+            ::core::option::Option::None | ::core::option::Option::Some(_) => best = Some((slack, in_v)),
         }
     });
     best
@@ -511,12 +519,12 @@ fn shift_ranks(
             ::core::primitive::bool::then_some(ix >= rank_by_ix.len(), ())
         } {
             ::core::option::Option::Some(()) => {
-                rank_by_ix.resize(ix + 1, 0);
+                rank_by_ix.resize(::core::primitive::usize::wrapping_add(ix, 1), 0);
             },
             ::core::option::Option::None => {},
         }
 
-        let new_rank = rank_by_ix[ix] + delta;
+        let new_rank = ::core::primitive::i128::wrapping_add(rank_by_ix[ix], delta);
         let new_rank_i32 = i32::try_from(new_rank).map_err(|_| WorkError::ArithmeticOverflow)?;
         updates.push((ix, new_rank, new_rank_i32));
     }

@@ -368,7 +368,7 @@ fn check_u16_whole(set: &IntSet<u16>, model: &BTreeSet<u16>) -> Result<(), Check
 
   let rebuilt: IntSet<u16> = model.iter().copied().collect();
 
-  compare((&*set, &rebuilt))?;
+  compare((set, &rebuilt))?;
   compare((&hashed(set), &hashed(&rebuilt)))?;
   compare((&set.cmp(&rebuilt), &Ordering::Equal))?;
 
@@ -638,7 +638,7 @@ fn check_u32(
 
   let rebuilt: U32Set = model.iter().copied().collect();
 
-  compare((&*set, &rebuilt))?;
+  compare((set, &rebuilt))?;
   compare((&hashed(set), &hashed(&rebuilt)))?;
   compare((&set.cmp(&rebuilt), &Ordering::Equal))?;
 

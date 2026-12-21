@@ -6,7 +6,6 @@ use crate::MermaidConfig;
 
 const MINDMAP_SECTION_COUNT: usize = 11;
 
-/// Shape and section rules shared by graphical and terminal Mindmap consumers.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MindmapDisplayPolicy {
@@ -15,12 +14,13 @@ pub struct MindmapDisplayPolicy {
 }
 
 impl MindmapDisplayPolicy {
-    /// Reads the already-admitted configuration without resolving a theme or dimensions.
     #[must_use]
     pub fn from_config(config: &MermaidConfig) -> Self {
-        let redux = config
-            .get_str("theme")
-            .unwrap_or_default()
+        let redux = match config
+            .get_str("theme") {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => "",
+        }
             .as_bytes()
             .windows(b"redux".len())
             .any(|part| part.eq_ignore_ascii_case(b"redux"));
@@ -51,7 +51,6 @@ impl MindmapDisplayPolicy {
         }
     }
 
-    /// Resolves one visited node's section. Depth is zero at its traversal root.
     #[must_use]
     pub fn section(self, level: i32, inherited: Option<i32>, depth: usize) -> Option<i32> {
         match level {

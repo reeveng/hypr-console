@@ -68,7 +68,6 @@
 #[macro_use]
 extern crate std;
 
-
 extern crate alloc;
 
 pub mod array;
@@ -92,10 +91,10 @@ pub mod codegen_test;
 #[cfg(test)]
 mod test_support;
 
+use console_core_font_types::{GlyphId, Tag};
 pub use console_core_integer_sets::{Emptiness, Overlap, Presence};
 use font_data::Cursor;
 pub use font_data::FontData;
-use console_core_font_types::{GlyphId, Tag};
 pub use offset::{Offset, ResolveNullableOffset, ResolveOffset};
 pub use offset_array::{ArrayOfNullableOffsets, ArrayOfOffsets};
 pub use read::{ComputeSize, FontRead, FontReadWithArgs, ReadArgs, ReadError, VarSize};
@@ -169,7 +168,10 @@ pub use directory::{TTCHeader, TableDirectory, TableRecord};
 pub use font::{CollectionRef, FileRef, FontRef};
 
 impl<'a> TableProvider<'a> for FontRef<'a> {
-  fn data_for_tag(&self, tag: console_core_font_types::Tag) -> Result<Option<FontData<'a>>, ReadError> {
+  fn data_for_tag(
+    &self,
+    tag: console_core_font_types::Tag,
+  ) -> Result<Option<FontData<'a>>, ReadError> {
     self.table_data(tag)
   }
 }

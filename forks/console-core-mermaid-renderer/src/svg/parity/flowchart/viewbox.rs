@@ -226,12 +226,13 @@ pub(in crate::svg::parity::flowchart) fn prepare_flowchart_viewbox_bounds<'data>
 
     {
         let _g = timing.section(viewbox_edge_curve_bounds);
+
         *edge_path_cache = { let checked_value = super::paint::prepare_edge_routes(ctx, render_edges, hierarchy_plan)?; checked_value };
-        detail.viewbox_edge_curve_geom_calls += edge_path_cache.len() as u32;
+        match (edge_path_cache.len() as u32, &mut detail.viewbox_edge_curve_geom_calls) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         for (&key, entry) in edge_path_cache.iter() {
             if entry.geom.bounds_skipped_for_viewbox {
-                detail.viewbox_edge_curve_geom_skipped_bounds += 1;
+                match (1, &mut detail.viewbox_edge_curve_geom_skipped_bounds) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             }
 
             if let Some(pb) = entry.geom.pb {

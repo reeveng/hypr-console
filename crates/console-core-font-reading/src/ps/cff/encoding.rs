@@ -156,21 +156,20 @@ impl<'a> CustomEncoding<'a> {
 
           match RangeMembership::from((range.first..=end).contains(&code)) {
             RangeMembership::Within => {
-              match (
-                {
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-                    ::core::primitive::u8::wrapping_sub(code, range.first),
-                  );
-                  migrated_value
-                },
-                &mut gid,
-              ) {
-                (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-                  *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-                    *explicit_arithmetic_place,
-                    explicit_arithmetic_amount,
-                  )
-                }
+              {
+                let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+                  {
+                    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
+                      ::core::primitive::u8::wrapping_sub(code, range.first),
+                    );
+                    migrated_value
+                  },
+                  &mut gid,
+                );
+                *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+                  *explicit_arithmetic_place,
+                  explicit_arithmetic_amount,
+                )
               };
 
               let Ok(value_3) = GlyphId::new(gid);
@@ -180,28 +179,41 @@ impl<'a> CustomEncoding<'a> {
             RangeMembership::Outside => {}
           }
 
-          match (
-            ::core::primitive::u32::wrapping_add(
-              {
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, u32>(range.n_left);
-                migrated_value
-              },
-              1,
-            ),
-            &mut gid,
-          ) {
-            (explicit_arithmetic_amount, explicit_arithmetic_place) => {
-              *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
-                *explicit_arithmetic_place,
-                explicit_arithmetic_amount,
-              )
-            }
+          {
+            let (explicit_arithmetic_amount, explicit_arithmetic_place) = (
+              ::core::primitive::u32::wrapping_add(
+                {
+                  let Ok(migrated_value) =
+                    console_core_number_conversion::wrapped::<_, u32>(range.n_left);
+                  migrated_value
+                },
+                1,
+              ),
+              &mut gid,
+            );
+            *explicit_arithmetic_place = ::core::primitive::u32::wrapping_add(
+              *explicit_arithmetic_place,
+              explicit_arithmetic_amount,
+            )
           };
         }
 
         None
       }),
+    }
+  }
+}
+
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
     }
   }
 }
@@ -219,17 +231,15 @@ mod tests {
       let gid = encoding.map(&charset, code);
       let fixture_value = crate::test_support::fixture_value(gid, "fixture value")?;
       assert_eq!(fixture_value, {
-        let standard_glyph = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           charset.glyph_id({
-            let standard_sid = crate::test_support::fixture_value(
+            crate::test_support::fixture_value(
               PredefinedEncoding::Standard.sid(code),
               "fixture value",
-            )?;
-            standard_sid
+            )?
           }),
           "fixture value",
-        )?;
-        standard_glyph
+        )?
       });
     }
 
@@ -245,17 +255,15 @@ mod tests {
       let gid = encoding.map(&charset, code);
       let fixture_value = crate::test_support::fixture_value(gid, "fixture value")?;
       assert_eq!(fixture_value, {
-        let expert_glyph = crate::test_support::fixture_value(
+        crate::test_support::fixture_value(
           charset.glyph_id({
-            let expert_sid = crate::test_support::fixture_value(
+            crate::test_support::fixture_value(
               PredefinedEncoding::Expert.sid(code),
               "fixture value",
-            )?;
-            expert_sid
+            )?
           }),
           "fixture value",
-        )?;
-        expert_glyph
+        )?
       });
     }
 
@@ -331,9 +339,10 @@ mod tests {
   fn supplemental() -> ::core::result::Result<(), crate::test_support::Failure> {
     let supplement = [(40, 91), (122, 9)].map(|(code, glyph)| Supplement {
       code,
-      glyph: <::console_core_font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
-        ::core::primitive::u16,
-      >>::from(glyph),
+      glyph:
+        <::console_core_font_types::BigEndian<::core::primitive::u16> as ::core::convert::From<
+          ::core::primitive::u16,
+        >>::from(glyph),
     });
     let encoding = Encoding::Custom(CustomEncoding::Format0(&[], &supplement));
     let charset = iso_adobe_charset()?;
@@ -371,11 +380,12 @@ mod tests {
     assert_eq!(fixture_value, b"z");
     assert_eq!(
       {
-        let supplement_name = crate::test_support::fixture_value(
-          match charset.string_id(<::console_core_font_types::GlyphId as ::core::convert::From<
-            ::core::primitive::u32,
-          >>::from(9u32))
-          {
+        crate::test_support::fixture_value(
+          match charset.string_id(
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(9u32),
+          ) {
             ::core::result::Result::Ok(read_value) => read_value,
             ::core::result::Result::Err(read_error) => {
               return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
@@ -383,8 +393,7 @@ mod tests {
           }
           .resolve_standard(),
           "fixture value",
-        )?;
-        supplement_name
+        )?
       },
       b"parenleft"
     );
@@ -397,19 +406,5 @@ mod tests {
 
   fn iso_expert_charset() -> Result<Charset<'static>, ReadError> {
     Charset::new(Default::default(), 1, 256)
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
   }
 }

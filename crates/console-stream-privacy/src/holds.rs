@@ -24,12 +24,12 @@ pub struct Holds {
 }
 
 pub enum Protection {
-  Held,
+  Protected,
   Limited,
 }
 
 impl Holds {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn notifications<Session: Connector>(
     &mut self,
     clock: &impl MonotonicClock<Instant = Instant>,
@@ -49,7 +49,7 @@ impl Holds {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn screen<Session: Connector>(
     &mut self,
     clock: &impl MonotonicClock<Instant = Instant>,
@@ -67,7 +67,7 @@ impl Holds {
 
   pub fn protection(&self) -> Result<Protection, Never> {
     Ok(match (&self.notifications, &self.screen) {
-      (Some(_notifications), Some(_screen)) => Protection::Held,
+      (Some(_notifications), Some(_screen)) => Protection::Protected,
       (None, _) | (_, None) => Protection::Limited,
     })
   }
@@ -139,7 +139,7 @@ fn owner(
   match reply.values.as_slice() {
     [Value::Word(owner)] => match PrefixMatch::from(owner.starts_with(':')) {
       PrefixMatch::Found => Ok(owner.clone()),
-      PrefixMatch::Missing => Err(io::Error::other("invalid reply to GetNameOwner")),
+      PrefixMatch::NotFound => Err(io::Error::other("invalid reply to GetNameOwner")),
     },
     _ => Err(io::Error::other("invalid reply to GetNameOwner")),
   }
@@ -169,14 +169,14 @@ fn call(
 
 enum PrefixMatch {
   Found,
-  Missing,
+  NotFound,
 }
 
 impl ::core::convert::From<bool> for PrefixMatch {
   fn from(prefix_matches: bool) -> Self {
     match prefix_matches {
       true => Self::Found,
-      false => Self::Missing,
+      false => Self::NotFound,
     }
   }
 }

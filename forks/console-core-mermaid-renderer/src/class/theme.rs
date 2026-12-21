@@ -35,8 +35,6 @@ pub(crate) use text::{
 };
 use title::ClassTitleThemePlan;
 
-/// Prepared final Class relation paint winner shared by bounds, SVG emission, and evidence.
-/// Node resolution stays behind the same crate-private handle for existing renderer callers.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClassRelationThemePlan {
     theme_requested: bool,

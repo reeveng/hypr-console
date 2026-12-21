@@ -6,7 +6,6 @@ use crate::{OperationControl, OperationControlResult, SourceSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-/// Canonical ZenUML participants, authored statements, and resolved message ownership.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZenumlDiagramModel {
@@ -53,8 +52,6 @@ pub struct ZenumlParticipant {
     pub comment: Option<String>,
     pub group_id: Option<String>,
     pub explicit: bool,
-    /// True for an explicit starter or the renderer-owned default starter synthesized when the
-    /// selected ZenUML participant collector observes an empty context or a missing sender.
     pub is_starter: bool,
     pub declaration_span: Option<SourceSpan>,
     pub occurrences: Vec<SourceSpan>,
@@ -175,10 +172,6 @@ pub struct ZenumlFragmentSection {
     pub span: SourceSpan,
 }
 
-/// Projects typed serde fields iteratively while retaining managed JSON ownership.
-///
-/// The operation control observes cancellation during traversal. The returned value retains
-/// iterative clone, disposal, and JSON export behavior, including for partial projections.
 pub fn model_to_typed_json_controlled(
     model: &ZenumlDiagramModel,
     control: &OperationControl,
@@ -202,7 +195,7 @@ pub fn model_to_typed_json_controlled(
 
     for (index, participant) in model.participants.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -222,7 +215,7 @@ pub fn model_to_typed_json_controlled(
 
     for (index, group) in model.groups.iter().enumerate() {
         match {
-            ::core::primitive::bool::then_some(index % 128 == 0, ())
+            ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
         } {
             ::core::option::Option::Some(()) => {
                 control.checkpoint()?;
@@ -279,7 +272,7 @@ pub fn model_to_typed_json_controlled(
                         object
                             .as_object_mut()
                             .unwrap()
-                            .insert("bodyComment".into(), json!(comment));
+                            .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("bodyComment"), json!(comment));
                     },
                     ::core::option::Option::None => {},
                 }
@@ -287,7 +280,7 @@ pub fn model_to_typed_json_controlled(
                 object
                     .as_object_mut()
                     .unwrap()
-                    .insert("span".into(), json!(section.span));
+                    .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("span"), json!(section.span));
                 tasks.push(Task::FinishObject(
                     ManagedJson::from_value(object),
                     "statements",
@@ -295,12 +288,12 @@ pub fn model_to_typed_json_controlled(
                 tasks.push(Task::Statements(&section.statements));
             }
             Task::FinishArray(count) => {
-                let children = completed.drain(completed.len() - count..);
+                let children = completed.drain(completed.len().wrapping_sub(count)..);
                 let mut array = ManagedJson::from_value(Value::Array(Vec::with_capacity(count)));
 
                 for (index, child) in children.enumerate() {
                     match {
-                        ::core::primitive::bool::then_some(index % 128 == 0, ())
+                        ::core::primitive::bool::then_some(index.wrapping_rem(128) == 0, ())
                     } {
                         ::core::option::Option::Some(()) => {
                             control.checkpoint()?;
@@ -325,7 +318,7 @@ pub fn model_to_typed_json_controlled(
                     .as_value_mut()
                     .as_object_mut()
                     .unwrap()
-                    .insert(field.into(), child.into_unmanaged_value());
+                    .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from(field), child.into_unmanaged_value());
                 completed.push(object);
             }
         }
@@ -337,7 +330,7 @@ pub fn model_to_typed_json_controlled(
     root.as_value_mut()
         .as_object_mut()
         .unwrap()
-        .insert("statements".into(), statements.into_unmanaged_value());
+        .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("statements"), statements.into_unmanaged_value());
     control.checkpoint()?;
     Ok(Ok(root))
 }
@@ -362,7 +355,7 @@ fn statement_to_value_shallow(statement: &ZenumlStatement) -> Value {
                     value
                         .as_object_mut()
                         .unwrap()
-                        .insert("body_comment".into(), json!(comment));
+                        .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("body_comment"), json!(comment));
                 },
                 ::core::option::Option::None => {},
             }
@@ -386,7 +379,7 @@ fn statement_to_value_shallow(statement: &ZenumlStatement) -> Value {
                     value
                         .as_object_mut()
                         .unwrap()
-                        .insert("body_comment".into(), json!(comment));
+                        .insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("body_comment"), json!(comment));
                 },
                 ::core::option::Option::None => {},
             }
@@ -416,9 +409,9 @@ fn statement_to_value_shallow(statement: &ZenumlStatement) -> Value {
         ZenumlStatementKind::Divider { label } => json!({ "kind": "divider", "label": label }),
     };
     let mut object = Map::new();
-    object.insert("id".into(), json!(statement.id));
-    object.insert("comment".into(), json!(statement.comment));
-    object.insert("span".into(), json!(statement.span));
+    object.insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("id"), json!(statement.id));
+    object.insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("comment"), json!(statement.comment));
+    object.insert(<::std::string::String as ::core::convert::From<&::core::primitive::str>>::from("span"), json!(statement.span));
 
     let Value::Object(fields) = value else {
         unreachable!("statement fields form an object")

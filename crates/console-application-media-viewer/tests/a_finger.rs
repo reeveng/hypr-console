@@ -149,7 +149,8 @@ fn a_picture_opened_over_the_whole_screen_can_still_be_left() -> Result<(), Box<
   let path = argument(&at)?;
   let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
 
-  panel.keys(&[WAKE, "space"])?;
+  panel.key(WAKE)?;
+  panel.key("space")?;
 
   let every = panel.descriptions()?;
 
@@ -180,7 +181,8 @@ fn every_row_of_the_media_page_offers_what_else_there_is_to_do_with_it()
   let path = argument(folder)?;
   let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
 
-  panel.keys(&[WAKE, "Page_Down"])?;
+  panel.key(WAKE)?;
+  panel.key("Page_Down")?;
 
   let every = panel.descriptions()?;
 
@@ -224,7 +226,8 @@ fn right_off_a_row_stands_on_what_else_it_offers() -> Result<(), Box<dyn Error>>
   let path = argument(folder)?;
   let Ok(mut panel) = Panel::opening("console-application-media-viewer", &[path]);
 
-  panel.keys(&[WAKE, "Page_Down"])?;
+  panel.key(WAKE)?;
+  panel.key("Page_Down")?;
 
   for key in ["Down", "Right"] {
     panel.key(key)?;

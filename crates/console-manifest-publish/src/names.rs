@@ -67,12 +67,11 @@ fn says(text: &[u8], name: Name<'_>) -> Result<Spelling, Never> {
           .checked_sub(1)
           .and_then(|before| text.get(before).copied());
         let after = text.get(at.saturating_add(long)).copied();
-        let alone = ![before, after]
+
+        ![before, after]
           .into_iter()
           .flatten()
-          .any(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-
-        alone
+          .any(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
       }),
   };
 

@@ -24,7 +24,6 @@ const HTML_START: &str = r#"<!doctype html>
 const HTML_END: &str = "</body>\n</html>\n";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // IDs must remain unique after normalization when the SVGs share one document.
     let renderer = Renderer::new();
     let flowchart = render(&renderer, FLOWCHART, "editor-flow")?;
     let sequence = render(&renderer, SEQUENCE, "render-sequence")?;

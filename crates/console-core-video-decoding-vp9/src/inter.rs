@@ -492,7 +492,7 @@ fn predict_scaled(
       intermediate.get(at..)
     });
     let filtered = match source {
-      Some(readable) => Some(filter_8tap_u16_row::<7>(
+      Some(readable) => filter_8tap_u16_row::<7>(
         simd,
         readable,
         coefficients,
@@ -502,28 +502,28 @@ fn predict_scaled(
           maximum: clip,
         },
         destination,
-      )),
-      None => None,
+      ),
+      None => Err(TapSpanOutsideSource),
     };
 
     match filtered {
-      Some(Ok(())) => continue,
-      Some(Err(TapSpanOutsideSource)) | None => {}
-    }
-
-    for (column, pixel) in destination.iter_mut().enumerate() {
-      let Ok(x) = fixed_index(column);
-      let sum = convolve8(coefficients, |tap| {
-        let Ok(k) = fixed_index(tap);
-        let offset = start
-          .wrapping_add(k)
-          .wrapping_mul(motion.width)
-          .wrapping_add(x);
-        let Ok(sample) = read(intermediate, offset);
-        i32::from(sample)
-      });
-      let Ok(sample) = finish_sample(SampleSum { sum, maximum });
-      *pixel = sample;
+      Ok(()) => continue,
+      Err(TapSpanOutsideSource) => {
+        for (column, pixel) in destination.iter_mut().enumerate() {
+          let Ok(x) = fixed_index(column);
+          let sum = convolve8(coefficients, |tap| {
+            let Ok(k) = fixed_index(tap);
+            let offset = start
+              .wrapping_add(k)
+              .wrapping_mul(motion.width)
+              .wrapping_add(x);
+            let Ok(sample) = read(intermediate, offset);
+            i32::from(sample)
+          });
+          let Ok(sample) = finish_sample(SampleSum { sum, maximum });
+          *pixel = sample;
+        }
+      }
     }
   }
 
@@ -563,7 +563,7 @@ fn scaled_horizontal(
       let Ok(phase) = wrapped::<_, u8>(pos & 15);
       let Ok(coefficients) = taps(FilterPhase {
         filter: motion.filter,
-        phase: phase,
+        phase,
       });
       let sum = convolve8(coefficients, |tap| {
         let Ok(k) = wrapped::<_, i32>(tap);

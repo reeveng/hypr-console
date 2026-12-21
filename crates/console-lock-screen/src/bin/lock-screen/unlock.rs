@@ -49,11 +49,11 @@ pub enum Confirmation {
   AwaitingInput,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AttemptDisposition {
-  Current,
-  Abandoned,
-}
+#[doc = "Uses no services."]
+#[path = "unlock/attempts.rs"]
+mod attempts;
+use attempts::{Attempt, Attempts, Request, Work};
+use console_core_state_machine::SingleEffectMachine;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Interaction {
@@ -66,20 +66,15 @@ enum FingerprintFeedback {
   Retry,
 }
 
-struct PasswordAttempt {
-  check: Check,
-  disposition: AttemptDisposition,
-}
-
 pub struct Unlock {
-  method: Method,
+  state: attempts::State,
   preferred: Option<Method>,
   interaction: Interaction,
   fingerprint: Option<Verifier>,
   pattern_ready: Availability,
   password_ready: Availability,
   password: Password,
-  check: Option<PasswordAttempt>,
+  check: Option<Check>,
   keyboard: PasswordKeyboard,
   tabs: MethodTabs,
   fingerprint_feedback: FingerprintFeedback,
@@ -94,8 +89,9 @@ impl Unlock {
     password_ready: Availability,
     fingerprint: Option<Verifier>,
   ) -> Result<Self, Never> {
+    let Ok(initial) = Attempts::initialize(&Method::Pattern, None);
     let mut unlock = Self {
-      method: Method::Pattern,
+      state: initial.state,
       preferred,
       interaction: Interaction::Waiting,
       fingerprint,
@@ -109,14 +105,14 @@ impl Unlock {
       verification_feedback: None,
     };
     let Ok(opening) = opening_method(preferred, |method| unlock.availability(method));
-    unlock.method = match opening {
+    unlock.state.method = match opening {
       Some(method) => method,
       None => Method::Pattern,
     };
     Ok(unlock)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn prepare<Dependency: Credentials>(
     preferred: Option<Method>,
     pattern: Availability,
@@ -129,7 +125,7 @@ impl Unlock {
   }
 
   pub fn acquired(&mut self) -> Result<(), Never> {
-    match self.method {
+    match self.state.method {
       Method::Fingerprint => self.scan(),
       Method::Pattern | Method::Password => Ok(()),
     }
@@ -137,7 +133,7 @@ impl Unlock {
 
   #[must_use]
   pub fn method(&self) -> core::result::Result<Method, console_core_never::Never> {
-    Ok(self.method)
+    Ok(self.state.method)
   }
 
   #[must_use]
@@ -154,7 +150,7 @@ impl Unlock {
     Ok(
       scanner
         .into_iter()
-        .chain(self.check.as_ref().map(|attempt| attempt.check.as_fd()))
+        .chain(self.check.as_ref().map(AsFd::as_fd))
         .collect(),
     )
   }
@@ -162,7 +158,7 @@ impl Unlock {
   pub fn verified(&mut self) -> Result<Confirmation, Never> {
     let fingerprint_result = match &mut self.fingerprint {
       Some(verifier) => {
-        let Ok(event) = verifier.response();
+        let Ok(event) = Verifier::response().run(verifier);
         event
       }
       None => None,
@@ -181,7 +177,7 @@ impl Unlock {
           | (Some(Method::Fingerprint), Interaction::Received) => {}
         }
       }
-      Some(Event::Refused) => self.fingerprint_feedback = FingerprintFeedback::Retry,
+      Some(Event::Denied) => self.fingerprint_feedback = FingerprintFeedback::Retry,
       None => {}
     }
 
@@ -189,28 +185,35 @@ impl Unlock {
       Some(check) => check,
       None => return Ok(Confirmation::AwaitingInput),
     };
-    let Ok(outcome) = check.check.result();
-
-    Ok(match (outcome, check.disposition) {
-      (Verification::Pending, _) => Confirmation::AwaitingInput,
-      (Verification::Accepted | Verification::Refused, AttemptDisposition::Abandoned) => {
+    let Ok(outcome) = Check::result().run(check);
+    let Ok(work) = self.update(Request::Result(outcome));
+    let result = match work {
+      Some(Work::Finished(result)) => {
         self.check = None;
-        Confirmation::AwaitingInput
+        result
       }
-      (Verification::Accepted, AttemptDisposition::Current) => {
-        self.check = None;
+      None | Some(Work::Reset | Work::Verify) => return Ok(Confirmation::AwaitingInput),
+    };
+    Ok(match result {
+      Some(Verification::Accepted) => {
         self.verification_feedback = None;
         Confirmation::Accepted
       }
-      (Verification::Refused, AttemptDisposition::Current) => {
-        self.check = None;
+      Some(Verification::Denied) => {
         self.verification_feedback = Some("Password was not accepted");
         Confirmation::AwaitingInput
       }
+      None | Some(Verification::Pending) => Confirmation::AwaitingInput,
     })
   }
 
-  #[must_use]
+  fn update(&mut self, request: Request) -> Result<Option<Work>, Never> {
+    let Ok(turn) = Attempts::handle(self.state, request);
+    self.state = turn.state;
+    Ok(turn.effect)
+  }
+
+  #[must_use = "iterators are lazy and must be consumed"]
   fn methods(&self) -> Result<impl Iterator<Item = Method> + Clone + '_, Never> {
     Ok(
       Method::ALL
@@ -238,7 +241,7 @@ impl Unlock {
 
   fn cycle(&mut self, motion: TabMotion) -> Result<(), Never> {
     let Ok(methods) = self.methods();
-    let Ok(next) = controls::method_for_tab(methods, Some(self.method), motion);
+    let Ok(next) = controls::method_for_tab(methods, Some(self.state.method), motion);
 
     match next {
       Some(method) => self.select(method),
@@ -247,30 +250,24 @@ impl Unlock {
   }
 
   fn select(&mut self, method: Method) -> Result<(), Never> {
-    match Equality::from(method == self.method) {
-      Equality::Unequal => {
-        let Ok(()) = self.password.clear();
+    let Ok(work) = self.update(Request::Select(method));
 
-        match &mut self.check {
-          Some(attempt) => {
-            attempt.disposition = AttemptDisposition::Abandoned;
-          }
-          ::core::option::Option::None => {}
-        }
+    match work {
+      None | Some(Work::Finished(_) | Work::Verify) => {}
+      Some(Work::Reset) => {
+        let Ok(()) = self.password.clear();
 
         match &mut self.fingerprint {
           Some(verifier) => {
-            let Ok(()) = verifier.cancel_scan();
+            let Ok(()) = Verifier::cancel_scan().run(verifier);
           }
           ::core::option::Option::None => {}
         }
 
         self.fingerprint_feedback = FingerprintFeedback::Scan;
         self.verification_feedback = None;
-        self.method = method;
         self.keyboard = PasswordKeyboard::default();
       }
-      Equality::Equal => {}
     }
 
     match method {
@@ -282,9 +279,9 @@ impl Unlock {
   fn scan(&mut self) -> Result<(), Never> {
     match &mut self.fingerprint {
       Some(verifier) => {
-        let Ok(event) = verifier.scan();
+        let Ok(event) = Verifier::scan().run(verifier);
         self.fingerprint_feedback = match event {
-          Some(Event::Refused) => FingerprintFeedback::Retry,
+          Some(Event::Denied) => FingerprintFeedback::Retry,
           Some(Event::Accepted | Event::Available) | None => FingerprintFeedback::Scan,
         };
       }
@@ -301,7 +298,7 @@ impl Unlock {
     credentials: &mut impl Credentials,
   ) -> Result<InputDisposition, Never> {
     self.interaction = Interaction::Received;
-    let tab_focus = match self.method {
+    let tab_focus = match self.state.method {
       Method::Fingerprint | Method::Pattern => TabFocus::Navigation,
       Method::Password => TabFocus::Password,
     };
@@ -316,7 +313,7 @@ impl Unlock {
     }
 
     let press = physical.translated;
-    let Ok(()) = match (self.method, press.key, focus) {
+    let Ok(()) = match (self.state.method, press.key, focus) {
       (Method::Fingerprint | Method::Password, Keysym::Down, _)
       | (Method::Pattern, Keysym::Down, PatternFocus::Submit) => self.cycle(TabMotion::Next),
       (Method::Pattern, _, _) => return Ok(InputDisposition::ForwardToGreeter),
@@ -385,7 +382,7 @@ impl Unlock {
       ) => {}
     }
 
-    Ok(match self.method {
+    Ok(match self.state.method {
       Method::Pattern => InputDisposition::ForwardToGreeter,
       Method::Fingerprint | Method::Password => InputDisposition::Handled,
     })
@@ -428,14 +425,17 @@ impl Unlock {
           Entry::Entered => {}
         }
 
+        let Ok(work) = self.update(Request::Submit);
+
+        match work {
+          Some(Work::Verify) => {}
+          None | Some(Work::Reset | Work::Finished(_)) => return Ok(()),
+        }
+
         match credentials.verify_password(std::mem::take(&mut self.password)) {
-          Ok(check) => {
-            self.check = Some(PasswordAttempt {
-              check,
-              disposition: AttemptDisposition::Current,
-            })
-          }
+          Ok(check) => self.check = Some(check),
           Err(fault) => {
+            let Ok(_) = self.update(Request::StartFailed);
             self.verification_feedback = Some(match fault {
               CheckError::InputTooLong => "Password exceeds the input limit",
               CheckError::SystemLimit => "System password limit is 511 bytes",
@@ -464,7 +464,7 @@ impl Unlock {
       });
     }
 
-    match self.method {
+    match self.state.method {
       Method::Pattern => {}
       Method::Fingerprint => {
         let label = match self.fingerprint_feedback {
@@ -512,7 +512,7 @@ impl Unlock {
     for button in buttons {
       let style = match button.action {
         Action::Select(method) => {
-          let Ok(style) = Style::for_tab(Some(self.method), method);
+          let Ok(style) = Style::for_tab(Some(self.state.method), method);
           style
         }
         Action::Scan => Style::Highlighted,
@@ -526,19 +526,13 @@ impl Unlock {
       let Ok(()) = controls::panel(canvas, wearing, button.bounds, style, button.label, shapes);
     }
 
-    match self.method {
+    match self.state.method {
       Method::Pattern | Method::Fingerprint => {}
       Method::Password => {
-        let label = match &self.check {
-          Some(PasswordAttempt {
-            disposition: AttemptDisposition::Abandoned,
-            ..
-          }) => "Waiting for previous password check…",
-          Some(PasswordAttempt {
-            disposition: AttemptDisposition::Current,
-            ..
-          }) => "Checking password…",
-          None => match self.verification_feedback {
+        let label = match self.state.attempt {
+          Attempt::Abandoned => "Waiting for previous password check…",
+          Attempt::Current => "Checking password…",
+          Attempt::Idle => match self.verification_feedback {
             Some(message) => message,
             None => "Account password",
           },

@@ -105,7 +105,7 @@ struct RenderHost<Wayland, Executor, Manager, Memory, Time> {
   clock: Time,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn render<Transport, Wayland, Executor, Manager, Memory, Time>(
   color: [u8; 3],
   files: impl NonblockingFiles + Send + 'static,
@@ -134,7 +134,8 @@ where
 
     Socket::scoped::<Transport, RenderHost<Wayland, Executor, Manager, Memory, Time>>(
       move |transport, rendering, socket| {
-        let decoder = Decoder::start(transport.sockets(), &mut rendering.workers, files)?;
+        let decoder =
+          Decoder::start(files).run(&mut (transport.sockets(), &mut rendering.workers))?;
         let Ok(drawing) = Drawing::new(color);
         let Ok(initial) = Paper::initial_transition(&(), None);
         let mut desktop = Desktop {
@@ -151,7 +152,7 @@ where
           Err(fault) => Err(fault),
         };
 
-        match desktop.decoder.close() {
+        match desktop.decoder.close().run(&mut rendering.workers) {
           Ok(()) => {}
           Err(Failed) => console_core_logging::warn!("wallpaper decoder panicked"),
         }
@@ -203,7 +204,7 @@ impl<Time: MonotonicClock<Instant = Instant>, Memory: SharedMemory> Desktop<'_, 
 
     match received {
       Some((peer, request)) => {
-        let handling = self.respond(Event::Asked(peer, request))?;
+        let handling = self.respond(Event::Command(peer, request))?;
 
         match handling {
           Turn::Stop => return Ok(Running::Stop),
@@ -213,7 +214,7 @@ impl<Time: MonotonicClock<Instant = Instant>, Memory: SharedMemory> Desktop<'_, 
       None => {}
     }
 
-    let loaded = self.decoder.receive()?;
+    let loaded = Decoder::receive().run(&mut self.decoder)?;
 
     match loaded {
       Some(decoded) => {
@@ -284,7 +285,7 @@ impl<Time: MonotonicClock<Instant = Instant>, Memory: SharedMemory> Desktop<'_, 
       play::Effect::Decode(ticket, path, motion) => {
         let Ok(input) = self.drawing.decoding(path, motion);
 
-        match self.decoder.schedule(ticket, input) {
+        match Decoder::schedule(ticket, input).run(&mut self.decoder) {
           Ok(()) => {}
           Err(fault) => {
             return Ok(Turn::Report(Event::Decoded(Decoded {
@@ -301,7 +302,7 @@ impl<Time: MonotonicClock<Instant = Instant>, Memory: SharedMemory> Desktop<'_, 
         return Ok(Turn::Report(Event::Activated(peer, activation, sample)));
       }
       play::Effect::Cancel => {
-        let Ok(()) = self.decoder.cancel();
+        let Ok(()) = Decoder::cancel().run(&mut self.decoder);
       }
       play::Effect::Clear(color) => {
         let Ok(()) = self.drawing.clear(color);

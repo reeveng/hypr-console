@@ -153,7 +153,8 @@ impl Triangle<f64> {
     let Ok(first_squared) = first_edge.length_squared();
     let Ok(edge_product) = first_edge.dot(second_edge);
     let Ok(second_squared) = second_edge.length_squared();
-    let denominator = first_squared * second_squared - edge_product * edge_product;
+    let squared_product = edge_product * edge_product;
+    let denominator = first_squared * second_squared - squared_product;
 
     Ok(Barycentric {
       origin,

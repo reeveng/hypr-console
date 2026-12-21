@@ -16,7 +16,7 @@ use console_core_never::Never;
 
 const TAB: &str = "tab";
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn last<Dependency: PanelStorage>(
   program: &str,
 ) -> impl Effect<Option<String>, Never, Dependency> {
@@ -43,7 +43,7 @@ fn read(said: &str) -> Result<Option<String>, Never> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Title<'a>(pub &'a str);
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn keep<Dependency: PanelStorage>(
   program: &str,
   title: Title<'_>,

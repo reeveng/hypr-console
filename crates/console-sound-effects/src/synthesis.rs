@@ -223,7 +223,6 @@ fn note(sound: Sounding, pitch: Hertz) -> Result<impl Iterator<Item = f64>, Neve
   }))
 }
 
-#[must_use]
 pub fn render(cue: &Cue, root: Degree) -> Result<Vec<u8>, RenderError> {
   let Ok(sound) = voice_envelope(cue.voice);
   let last = cue

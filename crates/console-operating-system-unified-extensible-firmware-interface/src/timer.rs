@@ -41,6 +41,7 @@ pub struct Counted {
 pub(super) trait InterruptTimer {
   fn tick(&mut self) -> Result<(), Never>;
 
+  #[cfg(feature = "virtio-block-smoke")]
   fn end_interrupt(&mut self) -> Result<(), Never>;
 
   #[cfg(feature = "virtio-block-smoke")]
@@ -68,6 +69,7 @@ impl InterruptTimer for LocalInterruptTimer {
     acknowledge_interrupt()
   }
 
+  #[cfg(feature = "virtio-block-smoke")]
   fn end_interrupt(&mut self) -> Result<(), Never> {
     acknowledge_interrupt()
   }
@@ -169,6 +171,7 @@ pub(super) fn tick<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
   Timer::tick
 }
 
+#[cfg(feature = "virtio-block-smoke")]
 #[must_use]
 pub(super) fn end_interrupt<Timer: InterruptTimer>() -> impl Effect<(), Never, Timer> {
   Timer::end_interrupt

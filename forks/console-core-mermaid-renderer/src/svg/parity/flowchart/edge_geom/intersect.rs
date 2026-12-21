@@ -439,7 +439,7 @@ fn intersect_polygon(
 
     for (i, poly_points_element) in <[_]>::iter(poly_points).enumerate() {
         let p1 = &*poly_points_element;
-        let p2 = &poly_points[if i + 1 < poly_points.len() { i + 1 } else { 0 }];
+        let p2 = &poly_points[if i.wrapping_add(1) < poly_points.len() { i.wrapping_add(1) } else { 0 }];
         let q1 = crate::model::LayoutPoint {
             x: left + p1.x,
             y: top + p1.y,

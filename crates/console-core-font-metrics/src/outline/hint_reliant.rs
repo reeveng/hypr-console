@@ -1,65 +1,127 @@
 //! Name detection for fonts that require hinting to be run for correct
 //! contours (FreeType calls these "tricky" fonts).
 
+use crate::explicit_answers::HintReliance;
 use crate::{FontRef, MetadataProvider, Tag, string::NameId};
+use console_core_never::Never;
 
-pub(super) fn require_interpreter(font: &FontRef) -> bool {
-  is_hint_reliant_by_name(font) || matches_hint_reliant_id_list(FontId::from_font(font))
+#[must_use]
+pub(super) fn require_interpreter(
+  font: &FontRef,
+) -> Result<crate::explicit_answers::HintRequirement, Never> {
+  Ok(crate::explicit_answers::HintRequirement::from(
+    matches!(
+      {
+        let Ok(explicit_value) = is_hint_reliant_by_name(font);
+        explicit_value
+      },
+      HintReliance::Reliant
+    ) || matches!(
+      {
+        let Ok(explicit_value) = matches_hint_reliant_id_list({
+          let Ok(explicit_value) = FontId::from_font(font);
+          explicit_value
+        });
+        explicit_value
+      },
+      HintReliance::Reliant
+    ),
+  ))
 }
 
-fn is_hint_reliant_by_name(font: &FontRef) -> bool {
-  font
-    .localized_strings(NameId::FAMILY_NAME)
-    .english_or_first()
-    .map(|name| {
-      let mut buf = [0u8; MAX_HINT_RELIANT_NAME_LEN];
-      let mut len = 0;
-      let mut chars = name.chars();
-      for ch in chars.by_ref().take(MAX_HINT_RELIANT_NAME_LEN) {
-        buf[len] = ch as u8;
-        len += 1;
-      }
-      match chars.next().is_some() {
-        true => {
-          return false;
-        }
-        false => {}
-      }
-      matches_hint_reliant_name_list(core::str::from_utf8(&buf[..len]).unwrap_or_default())
+#[must_use]
+fn is_hint_reliant_by_name(font: &FontRef) -> Result<HintReliance, Never> {
+  Ok(HintReliance::from({
+    match ({
+      let Ok(explicit_value) = font
+        .localized_strings(NameId::FAMILY_NAME)
+        .english_or_first();
+      explicit_value
     })
-    .unwrap_or_default()
+    .map(|name| {
+      let mut buf = [0u8;
+        match console_core_number_conversion::const_u8_index(MAX_HINT_RELIANT_NAME_LEN) {
+          Ok(size) => size,
+        }];
+      let mut len = 0u64;
+      let Ok(mut chars) = name.chars();
+
+      for (slot, ch) in buf.iter_mut().zip(chars.by_ref()) {
+        *slot = match u8::try_from(ch) {
+          Ok(byte) => byte,
+          Err(_outside_byte_range) => return false,
+        };
+        len = len.saturating_add(1);
+      }
+
+      match crate::explicit_answers::Presence::from(chars.next().is_some()) {
+        crate::explicit_answers::Presence::Present => return false,
+        crate::explicit_answers::Presence::Absent => {}
+      }
+
+      let Ok(indices_to) = console_core_number_conversion::indices_to(..len);
+      let bytes = match buf.get(indices_to) {
+        Some(prefix) => prefix,
+        None => return false,
+      };
+      let family = match core::str::from_utf8(bytes) {
+        Ok(family) => family,
+        Err(_invalid_name) => return false,
+      };
+      let Ok(reliance) = matches_hint_reliant_name_list(family);
+
+      matches!(reliance, HintReliance::Reliant)
+    }) {
+      Some(present) => present,
+      None => false,
+    }
+  }))
 }
 
-/// Is this name on the list of fonts that require hinting?
-///
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L174>
-fn matches_hint_reliant_name_list(name: &str) -> bool {
-  let name = skip_pdf_random_tag(name);
-  HINT_RELIANT_NAMES
-    .iter()
-    .any(|tricky_name| name.contains(*tricky_name))
+#[doc = " Is this name on the list of fonts that require hinting?"]
+#[doc = ""]
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L174>"]
+#[must_use]
+fn matches_hint_reliant_name_list(name: &str) -> Result<HintReliance, Never> {
+  let Ok(name_2) = skip_pdf_random_tag(name);
+
+  Ok(HintReliance::from(
+    HINT_RELIANT_NAMES
+      .iter()
+      .any(|tricky_name| name_2.contains(*tricky_name)),
+  ))
 }
 
-/// Fonts embedded in PDFs add random prefixes. Strip these
-/// for tricky font comparison purposes.
-///
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L153>
-fn skip_pdf_random_tag(name: &str) -> &str {
+#[doc = " Fonts embedded in PDFs add random prefixes. Strip these"]
+#[doc = " for tricky font comparison purposes."]
+#[doc = ""]
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L153>"]
+#[must_use]
+fn skip_pdf_random_tag(name: &str) -> Result<&str, Never> {
   let bytes = name.as_bytes();
 
-  match bytes.len() < 8
-    || bytes[6] != b'+'
-    || !bytes.iter().take(6).all(|b| b.is_ascii_uppercase())
-  {
-    true => {
-      return name;
-    }
-    false => {}
+  match crate::explicit_answers::Alternatives::from(
+    (match <[_]>::first_chunk::<8>(bytes) {
+      Some(&[_, _, _, _, _, _, checked_element_6, _]) => checked_element_6 != b'+',
+      None => true,
+    }) || !bytes.iter().take(6).all(|b| b.is_ascii_uppercase()),
+  ) {
+    crate::explicit_answers::Alternatives::Any => return Ok(name),
+    crate::explicit_answers::Alternatives::None => {}
   }
-  core::str::from_utf8(&bytes[7..]).unwrap_or(name)
+
+  Ok(
+    match core::str::from_utf8(match bytes.get(7..) {
+      Some(element) => element,
+      None => return Ok(name),
+    }) {
+      Ok(value) => value,
+      Err(_invalid_utf8) => name,
+    },
+  )
 }
 
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L180>
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L180>"]
 #[rustfmt::skip]
 const HINT_RELIANT_NAMES: &[&str] = &[
     "cpop",
@@ -99,7 +161,7 @@ const HINT_RELIANT_NAMES: &[&str] = &[
     "MingLi43",
 ];
 
-const MAX_HINT_RELIANT_NAME_LEN: usize = 18;
+const MAX_HINT_RELIANT_NAME_LEN: u8 = 18;
 
 #[derive(Copy, Clone, PartialEq, Default, Debug)]
 struct TableId {
@@ -108,15 +170,26 @@ struct TableId {
 }
 
 impl TableId {
-  fn from_font_and_tag(font: &FontRef, tag: Tag) -> Option<Self> {
-    let data = font.table_data(tag).ok()??;
+  #[must_use]
+  fn from_font_and_tag(font: &FontRef, tag: Tag) -> Result<Option<Self>, Never> {
+    let data = match match match font.table_data(tag) {
+      Ok(value_) => Some(value_),
+      Err(_unreadable_font_data) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
     let Ok(bytes) = data.as_bytes();
     let Ok(length) = data.len();
     let Ok(len) = console_core_number_conversion::fitted::<_, u32>(length);
-    Some(Self {
+
+    Ok(Some(Self {
       checksum: console_core_font_reading::tables::compute_checksum(bytes),
       len,
-    })
+    }))
   }
 }
 
@@ -128,36 +201,56 @@ struct FontId {
 }
 
 impl FontId {
-  fn from_font(font: &FontRef) -> Self {
-    Self {
-      cvt: TableId::from_font_and_tag(font, {
-        let Ok(value) = Tag::new(b"cvt ");
-        value
-      })
-      .unwrap_or_default(),
-      fpgm: TableId::from_font_and_tag(font, {
-        let Ok(value) = Tag::new(b"fpgm");
-        value
-      })
-      .unwrap_or_default(),
-      prep: TableId::from_font_and_tag(font, {
-        let Ok(value) = Tag::new(b"prep");
-        value
-      })
-      .unwrap_or_default(),
-    }
+  #[must_use]
+  fn from_font(font: &FontRef) -> Result<Self, Never> {
+    Ok(Self {
+      cvt: {
+        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
+          let Ok(value) = Tag::new(b"cvt ");
+          value
+        });
+
+        match explicit_value {
+          Some(found_value) => found_value,
+          None => Default::default(),
+        }
+      },
+      fpgm: {
+        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
+          let Ok(value) = Tag::new(b"fpgm");
+          value
+        });
+
+        match explicit_value {
+          Some(found_value) => found_value,
+          None => Default::default(),
+        }
+      },
+      prep: {
+        let Ok(explicit_value) = TableId::from_font_and_tag(font, {
+          let Ok(value) = Tag::new(b"prep");
+          value
+        });
+
+        match explicit_value {
+          Some(found_value) => found_value,
+          None => Default::default(),
+        }
+      },
+    })
   }
 }
 
-/// Checks for fonts that require hinting based on the length and checksum of
-/// the cvt, fpgm and prep tables.
-///
-/// Roughly equivalent to <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L309>
-fn matches_hint_reliant_id_list(font_id: FontId) -> bool {
-  HINT_RELIANT_IDS.contains(&font_id)
+#[doc = " Checks for fonts that require hinting based on the length and checksum of"]
+#[doc = " the cvt, fpgm and prep tables."]
+#[doc = ""]
+#[doc = " Roughly equivalent to <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L309>"]
+#[must_use]
+fn matches_hint_reliant_id_list(font_id: FontId) -> Result<HintReliance, Never> {
+  Ok(HintReliance::from(HINT_RELIANT_IDS.contains(&font_id)))
 }
 
-/// <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L314>
+#[doc = " <https://gitlab.freedesktop.org/freetype/freetype/-/blob/80a507a6b8e3d2906ad2c8ba69329bd2fb2a85ef/src/truetype/ttobjs.c#L314>"]
 #[rustfmt::skip]
 const HINT_RELIANT_IDS: &[FontId] = &[
 
@@ -354,40 +447,96 @@ mod tests {
 
   #[test]
   fn ensure_max_name_len() {
-    let max_len = HINT_RELIANT_NAMES
-      .iter()
-      .fold(0, |acc, name| acc.max(name.len()));
-    assert_eq!(max_len, MAX_HINT_RELIANT_NAME_LEN);
+    let max_len = HINT_RELIANT_NAMES.iter().fold(0, |acc, name| {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(name.len());
+
+      acc.max(fixed_index)
+    });
+    assert_eq!(max_len, u64::from(MAX_HINT_RELIANT_NAME_LEN));
   }
 
   #[test]
   fn skip_pdf_tags() {
-    assert_eq!(skip_pdf_random_tag("ABCDEF+"), "ABCDEF+");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("ABCDEF+");
+        explicit_value
+      }),
+      "ABCDEF+"
+    );
 
-    assert_eq!(skip_pdf_random_tag("AbCdEF+Arial"), "AbCdEF+Arial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("AbCdEF+Arial");
+        explicit_value
+      }),
+      "AbCdEF+Arial"
+    );
 
-    assert_eq!(skip_pdf_random_tag("Ab12EF+Arial"), "Ab12EF+Arial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("Ab12EF+Arial");
+        explicit_value
+      }),
+      "Ab12EF+Arial"
+    );
 
-    assert_eq!(skip_pdf_random_tag("ABCDEFArial"), "ABCDEFArial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("ABCDEFArial");
+        explicit_value
+      }),
+      "ABCDEFArial"
+    );
 
-    assert_eq!(skip_pdf_random_tag("ABCDEFG+Arial"), "ABCDEFG+Arial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("ABCDEFG+Arial");
+        explicit_value
+      }),
+      "ABCDEFG+Arial"
+    );
 
-    assert_eq!(skip_pdf_random_tag("ABCDE+Arial"), "ABCDE+Arial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("ABCDE+Arial");
+        explicit_value
+      }),
+      "ABCDE+Arial"
+    );
 
-    assert_eq!(skip_pdf_random_tag("ABCDEF+Arial"), "Arial");
+    assert_eq!(
+      ({
+        let Ok(explicit_value) = skip_pdf_random_tag("ABCDEF+Arial");
+        explicit_value
+      }),
+      "Arial"
+    );
   }
 
   #[test]
   fn all_hint_reliant_names() {
     for name in HINT_RELIANT_NAMES {
-      assert!(matches_hint_reliant_name_list(name));
+      assert!(matches!(
+        {
+          let Ok(explicit_value) = matches_hint_reliant_name_list(name);
+          explicit_value
+        },
+        HintReliance::Reliant
+      ));
     }
   }
 
   #[test]
   fn non_hint_reliant_names() {
     for not_tricky in ["Roboto", "Arial", "Helvetica", "Blah", ""] {
-      assert!(!matches_hint_reliant_name_list(not_tricky));
+      assert!(!matches!(
+        {
+          let Ok(explicit_value) = matches_hint_reliant_name_list(not_tricky);
+          explicit_value
+        },
+        HintReliance::Reliant
+      ));
     }
   }
 }

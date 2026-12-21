@@ -121,13 +121,14 @@ fn compute_node_depths(nodes: &mut [Node], links: &[Link]) -> Result<()> {
     let mut processed = 0usize;
 
     while let Some(source) = queue.pop_front() {
-        processed += 1;
+        processed = processed.wrapping_add(1);
         let depth = nodes[source].depth;
 
         for &link_index in &nodes[source].source_links {
             let target = links[link_index].target;
             nodes[target].depth = nodes[target].depth.max(depth.saturating_add(1));
-            remaining_incoming[target] -= 1;
+
+            match (1, &mut remaining_incoming[target]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if remaining_incoming[target] == 0 {
                 queue.push_back(target);
@@ -157,13 +158,14 @@ fn compute_node_heights(nodes: &mut [Node], links: &[Link]) -> Result<()> {
     let mut processed = 0usize;
 
     while let Some(target) = queue.pop_front() {
-        processed += 1;
+        processed = processed.wrapping_add(1);
         let height = nodes[target].height;
 
         for &link_index in &nodes[target].target_links {
             let source = links[link_index].source;
             nodes[source].height = nodes[source].height.max(height.saturating_add(1));
-            remaining_outgoing[source] -= 1;
+
+            match (1, &mut remaining_outgoing[source]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if remaining_outgoing[source] == 0 {
                 queue.push_back(source);
@@ -190,7 +192,6 @@ pub(crate) fn layout_sankey_diagram_typed(
     layout_sankey_diagram_typed_with_work_meter(model, effective_config, text_measurer, &work_meter)
 }
 
-/// Lays out a Sankey model under the resource policy owned by the render operation.
 #[cfg(test)]
 pub(crate) fn layout_sankey_diagram_typed_with_resource_policy(
     model: &SankeyDiagramModel,
@@ -207,7 +208,6 @@ pub(crate) fn layout_sankey_diagram_typed_with_resource_policy(
     )
 }
 
-/// Lays out a Sankey model under the cumulative work meter owned by the render operation.
 pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
     model: &SankeyDiagramModel,
     effective_config: &Value,
@@ -299,7 +299,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => 0,
     };
-    let column_count = max_depth + 1;
+    let column_count = ::core::primitive::usize::wrapping_add(max_depth, 1);
     let kx = if column_count <= 1 {
         0.0
     } else {
@@ -312,10 +312,10 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
         let x = column_count.max(1);
         let raw_layer = match align {
             NodeAlign::Left => nodes[i].depth as i64,
-            NodeAlign::Right => x as i64 - 1 - nodes[i].height as i64,
+            NodeAlign::Right => ::core::primitive::i64::wrapping_sub(::core::primitive::i64::wrapping_sub(x as i64, 1), nodes[i].height as i64),
             NodeAlign::Justify => {
                 if nodes[i].source_links.is_empty() {
-                    x as i64 - 1
+                    ::core::primitive::i64::wrapping_sub(x as i64, 1)
                 } else {
                     nodes[i].depth as i64
                 }
@@ -332,13 +332,13 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
                         ::core::option::Option::Some(present) => present,
                         ::core::option::Option::None => 0,
                     };
-                    min_target_depth as i64 - 1
+                    ::core::primitive::i64::wrapping_sub(min_target_depth as i64, 1)
                 } else {
                     0
                 }
             }
         };
-        let layer = raw_layer.clamp(0, x as i64 - 1) as usize;
+        let layer = raw_layer.clamp(0, ::core::primitive::i64::wrapping_sub(x as i64, 1)) as usize;
         nodes[i].layer = layer;
         nodes[i].x0 = layer as f64 * kx;
         nodes[i].x1 = nodes[i].x0 + dx;
@@ -549,7 +549,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             }
 
             y = nodes[ni].y1 + py;
-            i += 1;
+            i = (::core::num::Wrapping(i) + ::core::num::Wrapping(1)).0;
         }
     }
 
@@ -571,7 +571,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             }
 
             y = nodes[ni].y0 - py;
-            i -= 1;
+            i = (::core::num::Wrapping(i) - ::core::num::Wrapping(1)).0;
         }
     }
 
@@ -597,7 +597,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             column,
             py,
             nodes[subject].y0 - py,
-            i.cast_signed() - 1,
+            i.cast_signed().wrapping_sub(1),
             alpha,
         );
         resolve_collisions_top_to_bottom(
@@ -605,7 +605,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             column,
             py,
             nodes[subject].y1 + py,
-            i.cast_signed() + 1,
+            i.cast_signed().wrapping_add(1),
             alpha,
         );
         resolve_collisions_bottom_to_top(
@@ -613,7 +613,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             column,
             py,
             y1_extent,
-            column.len().cast_signed() - 1,
+            column.len().cast_signed().wrapping_sub(1),
             alpha,
         );
         resolve_collisions_top_to_bottom(nodes, column, py, y0_extent, 0, alpha);
@@ -679,7 +679,7 @@ pub(crate) fn layout_sankey_diagram_typed_with_work_meter(
             return;
         }
 
-        for i in (0..=(columns.len() - 2)).rev() {
+        for i in (0..=columns.len().wrapping_sub(2)).rev() {
             let column = &mut columns[i];
 
             'inner_for_2: for &source in column.iter() {

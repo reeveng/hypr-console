@@ -16,6 +16,10 @@ use console_panel_user_interface::frames::{self, Notice};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 
 use crate::places::{self, Mount, MountChange};
+#[doc = "Uses no services."]
+mod monitor;
+use console_core_state_machine::SingleEffectMachine;
+use monitor::{Monitor, Observation, Work};
 
 const MAX_SNAPSHOT_BYTES: u32 = 8 << 20;
 
@@ -38,14 +42,14 @@ impl Updates {
   }
 }
 
-pub(crate) fn read() -> io::Result<Vec<Mount>> {
-  let contents = LocalFiles::run(read_bounded_bytes(
-    Path::new(mounts::TABLE),
-    MAX_SNAPSHOT_BYTES,
-  ))?;
-  let Ok(mounted) = places::mounted(&contents);
+#[must_use = "this effect does nothing until it is run"]
+pub(crate) fn read() -> impl Effect<Vec<Mount>, io::Error, LocalFiles> {
+  move |files: &mut LocalFiles| {
+    let contents = read_bounded_bytes(Path::new(mounts::TABLE), MAX_SNAPSHOT_BYTES).run(files)?;
+    let Ok(mounted) = places::mounted(&contents);
 
-  Ok(mounted)
+    Ok(mounted)
+  }
 }
 
 #[cfg_attr(
@@ -55,19 +59,27 @@ pub(crate) fn read() -> io::Result<Vec<Mount>> {
     reason = "the returned worker owns the producer endpoint and the card joins it before teardown"
   )
 )]
-pub(crate) fn start() -> io::Result<(Updates, Fiber<File, (), io::Error>)> {
-  let table = LocalFiles::run(mounts::open())?;
-  let stop = LocalWakeups::run(latch::pipe())?;
-  let latest = Arc::new(Mutex::new(None));
-  let updates = Updates(latest.clone());
-  let worker = LocalThreads::run(Fiber::start(stop.saying, move || {
-    match watch(&table, &stop.waiting, &latest) {
-      Ok(()) => Exit::Success(()),
-      Err(fault) => Exit::Failure(Cause::Fail(fault)),
-    }
-  }))?;
+#[must_use = "this effect does nothing until it is run"]
+pub(crate) fn start() -> impl Effect<
+  (Updates, Fiber<File, (), io::Error>),
+  io::Error,
+  (LocalFiles, LocalWakeups, LocalThreads),
+> {
+  move |(files, wakeups, threads): &mut (LocalFiles, LocalWakeups, LocalThreads)| {
+    let table = mounts::open().run(files)?;
+    let stop = latch::pipe().run(wakeups)?;
+    let latest = Arc::new(Mutex::new(None));
+    let updates = Updates(latest.clone());
+    let worker = Fiber::start(stop.saying, move || {
+      match watch(&table, &stop.waiting, &latest) {
+        Ok(()) => Exit::Success(()),
+        Err(fault) => Exit::Failure(Cause::Fail(fault)),
+      }
+    })
+    .run(threads)?;
 
-  Ok((updates, worker))
+    Ok((updates, worker))
+  }
 }
 
 fn watch(
@@ -75,7 +87,7 @@ fn watch(
   stopped: &impl AsFd,
   latest: &Mutex<Option<Vec<Mount>>>,
 ) -> io::Result<()> {
-  let mut previous = None;
+  let Ok(mut turn) = Monitor::initialize(&(), None);
 
   #[cfg_attr(
     dylint_lib = "explicit054_no_loop",
@@ -85,24 +97,28 @@ fn watch(
     )
   )]
   loop {
-    match read() {
-      Ok(mounted) => match MountChange::from(previous.as_ref() != Some(&mounted)) {
-        MountChange::Unchanged => {}
-        MountChange::Changed => {
-          previous = Some(mounted.clone());
-          publish(latest, mounted)?;
-          let Ok(()) = frames::tell(Notice::Card);
+    let observation = match turn.effect {
+      Some(Work::Read) => match LocalFiles::run(read()) {
+        Ok(mounted) => Observation::Read(mounted),
+        Err(fault) => {
+          console_core_logging::warn!("Files: reading the mount table: {fault}");
+          Observation::Failed
         }
       },
-      Err(fault) => console_core_logging::warn!("Files: reading the mount table: {fault}"),
-    }
-
-    let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
-
-    match change {
-      Change::Stopped => return Ok(()),
-      Change::Mounts | Change::Interrupted => {}
-    }
+      Some(Work::PublishAndWait(mounted)) => {
+        publish(latest, mounted)?;
+        let Ok(()) = frames::tell(Notice::Card);
+        let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
+        Observation::Woke(change)
+      }
+      Some(Work::Wait) => {
+        let change = mounts::wait(stopped.as_fd(), table).run(&mut LocalPolling)?;
+        Observation::Woke(change)
+      }
+      None => return Ok(()),
+    };
+    let Ok(next) = Monitor::handle(turn.state, observation);
+    turn = next;
   }
 }
 

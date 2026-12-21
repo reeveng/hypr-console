@@ -22,8 +22,6 @@ pub(in crate::svg::parity::flowchart::render) struct FlowchartNodeRenderCommon<'
     pub effect_filter_style: &'a str,
     pub effect_selected: bool,
     pub suppress_child_filters: bool,
-    /// Theme-only declarations for no-label surfaces that do not consume the complete source
-    /// style string (notably flowchart-v2 start nodes).
     pub theme_style: &'a str,
     pub rough_group_style: &'a str,
     pub fill_color: &'a str,
@@ -383,8 +381,10 @@ pub(in crate::svg::parity::flowchart) fn render_flowchart_node(
     {
         (outcome, true)
     } else {
+        let render_flowchart_shape = shapes::render_flowchart_shape(out, ctx, &common, &mut label, details)?;
+
         (
-            shapes::render_flowchart_shape(out, ctx, &common, &mut label, details)?,
+            render_flowchart_shape,
             false,
         )
     };

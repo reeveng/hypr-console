@@ -147,12 +147,13 @@ impl<'a> Surface<'a> {
     let Ok(y) = narrow_f32(at.origin.y);
     let Ok(width) = narrow_f32(at.size.width);
     let Ok(height) = narrow_f32(at.size.height);
-    let rect = match {
+    let rect = {
       let Ok(explicit_value) = FloatRectangle::from_xywh(x, y, width, height);
-      explicit_value
-    } {
-      Some(rect) => rect,
-      None => return Ok(()),
+
+      match explicit_value {
+        Some(rect) => rect,
+        None => return Ok(()),
+      }
     };
     let Ok(radius) = narrow_f32(f64::from(rounding));
     let Ok(path) = rounded(rect, radius);

@@ -56,7 +56,6 @@ impl PacketRuleObservation {
     }
 }
 
-/// Final Packet stylesheet values used by the SVG writer.
 #[derive(Debug)]
 pub(crate) struct PacketTypographyThemePlan {
     css_binding: super::config::PacketStyleSettings,
@@ -77,7 +76,6 @@ struct PacketThemeSelection {
     text_winners: PacketTextWinners,
 }
 
-/// Requested theme results produced only by successful visible SVG writes.
 pub(crate) struct PacketThemeOutcome {
     pub(crate) evidence: FamilyThemeOutcomes,
     compatibility: Option<(ThemeCompatibilityConsumptionDisposition, bool)>,
@@ -430,8 +428,6 @@ impl PacketThemeSelection {
     }
 }
 
-/// Returns provisional path coverage used only to preserve pre-SVG compatibility error order.
-/// Final reports replace this deferral with actual writer outcomes.
 #[must_use]
 pub(crate) fn deferred_mermaid_compatibility_consumptions(
     theme: Option<&ResolvedDiagramTheme>,

@@ -194,7 +194,6 @@ fn native_flowchart_admission_follows_effective_markdown_html() {
             .expect_err("effective HTML typography must fail native admission");
         assert!(error.to_string().contains(property), "{label}: {error}");
 
-        // Mermaid outputs unsupported Markdown tokens as raw HTML, including code spelling.
         let merman::RenderOutput::Svg(Some(output)) = Renderer::new()
             .render(RenderRequest::new(
                 &source,

@@ -307,7 +307,7 @@ fn parse_radar_statement(
 
     match trimmed.strip_prefix("axis") {
         Some(rest) => {
-            let (rest_2, rest_start) = trim_start_with_source_offset(rest, trimmed_start + "axis".len());
+            let (rest_2, rest_start) = trim_start_with_source_offset(rest, (::core::num::Wrapping(trimmed_start) + ::core::num::Wrapping("axis".len())).0);
 
             if rest_2.is_empty() {
                 return Ok(Err(
@@ -801,7 +801,9 @@ fn construct_radar_semantic_source_controlled(
                     push_langium_common_editor_fact(facts, &parsed.fact, "radar");
                 }
                 common.push(parsed.fact);
-                offset += parsed.consumed;
+
+                match (parsed.consumed, &mut offset) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             },
             ::core::option::Option::None => {},
@@ -814,7 +816,9 @@ fn construct_radar_semantic_source_controlled(
             continue;
         }
 
-        match parse_radar_statement(&statement, statement_start, control)? {
+        let radar_statement = parse_radar_statement(&statement, statement_start, control)?;
+
+        match radar_statement {
             Ok(parsed) => {
                 #[cfg(feature = "editor-facts")]
                 if let Some(facts) = editor_facts
@@ -959,18 +963,18 @@ fn radar_body_start(
             )));
         }
 
-        let leading = visible.len() - trimmed.len();
-        let header_start = offset + leading;
-        let mut body_start = header_start + "radar-beta".len();
+        let leading = visible.len().wrapping_sub(trimmed.len());
+        let header_start = offset.wrapping_add(leading);
+        let mut body_start = header_start.wrapping_add("radar-beta".len());
         let whitespace = code[body_start..]
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
             .sum::<usize>();
-        let colon_start = body_start + whitespace;
+        let colon_start = body_start.wrapping_add(whitespace);
 
         if code.as_bytes().get(colon_start) == Some(&b':') {
-            body_start = colon_start + 1;
+            body_start = colon_start.wrapping_add(1);
         }
 
         return Ok(Ok(Some(RadarBodyStart { offset: body_start })));
@@ -988,10 +992,10 @@ fn radar_statement_at(
     let (line, mut next_offset) = physical_line(code, offset);
     let visible = strip_inline_comment(line);
     let trimmed = visible.trim();
-    let stmt_start = offset + match visible.find(trimmed) {
+    let stmt_start = (::core::num::Wrapping(offset) + ::core::num::Wrapping(match visible.find(trimmed) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 0,
-    };
+    })).0;
 
     if trimmed.is_empty() {
         return Ok((String::new(), stmt_start, next_offset));
@@ -1034,9 +1038,9 @@ fn mask_radar_inline_comments(
         control.checkpoint()?;
         let line_end = source[line_start..]
             .find('\n')
-            .map_or(source.len(), |newline| line_start + newline);
-        let content_end = if line_end > line_start && source.as_bytes()[line_end - 1] == b'\r' {
-            line_end - 1
+            .map_or(source.len(), |newline| line_start.wrapping_add(newline));
+        let content_end = if line_end > line_start && source.as_bytes()[::core::primitive::usize::wrapping_sub(line_end, 1)] == b'\r' {
+            ::core::primitive::usize::wrapping_sub(line_end, 1)
         } else {
             line_end
         };
@@ -1044,10 +1048,10 @@ fn mask_radar_inline_comments(
         let visible = strip_langium_inline_comment(line);
 
         if visible.len() < line.len() {
-            masked[line_start + visible.len()..content_end].fill(b' ');
+            masked[line_start.wrapping_add(visible.len())..content_end].fill(b' ');
         }
 
-        line_start = (line_end + usize::from(line_end < source.len())).min(source.len());
+        line_start = ::core::primitive::usize::wrapping_add(line_end, usize::from(line_end < source.len())).min(source.len());
     }
 
     Ok(String::from_utf8(masked)
@@ -1057,7 +1061,7 @@ fn mask_radar_inline_comments(
 #[must_use]
 fn trim_start_with_source_offset(input: &str, input_start: usize) -> (&str, usize) {
     let trimmed = input.trim_start();
-    (trimmed, input_start + input.len() - trimmed.len())
+    (trimmed, (::core::num::Wrapping((::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0) - ::core::num::Wrapping(trimmed.len())).0)
 }
 
 #[must_use]
@@ -1068,7 +1072,7 @@ fn physical_line(source: &str, offset: usize) -> (&str, usize) {
         let line = rest[..newline]
             .strip_suffix('\r')
             .unwrap_or(&rest[..newline]);
-        (line, offset + newline + 1)
+        (line, ::core::primitive::usize::wrapping_add((::core::num::Wrapping(offset) + ::core::num::Wrapping(newline)).0, 1))
     } else {
         (rest, source.len())
     }
@@ -1122,11 +1126,12 @@ impl RadarBraceBalance {
             match ch {
                 '{' => {
                     self.saw_opening_brace = true;
-                    self.depth += 1;
+
+                    match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 },
                 _ => match ch {
                     '}' => {
-                        self.depth -= 1;
+                        match (1, &mut self.depth) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::i64::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                     },
                     _ => {},
                 },
@@ -1231,7 +1236,7 @@ fn parse_curves_stmt(
         }
     };
 
-    let (rest_2, rest_start) = trim_start_with_source_offset(rest, input_start_2 + "curve".len());
+    let (rest_2, rest_start) = trim_start_with_source_offset(rest, (::core::num::Wrapping(input_start_2) + ::core::num::Wrapping("curve".len())).0);
 
     if rest_2.trim().is_empty() {
         return Ok(Err("expected curve id".to_string()));
@@ -1242,7 +1247,7 @@ fn parse_curves_stmt(
 
     for (chunk_offset, chunk) in chunks {
         control.checkpoint()?;
-        let (chunk_2, chunk_start) = trim_start_with_source_offset(chunk, rest_start + chunk_offset);
+        let (chunk_2, chunk_start) = trim_start_with_source_offset(chunk, ::core::primitive::usize::wrapping_add(rest_start, chunk_offset));
         let chunk_3 = chunk_2.trim_end();
 
         if chunk_3.is_empty() {
@@ -1306,7 +1311,8 @@ fn parse_curve(
             return Ok(Err("expected '{'".to_string()));
         }
 
-        let (entries_str, entries_start) = match p.take_until_matching_brace(control)? {
+        let take_until_matching_brace = p.take_until_matching_brace(control)?;
+        let (entries_str, entries_start) = match take_until_matching_brace {
             Ok(entries) => entries,
             Err(error) => return Ok(Err(error)),
         };
@@ -1337,7 +1343,7 @@ fn parse_curve(
         name,
         label,
         entries,
-        span: SourceSpan::new(input_start, input_start + input.len()),
+        span: SourceSpan::new(input_start, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(input.len())).0),
     }))
 }
 
@@ -1351,7 +1357,7 @@ fn parse_entries(
 
     for (item_offset, item) in items {
         control.checkpoint()?;
-        let (item_2, item_start) = trim_start_with_source_offset(item, input_start + item_offset);
+        let (item_2, item_start) = trim_start_with_source_offset(item, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(item_offset)).0);
         let item_3 = item_2.trim_end();
 
         if item_3.is_empty() {
@@ -1512,7 +1518,7 @@ fn parse_option_list_stmt(
 
     for (chunk_offset, chunk) in chunks {
         control.checkpoint()?;
-        let (chunk_2, chunk_start) = trim_start_with_source_offset(chunk, input_start + chunk_offset);
+        let (chunk_2, chunk_start) = trim_start_with_source_offset(chunk, (::core::num::Wrapping(input_start) + ::core::num::Wrapping(chunk_offset)).0);
         let chunk_3 = chunk_2.trim_end();
 
         if chunk_3.is_empty() {
@@ -1595,7 +1601,7 @@ fn split_top_level<'a>(
 
         if ch == delim && brace_depth == 0 && bracket_depth == 0 {
             out.push((chunk_start, &input[chunk_start..offset]));
-            chunk_start = offset + ch.len_utf8();
+            chunk_start = (::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0;
             continue;
         }
     }
@@ -1642,7 +1648,8 @@ impl<'input> TokenParser<'input> {
     fn skip_ws(&mut self) {
         while let Some(ch) = self.peek_char() {
             if ch.is_whitespace() {
-                self.pos += ch.len_utf8();
+                match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
@@ -1657,7 +1664,8 @@ impl<'input> TokenParser<'input> {
 
     fn try_consume(&mut self, ch: char) -> bool {
         if self.input[self.pos..].starts_with(ch) {
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             true
         } else {
             false
@@ -1680,7 +1688,8 @@ impl<'input> TokenParser<'input> {
 
         for ch in chars {
             if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
-                idx += ch.len_utf8();
+                match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 last = ch;
             } else {
                 break;
@@ -1692,7 +1701,9 @@ impl<'input> TokenParser<'input> {
         }
 
         let raw = &s[..idx];
-        self.pos += idx;
+
+        match (idx, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(SpannedText {
             text: raw.to_string(),
             #[cfg(feature = "editor-facts")]
@@ -1704,14 +1715,16 @@ impl<'input> TokenParser<'input> {
         let start = self.pos;
 
         if self.input[self.pos..].starts_with("true") {
-            self.pos += 4;
-            let span = SourceSpan::new(self.base_offset + start, self.base_offset + self.pos);
+            match (4, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let span = SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos));
             return Some((true, span));
         }
 
         if self.input[self.pos..].starts_with("false") {
-            self.pos += 5;
-            let span = SourceSpan::new(self.base_offset + start, self.base_offset + self.pos);
+            match (5, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+            let span = SourceSpan::new(self.base_offset.wrapping_add(start), self.base_offset.wrapping_add(self.pos));
             return Some((false, span));
         }
 
@@ -1732,13 +1745,14 @@ impl<'input> TokenParser<'input> {
 
         for ch in s.chars() {
             if ch.is_ascii_digit() {
-                idx += ch.len_utf8();
+                match (ch.len_utf8(), &mut idx) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 continue;
             }
 
             if ch == '.' && !saw_dot {
                 saw_dot = true;
-                idx += 1;
+                idx = idx.wrapping_add(1);
                 continue;
             }
 
@@ -1757,7 +1771,9 @@ impl<'input> TokenParser<'input> {
             }
 
             let v: f64 = match token.parse() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_float) => ::core::option::Option::None }?;
-            self.pos += idx;
+
+            match (idx, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             let n = serde_json::Number::from_f64(v)?;
             #[cfg(feature = "editor-facts")]
             let span = SourceSpan::new(self.base_offset + start, self.base_offset + self.pos);
@@ -1773,7 +1789,9 @@ impl<'input> TokenParser<'input> {
         }
 
         let v: i64 = match token.parse() { ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__), ::core::result::Result::Err(_invalid_integer) => ::core::option::Option::None }?;
-        self.pos += idx;
+
+        match (idx, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         #[cfg(feature = "editor-facts")]
         let span = SourceSpan::new(self.base_offset + start, self.base_offset + self.pos);
         Some(SpannedRadarValue {
@@ -1784,8 +1802,10 @@ impl<'input> TokenParser<'input> {
     }
 
     fn parse_quoted_string(&mut self) -> Option<SpannedText> {
-        let parsed = parse_langium_string(&self.input[self.pos..], self.base_offset + self.pos)?;
-        self.pos += parsed.consumed;
+        let parsed = parse_langium_string(&self.input[self.pos..], self.base_offset.wrapping_add(self.pos))?;
+
+        match (parsed.consumed, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some(SpannedText {
             text: parsed.value,
             #[cfg(feature = "editor-facts")]
@@ -1809,7 +1829,7 @@ impl<'input> TokenParser<'input> {
                 control.checkpoint()?;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
             if escaped {
                 escaped = false;
@@ -1842,7 +1862,7 @@ impl<'input> TokenParser<'input> {
 
             match ch {
                 '{' => {
-                    depth += 1;
+                    depth = ::core::primitive::i64::wrapping_add(depth, 1);
                     continue;
                 },
                 _ => {},
@@ -1850,13 +1870,13 @@ impl<'input> TokenParser<'input> {
 
             match ch {
                 '}' => {
-                    depth -= 1;
+                    depth = ::core::primitive::i64::wrapping_sub(depth, 1);
 
                     match depth {
                         0 => {
                             return Ok(Ok((
                                 &self.input[content_start..char_start],
-                                self.base_offset + content_start,
+                                self.base_offset.wrapping_add(content_start),
                             )));
                         },
                         _ => {},

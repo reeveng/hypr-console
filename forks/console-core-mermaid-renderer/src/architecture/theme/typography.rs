@@ -7,12 +7,6 @@ use crate::diagram_theme::{
 };
 use crate::family::{FamilyThemeOutcomes, InheritedFontStackPlan};
 
-/// Resolves Architecture's inherited SVG typography without taking ownership of Cytoscape text.
-///
-/// Architecture has two intentionally separate font-size consumers. The base theme size applies
-/// to SVG service/group/edge labels and CSS-inherited `iconText`; `architecture.fontSize` remains
-/// the Cytoscape layout and group-icon-alignment owner. Keeping those values separate preserves
-/// Mermaid's layout semantics.
 #[derive(Debug)]
 pub(crate) struct ArchitectureTypographyThemePlan {
     css_binding: super::super::ArchitectureCssBinding,
@@ -23,7 +17,6 @@ pub(crate) struct ArchitectureTypographyThemePlan {
     evidence: FamilyThemeOutcomes,
 }
 
-/// Visibility observed by successful SVG text and icon-text writers.
 #[derive(Debug, Default)]
 pub(crate) struct ArchitectureTypographyEmission {
     visible: bool,

@@ -19,7 +19,7 @@ pub struct Context {
   pub(super) notes: Vec<(String, Value)>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn here<Dependency: TimingSources>() -> impl Effect<Context, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(at) = services.monotonic();
@@ -28,7 +28,7 @@ pub fn here<Dependency: TimingSources>() -> impl Effect<Context, Never, Dependen
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn at_time<Dependency: TimingSources>(
   at: Option<Duration>,
 ) -> impl Effect<Context, Never, Dependency> {
@@ -66,7 +66,7 @@ pub fn at_time<Dependency: TimingSources>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, Dependency> {
   |services: &mut Dependency| {
     let Ok(root) = LocalFiles::run(console_repository::installed_root());
@@ -98,7 +98,7 @@ pub fn build<Dependency: TimingSources>() -> impl Effect<Option<String>, Never, 
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn cpu_time() -> impl Effect<Option<Duration>, Never, crate::LocalTiming> {
   |_: &mut crate::LocalTiming| lasted(clock_gettime(ClockId::ProcessCPUTime), "process CPU time")
 }

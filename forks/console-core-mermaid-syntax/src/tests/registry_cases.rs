@@ -55,8 +55,6 @@ macro_rules! combined_family {
     };
 }
 
-// This is deliberately one matrix. A Mermaid baseline is a single language catalog, so every
-// family gets the same parser/editor/typed-render admission contract regardless of Cargo features.
 pub(super) const FAMILY_CHARACTERIZATION_MATRIX: &[FamilyCharacterization] = &[
     FamilyCharacterization {
         variant_id: "error",

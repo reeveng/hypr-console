@@ -358,11 +358,6 @@ use util::{
 };
 pub(crate) use util::{escape_attr, escape_xml};
 
-/// Converts arbitrary host input into the conservative SVG/CSS identifier grammar used by every
-/// family renderer.
-///
-/// The result is safe to interpolate directly after `#` in generated stylesheets without CSS
-/// escaping changing its selector meaning.
 #[must_use]
 pub fn sanitize_svg_id(raw: &str) -> String {
     let raw_2 = raw.trim();
@@ -390,7 +385,7 @@ pub fn sanitize_svg_id(raw: &str) -> String {
         }
     };
     let first = sanitize_char(first_raw);
-    let mut out = String::with_capacity(raw_2.len() + 2);
+    let mut out = String::with_capacity(raw_2.len().wrapping_add(2));
     let mut previous_was_dash = false;
 
     if !first.is_ascii_alphabetic() {
@@ -441,12 +436,7 @@ pub fn sanitize_svg_id(raw: &str) -> String {
 
 #[derive(Debug, Clone)]
 pub struct SvgRenderOptions {
-    /// Adds extra space around the computed viewBox.
     pub viewbox_padding: f64,
-    /// Optional diagram id used for Mermaid-like marker ids and scoped styles.
-    ///
-    /// Callers embedding multiple SVGs in one host document must provide ids that remain unique
-    /// after Merman normalizes them for XML and CSS.
     pub diagram_id: Option<String>,
 }
 
@@ -499,7 +489,7 @@ fn controlled_trim_svg_diagram_id<'a>(raw: &'a str, session: &RenderSession) -> 
 
         if !ch.is_whitespace() {
             first.get_or_insert(offset);
-            end = offset + ch.len_utf8();
+            end = (::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0;
         }
     }
 
@@ -571,7 +561,7 @@ fn plan_svg_diagram_id_sanitization<'a>(
     }
 
     if previous_was_dash {
-        output_bytes -= 1;
+        output_bytes = output_bytes.wrapping_sub(1);
     }
 
     let uses_fallback = output_bytes == 0 || (output_bytes == 1 && first_output == Some('m'));
@@ -679,11 +669,12 @@ pub(crate) fn normalize_svg_render_options(
     request: &SvgRenderOptions,
     session: &RenderSession,
 ) -> Result<SvgRenderOptions> {
-    let diagram_id = request
+    let transpose = request
         .diagram_id
         .as_deref()
         .map(|raw| plan_svg_diagram_id_sanitization(raw, session))
-        .transpose()?
+        .transpose()?;
+    let diagram_id = transpose
         .map(|plan| materialize_svg_diagram_id(plan, session))
         .transpose()?;
     Ok(SvgRenderOptions {
@@ -739,11 +730,6 @@ impl SvgDiagramIdProjection<'_> {
     }
 }
 
-/// A normalized diagram identifier whose output occurrences are admitted before they are written.
-///
-/// The raw string is available only for semantic inputs such as deterministic seeds and ownership
-/// checks. SVG, CSS, URL, ARIA, and marker output must format this value so the operation observes
-/// the cumulative identifier contribution before caller-controlled fanout can grow the document.
 #[derive(Clone, Copy)]
 pub(super) struct SvgDiagramId<'a> {
     value: &'a str,
@@ -788,17 +774,12 @@ impl SvgDiagramIdValue for &str {
     }
 }
 
-/// A point captured while diagnosing one flowchart edge route.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct FlowchartEdgeTracePoint {
     pub x: f64,
     pub y: f64,
 }
 
-/// An in-memory diagnostic record for one flowchart edge route.
-///
-/// The renderer never serializes this value or writes it to a host filesystem. Callers that need
-/// a file own that I/O boundary and can serialize a drained record themselves.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct FlowchartEdgeTrace {
     pub fixture_diagram_id: String,
@@ -819,11 +800,6 @@ pub struct FlowchartEdgeTrace {
     pub points_for_data_points: Vec<FlowchartEdgeTracePoint>,
 }
 
-/// Explicit, caller-owned storage for flowchart route diagnostics.
-///
-/// Clones share one collection so a caller can retain a handle while a render owns a clone. A
-/// poisoned lock is recovered because trace collection is diagnostic-only and must not turn a
-/// completed render into an ambient host failure.
 #[derive(Debug, Clone, Default)]
 pub struct FlowchartEdgeTraceCollector(std::sync::Arc<std::sync::Mutex<Vec<FlowchartEdgeTrace>>>);
 
@@ -835,7 +811,6 @@ impl FlowchartEdgeTraceCollector {
             .push(trace);
     }
 
-    /// Returns a snapshot without consuming the collected records.
     #[must_use]
     pub fn snapshot(&self) -> Vec<FlowchartEdgeTrace> {
         self.0
@@ -844,7 +819,6 @@ impl FlowchartEdgeTraceCollector {
             .clone()
     }
 
-    /// Drains all records collected so far.
     #[must_use]
     pub fn drain(&self) -> Vec<FlowchartEdgeTrace> {
         std::mem::take(
@@ -856,14 +830,12 @@ impl FlowchartEdgeTraceCollector {
     }
 }
 
-/// An opaque flowchart trace request created by [`SvgDebugOptions::with_flowchart_edge_trace`].
 #[derive(Debug, Clone)]
 pub struct FlowchartEdgeTraceRequest {
     edge_id: String,
     collector: FlowchartEdgeTraceCollector,
 }
 
-/// Diagnostic visibility controls kept separate from production render requests.
 #[derive(Debug, Clone)]
 pub struct SvgDebugOptions {
     pub include_edges: bool,
@@ -872,11 +844,6 @@ pub struct SvgDebugOptions {
     pub include_cluster_debug_markers: bool,
     pub include_edge_id_labels: bool,
     pub include_timing_diagnostics: bool,
-    /// Optional caller-owned trace collection request.
-    ///
-    /// Use [`SvgDebugOptions::with_flowchart_edge_trace`] to construct a non-empty request. The
-    /// field remains publicly updateable so existing `SvgDebugOptions { ..Default::default() }`
-    /// callers keep their normal Rust struct-update ergonomics.
     pub flowchart_edge_trace: Option<FlowchartEdgeTraceRequest>,
 }
 
@@ -895,10 +862,6 @@ impl Default for SvgDebugOptions {
 }
 
 impl SvgDebugOptions {
-    /// Captures diagnostics for one edge in caller-owned memory.
-    ///
-    /// This replaces the former implicit current-working-directory trace file. Hosts that want a
-    /// file must drain `collector` after rendering and perform their own checked I/O.
     #[must_use]
     pub fn with_flowchart_edge_trace(
         mut self,
@@ -936,7 +899,6 @@ pub(crate) struct SvgExecution<'a> {
     pub(crate) debug: &'a SvgDebugOptions,
 }
 
-/// Complete family SVG paired with evidence produced by the operation-owned root consumer.
 pub(crate) struct RootThemeAppliedSvg {
     svg: String,
     root_theme: crate::diagram_theme::RootThemeReport,
@@ -1021,11 +983,13 @@ impl<'a> SvgExecution<'a> {
     ) -> Result<Self> {
         let session = family.session();
         let timing = if debug.include_timing_diagnostics {
+            let map_err = session
+                .operation_context()
+                .require_timing()
+                .map_err(Error::from)?;
+
             timing::RenderTiming::enabled(
-                session
-                    .operation_context()
-                    .require_timing()
-                    .map_err(Error::from)?,
+                map_err,
             )
         } else {
             timing::RenderTiming::disabled()
@@ -1168,10 +1132,6 @@ impl<'a> SvgExecution<'a> {
         self.family.session().effective_theme_resource_policy()
     }
 
-    /// Replays a terminal observed while an SVG ID was being projected.
-    ///
-    /// Family emitters call this at bounded loop boundaries so an early SVG-byte rejection or
-    /// cancellation stops the tail of a high-fanout render instead of waiting for finalization.
     pub(crate) fn checkpoint_emit(&self) -> Result<()> {
         self.work_meter()
             .checkpoint(OperationPhase::Emit)

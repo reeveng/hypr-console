@@ -88,7 +88,7 @@ pub fn keyboard(
   }
 
   Ok(match (press.translated.key, page) {
-    (Keysym::Escape | Keysym::q, _) => Activate(Action::Close),
+    (Keysym::q, _) => Activate(Action::Close),
     (Keysym::o, _) => Activate(Action::Page(Page::Overview)),
     (Keysym::t, _) => Activate(Action::Page(Page::Timeline)),
     (Keysym::b, _) => Activate(Action::Page(Page::BrowserHistory)),
@@ -1120,7 +1120,7 @@ fn empty(
     Align::Left,
   );
 
-  Ok(match kind {
+  match kind {
     Kind::Websites => {
       let Ok(()) = scene.text(
         Area {
@@ -1140,7 +1140,9 @@ fn empty(
       );
     }
     Kind::Apps => {}
-  })
+  }
+
+  Ok(())
 }
 
 fn timeline(
@@ -1643,10 +1645,52 @@ fn lane_color(name: &str, colors: Theme) -> std::result::Result<Oklch, Never> {
   })
 }
 
+enum RangeMembership {
+  Within,
+  Outside,
+}
+
+impl ::core::convert::From<bool> for RangeMembership {
+  fn from(within: bool) -> Self {
+    match within {
+      true => Self::Within,
+      false => Self::Outside,
+    }
+  }
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use console_draw_surface::KeyPress;
+
+  #[test]
+  fn escape_keeps_the_dashboard_open() {
+    let Ok(translated) = KeyPress::unmodified(Keysym::Escape);
+    let press = PhysicalKeyPress {
+      code: 0,
+      depressed_modifiers: 0,
+      translated,
+    };
+    assert!(matches!(
+      keyboard(press, Page::Overview, Some(Action::Close)),
+      Ok(KeyAction::Ignore)
+    ));
+  }
 
   #[test]
   fn the_tab_shortcut_cycles_dashboard_pages() {
@@ -1773,33 +1817,5 @@ mod tests {
     );
 
     Ok(())
-  }
-}
-
-enum RangeMembership {
-  Within,
-  Outside,
-}
-
-impl ::core::convert::From<bool> for RangeMembership {
-  fn from(within: bool) -> Self {
-    match within {
-      true => Self::Within,
-      false => Self::Outside,
-    }
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

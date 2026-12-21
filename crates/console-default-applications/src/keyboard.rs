@@ -24,7 +24,7 @@ impl AutomaticAction {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn setting<SettingsStore: Store>(self) -> impl Effect<Automatic, Never, SettingsStore> {
     move |settings: &mut SettingsStore| {
       let Ok(key) = self.key();
@@ -37,7 +37,7 @@ impl AutomaticAction {
     }
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn choose<SettingsStore: Store>(
     self,
     automatic: Automatic,
@@ -54,12 +54,12 @@ impl AutomaticAction {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn automatic<SettingsStore: Store>() -> impl Effect<Automatic, Never, SettingsStore> {
   AutomaticAction::Open.setting()
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn choose<SettingsStore: Store>(
   automatic: Automatic,
 ) -> impl Effect<(), Never, SettingsStore> {

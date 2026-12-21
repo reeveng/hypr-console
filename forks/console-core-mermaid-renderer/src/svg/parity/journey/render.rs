@@ -32,49 +32,51 @@ fn split_html_br_lines(text: &str) -> Vec<String> {
             };
 
             cur.push(ch);
-            i += ch.len_utf8();
+
+            match (ch.len_utf8(), &mut i) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             continue;
         }
 
-        if i + 3 >= b.len() {
+        if i.wrapping_add(3) >= b.len() {
             cur.push('<');
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        if b[i + 1] == b'/' {
+        if b[i.wrapping_add(1)] == b'/' {
             cur.push('<');
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let b1 = b[i + 1];
-        let b2 = b[i + 2];
+        let b1 = b[i.wrapping_add(1)];
+        let b2 = b[i.wrapping_add(2)];
 
         if !matches!(b1, b'b' | b'B') || !matches!(b2, b'r' | b'R') {
             cur.push('<');
-            i += 1;
+            i = i.wrapping_add(1);
             continue;
         }
 
-        let mut j = i + 3;
+        let mut j = i.wrapping_add(3);
 
         while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\r' | b'\n') {
-            j += 1;
+            j = j.wrapping_add(1);
         }
 
         if match <[_]>::get(&*b, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'/', ::core::option::Option::None => false } {
-            j += 1;
+            j = j.wrapping_add(1);
         }
 
         if match <[_]>::get(&*b, j) { ::core::option::Option::Some(&checked_element) => checked_element == b'>', ::core::option::Option::None => false } {
             out.push(std::mem::take(&mut cur));
-            i = j + 1;
+            i = j.wrapping_add(1);
             continue;
         }
 
         cur.push('<');
-        i += 1;
+        i = i.wrapping_add(1);
     }
 
     out.push(cur);
@@ -685,7 +687,7 @@ pub(crate) fn render_journey_diagram_svg_model(
                 );
             }
 
-            section_index += 1;
+            section_index = section_index.wrapping_add(1);
         }
 
         last_section = task.section.as_str();

@@ -61,7 +61,7 @@ pub fn name() -> Result<String, Never> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit108_owned_host_operations",
+  all(not(test), dylint_lib = "explicit108_owned_host_operations"),
   expect(
     explicit108_owned_host_operations,
     reason = "the standalone panel fallback uses the invocation basename as its public namespace, including when started through an alias"

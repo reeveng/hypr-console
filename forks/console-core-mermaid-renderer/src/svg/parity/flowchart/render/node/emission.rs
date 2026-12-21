@@ -3,7 +3,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::svg::parity::flowchart) enum FlowchartNodeFacetReach {
     None,
-    /// The concrete writer has proved that this typed facet has no shape channel.
     NotApplicable,
     Unverified,
     Verified,
@@ -349,7 +348,6 @@ impl FlowchartNodeLabelEmissionReceipt {
 }
 
 impl FlowchartNodeShapeEmissionReceipt {
-    /// A terminal-local typed declaration does not prove the independent source transports.
     #[must_use]
     pub(in crate::svg::parity::flowchart::render::node) fn with_typed_paint_reach(
         mut self,

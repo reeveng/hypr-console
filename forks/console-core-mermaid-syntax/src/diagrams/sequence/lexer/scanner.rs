@@ -55,13 +55,13 @@ impl<'input> SequenceScanner<'input> {
 
     #[must_use]
     fn peek2(&self) -> Option<[u8; 2]> {
-        if self.pos + 1 >= self.input.len() {
+        if self.pos.wrapping_add(1) >= self.input.len() {
             return None;
         }
 
         Some([
             self.input.as_bytes()[self.pos],
-            self.input.as_bytes()[self.pos + 1],
+            self.input.as_bytes()[self.pos.wrapping_add(1)],
         ])
     }
 
@@ -76,15 +76,15 @@ impl<'input> SequenceScanner<'input> {
 
 
         if b.is_ascii() {
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         } else {
 
 
             if (b & 0b1100_0000) == 0b1000_0000 {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 while match <[_]>::get(&*bytes, self.pos) { ::core::option::Option::Some(&checked_element) => (checked_element & 0b1100_0000) == 0b1000_0000, ::core::option::Option::None => false } {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
             } else {
                 let len = if (b & 0b1110_0000) == 0b1100_0000 {
@@ -96,10 +96,10 @@ impl<'input> SequenceScanner<'input> {
                 } else {
                     1
                 };
-                self.pos = (self.pos + len).min(bytes.len());
+                self.pos = self.pos.wrapping_add(len).min(bytes.len());
 
                 while match <[_]>::get(&*bytes, self.pos) { ::core::option::Option::Some(&checked_element) => (checked_element & 0b1100_0000) == 0b1000_0000, ::core::option::Option::None => false } {
-                    self.pos += 1;
+                    match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
             }
         }
@@ -113,7 +113,7 @@ impl<'input> SequenceScanner<'input> {
                 break;
             }
 
-            self.pos += ch.len_utf8();
+            match (ch.len_utf8(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -147,7 +147,7 @@ impl<'input> SequenceScanner<'input> {
             return false;
         }
 
-        let after = self.pos + kw.len();
+        let after = self.pos.wrapping_add(kw.len());
 
         if after >= self.input.len() {
             return true;
@@ -163,7 +163,8 @@ impl<'input> SequenceScanner<'input> {
 
         match checked_value {
             b'\n' | b';' => {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 self.mode = Mode::Default;
                 self.actor_boundary = None;
                 self.after_signal_type = false;
@@ -193,7 +194,7 @@ impl<'input> SequenceScanner<'input> {
                     first != '}'
                         && first != '\n'
                         && first.len_utf16() == 1
-                        && self.input[self.pos + first.len_utf8()..].starts_with("%%")
+                        && self.input[self.pos.wrapping_add(first.len_utf8())..].starts_with("%%")
                 })
             };
 
@@ -203,13 +204,13 @@ impl<'input> SequenceScanner<'input> {
 
 
 
-        self.pos += if b == b'#' {
+        match (if b == b'#' {
             1
         } else if matches!(self.peek2(), Some([b'%', b'%'])) {
             2
         } else {
-            self.input[self.pos..].chars().next().unwrap().len_utf8() + 2
-        };
+            self.input[self.pos..].chars().next().unwrap().len_utf8().wrapping_add(2)
+        }, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         while let Some(b2) = self.peek() {
             match b2 {
@@ -219,7 +220,7 @@ impl<'input> SequenceScanner<'input> {
                 _ => {},
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         true
@@ -241,9 +242,9 @@ impl<'input> SequenceScanner<'input> {
             return None;
         };
 
-        let end = self.pos + rel_end;
+        let end = self.pos.wrapping_add(rel_end);
         let s = self.input[self.pos..end].to_string();
-        self.pos = end + 1;
+        self.pos = end.wrapping_add(1);
         self.mode = Mode::Default;
 
 
@@ -262,15 +263,15 @@ impl<'input> SequenceScanner<'input> {
         let mut cursor = self.pos;
 
         while matches!(bytes.get(cursor), Some(b' ' | b'\t')) {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         match bytes.get(cursor).copied() {
             None => true,
             Some(b'\n' | b';') => false,
-            Some(b'\r') if bytes.get(cursor + 1).is_none_or(|next| *next == b'\n') => false,
+            Some(b'\r') if bytes.get(cursor.wrapping_add(1)).is_none_or(|next| *next == b'\n') => false,
             Some(b'#') => self.comment_reaches_eof(cursor),
-            Some(b'%') if bytes.get(cursor + 1) == Some(&b'%') => self.comment_reaches_eof(cursor),
+            Some(b'%') if bytes.get(cursor.wrapping_add(1)) == Some(&b'%') => self.comment_reaches_eof(cursor),
             Some(_) => true,
         }
     }
@@ -286,7 +287,8 @@ impl<'input> SequenceScanner<'input> {
         let start = self.pos;
 
         if self.starts_with_ci_word("title:") {
-            self.pos += "title:".len();
+            match ("title:".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.skip_ws();
             let s = self.read_to_line_end();
             return Some((
@@ -297,7 +299,7 @@ impl<'input> SequenceScanner<'input> {
         }
 
         if self.starts_with_ci_word("title") {
-            let after = self.pos + "title".len();
+            let after = self.pos.wrapping_add("title".len());
 
             if after < self.input.len() && self.char_at_is_inline_whitespace(after) {
                 self.pos = after;
@@ -308,7 +310,7 @@ impl<'input> SequenceScanner<'input> {
         }
 
         if self.starts_with_ci_word("accTitle") {
-            let after = self.pos + "accTitle".len();
+            let after = self.pos.wrapping_add("accTitle".len());
             let rest = &self.input[after..];
             let colon_pos = rest.find(':')?;
 
@@ -316,8 +318,8 @@ impl<'input> SequenceScanner<'input> {
                 return None;
             }
 
-            let colon = after + colon_pos;
-            self.pos = colon + 1;
+            let colon = after.wrapping_add(colon_pos);
+            self.pos = colon.wrapping_add(1);
             self.skip_ws();
             let s = self.read_to_line_end();
             return Some((
@@ -328,14 +330,14 @@ impl<'input> SequenceScanner<'input> {
         }
 
         if self.starts_with_ci_word("accDescr") {
-            let after = self.pos + "accDescr".len();
+            let after = self.pos.wrapping_add("accDescr".len());
             let rest = &self.input[after..];
             let non_ws = rest.find(|c: char| !is_ecmascript_whitespace(c))?;
 
             match rest[non_ws..].chars().next() {
                 Some(':') => {
-                    let colon = after + non_ws;
-                    self.pos = colon + 1;
+                    let colon = after.wrapping_add(non_ws);
+                    self.pos = colon.wrapping_add(1);
                     self.skip_ws();
                     let s = self.read_to_line_end();
                     return Some((
@@ -345,8 +347,8 @@ impl<'input> SequenceScanner<'input> {
                     ));
                 }
                 Some('{') => {
-                    let opening = after + non_ws;
-                    self.pos = opening + 1;
+                    let opening = after.wrapping_add(non_ws);
+                    self.pos = opening.wrapping_add(1);
                     self.mode = Mode::AccDescrMultiline;
                     return self.lex_multiline_acc_descr();
                 }
@@ -372,7 +374,7 @@ impl<'input> SequenceScanner<'input> {
                 _ => {},
             }
 
-            self.pos += 1;
+            match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
 
         self.input[start..self.pos].to_string()
@@ -382,172 +384,201 @@ impl<'input> SequenceScanner<'input> {
         let start = self.pos;
 
         if self.starts_with_ci_word("sequenceDiagram") {
-            self.pos += "sequenceDiagram".len();
+            match ("sequenceDiagram".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::SequenceDiagram, self.pos));
         }
 
         if self.starts_with_ci_word("participant") {
-            self.pos += "participant".len();
+            match ("participant".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Participant, self.pos));
         }
 
         if self.starts_with_ci_word("actor") {
-            self.pos += "actor".len();
+            match ("actor".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::ActorKw, self.pos));
         }
 
         if self.starts_with_ci_word("box") {
-            self.pos += "box".len();
+            match ("box".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Box, self.pos));
         }
 
         if self.starts_with_ci_word("end") {
-            self.pos += "end".len();
+            match ("end".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::End, self.pos));
         }
 
         if self.starts_with_ci_word("loop") {
-            self.pos += "loop".len();
+            match ("loop".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Loop, self.pos));
         }
 
         if self.starts_with_ci_word("rect") {
-            self.pos += "rect".len();
+            match ("rect".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Rect, self.pos));
         }
 
         if self.starts_with_ci_word("opt") {
-            self.pos += "opt".len();
+            match ("opt".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Opt, self.pos));
         }
 
         if self.starts_with_ci_word("alt") {
-            self.pos += "alt".len();
+            match ("alt".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Alt, self.pos));
         }
 
         if self.starts_with_ci_word("else") {
-            self.pos += "else".len();
+            match ("else".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Else, self.pos));
         }
 
         if self.starts_with_ci_word("par_over") {
-            self.pos += "par_over".len();
+            match ("par_over".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::ParOver, self.pos));
         }
 
         if self.starts_with_ci_word("par") {
-            self.pos += "par".len();
+            match ("par".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Par, self.pos));
         }
 
         if self.starts_with_ci_word("and") {
-            self.pos += "and".len();
+            match ("and".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::And, self.pos));
         }
 
         if self.starts_with_ci_word("critical") {
-            self.pos += "critical".len();
+            match ("critical".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Critical, self.pos));
         }
 
         if self.starts_with_ci_word("option") {
-            self.pos += "option".len();
+            match ("option".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Option, self.pos));
         }
 
         if self.starts_with_ci_word("break") {
-            self.pos += "break".len();
+            match ("break".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::Break, self.pos));
         }
 
         if self.starts_with_ci_word("create") {
-            self.pos += "create".len();
+            match ("create".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Create, self.pos));
         }
 
         if self.starts_with_ci_word("destroy") {
-            self.pos += "destroy".len();
+            match ("destroy".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Destroy, self.pos));
         }
 
         if self.declaration_alias_pending && self.starts_with_ci_word("as") {
-            self.pos += "as".len();
+            match ("as".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             self.mode = Mode::Line;
             return Some((start, Tok::As, self.pos));
         }
 
         if self.starts_with_ci_word("note") {
-            self.pos += "note".len();
+            match ("note".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Note, self.pos));
         }
 
         if self.starts_menu_statement("links") {
-            self.pos += "links".len();
+            match ("links".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Links, self.pos));
         }
 
         if self.starts_menu_statement("link") {
-            self.pos += "link".len();
+            match ("link".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Link, self.pos));
         }
 
         if self.starts_menu_statement("properties") {
-            self.pos += "properties".len();
+            match ("properties".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Properties, self.pos));
         }
 
         if self.starts_menu_statement("details") {
-            self.pos += "details".len();
+            match ("details".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Details, self.pos));
         }
 
         if self.starts_with_ci("left of") {
-            let after = self.pos + "left of".len();
+            let after = self.pos.wrapping_add("left of".len());
             self.pos = after;
             return Some((start, Tok::LeftOf, self.pos));
         }
 
         if self.starts_with_ci("right of") {
-            let after = self.pos + "right of".len();
+            let after = self.pos.wrapping_add("right of".len());
             self.pos = after;
             return Some((start, Tok::RightOf, self.pos));
         }
 
         if self.starts_with_ci_word("over") {
-            self.pos += "over".len();
+            match ("over".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Over, self.pos));
         }
 
         if self.starts_with_ci_word("autonumber") {
-            self.pos += "autonumber".len();
+            match ("autonumber".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Autonumber, self.pos));
         }
 
         if self.starts_with_ci_word("off") {
-            self.pos += "off".len();
+            match ("off".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Off, self.pos));
         }
 
         if self.starts_with_ci_word("activate") {
-            self.pos += "activate".len();
+            match ("activate".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Activate, self.pos));
         }
 
         if self.starts_with_ci_word("deactivate") {
-            self.pos += "deactivate".len();
+            match ("deactivate".len(), &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Deactivate, self.pos));
         }
 
@@ -560,11 +591,13 @@ impl<'input> SequenceScanner<'input> {
 
         match checked_value {
             b',' => {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some((start, Tok::Comma, self.pos))
             }
             b'+' => {
-                self.pos += 1;
+                match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 Some((start, Tok::Plus, self.pos))
             }
             _ => None,
@@ -575,7 +608,8 @@ impl<'input> SequenceScanner<'input> {
         let start = self.pos;
 
         if self.input[self.pos..].starts_with("()") {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some((start, Tok::Central, self.pos));
         }
 
@@ -586,7 +620,8 @@ impl<'input> SequenceScanner<'input> {
         let start = self.pos;
         let (len, ty) = signal_type_at(self.input, self.pos)?;
 
-        self.pos += len;
+        match (len, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some((start, Tok::SignalType(ty), self.pos))
     }
 
@@ -601,7 +636,8 @@ impl<'input> SequenceScanner<'input> {
             },
         }
 
-        self.pos += 1;
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         Some((start, Tok::Minus, self.pos))
     }
 
@@ -612,7 +648,7 @@ impl<'input> SequenceScanner<'input> {
 
         while let Some(b) = self.input.as_bytes().get(end) {
             if b.is_ascii_digit() {
-                end += 1;
+                end = end.wrapping_add(1);
                 saw_digit = true;
                 continue;
             }
@@ -621,19 +657,19 @@ impl<'input> SequenceScanner<'input> {
         }
 
         if self.input.as_bytes().get(end) == Some(&b'.') {
-            let decimal_start = end + 1;
+            let decimal_start = end.wrapping_add(1);
             let mut decimal_end = decimal_start;
 
             while let Some(b) = self.input.as_bytes().get(decimal_end) {
                 if b.is_ascii_digit() {
-                    decimal_end += 1;
+                    decimal_end = decimal_end.wrapping_add(1);
                     continue;
                 }
 
                 break;
             }
 
-            let decimal_places = decimal_end - decimal_start;
+            let decimal_places = decimal_end.wrapping_sub(decimal_start);
 
             if decimal_places == 0 || decimal_places > 2 {
                 return None;
@@ -677,7 +713,8 @@ impl<'input> SequenceScanner<'input> {
         }
 
         if !self.declaration_config_allowed {
-            self.pos += 2;
+            match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             return Some(Err(LexError {
                 message: "Config objects require a whitespace-free actor id".to_string(),
                 span: SourceSpan::new(start, self.pos),
@@ -685,7 +722,8 @@ impl<'input> SequenceScanner<'input> {
         }
 
         self.declaration_config_allowed = false;
-        self.pos += 2;
+
+        match (2, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
         let Some(rel_end) = self.input[self.pos..].find('}') else {
             self.pos = self.input.len();
@@ -695,9 +733,9 @@ impl<'input> SequenceScanner<'input> {
             }));
         };
 
-        let end = self.pos + rel_end;
+        let end = self.pos.wrapping_add(rel_end);
         let s = trim_ecmascript(&self.input[self.pos..end]).to_string();
-        self.pos = end + 1;
+        self.pos = end.wrapping_add(1);
         self.declaration_alias_pending = config_followed_by_alias(self.input, self.pos);
         Some(Ok((start, Tok::Config(s), self.pos)))
     }
@@ -713,7 +751,8 @@ impl<'input> SequenceScanner<'input> {
             },
         }
 
-        self.pos += 1;
+        match (1, &mut self.pos) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let s = self.read_to_line_end();
         Some((start, Tok::Text(trim_ecmascript(&s).to_string()), self.pos))
     }
@@ -785,7 +824,7 @@ impl<'input> SequenceScanner<'input> {
         {
             let central_start = tok.2.checked_sub(2)?;
             self.pending.push_back((central_start, Tok::Central, tok.2));
-            let actor_end = trim_end_ecmascript(&self.input[tok.0..central_start]).len() + tok.0;
+            let actor_end = trim_end_ecmascript(&self.input[tok.0..central_start]).len().wrapping_add(tok.0);
             return Some((
                 tok.0,
                 Tok::Actor(trim_end_ecmascript(stripped).to_string()),
@@ -805,7 +844,7 @@ impl<'input> SequenceScanner<'input> {
     fn initial_keyword_precedes_actor(&self) -> bool {
         if self.declaration_alias_pending
             && self.starts_with_ci_at(self.pos, "as")
-            && self.char_at_is_ecmascript_whitespace(self.pos + "as".len())
+            && self.char_at_is_ecmascript_whitespace(self.pos.wrapping_add("as".len()))
         {
             return true;
         }
@@ -852,11 +891,11 @@ impl<'input> SequenceScanner<'input> {
             return false;
         }
 
-        let mut cursor = self.pos + keyword.len();
+        let mut cursor = self.pos.wrapping_add(keyword.len());
         let start = cursor;
 
         while matches!(self.input.as_bytes().get(cursor), Some(b' ' | b'\t')) {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         cursor > start

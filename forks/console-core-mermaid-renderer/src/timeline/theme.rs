@@ -107,7 +107,6 @@ impl TimelineEventDecision {
     }
 }
 
-/// Timeline event paint/geometry and evidence resolved in the exact terminal draw order.
 #[derive(Debug)]
 pub(crate) struct TimelineEventTheme {
     title: Option<Box<str>>,
@@ -301,7 +300,7 @@ impl TimelineEventTheme {
                             .map(|color| TimelinePalettePaint::source_owned(color.to_owned()))
                     } else {
                         theme_2
-                            .series_color(ThemeTarget::TimelineEvent, slot + 1)
+                            .series_color(ThemeTarget::TimelineEvent, slot.wrapping_add(1))
                             .map(|color| {
                                 TimelinePalettePaint::typed(
                                     color.as_css(),
@@ -382,7 +381,7 @@ impl TimelineEventTheme {
             collect_winners(style, event_count, &mut winner_counts);
 
             for (event, node) in events.iter_mut().zip(event_nodes.clone()) {
-                apply_event_style(
+                let ::core::result::Result::Ok(()) = apply_event_style(
                     theme_2,
                     style,
                     event,
@@ -396,11 +395,11 @@ impl TimelineEventTheme {
                 let style = theme_2.style_with_work_meter(
                     ThemeTarget::TimelineEvent,
                     ThemeVariant::Default,
-                    Some(event_index + 1),
+                    Some(event_index.wrapping_add(1)),
                     work_meter,
                 )?;
                 collect_winners(&style, 1, &mut winner_counts);
-                apply_event_style(
+                let ::core::result::Result::Ok(()) = apply_event_style(
                     theme_2,
                     &style,
                     event,
@@ -927,7 +926,8 @@ fn collect_winners(
 ) {
     for (property, origin) in style.winner_rule_properties() {
         let key = (origin.rule_index(), property);
-        *winner_counts.entry(key).or_default() += occurrence_count;
+
+        match (occurrence_count, &mut *winner_counts.entry(key).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 }
 
@@ -938,7 +938,7 @@ fn apply_event_style(
     node: &crate::model::TimelineNodeLayout,
     source_owns_event_fill: bool,
     source_owned_fill_rule_occurrences: &mut BTreeMap<usize, usize>,
-) {
+) -> ::core::result::Result<(), ::core::convert::Infallible> {
     match resolve_direct_static_fill(
             theme,
             style,
@@ -949,9 +949,9 @@ fn apply_event_style(
             let (css, rule_index, capability) = fill.into_parts();
 
             if source_owns_event_fill {
-                *source_owned_fill_rule_occurrences
+                match (1, &mut *source_owned_fill_rule_occurrences
                     .entry(rule_index)
-                    .or_default() += 1;
+                    .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
             } else {
                 event.fill = Some(TimelineEventPaint {
                     css,
@@ -980,7 +980,7 @@ fn apply_event_style(
         }
     }
 
-    if let Some(origin) = style.opacity_resolution().winner()
+    ::core::result::Result::Ok(if let Some(origin) = style.opacity_resolution().winner()
         && theme.rule_facet_disposition(origin.rule_index(), FamilyThemeRuleFacet::Opacity)
             == Some(FamilyThemeDisposition::TypedAdapter)
     {
@@ -989,7 +989,7 @@ fn apply_event_style(
             Specified::Unspecified | Specified::Clear => None,
         };
         event.opacity_rule_index = Some(origin.rule_index());
-    }
+    })
 }
 
 #[derive(Debug, Default)]

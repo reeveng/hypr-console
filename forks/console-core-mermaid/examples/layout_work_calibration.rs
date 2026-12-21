@@ -395,10 +395,6 @@ struct FixtureInput {
     path: PathBuf,
 }
 
-/// Typed SVG facade configured with one render policy for calibration probes.
-///
-/// The renderer owns source parsing and the operation control. The SVG request only carries
-/// target-local environment/options; it never creates a replacement operation.
 #[derive(Clone)]
 struct CalibrationRenderer {
     renderer: Renderer,
@@ -1198,7 +1194,6 @@ fn ceiling_rounding_quantum(profile: RenderResourceProfile) -> Result<usize, Box
 }
 
 fn minimum_layout_work_ceiling(work: usize, quantum: usize) -> Result<usize, Box<dyn Error>> {
-    // Integer ceiling division preserves the registered 10% margin without float rounding.
     let relative_headroom = work.div_ceil(10);
     let required = work
         .checked_add(MINIMUM_HEADROOM_UNITS.max(relative_headroom))

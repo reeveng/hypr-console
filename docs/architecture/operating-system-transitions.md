@@ -70,6 +70,7 @@ flowchart LR
         console_kernel["console-kernel"]
         console_kernel_handles["console-kernel-handles"]
         console_kernel_paravirtual_devices["console-kernel-paravirtual-devices"]
+        console_kernel_site_isolation["console-kernel-site-isolation"]
         console_program_contract["console-program-contract"]
         console_program_lifetime["console-program-lifetime"]
         console_program_runtime["console-program-runtime"]
@@ -114,6 +115,7 @@ flowchart LR
         console_operating_system_processes["console-operating-system-processes"]
         console_operating_system_processor_budget_linux["console-operating-system-processor-budget-linux"]
         console_operating_system_processor_budget_standard_library["console-operating-system-processor-budget-standard-library"]
+        console_operating_system_sleep["console-operating-system-sleep"]
         console_operating_system_unified_extensible_firmware_interface["UEFI platform crate"]
         console_operating_system_unix["console-operating-system-unix"]
         console_operating_system_wall_clock_linux["console-operating-system-wall-clock-linux"]
@@ -122,7 +124,10 @@ flowchart LR
     end
     console_kernel --> console_core_state_machine
     console_kernel --> console_kernel_handles
+    console_kernel --> console_kernel_paravirtual_devices
+    console_kernel --> console_kernel_site_isolation
     console_kernel_paravirtual_devices --> console_core_state_machine
+    console_kernel_site_isolation --> console_kernel_handles
     console_program_contract --> console_core_state_machine
     console_program_lifetime --> console_core_state_machine
     console_program_runtime --> console_core_state_machine
@@ -212,11 +217,11 @@ flowchart LR
     console_operating_system_processor_budget_linux --> console_operating_system_processor_budget
     console_operating_system_processor_budget_linux --> console_operating_system_unix
     console_operating_system_processor_budget_standard_library --> console_operating_system_processor_budget
+    console_operating_system_sleep --> console_core_state_machine
     console_operating_system_unified_extensible_firmware_interface --> console_application_calculator_configuration
     console_operating_system_unified_extensible_firmware_interface --> console_core_state_machine
     console_operating_system_unified_extensible_firmware_interface --> console_kernel
-    console_operating_system_unified_extensible_firmware_interface --> console_kernel_handles
-    console_operating_system_unified_extensible_firmware_interface --> console_kernel_paravirtual_devices
+    console_operating_system_unified_extensible_firmware_interface --> console_operating_system_sleep
     console_operating_system_unified_extensible_firmware_interface --> console_program_runtime
     console_operating_system_unix --> console_program_contract
     console_operating_system_wall_clock_linux --> console_operating_system_wall_clock

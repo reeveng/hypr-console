@@ -4,75 +4,153 @@ use crate::hb::ot_layout_gsubgpos::{Apply, WouldApply, WouldApplyContext};
 use console_core_font_reading::tables::gsub::MultipleSubstFormat1;
 
 impl WouldApply for MultipleSubstFormat1<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    ctx.glyphs.len() == 1
-      && match self.coverage() {
-        Ok(cov) => cov.get(ctx.glyphs[0]).is_some(),
-        Err(_) => false,
-      }
+  fn would_apply(&self, ctx: &WouldApplyContext) -> crate::explicit_answers::GlyphMatch {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    crate::explicit_answers::GlyphMatch::from(
+      fixed_index == 1
+        && match self.coverage() {
+          Ok(cov) => cov
+            .get(*match ctx.glyphs.first() {
+              Some(element) => element,
+              None => return crate::explicit_answers::GlyphMatch::Mismatched,
+            })
+            .is_some(),
+          Err(_invalid_coverage) => false,
+        },
+    )
   }
 }
 
 impl Apply for MultipleSubstFormat1<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
-    let gid = ctx.buffer.cur(0).as_glyph();
-    let index = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped_index(self.coverage().ok()?.get(gid)?);
-      migrated_value
-    });
-    let Ok(sequences) = self.sequences();
-    let Ok(substs) = sequences
-      .get(
-        ({
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-          value
-        }),
-      )
-      .ok()?
-      .substitute_glyph_ids();
-    match substs.len() {
-      0 => ctx.buffer.delete_glyph(),
-
-      1 => ctx.replace_glyph(
-        ({
-          let Ok(value) = substs.first()?.get();
-          value
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> core::result::Result<Option<()>, console_core_never::Never> {
+    let Ok(gid) = (match ctx.buffer.cur(0) {
+      Ok(glyph) => glyph,
+      Err(limit) => {
+        let Ok(()) = ctx.buffer.record_limit(limit);
+        return Ok(None);
+      }
+    })
+    .as_glyph();
+    let index = {
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
+        match (match match self.coverage() {
+          ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+        } {
+          Some(explicit_value) => explicit_value,
+          None => return Ok(None),
         })
-        .into(),
-      ),
+        .get(gid)
+        {
+          Some(explicit_value) => explicit_value,
+          None => return Ok(None),
+        },
+      );
+      migrated_value
+    };
+    let Ok(sequences) = self.sequences();
+    let Ok(substs) = (match match sequences.get(index) {
+      Ok(value) => Some(value),
+      Err(_unreadable_sequence) => None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .substitute_glyph_ids();
+
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(substs.len());
+
+    match fixed_index {
+      0 => {
+        let Ok(explicit_value) = ctx.buffer.delete_glyph();
+        explicit_value
+      }
+
+      1 => {
+        let Ok(explicit_value) = ctx.replace_glyph(
+          <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+            ::console_core_font_reading::types::GlyphId16,
+          >>::from({
+            let checked_value = match substs.first() {
+              Some(explicit_value) => explicit_value,
+              None => return Ok(None),
+            };
+            let Ok(value) = checked_value.get();
+            value
+          }),
+        );
+        explicit_value
+      }
 
       _ => {
-        let class = match ctx.buffer.cur(0).is_ligature() {
-          true => GlyphPropsFlags::BASE_GLYPH,
-          false => GlyphPropsFlags::empty(),
+        let Ok(is_ligature) = (match ctx.buffer.cur(0) {
+          Ok(glyph) => glyph,
+          Err(limit) => {
+            let Ok(()) = ctx.buffer.record_limit(limit);
+            return Ok(None);
+          }
+        })
+        .is_ligature();
+        let class = match is_ligature {
+          crate::explicit_answers::LigatureClass::Ligature => GlyphPropsFlags::BASE_GLYPH,
+          crate::explicit_answers::LigatureClass::Other => GlyphPropsFlags::empty(),
         };
-        let lig_id = ctx.buffer.cur(0).lig_id();
+        let Ok(lig_id) = (match ctx.buffer.cur(0) {
+          Ok(glyph) => glyph,
+          Err(limit) => {
+            let Ok(()) = ctx.buffer.record_limit(limit);
+            return Ok(None);
+          }
+        })
+        .lig_id();
 
         for (i, subst) in substs.iter().enumerate() {
-          let subst = ({
-            let Ok(value) = subst.get();
-            value
-          })
-          .into();
+          let Ok(subst_value) = subst.get();
+          let subst_2 = <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+            ::console_core_font_reading::types::GlyphId16,
+          >>::from(subst_value);
 
-          match lig_id == 0 {
-            true => {
-              ctx.buffer.cur_mut(0).set_lig_props_for_component(
-                ({
-                  let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(i);
-                  migrated_value
-                }),
-              );
+          let marked = match lig_id {
+            0 => {
+              let Ok(component) = console_core_number_conversion::wrapped::<_, u8>(i);
+              let Ok(result) = mark_component(ctx, component);
+              result
             }
-            false => {}
+            _ => crate::explicit_answers::Application::Applied,
+          };
+
+          match marked {
+            crate::explicit_answers::Application::Applied => {}
+            crate::explicit_answers::Application::Skipped => return Ok(None),
           }
-          ctx.output_glyph_for_component(subst, class);
+
+          let Ok(()) = ctx.output_glyph_for_component(subst_2, class);
         }
 
-        ctx.buffer.skip_glyph();
+        let Ok(()) = ctx.buffer.skip_glyph();
       }
     }
-    Some(())
+
+    Ok(Some(()))
   }
+}
+
+fn mark_component(
+  ctx: &mut hb_ot_apply_context_t,
+  component: u8,
+) -> Result<crate::explicit_answers::Application, console_core_never::Never> {
+  let current = match ctx.buffer.cur_mut(0) {
+    Ok(glyph) => glyph,
+    Err(limit) => {
+      let Ok(()) = ctx.buffer.record_limit(limit);
+      return Ok(crate::explicit_answers::Application::Skipped);
+    }
+  };
+  let Ok(()) = current.set_lig_props_for_component(component);
+  Ok(crate::explicit_answers::Application::Applied)
 }

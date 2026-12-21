@@ -16,6 +16,23 @@ use console_panel_user_interface::card::{App, open_app};
 fn main() -> ExitCode {
   let asked: Vec<String> = std::env::args().skip(1).collect();
 
+  use console_operating_system_linux::program_runtime::background_job::queue;
+
+  match (asked.first().map(String::as_str), asked.as_slice()) {
+    (Some(queue::WORKER), [_, key]) => {
+      return match queue::worker(key)
+        .and_then(|entry| console_application_files::transfer::perform(&entry))
+      {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(fault) => {
+          console_core_logging::warn!("file transfer: {fault}");
+          ExitCode::FAILURE
+        }
+      };
+    }
+    _ => {}
+  }
+
   let Ok(code) = open_app(
     &asked,
     App {

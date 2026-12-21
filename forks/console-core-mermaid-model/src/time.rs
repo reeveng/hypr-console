@@ -11,7 +11,6 @@ pub use civil::{
     days_in_month, is_leap_year,
 };
 
-/// Stable evidence for the local-time rules used by an engine or render operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalTimeZoneProvenance {
     source: LocalTimeZoneSource,
@@ -30,7 +29,6 @@ impl LocalTimeZoneProvenance {
         &self.identifier
     }
 
-    /// SHA-256 of the complete offset-transition behavior supported by the resolver.
     #[must_use]
     pub fn rules_sha256(&self) -> Option<&str> {
         self.rules_sha256.as_deref()
@@ -43,15 +41,6 @@ pub enum LocalTimeZoneSource {
     System,
 }
 
-/// An immutable local-time resolver.
-///
-/// Materialized system resolvers own the complete time-zone rule set rather than the offset sampled
-/// at "now": another target date may be on the other side of a daylight-saving transition. The
-/// captured rules and their lazily computed provenance are shared by every clone of a resolver.
-///
-/// Wide civil dates remain project-owned. Jiff is used only as the system time-zone rule engine;
-/// dates outside Jiff's civil range are projected onto a Gregorian-equivalent year before rules
-/// are queried and are then mapped back without narrowing the represented instant.
 #[derive(Debug, Clone)]
 pub struct LocalTimeZone {
     data: Arc<LocalTimeZoneData>,
@@ -92,7 +81,6 @@ impl LocalTimeZone {
         Self::fixed(0).expect("UTC is a valid fixed offset")
     }
 
-    /// Captures the system time-zone rules or reports that the adapter is unavailable.
     pub fn try_system() -> Result<Self, crate::runtime::RuntimePolicyError> {
         #[cfg(feature = "system-timezone")]
         {
@@ -164,10 +152,6 @@ impl LocalTimeZone {
         }
     }
 
-    /// Resolves a local civil date-time using this resolver's compatible DST policy.
-    ///
-    /// Gaps move forward by the gap duration and folds select the earlier instant, matching
-    /// Mermaid's JavaScript date behavior and Jiff's compatible disambiguation.
     #[must_use]
     pub fn resolve_local(&self, local: CivilDateTime) -> Option<OffsetDateTime> {
         match &self.data.inner {
@@ -177,7 +161,6 @@ impl LocalTimeZone {
         }
     }
 
-    /// Applies this resolver's offset rules to an absolute millisecond instant.
     #[must_use]
     pub fn at_instant(&self, unix_millis: i64) -> Option<OffsetDateTime> {
         let instant = OffsetDateTime::from_unix_millis(unix_millis, UtcOffset::UTC);
@@ -239,12 +222,12 @@ fn jiff_year_candidates(year: i32) -> [Option<i32>; 2] {
     }
 
     let projected = if year > JIFF_MAX_YEAR {
-        // TZif's POSIX tail repeats on the proleptic Gregorian 400-year cycle. Keep the
-        // projected year in the final supported cycle so the query uses that tail.
+
+
         JIFF_MAX_YEAR - GREGORIAN_CYCLE_YEARS + 1 + year.rem_euclid(GREGORIAN_CYCLE_YEARS)
     } else {
-        // Before the first TZif transition the initial offset is constant. Keep the projected
-        // year in the first supported cycle so that historical rule remains stable.
+
+
         let distance = i64::from(year) - i64::from(JIFF_MIN_YEAR);
         JIFF_MIN_YEAR + distance.rem_euclid(i64::from(GREGORIAN_CYCLE_YEARS)) as i32
     };

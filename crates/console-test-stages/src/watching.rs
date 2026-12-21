@@ -429,7 +429,7 @@ impl LocalDrawing {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn while_drawing<Context, Value>(
   watching: &Mutex<Watching>,
   context: &mut Context,

@@ -150,7 +150,6 @@ pub struct WardleySize {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-/// Authored map meaning; node and annotation positions retain visibility/evolution percentages.
 pub struct WardleyDiagramModel {
     #[serde(default, rename = "accTitle", skip_serializing_if = "Option::is_none")]
     pub acc_title: Option<String>,

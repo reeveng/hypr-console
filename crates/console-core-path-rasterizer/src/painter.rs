@@ -535,7 +535,7 @@ impl PixmapMut<'_> {
           crate::nearest_pixmap::draw(self, pixmap, rect, [patt_transform, transform]);
 
         match drawn {
-          crate::nearest_pixmap::Drawing::Drawn => return Ok(()),
+          crate::nearest_pixmap::Drawing::Visible => return Ok(()),
           crate::nearest_pixmap::Drawing::Unsupported => {}
         }
       }

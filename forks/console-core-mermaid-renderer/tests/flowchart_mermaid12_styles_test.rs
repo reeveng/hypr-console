@@ -45,8 +45,6 @@ fn flowchart_stylesheet_matches_mermaid12_neo_reference() {
             .expect("stylesheet")
             .to_owned()
     };
-    // Internal filter IDs are document-scoped; retain the upstream stylesheet contract
-    // after verifying that the local reference points to the emitted definition.
     let document = roxmltree::Document::parse(&local).unwrap();
     let filter_id = document
         .descendants()

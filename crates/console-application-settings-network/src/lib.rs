@@ -1,7 +1,10 @@
 pub mod bluetooth;
+mod contract;
+mod linux;
 pub mod network_code;
 mod page;
 pub mod rows;
 pub mod wifi;
 
-pub use page::{bluetooth_page, wifi_page};
+pub use contract::*;
+pub use page::{bluetooth_page, bluetooth_page_with, wifi_page, wifi_page_with};

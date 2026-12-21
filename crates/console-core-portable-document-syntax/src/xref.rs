@@ -23,8 +23,20 @@ use crate::pdf::PdfVersion;
 use crate::reader::Reader;
 use crate::reader::{IndirectReferenceError, Readable, ReaderContext, ReaderExt};
 use crate::sync::RwLockExt;
+use crate::trivia::is_white_space_character;
+use crate::util::findr_needle;
+use crate::{
+  ContainsKeyAnswer, End, HasOptionalContentGroupsAnswer, IsRepairedAnswer, ObjectReadMode,
+  PdfData, object,
+};
+use alloc::collections::{BTreeMap, btree_map::Entry};
 #[cfg(not(feature = "std"))]
 use alloc::rc::Rc;
+use alloc::vec;
+use alloc::vec::Vec;
+use console_core_computer_concepts::Equality;
+use console_core_never::Never;
+use console_core_number_conversion::{checked_index, index};
 #[cfg(feature = "std")]
 use console_core_perfect_hash::collections::FixedMap;
 #[cfg(feature = "std")]
@@ -33,18 +45,6 @@ use console_core_synchronization::nonpoison::RwLock;
 use core::cell::RefCell;
 #[cfg(feature = "std")]
 use std::sync::Arc;
-use crate::trivia::is_white_space_character;
-use crate::util::findr_needle;
-use crate::{
-  ContainsKeyAnswer, End, HasOptionalContentGroupsAnswer, IsRepairedAnswer, ObjectReadMode,
-  PdfData, object,
-};
-use alloc::collections::{BTreeMap, btree_map::Entry};
-use alloc::vec;
-use alloc::vec::Vec;
-use console_core_computer_concepts::Equality;
-use console_core_never::Never;
-use console_core_number_conversion::{checked_index, index};
 
 const XREF_ENTRY_LEN: u64 = 20;
 
@@ -586,7 +586,8 @@ impl XRef {
       Inner::Some(repr) => cfg_select! {
         feature = "std" => { Arc::get_mut(repr) }
         _ => { Rc::get_mut(repr) }
-      }.ok_or(XRefError::Unknown),
+      }
+      .ok_or(XRefError::Unknown),
       Inner::Dummy => Err(XRefError::Unknown),
     }
   }
@@ -1203,10 +1204,12 @@ enum Inner {
       reason = "XRef clones and borrowed document objects share one owned index and its decoded object streams"
     )
   )]
-  Some(cfg_select! {
-    feature = "std" => { Arc<SomeRepr> }
-    _ => { Rc<SomeRepr> }
-  }),
+  Some(
+    cfg_select! {
+      feature = "std" => { Arc<SomeRepr> }
+      _ => { Rc<SomeRepr> }
+    },
+  ),
 }
 
 #[derive(Debug)]

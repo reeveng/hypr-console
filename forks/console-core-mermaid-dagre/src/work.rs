@@ -1,10 +1,5 @@
 //! Owner-local work control for the Dagre layout kernel.
 
-/// Neutral failure returned by the layout kernel or a caller-provided work control.
-///
-/// Dugong deliberately does not depend on renderer resource-policy types. Callers can map an
-/// interruption to their own cancellation or resource error, while arithmetic overflow remains a
-/// deterministic resource failure even without a configured ceiling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WorkError {
@@ -23,14 +18,10 @@ impl std::fmt::Display for WorkError {
 
 impl std::error::Error for WorkError {}
 
-/// Caller-owned work control for one Dugong layout invocation.
-///
-/// Implementations must accept a complete tranche or reject it without advancing their budget.
 pub trait WorkControl {
     fn charge(&mut self, units: usize) -> Result<(), WorkError>;
 }
 
-/// Checked no-op control used by the compatibility [`crate::layout`] entry point.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopWorkControl;
 
@@ -55,7 +46,7 @@ pub(crate) fn ceil_log2(value: usize) -> usize {
             0
         },
         ::core::cmp::Ordering::Greater => {
-            usize::BITS as usize - (value - 1).leading_zeros() as usize
+            (::core::num::Wrapping(usize::BITS as usize) - ::core::num::Wrapping((::core::num::Wrapping(value) - ::core::num::Wrapping(1)).0.leading_zeros() as usize)).0
         },
     }
 }
@@ -64,11 +55,6 @@ pub(crate) fn checked_n_log_n(value: usize) -> Result<usize, WorkError> {
     checked_mul(value, ceil_log2(value).max(1))
 }
 
-/// Conservative comparison-height work for ordered object-key map mutations.
-///
-/// Graphlib uses ordered maps for JavaScript array-index keys. Each insertion or removal is
-/// logarithmic in the maximum live numeric-key population; the extra level covers the root/leaf
-/// visit for singleton and empty maps instead of treating those mutations as free.
 pub(crate) fn checked_ordered_key_updates(
     entry_bound: usize,
     update_count: usize,
@@ -77,13 +63,6 @@ pub(crate) fn checked_ordered_key_updates(
     checked_mul(update_count, height)
 }
 
-/// Conservative work for Graphlib's construction-only unparented assignment batch.
-///
-/// The batch builds and validates a union-by-rank forest from `existing_parent_count` live links,
-/// then replays every first assignment. Ordinary child buckets are covered by the linear tranche
-/// and amortized compaction; array-index children additionally remove from one ordered root map and
-/// insert into one ordered parent map. Keeping the existing-link count separate from allocated node
-/// slots avoids charging an empty freshly copied forest as though every slot already had a parent.
 pub(crate) fn checked_unparented_parent_batch_work(
     node_slots: usize,
     existing_parent_count: usize,
@@ -109,12 +88,6 @@ pub(crate) fn checked_unparented_parent_batch_work(
     checked_add(checked_add(union_work, linear_work)?, ordered_work)
 }
 
-/// Conservative work for Graphlib's independent-leaf parent batch.
-///
-/// Each assignment pays sixteen linear units for live-slot checks, leaf/parent-role validation,
-/// two hash-set updates, snapshot growth, and the later root removal, parent write, and child-bucket
-/// insertion. Numeric child IDs additionally pay the ordered-map comparison bound for the root and
-/// parent updates.
 pub(crate) fn checked_unparented_leaf_parent_batch_work(
     node_slots: usize,
     assignment_count: usize,

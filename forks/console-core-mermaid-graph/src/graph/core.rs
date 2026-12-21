@@ -18,7 +18,7 @@ fn javascript_array_index(value: &str) -> Option<u32> {
     let bytes = value.as_bytes();
 
     match {
-        ::core::primitive::bool::then_some(bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0'), ())
+        ::core::primitive::bool::then_some(bytes.is_empty() || (match <[_]>::first_chunk::<2>(&*bytes) { ::core::option::Option::Some(&[checked_element_0, _]) => checked_element_0 == b'0', ::core::option::Option::None => false }), ())
     } {
         ::core::option::Option::Some(()) => {
             return None;
@@ -38,20 +38,16 @@ fn javascript_array_index(value: &str) -> Option<u32> {
             ::core::option::Option::None => {},
         }
 
-        parsed = parsed
-            .checked_mul(10)?
-            .checked_add(u32::from(byte - b'0'))?;
+        let checked_value = parsed
+            .checked_mul(10)?;
+        let checked_value_2 = checked_value
+            .checked_add(u32::from(::core::primitive::u8::wrapping_sub(byte, b'0')))?;
+        parsed = checked_value_2;
     }
 
     (parsed != u32::MAX).then_some(parsed)
 }
 
-/// Returns whether `value` is an ECMAScript array-index property key.
-///
-/// Pinned Graphlib stores nodes and compound children in ordinary JavaScript objects, so
-/// `Object.keys` enumerates canonical decimal keys in `0..=2^32 - 2` numerically before ordinary
-/// strings. Keeping the classifier here gives layout owners one source of truth when they meter
-/// the ordered-map work required by those keys.
 #[must_use]
 pub fn is_javascript_array_index(value: &str) -> bool {
     javascript_array_index(value).is_some()
@@ -62,9 +58,9 @@ const ORDINARY_KEY_COMPACT_MIN_SLOTS: usize = 16;
 
 #[derive(Default)]
 struct ObjectKeyOrder {
-    // Every compound node owns one child bucket, while most buckets never see an array-index ID.
-    // Boxing keeps the empty per-node bucket footprint small and pays the extra allocation only
-    // for buckets that need numeric ordering.
+
+
+
     #[allow(clippy::box_collection)]
     numeric: Option<Box<BTreeMap<u32, usize>>>,
     ordinary: Vec<usize>,
@@ -74,7 +70,7 @@ struct ObjectKeyOrder {
 impl ObjectKeyOrder {
     #[must_use]
     fn len(&self) -> usize {
-        self.numeric.as_deref().map_or(0, BTreeMap::len) + self.ordinary_len
+        (::core::num::Wrapping(self.numeric.as_deref().map_or(0, BTreeMap::len)) + ::core::num::Wrapping(self.ordinary_len)).0
     }
 
     #[must_use]
@@ -84,7 +80,7 @@ impl ObjectKeyOrder {
 
     #[must_use]
     fn iteration_slot_count(&self) -> usize {
-        self.numeric_len() + self.ordinary.len()
+        self.numeric_len().wrapping_add(self.ordinary.len())
     }
 
     fn reserve_ordinary(&mut self, additional: usize) {
@@ -112,11 +108,11 @@ impl ObjectKeyOrder {
         ordinary_positions: &mut [usize],
     ) {
         match array_index {
-            Some(array_index) => {
+            Some(array_index_2) => {
                 let previous = self
                     .numeric
                     .get_or_insert_with(|| Box::new(BTreeMap::new()))
-                    .insert(array_index, child_ix);
+                    .insert(array_index_2, child_ix);
                 debug_assert!(previous.is_none(), "node IDs are unique graph keys");
                 return;
             },
@@ -125,7 +121,9 @@ impl ObjectKeyOrder {
 
         let position = self.ordinary.len();
         self.ordinary.push(child_ix);
-        self.ordinary_len += 1;
+
+        match (1, &mut self.ordinary_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         ordinary_positions[child_ix] = position;
     }
 
@@ -136,12 +134,17 @@ impl ObjectKeyOrder {
         ordinary_positions: &mut [usize],
     ) -> bool {
         match array_index {
-            Some(array_index) => {
-                let Some(numeric) = self.numeric.as_deref_mut() else {
-                    return false;
+            Some(array_index_2) => {
+                let numeric = {
+                    let optional_numeric = self.numeric.as_deref_mut();
+
+                    match optional_numeric {
+                        Some(matched_numeric) => matched_numeric,
+                        ::core::option::Option::None => return false,
+                    }
                 };
 
-                let removed = numeric.remove(&array_index).is_some();
+                let removed = numeric.remove(&array_index_2).is_some();
 
                 match {
                     ::core::primitive::bool::then_some(numeric.is_empty(), ())
@@ -157,8 +160,13 @@ impl ObjectKeyOrder {
             ::core::option::Option::None => {},
         }
 
-        let Some(position) = ordinary_positions.get_mut(child_ix) else {
-            return false;
+        let position = {
+            let optional_position = ordinary_positions.get_mut(child_ix);
+
+            match optional_position {
+                Some(matched_position) => matched_position,
+                ::core::option::Option::None => return false,
+            }
         };
 
         match {
@@ -172,8 +180,10 @@ impl ObjectKeyOrder {
         }
 
         self.ordinary[*position] = ORDINARY_KEY_TOMBSTONE;
+
         *position = ORDINARY_KEY_TOMBSTONE;
-        self.ordinary_len -= 1;
+        match (1, &mut self.ordinary_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_sub(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.compact_ordinary_if_sparse(ordinary_positions);
         true
     }
@@ -241,7 +251,7 @@ impl ObjectKeyOrder {
 
             self.ordinary[write] = child_ix;
             ordinary_positions[child_ix] = write;
-            write += 1;
+            write = write.wrapping_add(1);
         }
 
         self.ordinary.truncate(write);
@@ -305,28 +315,28 @@ where
     edge_len: usize,
     edge_index: HashMap<EdgeKey, usize>,
 
-    // Compound graph parent/children relationships.
-    //
-    // Dagre-style algorithms touch `parent(...)` and `children_iter(...)` frequently; storing
-    // these relationships by node index avoids repeated string hashing and avoids allocating
-    // duplicate `String`s when setting parent links between already-present nodes.
+
+
+
+
+
     parent_ix: Vec<Option<usize>>,
     children_ix: Vec<ObjectKeyOrder>,
     root_children: ObjectKeyOrder,
     child_ordinary_positions: Vec<usize>,
 
-    // Graphlib stores predecessor/successor endpoint counts for every graph, including undirected
-    // graphs whose endpoints are canonicalized first. Maintaining the same counted Object.keys
-    // state preserves neighbor order across parallel-edge removal without rescanning edge slots.
-    // Directed in/out edge enumeration still uses the lazy CSR cache below.
-    //
-    // Note: This uses interior mutability to keep query APIs on `&self`.
+
+
+
+
+
+
     directed_adj_gen: u64,
     directed_edge_adj_cache: RefCell<Option<DirectedEdgeAdjCache>>,
     endpoint_key_adj: DirectedNodeAdjacency,
 
-    // Some Dagre helpers (especially `network-simplex`) use undirected trees. Make adjacency
-    // queries for undirected graphs fast as well.
+
+
     undirected_adj_gen: u64,
     undirected_adj_cache: RefCell<Option<UndirectedAdjCache>>,
 }
@@ -345,7 +355,9 @@ where
             id: id.clone(),
             label,
         }));
-        self.node_len += 1;
+
+        match (1, &mut self.node_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.node_index.insert(id, idx);
         self.node_ordinary_positions.push(ORDINARY_KEY_TOMBSTONE);
         self.node_order
@@ -388,8 +400,8 @@ where
         let positions = &mut self.child_ordinary_positions;
 
         match parent_ix {
-            Some(parent_ix) => {
-                self.children_ix[parent_ix].insert(child_ix, array_index, positions);
+            Some(parent_ix_2) => {
+                self.children_ix[parent_ix_2].insert(child_ix, array_index, positions);
             }
             None => self.root_children.insert(child_ix, array_index, positions),
         }
@@ -400,8 +412,8 @@ where
         let positions = &mut self.child_ordinary_positions;
 
         match parent_ix {
-            Some(parent_ix) => {
-                self.children_ix[parent_ix].remove(child_ix, array_index, positions);
+            Some(parent_ix_2) => {
+                self.children_ix[parent_ix_2].remove(child_ix, array_index, positions);
             }
             None => {
                 self.root_children.remove(child_ix, array_index, positions);
@@ -431,10 +443,10 @@ where
     }
 
     pub fn compact_if_sparse(&mut self, max_capacity_factor: f64) -> bool {
-        // Note: `nodes.len()` / `edges.len()` are slot capacities; `node_len` / `edge_len` are
-        // live counts. When a graph is built once and then repeatedly mutated (layout pipelines
-        // add/remove dummy nodes), tombstones can accumulate. Callers that reuse graphs can
-        // periodically compact to keep memory and cache rebuild costs bounded.
+
+
+
+
         let nodes_sparse = match self.node_len {
             0 => {
                 !self.nodes.is_empty()
@@ -510,8 +522,9 @@ where
         let mut new_node_ordinary_positions = Vec::with_capacity(self.node_len);
 
         for (old_ix, slot) in old_nodes.into_iter().enumerate() {
-            let Some(node) = slot else {
-                continue;
+            let node = match slot {
+                Some(matched_node) => matched_node,
+                ::core::option::Option::None => continue,
             };
 
             let new_ix = new_nodes.len();
@@ -542,21 +555,36 @@ where
         } {
             ::core::option::Option::Some(()) => {
                 for old_child in old_root_order {
-                    let Some(new_child) = node_remap.get(old_child).copied().flatten() else {
-                        continue;
+                    let new_child = {
+                        let optional_new_child = node_remap.get(old_child).copied().flatten();
+
+                        match optional_new_child {
+                            Some(matched_new_child) => matched_new_child,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     self.insert_child_in_object_key_order(None, new_child);
                 }
 
                 for (old_parent, old_children) in old_child_orders.into_iter().enumerate() {
-                    let Some(new_parent) = node_remap.get(old_parent).copied().flatten() else {
-                        continue;
+                    let new_parent = {
+                        let optional_new_parent = node_remap.get(old_parent).copied().flatten();
+
+                        match optional_new_parent {
+                            Some(matched_new_parent) => matched_new_parent,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
-                    for old_child in old_children {
-                        let Some(new_child) = node_remap.get(old_child).copied().flatten() else {
-                            continue;
+                    'over_old_child_2: for old_child in old_children {
+                        let new_child = {
+                            let optional_new_child = node_remap.get(old_child).copied().flatten();
+
+                            match optional_new_child {
+                                Some(matched_new_child) => matched_new_child,
+                                ::core::option::Option::None => continue 'over_old_child_2,
+                            }
                         };
 
                         self.parent_ix[new_child] = Some(new_parent);
@@ -573,16 +601,27 @@ where
         let mut new_edge_len: usize = 0;
 
         for slot in old_edges.into_iter() {
-            let Some(mut edge) = slot else {
-                continue;
+            let mut edge = match slot {
+                Some(matched_edge) => matched_edge,
+                ::core::option::Option::None => continue,
             };
 
-            let Some(v_ix) = node_remap.get(edge.v_ix).copied().flatten() else {
-                continue;
+            let v_ix = {
+                let optional_v_ix = node_remap.get(edge.v_ix).copied().flatten();
+
+                match optional_v_ix {
+                    Some(matched_v_ix) => matched_v_ix,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            let Some(w_ix) = node_remap.get(edge.w_ix).copied().flatten() else {
-                continue;
+            let w_ix = {
+                let optional_w_ix = node_remap.get(edge.w_ix).copied().flatten();
+
+                match optional_w_ix {
+                    Some(matched_w_ix) => matched_w_ix,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             edge.v_ix = v_ix;
@@ -591,7 +630,7 @@ where
             let new_ix = new_edges.len();
             new_edge_index.insert(edge.key.clone(), new_ix);
             new_edges.push(Some(edge));
-            new_edge_len += 1;
+            new_edge_len = (::core::num::Wrapping(new_edge_len) + ::core::num::Wrapping(1)).0;
         }
 
         self.edges = new_edges;
@@ -637,27 +676,31 @@ where
         debug_assert!(self.options.directed);
         let generation = self.directed_adj_gen;
         let mut cache = self.directed_edge_adj_cache.borrow_mut();
-        let stale = cache
+        let stale = match cache
             .as_ref()
-            .map(|c| c.generation != generation)
-            .unwrap_or(true);
+            .map(|c| c.generation != generation) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => true,
+        };
 
         match ::core::primitive::bool::then_some(stale, ()) {
             ::core::option::Option::Some(()) => {
-                // Build a CSR-like adjacency index to avoid allocating many small `Vec`s
-                // and to keep adjacency queries cache-friendly.
+
+
                 let node_slots = self.nodes.len();
-                let mut out_offsets: Vec<usize> = vec![0; node_slots + 1];
-                let mut in_offsets: Vec<usize> = vec![0; node_slots + 1];
+                let mut out_offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
+                let mut in_offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
 
                 for e in self.edges.iter().filter_map(|e| e.as_ref()) {
-                    out_offsets[e.v_ix + 1] += 1;
-                    in_offsets[e.w_ix + 1] += 1;
+                    match (1, &mut out_offsets[e.v_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    match (1, &mut in_offsets[e.w_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 for i in 1..=node_slots {
-                    out_offsets[i] += out_offsets[i - 1];
-                    in_offsets[i] += in_offsets[i - 1];
+                    match (out_offsets[i.wrapping_sub(1)], &mut out_offsets[i]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    match (in_offsets[i.wrapping_sub(1)], &mut in_offsets[i]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 let mut out_edges: Vec<usize> = vec![0; out_offsets[node_slots]];
@@ -666,17 +709,24 @@ where
                 let mut in_cursors = in_offsets.clone();
 
                 for (edge_idx, e) in self.edges.iter().enumerate() {
-                    let Some(e) = e.as_ref() else {
-                        continue;
+                    let e_2 = {
+                        let optional_e = e.as_ref();
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
-                    let out_pos = out_cursors[e.v_ix];
+                    let out_pos = out_cursors[e_2.v_ix];
                     out_edges[out_pos] = edge_idx;
-                    out_cursors[e.v_ix] += 1;
 
-                    let in_pos = in_cursors[e.w_ix];
+                    match (1, &mut out_cursors[e_2.v_ix]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    let in_pos = in_cursors[e_2.w_ix];
                     in_edges[in_pos] = edge_idx;
-                    in_cursors[e.w_ix] += 1;
+
+                    match (1, &mut in_cursors[e_2.w_ix]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 *cache = Some(DirectedEdgeAdjCache {
@@ -693,9 +743,9 @@ where
         std::cell::RefMut::map(cache, |c| {
             c.get_or_insert_with(|| DirectedEdgeAdjCache {
                 generation,
-                out_offsets: vec![0; self.nodes.len() + 1],
+                out_offsets: vec![0; self.nodes.len().wrapping_add(1)],
                 out_edges: Vec::new(),
-                in_offsets: vec![0; self.nodes.len() + 1],
+                in_offsets: vec![0; self.nodes.len().wrapping_add(1)],
                 in_edges: Vec::new(),
             })
         })
@@ -706,40 +756,50 @@ where
         debug_assert!(!self.options.directed);
         let generation = self.undirected_adj_gen;
         let mut cache = self.undirected_adj_cache.borrow_mut();
-        let stale = cache
+        let stale = match cache
             .as_ref()
-            .map(|c| c.generation != generation)
-            .unwrap_or(true);
+            .map(|c| c.generation != generation) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => true,
+        };
 
         match ::core::primitive::bool::then_some(stale, ()) {
             ::core::option::Option::Some(()) => {
                 let node_slots = self.nodes.len();
-                let mut offsets: Vec<usize> = vec![0; node_slots + 1];
+                let mut offsets: Vec<usize> = vec![0; node_slots.wrapping_add(1)];
 
                 for e in self.edges.iter().filter_map(|e| e.as_ref()) {
-                    offsets[e.v_ix + 1] += 1;
-                    offsets[e.w_ix + 1] += 1;
+                    match (1, &mut offsets[e.v_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    match (1, &mut offsets[e.w_ix.wrapping_add(1)]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 for i in 1..=node_slots {
-                    offsets[i] += offsets[i - 1];
+                    match (offsets[i.wrapping_sub(1)], &mut offsets[i]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 let mut edges: Vec<usize> = vec![0; offsets[node_slots]];
                 let mut cursors = offsets.clone();
 
                 for (edge_idx, e) in self.edges.iter().enumerate() {
-                    let Some(e) = e.as_ref() else {
-                        continue;
+                    let e_2 = {
+                        let optional_e = e.as_ref();
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
-                    let v_pos = cursors[e.v_ix];
+                    let v_pos = cursors[e_2.v_ix];
                     edges[v_pos] = edge_idx;
-                    cursors[e.v_ix] += 1;
 
-                    let w_pos = cursors[e.w_ix];
+                    match (1, &mut cursors[e_2.v_ix]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
+                    let w_pos = cursors[e_2.w_ix];
                     edges[w_pos] = edge_idx;
-                    cursors[e.w_ix] += 1;
+
+                    match (1, &mut cursors[e_2.w_ix]) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 *cache = Some(UndirectedAdjCache {
@@ -754,7 +814,7 @@ where
         std::cell::RefMut::map(cache, |c| {
             c.get_or_insert_with(|| UndirectedAdjCache {
                 generation,
-                offsets: vec![0; self.nodes.len() + 1],
+                offsets: vec![0; self.nodes.len().wrapping_add(1)],
                 edges: Vec::new(),
             })
         })
@@ -762,7 +822,7 @@ where
 
     #[must_use]
     fn edge_key_view<'a>(&self, v: &'a str, w: &'a str, name: Option<&'a str>) -> EdgeKeyView<'a> {
-        let (v, w) = match {
+        let (v_2, w_2) = match {
             ::core::primitive::bool::then_some(self.options.directed || v <= w, ())
         } {
             ::core::option::Option::Some(()) => {
@@ -772,7 +832,7 @@ where
                 (w, v)
             },
         };
-        EdgeKeyView { v, w, name }
+        EdgeKeyView { v: v_2, w: w_2, name }
     }
 
     #[must_use]
@@ -835,7 +895,7 @@ where
             ::core::option::Option::None => {},
         }
 
-        key.name = self.canonicalize_name(key.name)?;
+        key.name = { let checked_value = self.canonicalize_name(key.name)?; checked_value };
         Ok(key)
     }
 
@@ -1010,8 +1070,13 @@ where
                 let cache = self.ensure_directed_edge_adj();
 
                 for &edge_idx in cache.out_edges(v_ix) {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     debug_assert_eq!(e.v_ix, v_ix);
@@ -1044,9 +1109,9 @@ where
     }
 
     pub fn set_node(&mut self, id: impl Into<String>, label: N) -> &mut Self {
-        let id = id.into();
+        let id_2 = <_ as ::core::convert::Into<::std::string::String>>::into(id);
 
-        match self.node_index.get(&id) {
+        match self.node_index.get(&id_2) {
             Some(&idx) => {
                 match self.nodes.get_mut(idx).and_then(|n| n.as_mut()) {
                     Some(node) => {
@@ -1060,7 +1125,7 @@ where
             ::core::option::Option::None => {},
         }
 
-        let _ = self.insert_node_entry(id, label);
+        let _ = self.insert_node_entry(id_2, label);
         self
     }
 
@@ -1084,10 +1149,10 @@ where
     }
 
     pub fn ensure_node(&mut self, id: impl Into<String>) -> &mut Self {
-        let id = id.into();
+        let id_2 = <_ as ::core::convert::Into<::std::string::String>>::into(id);
 
         match {
-            ::core::primitive::bool::then_some(self.node_index.contains_key(&id), ())
+            ::core::primitive::bool::then_some(self.node_index.contains_key(&id_2), ())
         } {
             ::core::option::Option::Some(()) => {
                 return self;
@@ -1095,8 +1160,8 @@ where
             ::core::option::Option::None => {},
         }
 
-        let label = (self.default_node_label)(&id);
-        self.set_node(id, label)
+        let label = (self.default_node_label)(&id_2);
+        self.set_node(id_2, label)
     }
 
     pub fn ensure_node_ref(&mut self, id: &str) -> &mut Self {
@@ -1115,7 +1180,7 @@ where
 
     #[must_use]
     pub fn node(&self, id: &str) -> Option<&N> {
-        let idx = *self.node_index.get(id)?;
+        let idx = ::core::option::Option::<&_>::copied(self.node_index.get(id))?;
         self.nodes
             .get(idx)
             .and_then(|n| n.as_ref())
@@ -1123,7 +1188,7 @@ where
     }
 
     pub fn node_mut(&mut self, id: &str) -> Option<&mut N> {
-        let idx = *self.node_index.get(id)?;
+        let idx = ::core::option::Option::<&_>::copied(self.node_index.get(id))?;
         self.nodes
             .get_mut(idx)
             .and_then(|n| n.as_mut())
@@ -1135,47 +1200,27 @@ where
         self.node_len
     }
 
-    /// Returns the number of index-addressable node slots, including tombstones.
-    ///
-    /// Unlike [`Self::node_count`], this includes interior tombstones left by removals. Algorithms
-    /// that scan index-backed state such as parent arrays should meter this value. Iteration through
-    /// [`Self::nodes`] uses the separate object-key order and is metered by
-    /// [`Self::node_order_slot_count`].
     #[must_use]
     pub fn node_slot_count(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Returns the exact number of ordered entries inspected by one `nodes()` traversal.
-    ///
-    /// Numeric keys occupy the ordered-map prefix. Ordinary keys use a compacting creation-order
-    /// vector whose tombstones remain visible to the iterator until a bounded compaction. This
-    /// count lets layout owners charge the actual traversal representation instead of assuming
-    /// that live-node or index-slot cardinality is equivalent.
     #[must_use]
     pub fn node_order_slot_count(&self) -> usize {
         self.node_order.iteration_slot_count()
     }
 
-    /// Returns the number of live node IDs classified as JavaScript array-index keys.
     #[must_use]
     pub fn array_index_node_count(&self) -> usize {
         self.node_order.numeric_len()
     }
 
-    /// Returns the parsed ECMAScript array-index value for one live node slot.
     #[doc(hidden)]
     #[must_use]
     pub fn javascript_array_index_by_node_ix(&self, node_ix: usize) -> Option<u32> {
         self.node_id_by_ix(node_ix).and_then(javascript_array_index)
     }
 
-    /// Returns the number of directed neighbor entries stored in numeric `Object.keys` order.
-    ///
-    /// A unique directed endpoint pair contributes once when its successor key is a JavaScript
-    /// array index and once when its predecessor key is one. Parallel edges share those entries.
-    /// Layout owners use this exact count to precharge the ordered-map work required when copying
-    /// the graph into another Graphlib-compatible directed graph.
     #[must_use]
     pub fn directed_array_index_adjacency_entry_count(&self) -> usize {
         match {
@@ -1190,8 +1235,6 @@ where
         }
     }
 
-    /// Returns the exact numeric Object.keys entries in the canonical predecessor/successor
-    /// endpoint index. Unlike the directed-only public metric, this also covers undirected graphs.
     #[doc(hidden)]
     #[must_use]
     pub fn pinned_array_index_adjacency_entry_count(&self) -> usize {
@@ -1219,20 +1262,11 @@ where
         self.edge_len
     }
 
-    /// Returns the number of indexed edge slots visited by graph-wide edge scans.
-    ///
-    /// Unlike [`Self::edge_count`], this includes interior tombstones left by removals. Callers
-    /// that meter `edge_keys`, `edges`, or another slot-backed traversal should charge this value
-    /// rather than the number of live edges.
     #[must_use]
     pub fn edge_slot_count(&self) -> usize {
         self.edges.len()
     }
 
-    /// Reports whether the lazy adjacency index already represents the current graph generation.
-    ///
-    /// This hidden cross-crate hook lets a resource owner admit a possible slot-backed rebuild
-    /// before the first adjacency query triggers it through interior mutability.
     #[doc(hidden)]
     #[must_use]
     pub fn is_adjacency_cache_current(&self) -> bool {
@@ -1256,7 +1290,6 @@ where
         }
     }
 
-    /// Materializes the current lazy adjacency index at an owner-selected admitted boundary.
     #[doc(hidden)]
     pub fn prepare_adjacency_cache(&self) {
         match {
@@ -1281,7 +1314,7 @@ where
 
     #[must_use]
     pub fn edges(&self) -> impl Iterator<Item = &EdgeKey> {
-        self.edges.iter().filter_map(|e| e.as_ref().map(|e| &e.key))
+        self.edges.iter().filter_map(|e| e.as_ref().map(|e_2| &e_2.key))
     }
 
     pub fn for_each_edge<F>(&self, mut f: F)
@@ -1289,11 +1322,16 @@ where
         F: FnMut(&EdgeKey, &E),
     {
         for e in &self.edges {
-            let Some(e) = e.as_ref() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_ref();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            f(&e.key, &e.label);
+            f(&e_2.key, &e_2.label);
         }
     }
 
@@ -1302,11 +1340,16 @@ where
         F: FnMut(usize, usize, &EdgeKey, &E),
     {
         for e in &self.edges {
-            let Some(e) = e.as_ref() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_ref();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            f(e.v_ix, e.w_ix, &e.key, &e.label);
+            f(e_2.v_ix, e_2.w_ix, &e_2.key, &e_2.label);
         }
     }
 
@@ -1315,11 +1358,16 @@ where
         F: FnMut(usize, usize, usize, &EdgeKey, &E),
     {
         for (edge_ix, e) in self.edges.iter().enumerate() {
-            let Some(e) = e.as_ref() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_ref();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            f(edge_ix, e.v_ix, e.w_ix, &e.key, &e.label);
+            f(edge_ix, e_2.v_ix, e_2.w_ix, &e_2.key, &e_2.label);
         }
     }
 
@@ -1328,11 +1376,16 @@ where
         F: FnMut(&EdgeKey, &mut E),
     {
         for e in &mut self.edges {
-            let Some(e) = e.as_mut() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_mut();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            f(&e.key, &mut e.label);
+            f(&e_2.key, &mut e_2.label);
         }
     }
 
@@ -1341,8 +1394,13 @@ where
         F: FnMut(&str, &N),
     {
         for node_ix in self.node_indices_in_object_key_order() {
-            let Some(node) = self.nodes.get(node_ix).and_then(Option::as_ref) else {
-                continue;
+            let node = {
+                let optional_node = self.nodes.get(node_ix).and_then(Option::as_ref);
+
+                match optional_node {
+                    Some(matched_node) => matched_node,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             f(&node.id, &node.label);
@@ -1354,8 +1412,13 @@ where
         F: FnMut(usize, &str, &N),
     {
         for node_ix in self.node_indices_in_object_key_order() {
-            let Some(node) = self.nodes.get(node_ix).and_then(Option::as_ref) else {
-                continue;
+            let node = {
+                let optional_node = self.nodes.get(node_ix).and_then(Option::as_ref);
+
+                match optional_node {
+                    Some(matched_node) => matched_node,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             f(node_ix, &node.id, &node.label);
@@ -1370,8 +1433,13 @@ where
         let nodes = &mut self.nodes;
 
         for node_ix in node_order.iter() {
-            let Some(node) = nodes.get_mut(node_ix).and_then(Option::as_mut) else {
-                continue;
+            let node = {
+                let optional_node = nodes.get_mut(node_ix).and_then(Option::as_mut);
+
+                match optional_node {
+                    Some(matched_node) => matched_node,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             f(&node.id, &mut node.label);
@@ -1382,7 +1450,7 @@ where
     pub fn edge_keys(&self) -> Vec<EdgeKey> {
         self.edges
             .iter()
-            .filter_map(|e| e.as_ref().map(|e| e.key.clone()))
+            .filter_map(|e| e.as_ref().map(|e_2| e_2.key.clone()))
             .collect()
     }
 
@@ -1437,13 +1505,13 @@ where
                 for id in copied_ids {
                     let mut parent = self.parent(&id);
 
-                    while let Some(parent_id) = parent {
+                    'inner_while_2: while let Some(parent_id) = parent {
                         match {
                             ::core::primitive::bool::then_some(copy.has_node(parent_id), ())
                         } {
                             ::core::option::Option::Some(()) => {
                                 copy.set_parent_ref(&id, parent_id);
-                                break;
+                                break 'inner_while_2;
                             },
                             ::core::option::Option::None => {},
                         }
@@ -1489,9 +1557,9 @@ where
         name: Option<impl Into<String>>,
         label: Option<E>,
     ) -> Result<&mut Self, GraphError> {
-        let (v, w) = self.canonicalize_endpoints(v.into(), w.into());
-        let name = self.canonicalize_name(name.map(Into::into))?;
-        let key = EdgeKey { v, w, name };
+        let (v_2, w_2) = self.canonicalize_endpoints(<_ as ::core::convert::Into<::std::string::String>>::into(v), <_ as ::core::convert::Into<::std::string::String>>::into(w));
+        let name_2 = self.canonicalize_name(name.map(Into::into))?;
+        let key = EdgeKey { v: v_2, w: w_2, name: name_2 };
 
         Ok(self.set_edge_canonical(key, label))
     }
@@ -1504,10 +1572,10 @@ where
 
         match self.edge_index.get(&key) {
             Some(&idx) => {
-                if let Some(label) = label
+                if let Some(label_2) = label
                     && let Some(edge) = self.edges.get_mut(idx).and_then(|e| e.as_mut())
                 {
-                    edge.label = label;
+                    edge.label = label_2;
                 }
 
                 return self;
@@ -1515,12 +1583,22 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_ix) = self.node_index.get(&key.v) else {
-            return self;
+        let v_ix = {
+            let optional_v_ix = self.node_index.get(&key.v);
+
+            match optional_v_ix {
+                Some(&matched_v_ix) => matched_v_ix,
+                ::core::option::Option::None => return self,
+            }
         };
 
-        let Some(&w_ix) = self.node_index.get(&key.w) else {
-            return self;
+        let w_ix = {
+            let optional_w_ix = self.node_index.get(&key.w);
+
+            match optional_w_ix {
+                Some(&matched_w_ix) => matched_w_ix,
+                ::core::option::Option::None => return self,
+            }
         };
 
         let v_array_index = javascript_array_index(&key.v);
@@ -1539,7 +1617,9 @@ where
             w_ix,
             label: edge_label,
         }));
-        self.edge_len += 1;
+
+        match (1, &mut self.edge_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.edge_index.insert(key, idx);
         self
     }
@@ -1630,8 +1710,13 @@ where
     }
 
     fn remove_edge_at_index(&mut self, idx: usize) {
-        let Some(edge) = self.edges.get(idx).and_then(|e| e.as_ref()) else {
-            return;
+        let edge = {
+            let optional_edge = self.edges.get(idx).and_then(|e| e.as_ref());
+
+            match optional_edge {
+                Some(matched_edge) => matched_edge,
+                ::core::option::Option::None => return,
+            }
         };
 
         let key = edge.key.clone();
@@ -1647,8 +1732,13 @@ where
     pub fn remove_edge_key(&mut self, key: &EdgeKey) -> bool {
         let view = self.edge_key_view_from_key(key);
 
-        let Some(idx) = self.edge_index_of_view(view) else {
-            return false;
+        let idx = {
+            let optional_idx = self.edge_index_of_view(view);
+
+            match optional_idx {
+                Some(matched_idx) => matched_idx,
+                ::core::option::Option::None => return false,
+            }
         };
 
         self.remove_edge_at_index(idx);
@@ -1658,8 +1748,13 @@ where
     pub fn remove_edge(&mut self, v: &str, w: &str, name: Option<&str>) -> bool {
         let view = self.edge_key_view(v, w, name);
 
-        let Some(idx) = self.edge_index_of_view(view) else {
-            return false;
+        let idx = {
+            let optional_idx = self.edge_index_of_view(view);
+
+            match optional_idx {
+                Some(matched_idx) => matched_idx,
+                ::core::option::Option::None => return false,
+            }
         };
 
         self.remove_edge_at_index(idx);
@@ -1667,8 +1762,13 @@ where
     }
 
     pub fn remove_node(&mut self, id: &str) -> bool {
-        let Some(&idx) = self.node_index.get(id) else {
-            return false;
+        let idx = {
+            let optional_idx = self.node_index.get(id);
+
+            match optional_idx {
+                Some(&matched_idx) => matched_idx,
+                ::core::option::Option::None => return false,
+            }
         };
 
         let mut incident_edges: Vec<usize> = match {
@@ -1678,7 +1778,7 @@ where
                 let cache = self.ensure_directed_edge_adj();
                 let out_edges = cache.out_edges(idx);
                 let in_edges = cache.in_edges(idx);
-                let mut edge_indices = Vec::with_capacity(out_edges.len() + in_edges.len());
+                let mut edge_indices = Vec::with_capacity(out_edges.len().wrapping_add(in_edges.len()));
                 edge_indices.extend_from_slice(out_edges);
                 edge_indices.extend_from_slice(in_edges);
                 edge_indices
@@ -1737,10 +1837,15 @@ where
             self.node_len = self.node_len.saturating_sub(1);
         }
 
-        // Remove incident edges.
+
         for edge_idx in incident_edges {
-            let Some(edge) = self.edges.get(edge_idx).and_then(|slot| slot.as_ref()) else {
-                continue;
+            let edge = {
+                let optional_edge = self.edges.get(edge_idx).and_then(|slot| slot.as_ref());
+
+                match optional_edge {
+                    Some(matched_edge) => matched_edge,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let key = edge.key.clone();
@@ -1757,19 +1862,6 @@ where
         true
     }
 
-    /// Removes a set of nodes with one graph-wide incident-edge pass.
-    ///
-    /// Missing and duplicate IDs are ignored, and the return value is the number of unique live
-    /// nodes removed. Surviving nodes, edges, and compound children retain their relative order;
-    /// surviving children of a removed parent become roots. The target iterator is consumed before
-    /// the mutation is committed, so an iterator panic cannot leave a partially updated graph.
-    ///
-    /// For `T` requested IDs, this operation takes amortized `O(T + V + E)` work for ordinary
-    /// string IDs and `O((T + V) log V + E)` in the all-array-index case, with `O(V)` temporary
-    /// space. It does not allocate graph-sized storage when no live target exists. Sequential
-    /// `remove_node` calls remain preferable for isolated mutations because they use the adjacency
-    /// cache to touch only incident edges after at most one cache build. Layout phases that retire
-    /// many temporary nodes should use this method to avoid rebuilding that cache between removals.
     pub fn remove_nodes<'a, I>(&mut self, ids: I) -> usize
     where
         I: IntoIterator<Item = &'a str>,
@@ -1785,8 +1877,13 @@ where
         let mut removed_order = Vec::new();
 
         for id in ids {
-            let Some(&idx) = self.node_index.get(id) else {
-                continue;
+            let idx = {
+                let optional_idx = self.node_index.get(id);
+
+                match optional_idx {
+                    Some(&matched_idx) => matched_idx,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             match {
@@ -1818,9 +1915,9 @@ where
             ::core::primitive::bool::then_some(self.options.compound, ())
         } {
             ::core::option::Option::Some(()) => {
-                // Replay the requested removal order at the compound-object boundary. This matches
-                // graphlib's observable ordinary-key recreation order while each bucket mutation is
-                // O(1) amortized for ordinary IDs and O(log V) for array-index IDs.
+
+
+
                 for &node_ix in &removed_order {
                     let previous_parent = self.parent_ix[node_ix];
                     self.remove_child_from_object(previous_parent, node_ix);
@@ -1844,8 +1941,8 @@ where
             ::core::option::Option::None => {},
         }
 
-        // Consume the caller's iterator completely before committing any mutation. This keeps the
-        // graph internally consistent even if a custom iterator panics and the caller catches it.
+
+
         self.node_index.retain(|_, idx| !removed_by_ix[*idx]);
         self.invalidate_adj();
 
@@ -1887,8 +1984,13 @@ where
                 ::core::option::Option::None => {},
             }
 
-            let Some(edge) = self.edges[edge_ix].take() else {
-                continue;
+            let edge = {
+                let optional_edge = self.edges[edge_ix].take();
+
+                match optional_edge {
+                    Some(matched_edge) => matched_edge,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let _ = self.edge_index.remove_entry(&edge.key);
@@ -1911,8 +2013,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return Vec::new();
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return Vec::new(),
+            }
         };
 
         self.endpoint_key_adj
@@ -1932,8 +2039,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return Vec::new();
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return Vec::new(),
+            }
         };
 
         self.endpoint_key_adj
@@ -1985,8 +2097,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return;
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return,
+            }
         };
 
         out.reserve(self.endpoint_key_adj.successor_count(v_idx));
@@ -2014,8 +2131,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return;
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return,
+            }
         };
 
         out.reserve(self.endpoint_key_adj.predecessor_count(v_idx));
@@ -2049,8 +2171,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return;
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return,
+            }
         };
 
         for node_ix in self.endpoint_key_adj.successors(v_idx) {
@@ -2082,8 +2209,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return;
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return,
+            }
         };
 
         for node_ix in self.endpoint_key_adj.predecessors(v_idx) {
@@ -2100,15 +2232,20 @@ where
 
     #[must_use]
     pub fn neighbors(&self, v: &str) -> Vec<&str> {
-        let Some(&v_idx) = self.node_index.get(v) else {
-            return Vec::new();
+        let v_idx = {
+            let optional_v_idx = self.node_index.get(v);
+
+            match optional_v_idx {
+                Some(&matched_v_idx) => matched_v_idx,
+                ::core::option::Option::None => return Vec::new(),
+            }
         };
 
         let mut out: Vec<&str> = Vec::new();
         let mut seen: HashSet<usize> = HashSet::default();
 
-        // Pinned Graphlib implements `neighbors` with a Set seeded by predecessors and then
-        // successors, so a node reachable in both directions keeps its predecessor-side position.
+
+
         for node_ix in self.endpoint_key_adj.predecessors(v_idx) {
             if seen.insert(node_ix)
                 && let Some(node) = self.node_id_by_ix(node_ix)
@@ -2132,8 +2269,13 @@ where
     fn adjacent_nodes(&self, v: &str) -> Vec<&str> {
         debug_assert!(!self.options.directed);
 
-        let Some(&v_ix) = self.node_index.get(v) else {
-            return Vec::new();
+        let v_ix = {
+            let optional_v_ix = self.node_index.get(v);
+
+            match optional_v_ix {
+                Some(&matched_v_ix) => matched_v_ix,
+                ::core::option::Option::None => return Vec::new(),
+            }
         };
 
         let cache = self.ensure_undirected_adj();
@@ -2141,8 +2283,13 @@ where
         let mut out: Vec<&str> = Vec::new();
 
         for &edge_idx in cache.edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let other_ix = match {
@@ -2161,8 +2308,13 @@ where
                 ::core::option::Option::None => {},
             }
 
-            let Some(other) = self.node_id_by_ix(other_ix) else {
-                continue;
+            let other = {
+                let optional_other = self.node_id_by_ix(other_ix);
+
+                match optional_other {
+                    Some(matched_other) => matched_other,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             out.push(other);
@@ -2177,8 +2329,13 @@ where
             ::core::primitive::bool::then_some(self.options.directed, ())
         } {
             ::core::option::Option::Some(()) => {
-                let Some(&v_idx) = self.node_index.get(v) else {
-                    return Vec::new();
+                let v_idx = {
+                    let optional_v_idx = self.node_index.get(v);
+
+                    match optional_v_idx {
+                        Some(&matched_v_idx) => matched_v_idx,
+                        ::core::option::Option::None => return Vec::new(),
+                    }
                 };
 
                 let cache = self.ensure_directed_edge_adj();
@@ -2186,12 +2343,17 @@ where
                 let mut out: Vec<EdgeKey> = Vec::with_capacity(out_edges.len());
 
                 for &edge_idx in out_edges {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(w.is_none_or(|w| e.key.w == w), ())
+                        ::core::primitive::bool::then_some(w.is_none_or(|w_2| e.key.w == w_2), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             out.push(e.key.clone());
@@ -2205,20 +2367,30 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_ix) = self.node_index.get(v) else {
-            return Vec::new();
+        let v_ix = {
+            let optional_v_ix = self.node_index.get(v);
+
+            match optional_v_ix {
+                Some(&matched_v_ix) => matched_v_ix,
+                ::core::option::Option::None => return Vec::new(),
+            }
         };
 
         let cache = self.ensure_undirected_adj();
         let mut out: Vec<EdgeKey> = Vec::new();
 
         for &edge_idx in cache.edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             match w {
-                Some(w) => {
+                Some(w_3) => {
                     let other_ix = match {
                         ::core::primitive::bool::then_some(e.v_ix == v_ix, ())
                     } {
@@ -2227,7 +2399,7 @@ where
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(self.node_id_by_ix(other_ix).is_some_and(|id| id == w), ())
+                        ::core::primitive::bool::then_some(self.node_id_by_ix(other_ix).is_some_and(|id| id == w_3), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             out.push(e.key.clone());
@@ -2250,8 +2422,13 @@ where
             ::core::primitive::bool::then_some(self.options.directed, ())
         } {
             ::core::option::Option::Some(()) => {
-                let Some(&v_idx) = self.node_index.get(v) else {
-                    return Vec::new();
+                let v_idx = {
+                    let optional_v_idx = self.node_index.get(v);
+
+                    match optional_v_idx {
+                        Some(&matched_v_idx) => matched_v_idx,
+                        ::core::option::Option::None => return Vec::new(),
+                    }
                 };
 
                 let cache = self.ensure_directed_edge_adj();
@@ -2259,12 +2436,17 @@ where
                 let mut out: Vec<EdgeKey> = Vec::with_capacity(in_edges.len());
 
                 for &edge_idx in in_edges {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(w.is_none_or(|w| e.key.v == w), ())
+                        ::core::primitive::bool::then_some(w.is_none_or(|w_2| e.key.v == w_2), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             out.push(e.key.clone());
@@ -2289,19 +2471,29 @@ where
             ::core::primitive::bool::then_some(self.options.directed, ())
         } {
             ::core::option::Option::Some(()) => {
-                let Some(&v_idx) = self.node_index.get(v) else {
-                    return;
+                let v_idx = {
+                    let optional_v_idx = self.node_index.get(v);
+
+                    match optional_v_idx {
+                        Some(&matched_v_idx) => matched_v_idx,
+                        ::core::option::Option::None => return,
+                    }
                 };
 
                 let cache = self.ensure_directed_edge_adj();
 
                 for &edge_idx in cache.out_edges(v_idx) {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(w.is_none_or(|w| e.key.w == w), ())
+                        ::core::primitive::bool::then_some(w.is_none_or(|w_2| e.key.w == w_2), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             f(&e.key, &e.label);
@@ -2315,19 +2507,29 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&v_ix) = self.node_index.get(v) else {
-            return;
+        let v_ix = {
+            let optional_v_ix = self.node_index.get(v);
+
+            match optional_v_ix {
+                Some(&matched_v_ix) => matched_v_ix,
+                ::core::option::Option::None => return,
+            }
         };
 
         let cache = self.ensure_undirected_adj();
 
         for &edge_idx in cache.edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             match w {
-                Some(w) => {
+                Some(w_3) => {
                     let other_ix = match {
                         ::core::primitive::bool::then_some(e.v_ix == v_ix, ())
                     } {
@@ -2336,7 +2538,7 @@ where
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(self.node_id_by_ix(other_ix).is_some_and(|id| id == w), ())
+                        ::core::primitive::bool::then_some(self.node_id_by_ix(other_ix).is_some_and(|id| id == w_3), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             f(&e.key, &e.label);
@@ -2359,19 +2561,29 @@ where
             ::core::primitive::bool::then_some(self.options.directed, ())
         } {
             ::core::option::Option::Some(()) => {
-                let Some(&v_idx) = self.node_index.get(v) else {
-                    return;
+                let v_idx = {
+                    let optional_v_idx = self.node_index.get(v);
+
+                    match optional_v_idx {
+                        Some(&matched_v_idx) => matched_v_idx,
+                        ::core::option::Option::None => return,
+                    }
                 };
 
                 let cache = self.ensure_directed_edge_adj();
 
                 for &edge_idx in cache.in_edges(v_idx) {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     match {
-                        ::core::primitive::bool::then_some(w.is_none_or(|w| e.key.v == w), ())
+                        ::core::primitive::bool::then_some(w.is_none_or(|w_2| e.key.v == w_2), ())
                     } {
                         ::core::option::Option::Some(()) => {
                             f(&e.key, &e.label);
@@ -2394,8 +2606,8 @@ where
     }
 
     pub fn try_set_edge_key(&mut self, key: EdgeKey, label: E) -> Result<&mut Self, GraphError> {
-        let key = self.canonicalize_key(key)?;
-        Ok(self.set_edge_canonical(key, Some(label)))
+        let key_2 = self.canonicalize_key(key)?;
+        Ok(self.set_edge_canonical(key_2, Some(label)))
     }
 
     pub fn for_each_out_edge_ix<F>(&self, v_ix: usize, w_ix: Option<usize>, mut f: F)
@@ -2414,14 +2626,19 @@ where
         let cache = self.ensure_directed_edge_adj();
 
         for &edge_idx in cache.out_edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             debug_assert_eq!(e.v_ix, v_ix);
 
             match {
-                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix| e.w_ix == w_ix), ())
+                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix_2| e.w_ix == w_ix_2), ())
             } {
                 ::core::option::Option::Some(()) => {
                     f(e.v_ix, e.w_ix, &e.key, &e.label);
@@ -2431,10 +2648,6 @@ where
         }
     }
 
-    /// Returns the number of directed outgoing edge entries for an indexed node.
-    ///
-    /// This is an allocation-free cardinality query over the shared adjacency cache. It is useful
-    /// to budget an owner-local edge scan before executing that scan.
     #[must_use]
     pub fn out_edge_count_ix(&self, v_ix: usize) -> usize {
         match {
@@ -2449,10 +2662,6 @@ where
         self.ensure_directed_edge_adj().out_edges(v_ix).len()
     }
 
-    /// Returns one directed outgoing edge by its owner-local adjacency position.
-    ///
-    /// This hidden cursor hook lets iterative graph algorithms retain only a node-sized frame stack
-    /// while reusing the shared CSR cache instead of copying every incident edge into scratch Vecs.
     #[doc(hidden)]
     #[must_use]
     pub fn out_edge_entry_ix_at(
@@ -2471,16 +2680,13 @@ where
 
         let edge_ix = {
             let cache = self.ensure_directed_edge_adj();
-            *cache.out_edges(v_ix).get(position)?
+            ::core::option::Option::<&_>::copied(cache.out_edges(v_ix).get(position))?
         };
-        let edge = self.edges.get(edge_ix)?.as_ref()?;
+        let checked_value = self.edges.get(edge_ix)?;
+        let edge = checked_value.as_ref()?;
         Some((edge.v_ix, edge.w_ix, &edge.key, &edge.label))
     }
 
-    /// Visits every undirected edge incident to an indexed node without allocating edge keys.
-    ///
-    /// The callback receives the queried node first and the opposite endpoint second. Parallel
-    /// edges retain graph insertion order. Directed graphs expose no entries through this method.
     pub fn for_each_undirected_edge_ix<F>(&self, v_ix: usize, mut f: F)
     where
         F: FnMut(usize, usize, &EdgeKey, &E),
@@ -2497,8 +2703,13 @@ where
         let cache = self.ensure_undirected_adj();
 
         for &edge_ix in cache.edges(v_ix) {
-            let Some(edge) = self.edges.get(edge_ix).and_then(|edge| edge.as_ref()) else {
-                continue;
+            let edge = {
+                let optional_edge = self.edges.get(edge_ix).and_then(|edge| edge.as_ref());
+
+                match optional_edge {
+                    Some(matched_edge) => matched_edge,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let other_ix = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(edge.v_ix), &::core::convert::identity(v_ix)); _explicit_ordering } {
@@ -2513,10 +2724,6 @@ where
         }
     }
 
-    /// Returns the number of undirected incident-edge entries for an indexed node.
-    ///
-    /// This is the exact traversal cardinality of [`Self::for_each_undirected_edge_ix`]. Directed
-    /// graphs return zero.
     #[must_use]
     pub fn undirected_edge_count_ix(&self, v_ix: usize) -> usize {
         match {
@@ -2531,7 +2738,6 @@ where
         self.ensure_undirected_adj().edges(v_ix).len()
     }
 
-    /// Returns one canonical undirected edge by its owner-local incident position.
     #[doc(hidden)]
     #[must_use]
     pub fn undirected_edge_entry_ix_at(
@@ -2550,9 +2756,10 @@ where
 
         let edge_ix = {
             let cache = self.ensure_undirected_adj();
-            *cache.edges(v_ix).get(position)?
+            ::core::option::Option::<&_>::copied(cache.edges(v_ix).get(position))?
         };
-        let edge = self.edges.get(edge_ix)?.as_ref()?;
+        let checked_value = self.edges.get(edge_ix)?;
+        let edge = checked_value.as_ref()?;
         Some((edge.v_ix, edge.w_ix, &edge.key, &edge.label))
     }
 
@@ -2572,14 +2779,19 @@ where
         let cache = self.ensure_directed_edge_adj();
 
         for &edge_ix in cache.out_edges(v_ix) {
-            let Some(e) = self.edges.get(edge_ix).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_ix).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             debug_assert_eq!(e.v_ix, v_ix);
 
             match {
-                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix| e.w_ix == w_ix), ())
+                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix_2| e.w_ix == w_ix_2), ())
             } {
                 ::core::option::Option::Some(()) => {
                     f(edge_ix, e.v_ix, e.w_ix, &e.key, &e.label);
@@ -2600,8 +2812,13 @@ where
                 let cache = self.ensure_directed_edge_adj();
 
                 for &edge_idx in cache.out_edges(v_ix) {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     debug_assert_eq!(e.v_ix, v_ix);
@@ -2609,8 +2826,13 @@ where
                 }
 
                 for &edge_idx in cache.in_edges(v_ix) {
-                    let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                        continue;
+                    let e = {
+                        let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                        match optional_e {
+                            Some(matched_e) => matched_e,
+                            ::core::option::Option::None => continue,
+                        }
                     };
 
                     debug_assert_eq!(e.w_ix, v_ix);
@@ -2625,8 +2847,13 @@ where
         let cache = self.ensure_undirected_adj();
 
         for &edge_idx in cache.edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             let other_ix = match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(e.v_ix), &::core::convert::identity(v_ix)); _explicit_ordering } {
@@ -2637,10 +2864,6 @@ where
         }
     }
 
-    /// Iterates canonical predecessor properties in pinned JavaScript Object.keys order.
-    ///
-    /// This hidden hook is valid for both directed graphs and endpoint-canonicalized undirected
-    /// graphs. Parallel edges contribute one property until the final edge is removed.
     #[doc(hidden)]
     pub fn for_each_pinned_predecessor_ix<F>(&self, v_ix: usize, mut f: F)
     where
@@ -2651,7 +2874,6 @@ where
         }
     }
 
-    /// Iterates canonical successor properties in pinned JavaScript Object.keys order.
     #[doc(hidden)]
     pub fn for_each_pinned_successor_ix<F>(&self, v_ix: usize, mut f: F)
     where
@@ -2678,14 +2900,19 @@ where
         let cache = self.ensure_directed_edge_adj();
 
         for &edge_idx in cache.in_edges(v_ix) {
-            let Some(e) = self.edges.get(edge_idx).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_idx).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             debug_assert_eq!(e.w_ix, v_ix);
 
             match {
-                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix| e.v_ix == w_ix), ())
+                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix_2| e.v_ix == w_ix_2), ())
             } {
                 ::core::option::Option::Some(()) => {
                     f(e.v_ix, e.w_ix, &e.key, &e.label);
@@ -2695,7 +2922,6 @@ where
         }
     }
 
-    /// Returns the number of directed incoming edge entries for an indexed node.
     #[must_use]
     pub fn in_edge_count_ix(&self, v_ix: usize) -> usize {
         match {
@@ -2710,7 +2936,6 @@ where
         self.ensure_directed_edge_adj().in_edges(v_ix).len()
     }
 
-    /// Returns one directed incoming edge by its owner-local adjacency position.
     #[doc(hidden)]
     #[must_use]
     pub fn in_edge_entry_ix_at(
@@ -2729,9 +2954,10 @@ where
 
         let edge_ix = {
             let cache = self.ensure_directed_edge_adj();
-            *cache.in_edges(v_ix).get(position)?
+            ::core::option::Option::<&_>::copied(cache.in_edges(v_ix).get(position))?
         };
-        let edge = self.edges.get(edge_ix)?.as_ref()?;
+        let checked_value = self.edges.get(edge_ix)?;
+        let edge = checked_value.as_ref()?;
         Some((edge.v_ix, edge.w_ix, &edge.key, &edge.label))
     }
 
@@ -2751,14 +2977,19 @@ where
         let cache = self.ensure_directed_edge_adj();
 
         for &edge_ix in cache.in_edges(v_ix) {
-            let Some(e) = self.edges.get(edge_ix).and_then(|e| e.as_ref()) else {
-                continue;
+            let e = {
+                let optional_e = self.edges.get(edge_ix).and_then(|e| e.as_ref());
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             debug_assert_eq!(e.w_ix, v_ix);
 
             match {
-                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix| e.v_ix == w_ix), ())
+                ::core::primitive::bool::then_some(w_ix.is_none_or(|w_ix_2| e.v_ix == w_ix_2), ())
             } {
                 ::core::option::Option::Some(()) => {
                     f(edge_ix, e.v_ix, e.w_ix, &e.key, &e.label);
@@ -2778,17 +3009,27 @@ where
             ::core::option::Option::None => {},
         }
 
-        let child = child.into();
-        let parent = parent.into();
-        self.ensure_node(child.clone());
-        self.ensure_node(parent.clone());
+        let child_2 = <_ as ::core::convert::Into<::std::string::String>>::into(child);
+        let parent_2 = <_ as ::core::convert::Into<::std::string::String>>::into(parent);
+        self.ensure_node(child_2.clone());
+        self.ensure_node(parent_2.clone());
 
-        let Some(&child_ix) = self.node_index.get(&child) else {
-            return self;
+        let child_ix = {
+            let optional_child_ix_2 = self.node_index.get(&child_2);
+
+            match optional_child_ix_2 {
+                Some(&matched_child_ix_2) => matched_child_ix_2,
+                ::core::option::Option::None => return self,
+            }
         };
 
-        let Some(&parent_ix) = self.node_index.get(&parent) else {
-            return self;
+        let parent_ix = {
+            let optional_parent_ix_2 = self.node_index.get(&parent_2);
+
+            match optional_parent_ix_2 {
+                Some(&matched_parent_ix_2) => matched_parent_ix_2,
+                ::core::option::Option::None => return self,
+            }
         };
 
         self.set_parent_ix(child_ix, parent_ix);
@@ -2808,12 +3049,22 @@ where
         self.ensure_node_ref(child);
         self.ensure_node_ref(parent);
 
-        let Some(&child_ix) = self.node_index.get(child) else {
-            return self;
+        let child_ix = {
+            let optional_child_ix = self.node_index.get(child);
+
+            match optional_child_ix {
+                Some(&matched_child_ix) => matched_child_ix,
+                ::core::option::Option::None => return self,
+            }
         };
 
-        let Some(&parent_ix) = self.node_index.get(parent) else {
-            return self;
+        let parent_ix = {
+            let optional_parent_ix = self.node_index.get(parent);
+
+            match optional_parent_ix {
+                Some(&matched_parent_ix) => matched_parent_ix,
+                ::core::option::Option::None => return self,
+            }
         };
 
         self.set_parent_ix(child_ix, parent_ix);
@@ -2851,9 +3102,9 @@ where
             ::core::primitive::bool::then_some(prev == Some(parent_ix) && self.child_array_index(child_ix).is_some(), ())
         } {
             ::core::option::Option::Some(()) => {
-                // Graphlib deletes and recreates the property in its `_children` object. JavaScript
-                // still enumerates array-index keys numerically, so that mutation cannot change this
-                // child's observable position. Preserve the visible result without a sibling scan.
+
+
+
                 return self;
             },
             ::core::option::Option::None => {},
@@ -2868,25 +3119,13 @@ where
             ::core::option::Option::None => {},
         }
 
-        // For ordinary string keys, dagre-d3-es deletes and recreates the property even when the
-        // parent is unchanged, moving it to the end of the ordinary-key segment. Array-index keys
-        // remain in numeric order regardless of property creation time.
+
+
+
         self.insert_child_in_object_key_order(Some(parent_ix), child_ix);
         self
     }
 
-    /// Atomically assigns parents to independent, currently unparented leaf children.
-    ///
-    /// This is the bounded construction primitive for layout-generated dummy nodes. Removed or
-    /// out-of-range slots are ignored, matching [`Self::set_parent_ix`]. Every live child must be
-    /// an unparented leaf, occur once, and never appear as a parent in the same batch. Contract
-    /// violations return [`GraphError::ParentBatchRequiresIndependentLeaf`] without mutation.
-    ///
-    /// Because those conditions make a parent cycle impossible, the method validates and applies
-    /// the batch in `O(P)` expected time for ordinary string IDs, where `P = assignments.len()`.
-    /// Array-index IDs additionally preserve JavaScript `Object.keys` ordering through the same
-    /// ordered-map updates as [`Self::set_parent_ix`]. There is deliberately no fallback to a
-    /// graph-wide forest scan: callers may meter this narrow contract independently.
     #[doc(hidden)]
     pub fn try_set_unparented_leaf_parents_ix(
         &mut self,
@@ -2962,26 +3201,6 @@ where
         Ok(self)
     }
 
-    /// Atomically assigns parents to currently unparented children in caller order.
-    ///
-    /// Each pair is `(child_ix, parent_ix)`. Removed or out-of-range node slots are ignored, as in
-    /// [`Self::set_parent_ix`]. Every live child must have no current parent and may occur at most
-    /// once in the batch. Violating that narrow construction-only contract returns
-    /// [`GraphError::ParentBatchRequiresUnparentedChild`] without mutation; reparenting and repeated
-    /// assignments must use [`Self::set_parent_ix`] so dagre-d3-es deletion/reinsertion order stays
-    /// observable.
-    ///
-    /// Existing forest links seed an incremental union-find check. New links are checked in caller
-    /// order, so [`GraphError::ParentCycle`] identifies the same first cycle-closing assignment as
-    /// sequential dagre-d3-es `setParent` for this unparented-child domain. Validation completes
-    /// before mutation, so an error leaves the graph unchanged.
-    ///
-    /// For `S = node_slot_count()` and `P = assignments.len()`, this takes amortized
-    /// `O((S + P) * alpha(S))` time for ordinary string IDs and
-    /// `O((S + P) * alpha(S) + P log S)` in the all-array-index case, with `O(S)` temporary space.
-    /// In particular, it performs neither one ancestor walk nor one sibling scan per assignment.
-    /// Ordinary-key creation order is updated in amortized constant time, while the comparatively
-    /// rare array-index keys use the same ordered map semantics as JavaScript `Object.keys`.
     pub fn try_set_unparented_parents_ix(
         &mut self,
         assignments: &[(usize, usize)],
@@ -3056,20 +3275,21 @@ where
         let mut component_ranks = vec![0u8; slot_count];
 
         for (child_ix, parent_ix) in self.parent_ix.iter().copied().enumerate() {
-            let Some(parent_ix) = parent_ix else {
-                continue;
+            let parent_ix_2 = match parent_ix {
+                Some(matched_parent_ix) => matched_parent_ix,
+                ::core::option::Option::None => continue,
             };
 
             match {
                 ::core::primitive::bool::then_some(self.nodes.get(child_ix).and_then(Option::as_ref).is_some()
-                && self.nodes.get(parent_ix).and_then(Option::as_ref).is_some(), ())
+                && self.nodes.get(parent_ix_2).and_then(Option::as_ref).is_some(), ())
             } {
                 ::core::option::Option::Some(()) => {
                     union(
                         &mut component_parents,
                         &mut component_ranks,
                         child_ix,
-                        parent_ix,
+                        parent_ix_2,
                     );
                 },
                 ::core::option::Option::None => {},
@@ -3112,8 +3332,8 @@ where
                 ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {},
             }
 
-            // The cycle check already resolved both component roots. Merge those roots directly
-            // instead of repeating two zero-depth `find` calls for every accepted assignment.
+
+
             union_roots(
                 &mut component_parents,
                 &mut component_ranks,
@@ -3185,19 +3405,18 @@ where
             ::core::option::Option::None => {},
         }
 
-        let Some(&child_ix) = self.node_index.get(child) else {
-            return self;
+        let child_ix = {
+            let optional_child_ix = self.node_index.get(child);
+
+            match optional_child_ix {
+                Some(&matched_child_ix) => matched_child_ix,
+                ::core::option::Option::None => return self,
+            }
         };
 
         self.clear_parent_ix(child_ix)
     }
 
-    /// Clears a parent by node index while preserving Graphlib's property recreation semantics.
-    ///
-    /// Replaying an already-root ordinary string key moves it to the end of the ordinary-key
-    /// segment. Replaying an already-root JavaScript array-index key is observably a no-op because
-    /// `Object.keys` continues to enumerate it numerically, so avoid the redundant ordered-map
-    /// removal and insertion in that case.
     pub fn clear_parent_ix(&mut self, child_ix: usize) -> &mut Self {
         match {
             ::core::primitive::bool::then_some(!self.options.compound || self.nodes.get(child_ix).and_then(Option::as_ref).is_none(), ())
@@ -3261,11 +3480,6 @@ where
             .filter_map(|child_ix| self.node_id_by_ix(child_ix))
     }
 
-    /// Returns the number of direct compound children without allocating a snapshot.
-    ///
-    /// Missing nodes and non-compound graphs have no direct compound children. Public graph
-    /// mutations keep the indexed child list free of removed or duplicate entries, so this is an
-    /// `O(1)` query equivalent to `children(parent).len()`.
     #[must_use]
     pub fn child_count(&self, parent: &str) -> usize {
         match {
@@ -3283,7 +3497,6 @@ where
             .map_or(0, ObjectKeyOrder::len)
     }
 
-    /// Returns the exact number of ordered entries inspected by `children_iter(parent)`.
     #[must_use]
     pub fn child_order_slot_count(&self, parent: &str) -> usize {
         match {
@@ -3301,7 +3514,6 @@ where
             .map_or(0, ObjectKeyOrder::iteration_slot_count)
     }
 
-    /// Returns the number of direct children whose IDs are JavaScript array-index keys.
     #[must_use]
     pub fn array_index_child_count(&self, parent: &str) -> usize {
         match {
@@ -3319,7 +3531,6 @@ where
             .map_or(0, ObjectKeyOrder::numeric_len)
     }
 
-    /// Returns the exact number of ordered entries inspected by `children_root()`.
     #[must_use]
     pub fn root_child_order_slot_count(&self) -> usize {
         match {
@@ -3334,7 +3545,6 @@ where
         }
     }
 
-    /// Returns the number of root children whose IDs are JavaScript array-index keys.
     #[must_use]
     pub fn root_array_index_child_count(&self) -> usize {
         match {
@@ -3463,15 +3673,20 @@ where
         let mut seen: HashSet<EdgeKey> = HashSet::default();
 
         for e in &self.edges {
-            let Some(e) = e.as_ref() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_ref();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
             match {
-                ::core::primitive::bool::then_some((e.key.v == v || e.key.w == v) && seen.insert(e.key.clone()), ())
+                ::core::primitive::bool::then_some((e_2.key.v == v || e_2.key.w == v) && seen.insert(e_2.key.clone()), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    out.push(e.key.clone());
+                    out.push(e_2.key.clone());
                 },
                 ::core::option::Option::None => {},
             }
@@ -3486,17 +3701,22 @@ where
         let mut seen: HashSet<EdgeKey> = HashSet::default();
 
         for e in &self.edges {
-            let Some(e) = e.as_ref() else {
-                continue;
+            let e_2 = {
+                let optional_e = e.as_ref();
+
+                match optional_e {
+                    Some(matched_e) => matched_e,
+                    ::core::option::Option::None => continue,
+                }
             };
 
-            let touches_both = (e.key.v == v && e.key.w == w) || (e.key.v == w && e.key.w == v);
+            let touches_both = (e_2.key.v == v && e_2.key.w == w) || (e_2.key.v == w && e_2.key.w == v);
 
             match {
-                ::core::primitive::bool::then_some(touches_both && seen.insert(e.key.clone()), ())
+                ::core::primitive::bool::then_some(touches_both && seen.insert(e_2.key.clone()), ())
             } {
                 ::core::option::Option::Some(()) => {
-                    out.push(e.key.clone());
+                    out.push(e_2.key.clone());
                 },
                 ::core::option::Option::None => {},
             }

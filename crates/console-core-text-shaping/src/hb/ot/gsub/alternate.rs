@@ -1,83 +1,155 @@
+use console_core_font_reading::array::FontSlice;
+
 use crate::hb::ot_layout_gsubgpos::OT::hb_ot_apply_context_t;
 use crate::hb::ot_layout_gsubgpos::{Apply, WouldApply, WouldApplyContext};
 use console_core_font_reading::tables::gsub::{AlternateSet, AlternateSubstFormat1};
 
 impl Apply for AlternateSet<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> core::result::Result<Option<()>, console_core_never::Never> {
     let Ok(alternates) = self.alternate_glyph_ids();
-    let len = ({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u16>(alternates.len());
+    let len = {
+      let Ok(fixed_index) = console_core_number_conversion::fixed_index(alternates.len());
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(fixed_index);
       migrated_value
-    });
-    match len == 0 {
-      true => {
-        return None;
-      }
-      false => {}
+    };
+
+    match len {
+      0 => return Ok(None),
+      _ => {}
     }
 
-    let glyph_mask = ctx.buffer.cur(0).mask;
+    let glyph_mask = ({
+      let explicit_value = match ctx.buffer.cur(0) {
+        Ok(glyph) => glyph,
+        Err(limit) => {
+          let Ok(()) = ctx.buffer.record_limit(limit);
+          return Ok(None);
+        }
+      };
+      explicit_value
+    })
+    .mask;
 
-    let shift = ctx.lookup_mask().trailing_zeros();
-    let mut alt_index = (ctx.lookup_mask() & glyph_mask) >> shift;
-
-    match alt_index == crate::hb::ot_map::hb_ot_map_t::MAX_VALUE && ctx.random {
-      true => {
-        ctx.buffer.unsafe_to_break(Some(0), Some(ctx.buffer.len));
-        alt_index = ctx.random_number() % u32::from(len) + 1;
-      }
-      false => {}
-    }
-
-    let idx = u16::try_from(alt_index).ok()?.checked_sub(1)?;
-    ctx.replace_glyph(
+    let shift = ({
+      let Ok(explicit_value) = ctx.lookup_mask();
+      explicit_value
+    })
+    .trailing_zeros();
+    let mut alt_index = u32::wrapping_shr(
       ({
-        let Ok(value) = alternates
-          .get(
-            ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index(idx);
-              migrated_value
-            }),
-          )?
-          .get();
-        value
-      })
-      .into(),
+        let Ok(explicit_value) = ctx.lookup_mask();
+        explicit_value
+      }) & glyph_mask,
+      shift,
     );
 
-    Some(())
+    match crate::explicit_answers::Requirements::from(
+      alt_index == crate::hb::ot_map::hb_ot_map_t::MAX_VALUE && ctx.random,
+    ) {
+      crate::explicit_answers::Requirements::Met => {
+        let Ok(()) = ctx.buffer.unsafe_to_break(Some(0), Some(ctx.buffer.len));
+        let Ok(random) = ctx.random_number();
+        alt_index = match random.checked_rem(u32::from(len)) {
+          Some(slot) => slot.wrapping_add(1),
+          None => return Ok(None),
+        };
+      }
+      crate::explicit_answers::Requirements::Unmet => {}
+    }
+
+    let idx = match (match match u16::try_from(alt_index) {
+      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+      ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .checked_sub(1)
+    {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+    let Ok(()) = ctx.replace_glyph(
+      <::console_core_font_reading::types::GlyphId as ::core::convert::From<
+        ::console_core_font_reading::types::GlyphId16,
+      >>::from({
+        let checked_value_2 = match alternates.font_record(u64::from(idx)) {
+          Ok(explicit_value) => explicit_value,
+          Err(_out_of_bounds) => return Ok(None),
+        };
+        let Ok(value) = checked_value_2.get();
+        value
+      }),
+    );
+
+    Ok(Some(()))
   }
 }
 
 impl WouldApply for AlternateSubstFormat1<'_> {
-  fn would_apply(&self, ctx: &WouldApplyContext) -> bool {
-    ctx.glyphs.len() == 1
-      && match self.coverage() {
-        Ok(cov) => cov.get(ctx.glyphs[0]).is_some(),
-        Err(_) => false,
-      }
+  fn would_apply(&self, ctx: &WouldApplyContext) -> crate::explicit_answers::GlyphMatch {
+    let Ok(fixed_index) = console_core_number_conversion::fixed_index(ctx.glyphs.len());
+
+    crate::explicit_answers::GlyphMatch::from(
+      fixed_index == 1
+        && match self.coverage() {
+          Ok(cov) => cov
+            .get(*match ctx.glyphs.first() {
+              Some(element) => element,
+              None => return crate::explicit_answers::GlyphMatch::Mismatched,
+            })
+            .is_some(),
+          Err(_invalid_coverage) => false,
+        },
+    )
   }
 }
 
 impl Apply for AlternateSubstFormat1<'_> {
-  fn apply(&self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
-    let glyph = ctx.buffer.cur(0).as_glyph();
-    let index = self.coverage().ok()?.get(glyph)?;
+  fn apply_with_external_cache(
+    &self,
+    ctx: &mut hb_ot_apply_context_t,
+    _cache: &crate::hb::ot_layout_gsubgpos::SubtableExternalCache,
+  ) -> core::result::Result<Option<()>, console_core_never::Never> {
+    let Ok(glyph) = ({
+      let explicit_value = match ctx.buffer.cur(0) {
+        Ok(glyph) => glyph,
+        Err(limit) => {
+          let Ok(()) = ctx.buffer.record_limit(limit);
+          return Ok(None);
+        }
+      };
+      explicit_value
+    })
+    .as_glyph();
+    let index = match (match match self.coverage() {
+      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    })
+    .get(glyph)
+    {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
     let Ok(alternate_sets) = self.alternate_sets();
-    let set = alternate_sets
-      .get(
-        ({
-          let Ok(value) = console_core_number_conversion::fitted::<_, u64>(
-            ({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index(index);
-              migrated_value
-            }),
-          );
-          value
-        }),
-      )
-      .ok()?;
+    let set = match match alternate_sets.get({
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(index);
+      migrated_value
+    }) {
+      ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
+      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+    } {
+      Some(explicit_value) => explicit_value,
+      None => return Ok(None),
+    };
+
     set.apply(ctx)
   }
 }

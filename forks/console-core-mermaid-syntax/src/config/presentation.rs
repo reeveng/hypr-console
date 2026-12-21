@@ -20,10 +20,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod paint_inputs;
 
-/// Source-owned configuration construction with presentation ownership and detector history.
-///
-/// Completed presentation data is exported through [`Self::into_presentation_config_controlled`].
-/// The shared immutable configuration never retains this builder's mutation journal.
 #[derive(Clone)]
 pub struct SourcePresentationConfig {
     inputs: MermaidConfig,
@@ -78,7 +74,6 @@ impl SourcePresentationConfig {
         Self::from_config(MermaidConfig::from_value(value))
     }
 
-    /// Starts an unbound presentation lifecycle from raw configuration values.
     #[must_use]
     pub fn from_config(inputs: MermaidConfig) -> Self {
         Self {
@@ -112,7 +107,6 @@ impl SourcePresentationConfig {
         self.inputs.get_bool(dotted_path)
     }
 
-    /// Palette identity retained from a successful theme evaluation, including inherited palettes.
     #[must_use]
     pub const fn materialized_theme(&self) -> Option<crate::MermaidThemeId> {
         self.materialized_theme
@@ -184,7 +178,6 @@ impl SourcePresentationConfig {
         }
     }
 
-    /// Returns explicit Mermaid compatibility fields still owned by the parsed theme.
     #[cfg(test)]
     pub(crate) fn mermaid_compatibility_residual_count(&self) -> usize {
         match self.theme_compatibility.as_ref() {
@@ -230,10 +223,6 @@ impl SourcePresentationConfig {
         }
     }
 
-    /// Imports exact frozen declarations as sealed source construction state.
-    ///
-    /// Only surviving fields and paths are imported. Replaying the complete recipe here would
-    /// resurrect shadowed assignments and reinterpret historical setters as detector events.
     pub fn from_frozen_controlled(
         config: PresentationConfig,
         control: &OperationControl,
@@ -284,7 +273,6 @@ impl SourcePresentationConfig {
         })
     }
 
-    /// Freezes checked immutable presentation data and discards all source mutation state.
     pub fn into_presentation_config_controlled(
         mut self,
         policy: &InputResourcePolicy,
@@ -434,8 +422,6 @@ impl SourcePresentationConfig {
             )
     }
 
-    /// Paint from an authored theme includes its derived palette, not just raw variables.
-    /// Typography and geometry continue to use their property-specific input ownership.
     #[cfg(test)]
     pub(crate) fn config_paint_overrides_typed_default(&self, dotted_path: &str) -> bool {
         self.config_path_overrides_typed_default(dotted_path)
@@ -671,7 +657,9 @@ impl SourcePresentationConfig {
                 let parent = parents
                     .iter()
                     .try_fold(self.inputs.as_value_mut(), |value_4, segment| {
-                        value_4.as_object_mut()?.get_mut(*segment)
+                        let object_mut = value_4.as_object_mut()?;
+
+                        object_mut.get_mut(*segment)
                     });
 
                 if let Some(parent_2) = parent.and_then(Value::as_object_mut)
@@ -825,12 +813,11 @@ pub(crate) struct DetectorConfigChanges {
 impl DetectorConfigCheckpoint {
     #[must_use]
     pub(crate) fn new(config: &SourcePresentationConfig) -> Self {
-        let epoch = DETECTOR_EPOCH
+        let epoch = ::core::primitive::u64::wrapping_add(DETECTOR_EPOCH
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |epoch| {
                 epoch.checked_add(1)
             })
-            .expect("detector mutation epoch exhausted")
-            + 1;
+            .expect("detector mutation epoch exhausted"), 1);
         Self {
             before: config.clone(),
             epoch,
@@ -1229,13 +1216,14 @@ impl ThemeCompatibilityOwnership {
             }
 
             let paths = surviving_paths.into_iter().collect::<Vec<_>>().into();
-            let field_3 = match ThemeCompatibilityField::try_new_controlled(
+            let new_controlled = ThemeCompatibilityField::try_new_controlled(
                 Arc::clone(&field.opaque_id),
                 field.kind,
                 paths,
                 policy,
                 control,
-            )? {
+            )?;
+            let field_3 = match new_controlled {
                 Ok(field_2) => field_2,
                 Err(error) => return Ok(Err(error)),
             };
@@ -1297,9 +1285,6 @@ fn dotted_paths_overlap(left: &str, right: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('.'))
 }
 
-/// Source parse entrypoints do not accept a model admission policy. Keep their existing lack of
-/// an implicit config ceiling; construction remains iterative, checked, and cancellable. Hosts
-/// supplying frozen data use the explicit policy accepted by the model constructor.
 #[must_use]
 pub(crate) fn source_config_construction_policy() -> InputResourcePolicy {
     InputResourcePolicy::for_profile(ResourceProfile::UnboundedForTrustedInput)

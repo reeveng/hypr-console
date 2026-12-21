@@ -1,8 +1,8 @@
-// Copyright 2022 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! Test case that demonstrates quadratic/quadratic intersection using
 //! new quartic solver.
+//!
+//! Copyright 2022 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use console_core_fixed_capacity_vectors::FixedVec;
 use kurbo::{ParamCurve, Point, QuadBez, Shape, common::solve_quartic};

@@ -91,11 +91,6 @@ impl ResourceProfile {
             .map(|descriptor| descriptor.profile)
     }
 
-    /// Returns whether this profile is no looser than a host-owned ceiling.
-    ///
-    /// Numeric overrides cover only the resource IDs exposed by a concrete artifact. This
-    /// relation also protects resource owners that are not part of that generic vocabulary, such
-    /// as theme compilation.
     #[must_use]
     pub const fn is_no_looser_than(self, ceiling: Self) -> bool {
         match ceiling {
@@ -186,11 +181,6 @@ impl ModelComplexity {
         }
     }
 
-    /// Counts the stable serialized model shape used by JSON-returning transport operations.
-    ///
-    /// A model whose serializer refuses the generic depth boundary receives saturated complexity
-    /// so resource policy rejects it without panicking. Use [`Self::from_json`] for an exact count
-    /// of a managed JSON value at arbitrary depth.
     #[must_use]
     pub fn from_serializable<T: Serialize + ?Sized>(model: &T) -> Self {
         let mut counter = ModelComplexitySerializer::default();
@@ -207,7 +197,6 @@ impl ModelComplexity {
         counter.finish()
     }
 
-    /// Counts JSON's serialized shape without invoking a recursive serializer.
     #[must_use]
     pub fn from_json(model: &serde_json::Value) -> Self {
         let complexity = json_value_complexity(model, 0);
@@ -230,7 +219,7 @@ impl ModelComplexity {
         .flatten()
         .fold(0usize, |total, value| total.saturating_add(value.len()));
         let requirement_text_bytes = model.requirements.iter().fold(0usize, |total, node| {
-            let total = [
+            let total_2 = [
                 node.name.as_str(),
                 node.node_type.as_str(),
                 node.requirement_id.as_str(),
@@ -245,12 +234,12 @@ impl ModelComplexity {
             node.css_styles
                 .iter()
                 .chain(&node.classes)
-                .fold(total, |subtotal, value| {
+                .fold(total_2, |subtotal, value| {
                     subtotal.saturating_add(value.len())
                 })
         });
         let element_text_bytes = model.elements.iter().fold(0usize, |total, node| {
-            let total = [
+            let total_3 = [
                 node.name.as_str(),
                 node.element_type.as_str(),
                 node.doc_ref.as_str(),
@@ -262,7 +251,7 @@ impl ModelComplexity {
             node.css_styles
                 .iter()
                 .chain(&node.classes)
-                .fold(total, |subtotal, value| {
+                .fold(total_3, |subtotal, value| {
                     subtotal.saturating_add(value.len())
                 })
         });
@@ -688,7 +677,6 @@ impl<'a> serde::Serializer for &'a mut ModelComplexitySerializer {
     }
 }
 
-/// Raw counts for an arbitrary JSON subtree, before model-level minimum cardinality.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JsonValueComplexity {
     pub items: usize,
@@ -712,7 +700,6 @@ enum JsonTraversalFrame<'a> {
     Object(serde_json::map::Iter<'a>, usize),
 }
 
-/// Counts an arbitrary JSON subtree without recursive calls or width-proportional scratch space.
 #[must_use]
 pub fn json_value_complexity(
     value: &serde_json::Value,
@@ -723,12 +710,12 @@ pub fn json_value_complexity(
 
     while let Some(frame) = pending.pop() {
         match frame {
-            JsonTraversalFrame::Value(value, depth) => {
+            JsonTraversalFrame::Value(value_2, depth) => {
                 complexity.nesting_depth = complexity.nesting_depth.max(depth);
 
-                match value {
-                    serde_json::Value::String(value) => {
-                        complexity.text_bytes = complexity.text_bytes.saturating_add(value.len());
+                match value_2 {
+                    serde_json::Value::String(value_3) => {
+                        complexity.text_bytes = complexity.text_bytes.saturating_add(value_3.len());
                     }
                     serde_json::Value::Array(values) => {
                         complexity.container_depth = complexity.container_depth.max(depth);
@@ -753,19 +740,19 @@ pub fn json_value_complexity(
             }
             JsonTraversalFrame::Array(mut values, depth) => {
                 match values.next() {
-                    Some(value) => {
+                    Some(value_4) => {
                         pending.push(JsonTraversalFrame::Array(values, depth));
-                        pending.push(JsonTraversalFrame::Value(value, depth));
+                        pending.push(JsonTraversalFrame::Value(value_4, depth));
                     },
                     ::core::option::Option::None => {},
                 }
             }
             JsonTraversalFrame::Object(mut values, depth) => {
                 match values.next() {
-                    Some((key, value)) => {
+                    Some((key, value_5)) => {
                         complexity.text_bytes = complexity.text_bytes.saturating_add(key.len());
                         pending.push(JsonTraversalFrame::Object(values, depth));
-                        pending.push(JsonTraversalFrame::Value(value, depth));
+                        pending.push(JsonTraversalFrame::Value(value_5, depth));
                     },
                     ::core::option::Option::None => {},
                 }

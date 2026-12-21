@@ -38,12 +38,8 @@ impl Free {
     &self,
     ptr: *mut c_void,
   ) -> core::result::Result<(), console_core_never::Never> {
-    {
-      // SAFETY: `self` came from `CBox::from_c`,
-      // which requires `self.free` to deallocate the `NonNull<T>` passed to it,
-      // and `self.cookie` to be passed to it, which it is.
-      unsafe { (self.free)(ptr.cast::<u8>().cast_const(), self.cookie) }
-    };
+    // SAFETY: The owner passes the original allocation and cookie to its paired deallocator exactly once.
+    unsafe { (self.free)(ptr.cast::<u8>().cast_const(), self.cookie) };
 
     Ok(())
   }

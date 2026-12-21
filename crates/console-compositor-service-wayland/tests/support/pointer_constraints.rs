@@ -175,7 +175,7 @@ fn a_destroyed_pointer_cannot_restore_a_queued_cursor_hint() -> Result<()> {
   let directory = LocalTemporaryDirectories::run(private("lost-cursor-hint"))?;
   let socket = directory.join("host");
   let host = host::Host::with_relative_pointer(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&server)?;
   let window = client.window("lost-cursor-hint")?;
   let (pointer, _relative) = relative_pointer::subscribe(&mut client)?;
@@ -228,7 +228,7 @@ fn nested_lock_preserves_relative_motion_and_follows_host_release() -> Result<()
   let directory = LocalTemporaryDirectories::run(private("pointer-lock"))?;
   let socket = directory.join("host");
   let host = host::Host::with_relative_pointer(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&server)?;
   let window = client.window("pointer-lock")?;
   let (pointer, _relative) = relative_pointer::subscribe(&mut client)?;
@@ -305,7 +305,7 @@ fn nested_confinement_respects_holes_input_regions_and_surface_commit() -> Resul
   let directory = LocalTemporaryDirectories::run(private("pointer-confinement"))?;
   let socket = directory.join("host");
   let host = host::Host::with_relative_pointer(&socket)?;
-  let mut server = Server::launch_at(directory, Some(&socket), None)?;
+  let mut server = Server::borderless_at(directory, Some(&socket))?;
   let mut client = Client::connect(&server)?;
   let window = client.window("pointer-confinement")?;
   let (pointer, _relative) = relative_pointer::subscribe(&mut client)?;

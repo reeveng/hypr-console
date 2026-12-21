@@ -13,7 +13,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 use super::outcomes::ClassSelectedPaint;
 use super::paint::ClassPaintBinding;
 
-/// Namespace rectangles share static paint; ordinal rules are accounted as unsupported requests.
 #[derive(Debug, Clone, Default)]
 pub(super) struct ClassClusterThemePlan {
     pub(super) fill: ClassPaintBinding,

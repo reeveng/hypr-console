@@ -258,16 +258,13 @@ fn paint(
   let mut canvas = Canvas::new(pixels, frame.device, transform)?;
 
   let remaining_shapes = match ground {
-    Ground::Cleared => {
-      let remaining = clear_ground(&mut canvas, frame, shapes, origin)?;
-      remaining
-    }
+    Ground::Cleared => clear_ground(&mut canvas, frame, shapes, origin)?,
     Ground::Preserved => shapes,
     Ground::Picture(picture) => {
       let Ok(painted) = opaque_frame::paint(&mut canvas, frame, &picture);
 
       match painted {
-        opaque_frame::OpaquePaint::Painted => {}
+        opaque_frame::OpaquePaint::Rendered => {}
         opaque_frame::OpaquePaint::Fallback => draw_picture(&mut canvas, picture)?,
       }
 
@@ -342,7 +339,7 @@ fn clear_ground<'a>(
       let Ok(painted) = panel::paint_ground(canvas, frame, panel, origin, fill, rest);
 
       match painted {
-        panel::PanelPaint::Painted => return Ok(rest),
+        panel::PanelPaint::Rendered => return Ok(rest),
         panel::PanelPaint::Fallback => {}
       }
     }
@@ -375,7 +372,7 @@ fn draw_line(canvas: &mut Canvas<'_>, line: &Line) -> Result<(), Never> {
   let Ok(painted) = panel::paint_line(canvas, line, color);
 
   match painted {
-    panel::PanelPaint::Painted => return Ok(()),
+    panel::PanelPaint::Rendered => return Ok(()),
     panel::PanelPaint::Fallback => {}
   }
 
@@ -436,7 +433,7 @@ fn draw_panel(canvas: &mut Canvas<'_>, panel: &Panel) -> Result<(), Cannot> {
   let Ok(painted) = panel::paint(canvas, panel, fill);
 
   match painted {
-    panel::PanelPaint::Painted => return Ok(()),
+    panel::PanelPaint::Rendered => return Ok(()),
     panel::PanelPaint::Fallback => {}
   }
 
@@ -467,17 +464,18 @@ fn panel_path(
   let Ok(height) = narrow_f32(f64::from(panel.size.height));
   let Round(round) = panel.round;
   let Ok(radius) = narrow_f32(f64::from(round));
-  let rect = match {
+  let rect = {
     let Ok(explicit_value) = FloatRectangle::from_xywh(
       left + inset,
       top + inset,
       width - inset * 2.0,
       height - inset * 2.0,
     );
-    explicit_value
-  } {
-    Some(rect) => rect,
-    None => return Ok(()),
+
+    match explicit_value {
+      Some(rect) => rect,
+      None => return Ok(()),
+    }
   };
   let Ok(path) = raster::rounded(rect, radius);
   let path_3 = match path {
@@ -710,9 +708,7 @@ fn fill_picture(
         None => None,
       };
 
-      return canvas
-        .pixels
-        .fill_rect(rect, paint, canvas.transform, mask);
+      return canvas.pixels.fill_rect(rect, paint, canvas.transform, mask);
     }
     PictureGeometry::Circle(_) => PathBuilder::from_oval(rect),
     PictureGeometry::Triangle(triangle) => triangle_path(triangle),

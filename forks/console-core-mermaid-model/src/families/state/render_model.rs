@@ -9,7 +9,6 @@ use crate::resources::ModelComplexity;
 
 #[derive(Debug, Clone, Default)]
 pub struct StateDiagramRenderModel {
-    /// Canonical statements and document relationships; nested JSON is an explicit projection.
     pub document: StateDocument,
     pub direction: String,
     pub acc_title: Option<String>,
@@ -69,7 +68,7 @@ impl StateDiagramRenderModel {
                     Some(doc) => {
                         result.items = result.items.saturating_add(doc.items);
                         result.text_bytes = result.text_bytes.saturating_add(doc.text_bytes);
-                        // The old wire shape places a document array below root, states map and state.
+
                         result.nesting_depth = result.nesting_depth.max(2usize.saturating_add(doc.depth));
                     },
                     ::core::option::Option::None => {},
@@ -107,8 +106,8 @@ pub struct StateDiagramRenderNode {
     pub css_styles: Vec<String>,
     #[serde(default)]
     pub dir: Option<String>,
-    // Kept as parser-internal provenance for the ASCII adapter. Mermaid 11.17.2 no longer
-    // exposes this rollback-era field in the render model or compatibility JSON.
+
+
     #[serde(skip)]
     pub explicit_dir: Option<bool>,
     #[serde(default)]
@@ -120,13 +119,10 @@ pub struct StateDiagramRenderNode {
     pub shape: String,
     #[serde(default)]
     pub position: Option<String>,
-    /// Palette slot assigned to composite state containers by Mermaid's depth-first data fetcher.
     #[serde(default, rename = "colorIndex")]
     pub color_index: Option<usize>,
-    /// Width at which state labels wrap; populated from `state.wrappingWidth`.
     #[serde(default, rename = "wrappingWidth")]
     pub wrapping_width: Option<f64>,
-    /// Minimum label width for non-container state nodes; populated from `state.minNodeWidth`.
     #[serde(default, rename = "minWidth")]
     pub min_width: Option<f64>,
 }

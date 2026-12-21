@@ -1,10 +1,10 @@
-// Copyright 2022 the Kurbo Authors
-// SPDX-License-Identifier: Apache-2.0 OR MIT
-
 //! A test case for the cubic Bézier path simplifier, generating a very
 //! efficient and accurate SVG file to plot a quartic polynomial. This
 //! file was used to generate the image for the Wikipedia article on
 //! quartic polynomials.
+//!
+//! Copyright 2022 the Kurbo Authors
+//! SPDX-License-Identifier: Apache-2.0 OR MIT
 
 use std::{io::Write, ops::Range};
 
@@ -47,7 +47,6 @@ fn to_svg_economical(path: &BezPath) -> String {
     String::from_utf8(buffer).unwrap()
 }
 
-/// Write the SVG representation of this path to the provided buffer.
 fn write_to<W: Write>(path: &BezPath, mut writer: W) -> std::io::Result<()> {
     for el in path.elements() {
         match *el {

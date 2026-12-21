@@ -147,8 +147,6 @@ use shape_data::{apply_shape_data_value_to_node, value_to_bool, value_to_string}
 use subgraph::SubgraphBuilder;
 
 #[cfg(feature = "diagram-agentflow")]
-/// Lex the presentation directives shared by Flowchart and Agentflow.
-/// Family-specific mutation order remains the caller's responsibility.
 #[must_use]
 pub(crate) fn lex_presentation_statement(
     source: &str,
@@ -511,7 +509,8 @@ fn parse_flowchart_semantic_source_controlled_with_render_context<M: FlowchartMe
         EditorFactsDemand::Omit,
         control,
     )?;
-    let ast = match parse_flowchart_ast_controlled(&code, meta, control)? {
+    let flowchart_ast_controlled = parse_flowchart_ast_controlled(&code, meta, control)?;
+    let ast = match flowchart_ast_controlled {
         Ok(ast) => ast,
         Err(error) => return Ok(Err(error)),
     };
@@ -2319,7 +2318,7 @@ fn sanitized_node_label(n: &Node, config: &MermaidConfig) -> String {
     let mut label = sanitized_label(label_raw, config);
 
     if label.len() >= 2 && label.starts_with('\"') && label.ends_with('\"') {
-        label = label[1..label.len() - 1].to_string();
+        label = label[1..label.len().wrapping_sub(1)].to_string();
     }
 
     label
@@ -2333,7 +2332,7 @@ fn sanitized_node_render_label_source(n: &Node, config: &MermaidConfig) -> Strin
     let mut label = sanitized_render_label_source(label_raw, config);
 
     if label.len() >= 2 && label.starts_with('"') && label.ends_with('"') {
-        label = label[1..label.len() - 1].to_string();
+        label = label[1..label.len().wrapping_sub(1)].to_string();
     }
 
     label

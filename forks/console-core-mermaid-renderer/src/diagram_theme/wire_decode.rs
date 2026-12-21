@@ -189,7 +189,8 @@ fn decode_text_style(value: wire::ThemeTextStyleWireV1) -> Result<TextStyle, The
 
     match value.line_height {
         Some(line_height) => {
-            decoded = decoded.with_line_height({ let checked_value_12 = decode_line_height(line_height)?; checked_value_12 })?;
+            let with_line_height = decoded.with_line_height({ let checked_value_12 = decode_line_height(line_height)?; checked_value_12 })?;
+            decoded = with_line_height;
         },
         ::core::option::Option::None => {},
     }
@@ -210,14 +211,16 @@ fn decode_text_style(value: wire::ThemeTextStyleWireV1) -> Result<TextStyle, The
 
     match value.transform {
         Some(transform) => {
-            decoded = decoded.with_transform(parse_text_transform(&transform)?);
+            let text_transform = parse_text_transform(&transform)?;
+            decoded = decoded.with_transform(text_transform);
         },
         ::core::option::Option::None => {},
     }
 
     match value.decoration {
         Some(decoration) => {
-            decoded = decoded.with_decoration(parse_text_decoration(&decoration)?);
+            let text_decoration = parse_text_decoration(&decoration)?;
+            decoded = decoded.with_decoration(text_decoration);
         },
         ::core::option::Option::None => {},
     }
@@ -238,7 +241,8 @@ fn decode_text_style(value: wire::ThemeTextStyleWireV1) -> Result<TextStyle, The
 
     match value.wrap {
         Some(wrap) => {
-            decoded = decoded.with_wrap(parse_wrap_mode(&wrap)?);
+            let wrap_mode = parse_wrap_mode(&wrap)?;
+            decoded = decoded.with_wrap(wrap_mode);
         },
         ::core::option::Option::None => {},
     }
@@ -312,23 +316,34 @@ fn decode_ordinal(
     value: wire::ThemeOrdinalSelectorWireV1,
 ) -> Result<OrdinalSelector, ThemeCompileError> {
     match value {
-        wire::ThemeOrdinalSelectorWireV1::Exact { exact } => Ok(OrdinalSelector::exact(
-            usize::try_from(exact).map_err(|_| ThemeCompileValidationError::InvalidNumber {
+        wire::ThemeOrdinalSelectorWireV1::Exact { exact } => {
+            let map_err = usize::try_from(exact).map_err(|_| ThemeCompileValidationError::InvalidNumber {
                 field: "styles.rule.ordinal.exact",
-            })?,
-        )?),
-        wire::ThemeOrdinalSelectorWireV1::Cycle { cycle } => Ok(OrdinalSelector::cycle(
-            usize::try_from(cycle.period).map_err(|_| {
+            })?;
+            let ordinal_selector_exact = OrdinalSelector::exact(
+                map_err,
+            )?;
+
+            Ok(ordinal_selector_exact)
+        }
+        wire::ThemeOrdinalSelectorWireV1::Cycle { cycle } => {
+            let map_err = usize::try_from(cycle.period).map_err(|_| {
                 ThemeCompileValidationError::InvalidNumber {
                     field: "styles.rule.ordinal.cycle",
                 }
-            })?,
-            usize::try_from(cycle.offset).map_err(|_| {
+            })?;
+            let offset_map_err = usize::try_from(cycle.offset).map_err(|_| {
                 ThemeCompileValidationError::InvalidNumber {
                     field: "styles.rule.ordinal.cycle",
                 }
-            })?,
-        )?),
+            })?;
+            let ordinal_selector_cycle = OrdinalSelector::cycle(
+                map_err,
+                offset_map_err,
+            )?;
+
+            Ok(ordinal_selector_cycle)
+        }
     }
 }
 
@@ -407,7 +422,8 @@ fn decode_canvas(value: wire::ThemeCanvasSpecWireV1) -> Result<CanvasSpec, Theme
         ::core::option::Option::Some(present) => present,
         ::core::option::Option::None => ::std::vec::Vec::new(),
     } {
-        decoded = decoded.with_layer({ let checked_value_2 = decode_canvas_layer(layer)?; checked_value_2 })?;
+        let with_layer = decoded.with_layer({ let checked_value_2 = decode_canvas_layer(layer)?; checked_value_2 })?;
+        decoded = with_layer;
     }
 
     match value.bleed {
@@ -532,16 +548,19 @@ fn decode_structured_paint(
             background,
             angle_degrees,
         } => {
+            let pattern_kind = parse_pattern_kind(&pattern)?;
+            let parse = ThemeColorValue::parse(&foreground)?;
             let mut pattern_2 = PatternSpec::new(
-                parse_pattern_kind(&pattern)?,
+                pattern_kind,
                 cell_width,
                 cell_height,
-                ThemeColorValue::parse(&foreground)?,
+                parse,
             )?;
 
             match background {
                 Some(background_2) => {
-                    pattern_2 = pattern_2.with_background(ThemeColorValue::parse(&background_2)?);
+                    let theme_color_value_parse = ThemeColorValue::parse(&background_2)?;
+                    pattern_2 = pattern_2.with_background(theme_color_value_parse);
                 },
                 ::core::option::Option::None => {},
             }
@@ -564,10 +583,12 @@ fn decode_gradient_stops(
     stops
         .into_iter()
         .map(|stop| {
-            Ok(GradientStop::new(
+            let gradient_stop = GradientStop::new(
                 stop.offset,
                 ThemeColorValue::parse(&stop.color)?,
-            )?)
+            )?;
+
+            Ok(gradient_stop)
         })
         .collect()
 }
@@ -634,17 +655,21 @@ fn decode_effects(
                         }));
                     }
                 };
-                decoded = decoded.with_graph(
-                    { let checked_value_9 = EffectGraph::new(id, primitives_2)?; checked_value_9 }
-                        .with_color_space(color_space_2)
-                        .with_composition(composition_2)?,
+                let with_composition = { let checked_value_9 = EffectGraph::new(id, primitives_2)?; checked_value_9 }
+                    .with_color_space(color_space_2)
+                    .with_composition(composition_2)?;
+                let with_graph = decoded.with_graph(
+                    with_composition,
                 )?;
+                decoded = with_graph;
             }
             wire::ThemeEffectEntryWireV1::Binding { target, effect_id } => {
-                decoded = decoded.with_binding(EffectBinding::new(
+                let effect_binding = EffectBinding::new(
                     parse_target(&target, "effects.binding.target")?,
                     effect_id,
-                )?)?;
+                )?;
+                let with_binding = decoded.with_binding(effect_binding)?;
+                decoded = with_binding;
             }
         }
     }
@@ -830,13 +855,15 @@ fn decode_assets(
     let generic_families_2 = generic_families
         .into_iter()
         .map(|mapping| {
+            let id = parse_id(
+                &mapping.generic,
+                GenericFontFamily::ALL,
+                GenericFontFamily::id,
+                "assets.generic_families.generic",
+            )?;
+
             Ok((
-                parse_id(
-                    &mapping.generic,
-                    GenericFontFamily::ALL,
-                    GenericFontFamily::id,
-                    "assets.generic_families.generic",
-                )?,
+                id,
                 mapping.target,
             ))
         })
@@ -979,12 +1006,14 @@ fn parse_variant(
 }
 
 fn parse_font_style(value: &str) -> Result<FontStyle, ThemeCompileError> {
-    Ok(parse_id(
+    let id = parse_id(
         value,
         FontStyle::ALL,
         FontStyle::id,
         "typography.font_style",
-    )?)
+    )?;
+
+    Ok(id)
 }
 
 fn parse_text_transform(value: &str) -> Result<TextTransform, ThemeCompileError> {

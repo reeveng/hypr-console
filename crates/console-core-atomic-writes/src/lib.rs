@@ -143,6 +143,7 @@ pub use writing::{
 pub struct LocalFiles;
 
 impl LocalFiles {
+  #[doc = "Uses services `FileSystem`."]
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
@@ -299,7 +300,7 @@ impl std::error::Error for Unwritten {}
 pub struct ScopedFile(Location);
 
 impl ScopedFile {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<FileWriter: Writer>(at: &Path) -> impl Effect<Self, io::Error, FileWriter> {
     move |files: &mut FileWriter| files.open_scoped(at)
   }
@@ -324,7 +325,7 @@ impl ScopedFile {
     Ok(Self(Location { directory, name }))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn read<const N: usize>() -> impl Effect<Option<[u8; N]>, io::Error, Self> {
     |file: &mut Self| file.read_record::<N>()
   }
@@ -345,7 +346,7 @@ impl ScopedFile {
       .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn replace(bytes: &[u8]) -> impl Effect<(), Unwritten, Self> {
     move |file: &mut Self| file.replace_with(bytes, &mut uninterrupted)
   }
@@ -408,7 +409,7 @@ fn replace_with_permissions(
   commit(&target, at, bytes, Replacement::WithMode(mode))
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 #[doc = "Atomically create an owner-only file without replacing an existing entry."]
 pub fn create_private<'a>(
   at: &'a Path,

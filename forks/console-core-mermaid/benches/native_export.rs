@@ -47,7 +47,6 @@ fn check_output(format: &str, bytes: &[u8]) {
             assert!(info.width > 0 && info.height > 0);
         }
         "pdf" => {
-            // Framing and byte replay are not PDF visual qualification.
             assert!(bytes.starts_with(b"%PDF-"));
             assert!(bytes.trim_ascii_end().ends_with(b"%%EOF"));
         }
@@ -72,7 +71,6 @@ fn bench_native_export(criterion: &mut Criterion) {
     }
 
     let mut group = criterion.benchmark_group("native_export");
-    // Expensive PDF cases need a fixed number of samples without linear iteration growth.
     group.sampling_mode(SamplingMode::Flat);
     group.throughput(Throughput::Elements(1));
     for (family, source) in SCENES {

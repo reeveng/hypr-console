@@ -30,7 +30,7 @@ pub trait Store {
 
 pub struct UserStore;
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn for_user<SettingsStore: Store>(
   location: RecordLocation<'_>,
 ) -> impl Effect<SettingsStore::Record, Error, SettingsStore> {

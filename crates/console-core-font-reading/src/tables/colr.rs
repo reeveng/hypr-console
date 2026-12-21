@@ -24,7 +24,7 @@ impl<'a> Colr<'a> {
 
       rec_glyph_id.cmp(&glyph_id_3)
     }) {
-      Ok(ix) => &*match <[_]>::get(&*records, ix) {
+      Ok(ix) => match <[_]>::get(records, ix) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -76,7 +76,7 @@ impl<'a> Colr<'a> {
 
       rec_glyph_id.cmp(&glyph_id_3)
     }) {
-      Ok(ix) => &*match <[_]>::get(&*records, ix) {
+      Ok(ix) => match <[_]>::get(records, ix) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);
@@ -153,7 +153,7 @@ impl<'a> Colr<'a> {
         }
       }
     }) {
-      Ok(ix) => &*match <[_]>::get(&*clips, ix) {
+      Ok(ix) => match <[_]>::get(clips, ix) {
         ::core::option::Option::Some(indexed_value) => indexed_value,
         ::core::option::Option::None => {
           return ::core::result::Result::Err(crate::read::ReadError::OutOfBounds);

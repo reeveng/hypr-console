@@ -242,16 +242,10 @@ fn remove_old_revision(
 }
 
 fn remove(at: &Path, files: &mut impl filesystem::FileSystem) -> io::Result<()> {
-  match filesystem::remove_file(at).run(files) {
-    Ok(()) => Ok(()),
-    Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
-      Ordering::Equal => Ok(()),
-      Ordering::Less | Ordering::Greater => Err(fault),
-    },
-  }
+  filesystem::remove_file_if_present(at).run(files)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(in crate::loudness) fn prune_removed<Services: LoudnessServices>(
   root: &Path,
 ) -> impl Effect<(), io::Error, Services> {
@@ -263,7 +257,7 @@ pub(in crate::loudness) fn prune_removed<Services: LoudnessServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(in crate::loudness) fn prune_old_revisions<Services: LoudnessServices>(
   root: &Path,
   removed: &BTreeSet<FileId>,

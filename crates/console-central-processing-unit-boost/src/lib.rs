@@ -170,7 +170,7 @@ impl BoostServices for LocalBoost {
 }
 
 impl HighPowerMode {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn of<Dependency: BoostServices>(cpus: &Path) -> impl Effect<Self, Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(note) = note().run(services.places());
@@ -190,7 +190,7 @@ impl HighPowerMode {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn put_back_what_was_left<Dependency: BoostServices>(
     &mut self,
   ) -> impl Effect<Left, Never, Dependency> {
@@ -248,7 +248,7 @@ impl HighPowerMode {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn boost<Dependency: BoostServices>(
     &mut self,
     now: Instant,
@@ -341,7 +341,7 @@ impl HighPowerMode {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn settle<Dependency: BoostServices>(
     &mut self,
     now: Instant,
@@ -442,7 +442,7 @@ pub enum Left {
   Restore,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn note<Dependency: Locations>() -> impl Effect<PathBuf, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(runtime) = console_core_places::runtime_or_user().run(places);

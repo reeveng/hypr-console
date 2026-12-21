@@ -70,7 +70,7 @@ use console_input_keyboard::layout::{
 use console_input_keyboard::paint;
 use console_input_keyboard::remote::{self, Command};
 use console_input_keyboard::surface::{
-  Closed, Drawn, Keep, PointerEvent, Screen, Showing, SurfaceError,
+  Closed, PointerEvent, Retention, Screen, Showing, SurfaceError, Visibility,
 };
 use console_input_keyboard::typing::{self, After, Typist};
 use console_response_times::{Wait, Waiting};
@@ -129,7 +129,7 @@ fn main() -> ExitCode {
   code
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn launch<Dependency: Services>(
   words: &[String],
   waiting: Waiting,
@@ -224,7 +224,7 @@ enum Input {
 }
 
 enum FocusSelection {
-  Missing,
+  Absent,
   Selected,
 }
 
@@ -375,8 +375,8 @@ impl<Dependency: Services> State<'_, Dependency> {
     };
 
     match drawn {
-      Drawn::Yes => self.shown = Some(frame),
-      Drawn::NotYet => return Ok(()),
+      Visibility::Yes => self.shown = Some(frame),
+      Visibility::NotYet => return Ok(()),
     }
 
     match self.showing.take() {
@@ -397,13 +397,13 @@ impl<Dependency: Services> State<'_, Dependency> {
     Ok(())
   }
 
-  fn recall(&mut self, frame: KeyboardState) -> Result<(Drawn, Reused), SurfaceError> {
+  fn recall(&mut self, frame: KeyboardState) -> Result<(Visibility, Reused), SurfaceError> {
     let reused = self.screen.perform(Screen::draw_kept())?;
 
     match reused {
-      Drawn::Yes => Ok((Drawn::Yes, Reused::Yes)),
-      Drawn::NotYet => {
-        let drawn = self.paint_frame(frame, Keep::Resting)?;
+      Visibility::Yes => Ok((Visibility::Yes, Reused::Yes)),
+      Visibility::NotYet => {
+        let drawn = self.paint_frame(frame, Retention::Resting)?;
 
         Ok((drawn, Reused::No))
       }
@@ -413,8 +413,8 @@ impl<Dependency: Services> State<'_, Dependency> {
   fn paint_or_prepare(
     &mut self,
     frame: KeyboardState,
-    keep: Keep,
-  ) -> Result<(Drawn, Reused), SurfaceError> {
+    keep: Retention,
+  ) -> Result<(Visibility, Reused), SurfaceError> {
     let Ok(warmed) = self.preparing.take(frame);
 
     match warmed {
@@ -425,12 +425,12 @@ impl<Dependency: Services> State<'_, Dependency> {
         let Ok(()) = prepared.fonts.use_on_draw_thread();
 
         match drawn {
-          Drawn::Yes => {
+          Visibility::Yes => {
             self.kept = Some(frame);
 
-            return Ok((Drawn::Yes, Reused::Yes));
+            return Ok((Visibility::Yes, Reused::Yes));
           }
-          Drawn::NotYet => {}
+          Visibility::NotYet => {}
         }
       }
       None => {}
@@ -441,7 +441,11 @@ impl<Dependency: Services> State<'_, Dependency> {
     Ok((drawn, Reused::No))
   }
 
-  fn paint_frame(&mut self, frame: KeyboardState, keep: Keep) -> Result<Drawn, SurfaceError> {
+  fn paint_frame(
+    &mut self,
+    frame: KeyboardState,
+    keep: Retention,
+  ) -> Result<Visibility, SurfaceError> {
     let configuration = self.configuration;
     let drawn = self
       .screen
@@ -457,8 +461,8 @@ impl<Dependency: Services> State<'_, Dependency> {
       }))?;
 
     match (&drawn, keep) {
-      (Drawn::Yes, Keep::Resting) => self.kept = Some(frame),
-      (Drawn::NotYet, _) | (Drawn::Yes, Keep::Transient) => {}
+      (Visibility::Yes, Retention::Resting) => self.kept = Some(frame),
+      (Visibility::NotYet, _) | (Visibility::Yes, Retention::Transient) => {}
     }
 
     Ok(drawn)
@@ -592,6 +596,7 @@ impl<Dependency: Services> State<'_, Dependency> {
 
   fn repeating(&mut self, mode: RepeatMode) -> Result<(), Never> {
     match mode {
+      RepeatMode::Deleting => self.repeat.deleting(),
       RepeatMode::Repeating => Ok(()),
       RepeatMode::Once => self.repeat.stop(),
     }
@@ -651,10 +656,10 @@ impl<Dependency: Services> State<'_, Dependency> {
       KeyboardCommand::Select => {
         let selection = self
           .selected
-          .map_or(FocusSelection::Missing, |_| FocusSelection::Selected);
+          .map_or(FocusSelection::Absent, |_| FocusSelection::Selected);
 
         match selection {
-          FocusSelection::Missing => {
+          FocusSelection::Absent => {
             let Ok(onto) = toward(&keys, None, Point { x: 0, y: 0 });
 
             self.selected = onto;
@@ -671,7 +676,7 @@ impl<Dependency: Services> State<'_, Dependency> {
       KeyboardCommand::Backspace => {
         let Ok(()) = self.typist.tap(key::BACKSPACE);
 
-        RepeatMode::Repeating
+        RepeatMode::Deleting
       }
       KeyboardCommand::Enter => {
         let Ok(()) = self.typist.tap(key::ENTER);
@@ -736,10 +741,11 @@ impl<Dependency: Services> State<'_, Dependency> {
           let Ok(mode) = self.activate_key(Activation::At(hit.at), services);
 
           match mode {
-            RepeatMode::Repeating => {
+            RepeatMode::Repeating | RepeatMode::Deleting => {
               let Ok(_) = self
                 .repeat
                 .pressed(Input::Touch, Repeat::Key(hit.at), TYPING, now);
+              let Ok(()) = self.repeating(mode);
             }
             RepeatMode::Once => {
               let Ok(()) = self.repeat.stop();
@@ -897,7 +903,7 @@ impl std::convert::From<SurfaceError> for Unopened {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn run<Dependency: Services>(
   configuration: &Configuration,
   waiting: Waiting,
@@ -1118,7 +1124,7 @@ enum Reused {
 enum DrawPlan {
   Current,
   Recall,
-  Paint(Keep),
+  Paint(Retention),
 }
 
 impl KeyboardState {
@@ -1127,8 +1133,8 @@ impl KeyboardState {
       match (shown == Some(self), kept == Some(self), self.pressed) {
         (true, _, _) => DrawPlan::Current,
         (false, true, _) => DrawPlan::Recall,
-        (false, false, None) => DrawPlan::Paint(Keep::Resting),
-        (false, false, Some(_)) => DrawPlan::Paint(Keep::Transient),
+        (false, false, None) => DrawPlan::Paint(Retention::Resting),
+        (false, false, Some(_)) => DrawPlan::Paint(Retention::Transient),
       },
     )
   }
@@ -1280,7 +1286,7 @@ fn layout_walk(names: &[String]) -> Result<Vec<LayoutKind>, Never> {
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn bind_socket<Dependency: Services>() -> impl Effect<UnixDatagram, Unopened, Dependency> {
   |services: &mut Dependency| bind_socket_with(services)
 }
@@ -1427,7 +1433,7 @@ mod tests {
     ));
     assert!(matches!(
       changed.plan(Some(first), Some(first)),
-      Ok(DrawPlan::Paint(Keep::Resting))
+      Ok(DrawPlan::Paint(Retention::Resting))
     ));
 
     Ok(())

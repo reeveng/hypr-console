@@ -5,11 +5,6 @@ use std::borrow::Cow;
 #[cfg(test)]
 use super::decode_entities_minimal;
 
-/// Reverts only the placeholder spelling introduced by Mermaid's `encodeEntities` preprocessing.
-///
-/// This is the exact representation transition used by Mermaid's final `cleanUpSvgCode` pass. It
-/// deliberately does not parse the resulting HTML character references; callers that operate on
-/// serialized markup must leave that work to the browser parser.
 #[must_use]
 pub fn decode_mermaid_entity_placeholders(input: &str) -> Cow<'_, str> {
     match {
@@ -29,14 +24,6 @@ pub fn decode_mermaid_entity_placeholders(input: &str) -> Cow<'_, str> {
     )
 }
 
-/// Decodes Mermaid's `encodeEntities` placeholders and shorthand `#...;` sequences into Unicode.
-///
-/// Upstream Mermaid runs `encodeEntities(text)` before parsing, and later uses `decodeEntities`
-/// + browser `entityDecode(...)` to turn placeholders into actual characters.
-///
-/// In `merman` we decode these into Unicode as part of headless parsing so that:
-/// - layout measurements operate on the same final text
-/// - SVG output matches upstream DOM output
 #[must_use]
 pub fn decode_mermaid_entities_to_unicode(input: &str) -> Cow<'_, str> {
     let entities = restore_mermaid_entity_spelling(input);
@@ -53,10 +40,6 @@ pub fn decode_mermaid_entities_to_unicode(input: &str) -> Cow<'_, str> {
     Cow::Owned(decode_html_entities_to_unicode(entities.as_ref()).into_owned())
 }
 
-/// Restores Mermaid preprocessor placeholders and `#...;` shorthand to HTML entity spelling.
-///
-/// This intentionally stops before browser entity decoding. Flowchart SVG text labels need the
-/// literal `&nbsp;` spelling, while HTML labels decode the same spelling when inserted as markup.
 #[must_use]
 pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
     match {
@@ -68,13 +51,13 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
         ::core::option::Option::None => {},
     }
 
-    // Step 1: Mermaid placeholders -> `&...;` / `&#...;`
+
     let mut s = decode_mermaid_entity_placeholders(input).into_owned();
 
-    // Step 2 (shorthand): `#...;` -> `&...;` / `&#...;`
-    //
-    // This is primarily for older headless code paths / fixtures that bypass upstream-like
-    // preprocessing. It is intentionally conservative and only rewrites `#\w+;` patterns.
+
+
+
+
     match {
         ::core::primitive::bool::then_some(s.contains('#'), ())
     } {
@@ -93,7 +76,7 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
                     },
                 }
 
-                // Do not treat `&#...;` as Mermaid shorthand `#...;`.
+
                 match {
                     ::core::primitive::bool::then_some(prev == Some('&'), ())
                 } {
@@ -106,24 +89,26 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
                 }
 
                 let mut entity = String::new();
+
                 enum Terminator {
                     Missing,
                     Semicolon,
                 }
+
                 let mut terminator = Terminator::Missing;
 
-                for _ in 0..64 {
+                'inner_for_2: for _ in 0..64 {
                     match it.peek().copied() {
                         Some(';') => {
                             it.next();
                             terminator = Terminator::Semicolon;
-                            break;
+                            break 'inner_for_2;
                         }
                         Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '+' => {
                             entity.push(c);
                             it.next();
                         }
-                        _ => break,
+                        ::core::option::Option::None | ::core::option::Option::Some(_) => break 'inner_for_2,
                     }
                 }
 
@@ -164,7 +149,6 @@ pub fn restore_mermaid_entity_spelling(input: &str) -> Cow<'_, str> {
     Cow::Owned(s)
 }
 
-/// Decodes browser-facing HTML entities into Unicode without Mermaid shorthand handling.
 #[must_use]
 pub fn decode_html_entities_to_unicode(input: &str) -> Cow<'_, str> {
     match {
@@ -179,12 +163,6 @@ pub fn decode_html_entities_to_unicode(input: &str) -> Cow<'_, str> {
     htmlize::unescape(input)
 }
 
-/// Visits browser-facing HTML text as decoded Unicode without retaining an intermediate string.
-///
-/// The matcher follows the same general-text rules as [`decode_html_entities_to_unicode`],
-/// including legacy bare named references and WHATWG numeric-reference corrections. Borrowed
-/// source ranges and static entity expansions are forwarded directly to `visit`; numeric scalar
-/// expansions use one stack buffer whose lifetime is limited to the callback.
 pub fn visit_decoded_html_entities<E>(
     input: &str,
     mut visit: impl FnMut(&str) -> Result<(), E>,
@@ -198,16 +176,12 @@ pub fn visit_decoded_html_entities<E>(
     })
 }
 
-/// One allocation-free fragment produced by [`visit_decoded_html_entity_fragments`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodedHtmlFragment<'a> {
     Borrowed(&'a str),
     Scalar(char),
 }
 
-/// Visits decoded HTML text while preserving scalar expansions as values rather than temporary
-/// string slices. This form is intended for borrowed render plans that must retain the replay
-/// recipe without copying authored text.
 pub fn visit_decoded_html_entity_fragments<'a, E>(
     input: &'a str,
     visit: impl FnMut(DecodedHtmlFragment<'a>) -> Result<(), E>,
@@ -215,11 +189,6 @@ pub fn visit_decoded_html_entity_fragments<'a, E>(
     visit_decoded_html_entity_fragments_impl(input, usize::MAX, || Ok(()), visit)
 }
 
-/// Visits decoded HTML text with bounded checkpoints while scanning and replaying source spans.
-///
-/// This is an internal cross-crate rendering seam rather than a separate entity implementation:
-/// it follows the exact matcher used by [`visit_decoded_html_entity_fragments`] while preventing
-/// a long plain-text span from becoming one opaque scan and callback.
 #[doc(hidden)]
 pub fn visit_decoded_html_entity_fragments_with_checkpoints<'a, E>(
     input: &'a str,
@@ -249,7 +218,7 @@ fn visit_decoded_html_entity_fragments_impl<'a, E>(
                 let mut chunk_end = scan;
 
                 while chunk_end > emitted && !input.is_char_boundary(chunk_end) {
-                    chunk_end -= 1;
+                    chunk_end = chunk_end.wrapping_sub(1);
                 }
 
                 match { let _explicit_ordering = ::core::cmp::Ord::cmp(&::core::convert::identity(emitted), &::core::convert::identity(chunk_end)); _explicit_ordering } {
@@ -269,7 +238,7 @@ fn visit_decoded_html_entity_fragments_impl<'a, E>(
             ::core::primitive::bool::then_some(input.as_bytes()[scan] != b'&', ())
         } {
             ::core::option::Option::Some(()) => {
-                scan += 1;
+                scan = scan.wrapping_add(1);
                 continue;
             },
             ::core::option::Option::None => {},
@@ -278,7 +247,7 @@ fn visit_decoded_html_entity_fragments_impl<'a, E>(
         let amp = scan;
 
         let Some(entity) = match_html_entity(&input.as_bytes()[amp..]) else {
-            scan = amp + 1;
+            scan = amp.wrapping_add(1);
             continue;
         };
 
@@ -300,7 +269,7 @@ fn visit_decoded_html_entity_fragments_impl<'a, E>(
             }
         }
 
-        scan = amp + entity.consumed;
+        scan = amp.wrapping_add(entity.consumed);
         emitted = scan;
     }
 
@@ -349,11 +318,11 @@ fn match_html_entity(input: &[u8]) -> Option<HtmlEntityMatch> {
         && candidate_end < htmlize::ENTITY_MAX_LENGTH
         && input[candidate_end].is_ascii_alphanumeric()
     {
-        candidate_end += 1;
+        candidate_end = candidate_end.wrapping_add(1);
     }
 
     let has_semicolon = input.get(candidate_end) == Some(&b';');
-    let closed_end = candidate_end + usize::from(has_semicolon);
+    let closed_end = candidate_end.wrapping_add(usize::from(has_semicolon));
 
     if has_semicolon && let Some(&expansion) = htmlize::ENTITIES.get(&input[..closed_end]) {
         return Some(HtmlEntityMatch {
@@ -397,7 +366,7 @@ fn match_numeric_html_entity(input: &[u8]) -> Option<HtmlEntityMatch> {
             _ => input[digits_end].is_ascii_digit(),
         }
     {
-        digits_end += 1;
+        digits_end = ::core::primitive::usize::wrapping_add(digits_end, 1);
     }
 
     match {
@@ -409,7 +378,7 @@ fn match_numeric_html_entity(input: &[u8]) -> Option<HtmlEntityMatch> {
         ::core::option::Option::None => {},
     }
 
-    let consumed = digits_end + usize::from(input.get(digits_end) == Some(&b';'));
+    let consumed = ::core::primitive::usize::wrapping_add(digits_end, usize::from(input.get(digits_end) == Some(&b';')));
     let digits = std::str::from_utf8(&input[digits_start..digits_end])
         .expect("numeric HTML entities contain only ASCII digits");
     let expansion = match u32::from_str_radix(digits, radix) {
@@ -456,7 +425,10 @@ fn corrected_numeric_html_entity(number: u32) -> HtmlEntityExpansion {
         0x9c => '\u{0153}',
         0x9e => '\u{017e}',
         0x9f => '\u{0178}',
-        value => char::from_u32(value).unwrap_or('\u{fffd}'),
+        value => match char::from_u32(value) {
+            ::core::option::Option::Some(option_value) => option_value,
+            ::core::option::Option::None => '\u{fffd}',
+        },
     };
     HtmlEntityExpansion::Scalar(corrected)
 }

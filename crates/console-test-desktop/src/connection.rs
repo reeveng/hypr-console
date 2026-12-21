@@ -148,7 +148,7 @@ impl Inside {
     ))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_for_screen<TimeSource: Clock>(
     &self,
     name: &str,
@@ -280,7 +280,7 @@ impl Inside {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_for_a_still_screen<TimeSource: Clock>(
     &self,
     programs: &mut impl Programs,
@@ -304,7 +304,7 @@ impl Inside {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn surfaces<Dependency: Programs>(
     &self,
   ) -> impl Effect<BTreeSet<String>, Never, Dependency> {
@@ -334,7 +334,7 @@ impl Inside {
     Ok(on)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn wait_for_something<TimeSource: Clock>(
     &self,
     was: &BTreeSet<String>,
@@ -418,7 +418,7 @@ impl Inside {
     Ok(())
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn paint_the_background<TimeSource: Clock>(
     &self,
     picture: &Path,
@@ -564,7 +564,7 @@ impl Inside {
     )
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start_the_wallpaper<TimeSource: Clock>(
     &self,
     palette: &Path,
@@ -645,7 +645,7 @@ impl Inside {
     Ok(Some(starting.0))
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn stop_the_wallpaper<TimeSource: Clock>(
     &self,
     wallpaper: Option<BoundToParent>,

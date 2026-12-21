@@ -28,7 +28,6 @@ impl FontSelectionPolicy {
         policy
     }
 
-    /// Capture classification before bounded discovery releases the source bytes.
     pub(crate) fn admit(&mut self, id: ID, database: &Database, source_id: ID) {
         let class = database
             .with_face_data(source_id, classify)
@@ -156,7 +155,6 @@ impl FontSelectionPolicy {
         let weight = Weight(font.weight());
         let stretch = font.stretch().into();
         let style = font.style().into();
-        // Preserve usvg's serif fallback after exhausting the authored family stack.
         self.query_generic(database, Family::Serif, weight, stretch, style)
     }
 
@@ -168,8 +166,6 @@ impl FontSelectionPolicy {
     ) -> Option<ID> {
         let base = database.face(*excluded.first()?)?;
         database.faces().find_map(|face| {
-            // Preserve usvg's ordering and style matching, with the same text-suitability
-            // gate as implicit family selection. Named symbol requests bypass this path.
             if excluded.contains(&face.id)
                 || !self.allows_implicit(face.id)
                 || (base.style != face.style
@@ -190,8 +186,6 @@ impl FontSelectionPolicy {
     }
 }
 
-/// Classify only bytes already admitted through the native source registry.
-/// Platform family ranking remains owned by Fontique; this gate owns text suitability.
 #[cfg(all(feature = "native-fonts", feature = "system-fonts"))]
 pub(crate) fn allows_implicit_binary_face(face: &FaceInfo) -> bool {
     let usvg::console_core_font_database::Source::Binary(bytes) = &face.source else {
@@ -217,7 +211,6 @@ fn classify(bytes: &[u8], index: u32) -> FaceClass {
     let Some(os2) = face.raw_face().table(ttf_parser::Tag::from_bytes(b"OS/2")) else {
         return FaceClass::Unclassified;
     };
-    // OpenType OS/2 sFamilyClass and PANOSE bFamilyType/bSerifStyle have fixed offsets.
     let family = os2.get(30).copied().unwrap_or_default();
     let panose = os2.get(32).copied().unwrap_or_default();
     if family == 12 || panose == 5 {
@@ -240,7 +233,6 @@ pub(crate) fn query_named_font_family_case_insensitively(
     stretch: Stretch,
     style: Style,
 ) -> Option<ID> {
-    // usvg represents an unresolved default as an empty Named family.
     if name.is_empty() {
         return None;
     }

@@ -57,7 +57,7 @@ pub(crate) fn path(value: &Value) -> Result<Option<PathBuf>, Never> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn tracks<SessionBus: Connector>()
 -> impl connection::Effect<Vec<Track>, ConnectionError, SessionBus> {
   |connector: &mut SessionBus| {
@@ -103,7 +103,7 @@ fn read_track(value: &Value, revision: u64) -> Result<Track, ConnectionError> {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn edit<SessionBus: Connector>(
   change: &Edit,
 ) -> impl connection::Effect<(), ConnectionError, SessionBus> {

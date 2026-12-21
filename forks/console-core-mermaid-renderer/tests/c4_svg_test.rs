@@ -1991,9 +1991,6 @@ ContainerDb(database, "Database", "PostgreSQL")
     let classic_shape = classic.shapes.first().expect("classic C4 shape");
     let neo_shape = neo.shapes.first().expect("neo C4 shape");
 
-    // Mermaid's 11.17 cylinder handler increases the vertical label padding from 20px to
-    // 24px for Neo. Keep the assertion relational so host text metrics do not become a pixel
-    // oracle for this semantic difference.
     assert!(
         neo_shape.height > classic_shape.height + 3.0,
         "Neo cylinder padding must affect layout height: classic={:?}, neo={:?}",
@@ -2043,8 +2040,6 @@ System(framed, "Framed", "Component description", $shape="component")
     }
     content_height += 3.0 * section_count.saturating_sub(1) as f64;
 
-    // Mermaid maps C4 `component` to `fr-rect`/subroutine. Its Neo geometry reserves two
-    // eight-pixel frames plus 28px horizontal label padding and 12px total vertical padding.
     assert!((shape.width - (content_width + 44.0)).abs() < 1e-6);
     assert!((shape.height - (content_height + 12.0)).abs() < 1e-6);
 
@@ -2625,7 +2620,6 @@ fn c4_title_static_fill_and_clear_override_text_fallback() {
                 }
                 styles = styles.with_rule(rule);
             }
-            // A later Text fallback must not take ownership from an explicit title role.
             styles = styles.with_rule(ThemeRule::new(
                 ThemeTarget::Text,
                 ThemeStylePatch::default().with_fill(CanvasPaint::solid("#224466").unwrap()),

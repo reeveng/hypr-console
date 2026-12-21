@@ -47,7 +47,7 @@ fn project_document(
 
         match statements.get(frame.index) {
             Some(stmt) => {
-                frame.index += 1;
+                match (1, &mut frame.index) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
 
                 if let StateStatement::State(state) = stmt
                     && let Some(child) = state.doc
@@ -115,12 +115,14 @@ pub fn project_controlled(
         Err(error) => return Ok(Err(error)),
     };
     control.checkpoint()?;
-    let look = meta
+    let look = match (meta
         .config
         .as_value()
         .get("look")
-        .cloned()
-        .unwrap_or(Value::Null);
+        .cloned(), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    };
     let mut nodes = Vec::with_capacity(model.nodes.len());
 
     for (index, node) in model.nodes.iter().enumerate() {
@@ -218,8 +220,10 @@ fn state_records_to_compat_json(
             .expect("state record is an object")
             .insert(
                 "doc".to_string(),
-                doc.map(ManagedJson::into_unmanaged_value)
-                    .unwrap_or(Value::Null),
+                match (doc.map(ManagedJson::into_unmanaged_value), Value::Null) {
+                    (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+                    (::core::option::Option::None, alternate) => alternate,
+                },
             );
         out.push((id.clone(), ManagedJson::from(record)));
     }
@@ -376,7 +380,10 @@ fn state_edge_to_compat_json(edge: &StateDiagramRenderEdge, look: &Value) -> Val
 
 #[must_use]
 fn option_number_value(value: Option<f64>) -> Value {
-    value.map(crate::json::number_value).unwrap_or(Value::Null)
+    match (value.map(crate::json::number_value), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    }
 }
 
 #[must_use]
@@ -386,10 +393,12 @@ fn string_array_value(values: &[String]) -> Value {
 
 #[must_use]
 fn option_string_value(value: &Option<String>) -> Value {
-    value
+    match (value
         .as_ref()
-        .map(|v| Value::String(v.clone()))
-        .unwrap_or(Value::Null)
+        .map(|v| Value::String(v.clone())), Value::Null) {
+        (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+        (::core::option::Option::None, alternate) => alternate,
+    }
 }
 
 #[must_use]
@@ -416,8 +425,10 @@ fn stmt_to_json_shallow(stmt: &StateStatement, doc: Option<ManagedJson>) -> Mana
             );
             obj.insert(
                 "doc".to_string(),
-                doc.map(ManagedJson::into_unmanaged_value)
-                    .unwrap_or(Value::Null),
+                match (doc.map(ManagedJson::into_unmanaged_value), Value::Null) {
+                    (::core::option::Option::Some(option_value), alternate) => { ::core::mem::drop(alternate); option_value },
+                    (::core::option::Option::None, alternate) => alternate,
+                },
             );
             obj.insert("classes".to_string(), string_array_value(&s.classes));
             Value::Object(obj)
@@ -458,7 +469,6 @@ fn stmt_to_json_shallow(stmt: &StateStatement, doc: Option<ManagedJson>) -> Mana
     value.into()
 }
 
-/// Concrete instrumentation used by the existing source lifecycle tests.
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {

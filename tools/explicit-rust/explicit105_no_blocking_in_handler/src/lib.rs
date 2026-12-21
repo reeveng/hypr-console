@@ -20,12 +20,15 @@ extern crate rustc_span;
 use std::collections::HashSet;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
-use rustc_hir::def::{DefKind, Res};
-use rustc_hir::def_id::{DefId, LocalDefId};
-use rustc_hir::intravisit::{self, FnKind, Visitor};
-use rustc_hir::{Body, Expr, ExprKind, FnDecl, HirId};
+#[path = "../../shared/blocking.rs"]
+mod blocking;
+use blocking::{calls, operation, Call};
+use rustc_hir::def_id::LocalDefId;
+use rustc_hir::intravisit::FnKind;
+use rustc_hir::{Body, FnDecl};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{TyCtxt, TypeckResults};
+use rustc_middle::ty::print::with_resolve_crate_name;
+use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 
 dylint_linting::declare_late_lint! {
@@ -36,6 +39,7 @@ dylint_linting::declare_late_lint! {
 }
 
 fn migration(path: &str) -> Option<&'static str> {
+    operation(path)?;
     let (module, method) = path.rsplit_once("::")?;
     let module = module.split_once("::<").map_or(module, |(name, _)| name);
     let guidance = match (module, method) {
@@ -43,7 +47,7 @@ fn migration(path: &str) -> Option<&'static str> {
             "offer a timer effect and resume on its reply. Programs can schedule \
              `Subscription::Once` and resume on `Event::Tick`"
         }
-        ("std::process::Command", "status" | "output") => {
+        ("std::process::Command", "spawn" | "status" | "output") => {
             "offer a process effect and handle its reply. Programs can use `Effect::Run` or \
              `Effect::Fork` with `Event::Replied`"
         }
@@ -51,84 +55,12 @@ fn migration(path: &str) -> Option<&'static str> {
         | ("std::fs::File", "open") => {
             "offer a read effect and deliver the data or error as another request"
         }
-        _ if blocking(module, method) => {
+        _ => {
             "offer an effect for the driver to perform and handle its outcome as another request"
         }
-        _ => return None,
     };
 
     Some(guidance)
-}
-
-fn blocking(module: &str, method: &str) -> bool {
-    match module {
-        "std::thread" => matches!(method, "park" | "park_timeout" | "scope"),
-        "std::thread::JoinHandle" | "std::thread::ScopedJoinHandle" => method == "join",
-        "std::sync::mpsc::Receiver" => matches!(method, "recv" | "recv_timeout" | "recv_deadline"),
-        "std::sync::mpsc::SyncSender" => method == "send",
-        "std::sync::Mutex" => method == "lock",
-        "std::sync::RwLock" => matches!(method, "read" | "write"),
-        "std::sync::Condvar" => matches!(
-            method,
-            "wait" | "wait_while" | "wait_timeout" | "wait_timeout_while"
-        ),
-        "std::sync::Barrier" => method == "wait",
-        "std::fs" => method == "write",
-        "std::fs::File" => matches!(method, "create" | "sync_all" | "sync_data"),
-        "std::process::Child" => matches!(method, "wait" | "wait_with_output"),
-        "console_actor::Actor" => matches!(method, "send" | "get"),
-        "console_actor::Scope" => method == "close",
-        "console_actor::Completions" | "console_actor::events::Completions" => {
-            method == "recv_timeout"
-        }
-        _ => false,
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Call {
-    function: DefId,
-    node: HirId,
-    span: Span,
-}
-
-struct Calls<'tcx> {
-    tcx: TyCtxt<'tcx>,
-    types: &'tcx TypeckResults<'tcx>,
-    found: Vec<Call>,
-}
-
-impl<'tcx> Visitor<'tcx> for Calls<'tcx> {
-    fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
-        if expr.span.in_external_macro(self.tcx.sess.source_map()) {
-            intravisit::walk_expr(self, expr);
-            return;
-        }
-
-        let function = match expr.kind {
-            ExprKind::MethodCall(..) => self.types.type_dependent_def_id(expr.hir_id),
-            ExprKind::Call(callee, _) => match callee.kind {
-                ExprKind::Path(ref path) => match self.types.qpath_res(path, callee.hir_id) {
-                    Res::Def(DefKind::Fn | DefKind::AssocFn, function) => Some(function),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        };
-
-        if let Some(function) = function {
-            self.found.push(Call { function, node: expr.hir_id, span: expr.span });
-        }
-
-        intravisit::walk_expr(self, expr);
-    }
-}
-
-fn calls<'tcx>(tcx: TyCtxt<'tcx>, body: &'tcx Body<'tcx>) -> Vec<Call> {
-    let mut calls = Calls { tcx, types: tcx.typeck_body(body.id()), found: Vec::new() };
-    calls.visit_expr(body.value);
-    calls.found
 }
 
 fn machine_method(cx: &LateContext<'_>, item: LocalDefId) -> Option<&'static str> {
@@ -152,7 +84,7 @@ fn reached(tcx: TyCtxt<'_>, origin: Call, method: LocalDefId) -> Option<(Call, &
     let mut visited = HashSet::from([method]);
 
     while let Some(call) = pending.pop() {
-        if let Some(help) = migration(&tcx.def_path_str(call.function)) {
+        if let Some(help) = migration(&with_resolve_crate_name!(tcx.def_path_str(call.function))) {
             return Some((call, help));
         }
 

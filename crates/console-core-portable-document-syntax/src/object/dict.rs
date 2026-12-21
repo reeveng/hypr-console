@@ -8,17 +8,17 @@ use crate::object::{Name, ObjectIdentifier};
 use crate::object::{Object, ObjectLike};
 use crate::reader::Reader;
 use crate::reader::{Readable, ReaderContext, ReaderExt, Skippable};
-#[cfg(not(feature = "std"))]
-use alloc::{collections::BTreeMap, rc::Rc};
-#[cfg(feature = "std")]
-use console_core_perfect_hash::collections::FixedMap;
-#[cfg(feature = "std")]
-use std::sync::Arc;
 use alloc::format;
 use alloc::vec::Vec;
+#[cfg(not(feature = "std"))]
+use alloc::{collections::BTreeMap, rc::Rc};
 use console_core_number_conversion::index;
+#[cfg(feature = "std")]
+use console_core_perfect_hash::collections::FixedMap;
 use core::fmt::{Debug, Formatter};
 use core::ops::Deref;
+#[cfg(feature = "std")]
+use std::sync::Arc;
 
 #[cfg_attr(
   dylint_lib = "explicit065_checked_constructors",
@@ -40,10 +40,12 @@ pub struct Dict<'a>(Inner<'a>);
 #[derive(Clone)]
 enum Inner<'a> {
   Empty,
-  Some(cfg_select! {
-    feature = "std" => { Arc<Repr<'a>> }
-    _ => { Rc<Repr<'a>> }
-  }),
+  Some(
+    cfg_select! {
+      feature = "std" => { Arc<Repr<'a>> }
+      _ => { Rc<Repr<'a>> }
+    },
+  ),
 }
 
 impl Default for Dict<'_> {
@@ -240,10 +242,12 @@ impl<'a> Dict<'a> {
   fn offsets(
     &self,
   ) -> core::result::Result<
-    Option<&cfg_select! {
-      feature = "std" => { FixedMap<Name<'a>, u64> }
-      _ => { BTreeMap<Name<'a>, u64> }
-    }>,
+    Option<
+      &cfg_select! {
+         feature = "std" => { FixedMap<Name<'a>, u64> }
+         _ => { BTreeMap<Name<'a>, u64> }
+       },
+    >,
     console_core_never::Never,
   > {
     Ok(match &self.0 {
@@ -379,7 +383,11 @@ fn read_inner<'a>(
     None => return Ok(None),
   };
 
-  let contents = Repr { data, offsets, ctx: ctx.clone() };
+  let contents = Repr {
+    data,
+    offsets,
+    ctx: ctx.clone(),
+  };
   let shared = cfg_select! {
     feature = "std" => { Arc::new(contents) }
     _ => { Rc::new(contents) }

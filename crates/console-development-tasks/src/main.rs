@@ -135,7 +135,6 @@ fn run(line: &CommandLine<Task>) -> Result<(), TaskError> {
       ready(&root, &run)
     }
     Task::GuestTest => guest::run(rest).map_err(|fault| TaskError::Test(fault.to_string())),
-    Task::GuestWorkspace => guest::link(rest).map_err(|fault| TaskError::Test(fault.to_string())),
     Task::Ready => {
       let root = workspace_root()?;
 
@@ -489,13 +488,94 @@ fn nix_test(root: &Path, suite: Suite, panel: Option<&str>) -> Result<(), TaskEr
   let Ok(name) = suite.word();
   let file = root.join("nix/test-checks.nix");
   let Ok(mut command) =
-    console_package_manager_nix::build_test(console_package_manager_nix::TestBuild {
+    console_package_manager::user::build_test(console_package_manager::user::TestBuild {
       file: &file,
       attribute: name,
       panel_filter: panel,
     });
 
+  match suite {
+    Suite::Integration => {
+      let history = manifest_history(root)?;
+      command.args(["--argstr", "manifestHistory"]).arg(history);
+    }
+    Suite::Unit
+    | Suite::Architecture
+    | Suite::Vocabulary
+    | Suite::Rasterizer
+    | Suite::NightLight
+    | Suite::KernelGpuChecksums
+    | Suite::SystemGpuCompute
+    | Suite::Desktop
+    | Suite::Panels
+    | Suite::Live
+    | Suite::Wayland
+    | Suite::Media
+    | Suite::Chromium
+    | Suite::Browser
+    | Suite::Servo => {}
+  }
+
   guest::checked(&mut command).map_err(|fault| TaskError::Test(fault.to_string()))
+}
+
+fn manifest_history(root: &Path) -> Result<PathBuf, TaskError> {
+  let commits = answer(
+    Program::Git,
+    &[
+      "log",
+      "--reverse",
+      "--format=%H %ct",
+      "HEAD",
+      "--",
+      "desktop.conf",
+      "machines.conf",
+    ],
+  )?;
+  let mut stream = String::new();
+
+  for line in commits.lines() {
+    let (revision, timestamp) = line
+      .split_once(' ')
+      .ok_or_else(|| TaskError::Unread(String::from("git log")))?;
+    let timestamp_seconds = timestamp
+      .parse::<u64>()
+      .map_err(|_| TaskError::Unread(String::from("manifest timestamp")))?;
+    let paths = answer(
+      Program::Git,
+      &[
+        "ls-tree",
+        "--name-only",
+        revision,
+        "--",
+        "desktop.conf",
+        "machines.conf",
+      ],
+    )?;
+
+    stream.push_str(&format!(
+      "commit refs/heads/manifests\ncommitter Test <test@example.invalid> {timestamp_seconds} +0000\ndata 0\n\ndeleteall\n"
+    ));
+
+    for name in paths.lines() {
+      let contents = answer(Program::Git, &["show", &format!("{revision}:{name}")])?;
+      stream.push_str(&format!(
+        "M 100644 inline {name}\ndata {}\n{contents}\n",
+        contents.len()
+      ));
+    }
+
+    stream.push('\n');
+  }
+
+  let fixture = root.join("target/console-test-manifests.import");
+  LocalFiles::run(console_core_atomic_writes::whole(
+    &fixture,
+    stream.as_bytes(),
+  ))
+  .map_err(|fault| TaskError::Test(fault.to_string()))?;
+
+  Ok(fixture)
 }
 
 fn toolchain() -> Result<(), TaskError> {

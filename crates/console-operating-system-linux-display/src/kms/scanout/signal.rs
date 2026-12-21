@@ -6,7 +6,8 @@
 use super::{Card, Frame, Head, Power, hdr};
 use console_core_never::Never;
 use drm::control::{
-  AtomicCommitFlags, Device, RawResourceHandle, ResourceHandle, atomic::AtomicModeReq,
+  AtomicCommitFlags, Device, RawResourceHandle, ResourceHandle,
+  atomic::AtomicModeReq,
   property::{self, ValueType},
 };
 use std::cmp::Ordering;
@@ -79,7 +80,12 @@ struct Change {
 }
 
 impl Change {
-  fn set(&mut self, object: impl ResourceHandle, property: Property, value: u64) -> Result<(), Never> {
+  fn set(
+    &mut self,
+    object: impl ResourceHandle,
+    property: Property,
+    value: u64,
+  ) -> Result<(), Never> {
     let handle = Into::<RawResourceHandle>::into(object);
     self
       .apply
@@ -105,7 +111,11 @@ impl Change {
     commit: impl Fn(&mut Dependency, AtomicCommitFlags, AtomicModeReq) -> io::Result<()>,
   ) -> io::Result<AtomicModeReq> {
     let flags = AtomicCommitFlags::ALLOW_MODESET;
-    commit(dependency, flags | AtomicCommitFlags::TEST_ONLY, self.apply.clone())?;
+    commit(
+      dependency,
+      flags | AtomicCommitFlags::TEST_ONLY,
+      self.apply.clone(),
+    )?;
     commit(dependency, flags, self.apply)?;
 
     Ok(self.restore)
@@ -114,10 +124,12 @@ impl Change {
 
 impl Applied {
   pub fn adaptive_sync(&self) -> Result<AdaptiveSync, Never> {
-    Ok(self
-      .sync
-      .as_ref()
-      .map_or(AdaptiveSync::Default, |(mode, _)| *mode))
+    Ok(
+      self
+        .sync
+        .as_ref()
+        .map_or(AdaptiveSync::Default, |(mode, _)| *mode),
+    )
   }
 
   pub fn restore(&mut self, card: &Card) -> Result<(), Never> {
@@ -196,7 +208,11 @@ impl Head {
         let advertised = read(card, self.output.connector.0, "vrr_capable")?;
 
         match advertised.value {
-          0 => return Err(io::Error::other("display does not advertise variable refresh")),
+          0 => {
+            return Err(io::Error::other(
+              "display does not advertise variable refresh",
+            ));
+          }
           1.. => 1,
         }
       }
@@ -240,20 +256,39 @@ impl Head {
         .iter()
         .find(|value| value.name().to_bytes() == b"BT2020_RGB")
         .map(|value| value.value()),
-      ValueType::Unknown | ValueType::Boolean | ValueType::UnsignedRange(_, _)
-      | ValueType::SignedRange(_, _) | ValueType::Bitmask | ValueType::Blob | ValueType::Object
-      | ValueType::CRTC | ValueType::Connector | ValueType::Encoder | ValueType::Framebuffer
-      | ValueType::Plane | ValueType::Property => None,
+      ValueType::Unknown
+      | ValueType::Boolean
+      | ValueType::UnsignedRange(_, _)
+      | ValueType::SignedRange(_, _)
+      | ValueType::Bitmask
+      | ValueType::Blob
+      | ValueType::Object
+      | ValueType::CRTC
+      | ValueType::Connector
+      | ValueType::Encoder
+      | ValueType::Framebuffer
+      | ValueType::Plane
+      | ValueType::Property => None,
     }
     .ok_or_else(|| io::Error::other("BT.2020 RGB unavailable on this connector"))?;
     let depth = read(card, connector, "max bpc")?;
 
     match depth.info.value_type() {
       ValueType::UnsignedRange(0..=10, 10..) => {}
-      ValueType::Unknown | ValueType::Boolean | ValueType::UnsignedRange(_, _)
-      | ValueType::SignedRange(_, _) | ValueType::Enum(_) | ValueType::Bitmask | ValueType::Blob
-      | ValueType::Object | ValueType::CRTC | ValueType::Connector | ValueType::Encoder
-      | ValueType::Framebuffer | ValueType::Plane | ValueType::Property => {
+      ValueType::Unknown
+      | ValueType::Boolean
+      | ValueType::UnsignedRange(_, _)
+      | ValueType::SignedRange(_, _)
+      | ValueType::Enum(_)
+      | ValueType::Bitmask
+      | ValueType::Blob
+      | ValueType::Object
+      | ValueType::CRTC
+      | ValueType::Connector
+      | ValueType::Encoder
+      | ValueType::Framebuffer
+      | ValueType::Plane
+      | ValueType::Property => {
         return Err(io::Error::other("10-bit output unavailable"));
       }
     }
@@ -268,7 +303,9 @@ impl Head {
     for handle in plane_handles {
       let plane = card.get_plane(handle)?;
 
-      let primary = plane.crtc().zip(plane.framebuffer())
+      let primary = plane
+        .crtc()
+        .zip(plane.framebuffer())
         .filter(|(controller, framebuffer)| {
           *controller == self.controller && *framebuffer == self.first.framebuffer
         })
@@ -345,7 +382,10 @@ mod tests {
       Err(io::Error::other("unsupported combination"))
     });
 
-    assert!(matches!(result.map_err(|fault| fault.kind()), Err(io::ErrorKind::Other)));
+    assert!(matches!(
+      result.map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::Other)
+    ));
     assert_eq!(
       calls,
       [AtomicCommitFlags::ALLOW_MODESET | AtomicCommitFlags::TEST_ONLY]
@@ -364,7 +404,10 @@ mod tests {
       }
     });
 
-    assert!(matches!(result.map_err(|fault| fault.kind()), Err(io::ErrorKind::Other)));
+    assert!(matches!(
+      result.map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::Other)
+    ));
     assert_eq!(
       calls,
       [

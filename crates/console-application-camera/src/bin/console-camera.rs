@@ -40,7 +40,7 @@ struct Camera {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refresh {
-  Changed,
+  Modified,
   Unchanged,
 }
 
@@ -50,9 +50,21 @@ impl Camera {
     Ok(self.sources.get(position))
   }
 
-  fn discover(&mut self) -> Result<(), Infallible> {
-    self.stream = None;
+  fn stop(&mut self) -> Result<(), Infallible> {
+    match self.stream.take() {
+      Some(stream) => {
+        let Ok(()) = stream.close().run(&mut LocalCamera);
+      }
+      None => {}
+    }
+
     self.frame = None;
+
+    Ok(())
+  }
+
+  fn discover(&mut self) -> Result<(), Infallible> {
+    let Ok(()) = self.stop();
     let Ok(selected) = self.selected_source();
     let previous = selected.map(|source| {
       let Ok(path) = source.path();
@@ -85,8 +97,7 @@ impl Camera {
   }
 
   fn start(&mut self) -> Result<(), Infallible> {
-    self.stream = None;
-    self.frame = None;
+    let Ok(()) = self.stop();
     self.message.clear();
 
     let Ok(selected) = self.selected_source();
@@ -123,7 +134,7 @@ impl Camera {
         }
 
         self.frame = Some(frame);
-        Ok(Refresh::Changed)
+        Ok(Refresh::Modified)
       }
       Ok(None) => Ok(Refresh::Unchanged),
       Err(fault) => {
@@ -131,15 +142,14 @@ impl Camera {
           "Camera stopped. Check the connection or close other camera apps.",
           &fault,
         );
-        Ok(Refresh::Changed)
+        Ok(Refresh::Modified)
       }
     }
   }
 
   fn failed(&mut self, message: &str, fault: &std::io::Error) -> Result<(), Infallible> {
     console_core_logging::warn!("camera: {fault}");
-    self.stream = None;
-    self.frame = None;
+    let Ok(()) = self.stop();
     self.message = message.to_owned();
     Ok(())
   }
@@ -173,7 +183,7 @@ impl Camera {
         self.selected = source;
         self.start()
       }
-      SourceSelection::Keep => Ok(()),
+      SourceSelection::Retain => Ok(()),
     }
   }
 
@@ -211,10 +221,9 @@ fn main() -> ExitCode {
 }
 
 fn open() -> Result<(), Box<dyn Error>> {
-  let wearing = theme::LocalPalette::run(theme::current())?;
   let mut surface = Surface::run(Surface::connect())?;
   let Ok(name) = InternalProgram::Camera.name();
-  surface.perform(Surface::show_window_sized(
+  surface.perform(Surface::request_window_sized(
     &Window {
       app_id: name.to_owned(),
       title: "Camera".to_owned(),
@@ -225,16 +234,31 @@ fn open() -> Result<(), Box<dyn Error>> {
     },
   ))?;
 
+  let wearing = theme::LocalPalette::run(theme::current())?;
+  surface.perform(Surface::configured())?;
   let mut camera = Camera {
     sources: Vec::new(),
     selected: 0,
     stream: None,
     frame: None,
-    message: String::new(),
+    message: "Opening camera…".to_owned(),
   };
+  let Ok(points) = surface.logical();
+
+  match points {
+    Some(size) => {
+      let Ok(layout) = Layout::new(size, &camera, &wearing);
+      view::paint(&mut surface, &layout, &camera, (&wearing, None))?;
+    }
+    None => {}
+  }
+
   let Ok(()) = camera.discover();
-  run(&mut surface, &wearing, &mut camera, &SystemMonotonicClock)?;
-  Ok(())
+  let outcome = run(&mut surface, &wearing, &mut camera, &SystemMonotonicClock);
+  let Ok(()) = surface.perform(Surface::hide());
+  let Ok(()) = camera.stop();
+
+  outcome
 }
 
 fn run(
@@ -388,7 +412,7 @@ impl WindowState {
     let Ok(refresh) = camera.poll(now);
 
     match refresh {
-      Refresh::Changed => self.shown = Drawing::Pending,
+      Refresh::Modified => self.shown = Drawing::Pending,
       Refresh::Unchanged => {}
     }
 
@@ -457,14 +481,14 @@ impl From<bool> for PreviewFrame {
 
 enum SourceSelection {
   Switch,
-  Keep,
+  Retain,
 }
 
 impl From<bool> for SourceSelection {
   fn from(value: bool) -> Self {
     match value {
       true => Self::Switch,
-      false => Self::Keep,
+      false => Self::Retain,
     }
   }
 }

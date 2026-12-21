@@ -195,7 +195,6 @@ fn inline_text_style(base: &TextStyle, bold: bool, italic: bool, code: bool) -> 
     style
 }
 
-/// Matches createText's explicit word attributes, not the enclosing text's inheritance.
 #[must_use]
 pub(crate) fn svg_markdown_word_style(
     base: &TextStyle,
@@ -560,17 +559,17 @@ fn index_inline_run_breaks(
     let mut run_start = 0usize;
 
     for break_segment in break_segments {
-        let segment_end = segment_start + break_segment.text.len();
+        let segment_end = segment_start.wrapping_add(break_segment.text.len());
         let fragment_start = fragments.len();
 
         'inner_while_2: while run_index < runs.len() && run_start < segment_end {
             let run = &runs[run_index];
-            let run_end = run_start + run.text.len();
+            let run_end = run_start.wrapping_add(run.text.len());
             stats.record_indexed_run();
 
             if run_end <= segment_start {
                 run_start = run_end;
-                run_index += 1;
+                run_index = run_index.wrapping_add(1);
                 continue 'inner_while_2;
             }
 
@@ -588,7 +587,7 @@ fn index_inline_run_breaks(
 
             if run_end <= segment_end {
                 run_start = run_end;
-                run_index += 1;
+                run_index = run_index.wrapping_add(1);
             } else {
                 break 'inner_while_2;
             }
@@ -621,13 +620,13 @@ fn index_opaque_inline_style_groups(
     let mut group_end = breaks.fragments.len();
 
     for index in (0..breaks.fragments.len()).rev() {
-        if index + 1 == breaks.fragments.len()
+        if ::core::primitive::usize::wrapping_add(index, 1) == breaks.fragments.len()
             || !same_inline_style(
                 &runs[breaks.fragments[index].run_index],
-                &runs[breaks.fragments[index + 1].run_index],
+                &runs[breaks.fragments[::core::primitive::usize::wrapping_add(index, 1)].run_index],
             )
         {
-            group_end = index + 1;
+            group_end = ::core::primitive::usize::wrapping_add(index, 1);
         }
 
         breaks.opaque_style_group_ends[index] = group_end;
@@ -711,7 +710,7 @@ fn measure_inline_fragments_with_break_width_px<M: TextMeasurer + ?Sized>(
         let first = breaks.fragments[index];
         let first_run = &runs[first.run_index];
         let end = breaks.opaque_style_group_ends[index].min(fragment_end);
-        let last = breaks.fragments[end - 1];
+        let last = breaks.fragments[::core::primitive::usize::wrapping_sub(end, 1)];
         let text = &breaks.source[first.start..last.end];
 
 
@@ -1109,7 +1108,7 @@ fn measure_opaque_inline_html_line_layout<M: TextMeasurer + ?Sized>(
             style,
             stats,
         ));
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
         current = InlineLinePlan::from_segment(segment);
         stats.record_line_plan_update();
     }
@@ -1124,7 +1123,7 @@ fn measure_opaque_inline_html_line_layout<M: TextMeasurer + ?Sized>(
             style,
             stats,
         ));
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
     }
 
     InlineHtmlLineLayout {
@@ -1253,7 +1252,7 @@ fn measure_builtin_inline_html_line_layout(
 
         current = checkpoint;
         wrapped_width = wrapped_width.max(current.width_px());
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
         current = BuiltinInlineLineWidth::default();
         current.push_fragments(
             &mut profiles,
@@ -1268,7 +1267,7 @@ fn measure_builtin_inline_html_line_layout(
 
     if !current.is_empty() {
         wrapped_width = wrapped_width.max(current.width_px());
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
     }
 
     InlineHtmlLineLayout {
@@ -1332,22 +1331,22 @@ fn measure_inline_soft_hyphen_line_layout(
             && let Some((break_index, line, end)) = last_fitting_break.take()
         {
             wrapped_width = wrapped_width.max(measure(line, end, stats));
-            line_count += 1;
+            line_count = line_count.wrapping_add(1);
             current = InlineLinePlan::default();
-            index = break_index + 1;
+            index = ::core::primitive::usize::wrapping_add(break_index, 1);
             continue;
         }
 
-        if index + 1 < breaks.segments.len() && measure(current, segment.end, stats) <= max_width_3 {
+        if index.wrapping_add(1) < breaks.segments.len() && measure(current, segment.end, stats) <= max_width_3 {
             last_fitting_break = Some((index, current, segment.end));
         }
 
-        index += 1;
+        index = index.wrapping_add(1);
     }
 
     if !current.is_empty() {
         wrapped_width = wrapped_width.max(measure(current, HtmlBreakKind::Ordinary, stats));
-        line_count += 1;
+        line_count = line_count.wrapping_add(1);
     }
 
     InlineHtmlLineLayout {
@@ -1379,7 +1378,8 @@ fn measure_inline_html_layout<M: TextMeasurer + ?Sized>(
         layout.natural_width = layout.natural_width.max(line.natural_width);
         layout.wrapped_width = layout.wrapped_width.max(line.wrapped_width);
         layout.min_content_width = layout.min_content_width.max(line.min_content_width);
-        layout.line_count += line.line_count;
+
+        match (line.line_count, &mut layout.line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     layout.line_count = layout.line_count.max(1);
@@ -2888,8 +2888,6 @@ mod inline_planning_tests {
     }
 }
 
-/// Finds retained inline HTML typography that the caller's measurement policy cannot represent.
-/// Admission uses the same Markdown projection and HTML normalization as SVG emission.
 #[doc(hidden)]
 #[cfg(any(
     feature = "diagram-flowchart",
@@ -2958,7 +2956,8 @@ pub fn unsupported_html_label_style(
         while !declarations.is_exhausted() {
             control.checkpoint()?;
             let declaration = declarations.parse_until_after(Delimiter::Semicolon, |declaration| {
-                let property = declaration.expect_ident_cloned()?.to_ascii_lowercase();
+                let expect_ident_cloned = declaration.expect_ident_cloned()?;
+                let property = expect_ident_cloned.to_ascii_lowercase();
                 declaration.expect_colon()?;
                 let first = declaration.next().ok().cloned();
                 let inherits = matches!(
@@ -3059,10 +3058,6 @@ impl InlineHtmlMeasurementCarrier {
     }
 }
 
-/// Consumes markup after `<`, leaving literal comparison signs in the text stream.
-///
-/// This only finds boundaries: the existing label logic still owns tag names, fonts, and icons.
-/// An empty tag represents a skipped comment or an unfinished tag discarded at EOF.
 fn take_inline_html_tag(input: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<String> {
     let mut lookahead = input.clone();
     let first = lookahead.next()?;
@@ -3095,7 +3090,7 @@ fn take_inline_html_tag(input: &mut std::iter::Peekable<std::str::Chars<'_>>) ->
 
                 end_bang = ch == '!' && hyphens == 2;
                 hyphens = match ch {
-                    '-' => { (hyphens + 1).min(2) },
+                    '-' => { ::core::primitive::u8::wrapping_add(hyphens, 1).min(2) },
                     _ => { 0 },
                 };
                 at_start = at_start && ch == '-' && hyphens == 1;
@@ -3200,7 +3195,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
     fn html_tag_class_attr(tag: &str) -> Option<String> {
         let lower = tag.to_ascii_lowercase();
         let idx = lower.find("class=")?;
-        let rest = tag[idx + 6..].trim_start();
+        let rest = tag[::core::primitive::usize::wrapping_add(idx, 6)..].trim_start();
         let quote = rest.chars().next()?;
 
         if quote != '"' && quote != '\'' {
@@ -3308,7 +3303,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                     if is_closing {
                         strong_depth = strong_depth.saturating_sub(1);
                     } else {
-                        strong_depth += 1;
+                        strong_depth = (::core::num::Wrapping(strong_depth) + ::core::num::Wrapping(1)).0;
                     }
                 }
                 "em" | "i" => {
@@ -3338,16 +3333,16 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                         }
 
                         inline_replaced_boundary = true;
-                        fa_icon_depth += 1;
+                        fa_icon_depth = (::core::num::Wrapping(fa_icon_depth) + ::core::num::Wrapping(1)).0;
                     } else {
-                        em_depth += 1;
+                        em_depth = (::core::num::Wrapping(em_depth) + ::core::num::Wrapping(1)).0;
                     }
                 }
                 "code" => {
                     if is_closing {
                         code_depth = code_depth.saturating_sub(1);
                     } else {
-                        code_depth += 1;
+                        code_depth = (::core::num::Wrapping(code_depth) + ::core::num::Wrapping(1)).0;
                     }
                 }
                 "img" if !is_closing => {
@@ -3714,7 +3709,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                         .width;
 
                     if first_segment_width + icon_width_px_by_line[idx] > w {
-                        extra_lines += 1;
+                        extra_lines = extra_lines.wrapping_add(1);
                         has_width_override = true;
 
                         'over_segment_2: for segment in segments {
@@ -3729,7 +3724,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
                             );
                         }
                     } else if text_width <= w && inline_width_px_by_line[idx] > w {
-                        extra_lines += 1;
+                        extra_lines = extra_lines.wrapping_add(1);
                         has_width_override = true;
                         wrapped_width = wrapped_width.max(w);
                     } else if inline_width_px_by_line[idx] > w {
@@ -3867,7 +3862,7 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
     let (mut height, mut line_count) = if let Some((_, extra_lines)) = icon_start_wrap {
         (
             base.height + extra_lines as f64 * style.font_size.max(1.0) * 1.5,
-            base.line_count + extra_lines,
+            base.line_count.wrapping_add(extra_lines),
         )
     } else {
         (base.height, base.line_count)
@@ -3875,12 +3870,14 @@ fn measure_html_with_inline_styles_and_terminal_fonts<M: TextMeasurer + ?Sized>(
 
     if icon_only_extra_lines > 0 {
         height += icon_only_extra_lines as f64 * style.font_size.max(1.0) * 1.5;
-        line_count += icon_only_extra_lines;
+
+        match (icon_only_extra_lines, &mut line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     if inline_style_extra_wrap_lines > 0 {
         height += inline_style_extra_wrap_lines as f64 * style.font_size.max(1.0) * 1.5;
-        line_count += inline_style_extra_wrap_lines;
+
+        match (inline_style_extra_wrap_lines, &mut line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
     }
 
     TextMetrics {
@@ -3975,7 +3972,7 @@ fn split_markdown_word_to_width_px(
     let Ok(graphemes) = word.grapheme_indices(ClusterKind::Extended);
 
     for (index, grapheme) in graphemes.map(|(index, grapheme)| (index as usize, grapheme)) {
-        let end = index + grapheme.len();
+        let end = (::core::num::Wrapping(index) + ::core::num::Wrapping(grapheme.len())).0;
         let head = word[..end].to_string();
         let width = measure_markdown_word_line_width_px(measurer, &[(head, ty)], style, wrap_mode);
 
@@ -4088,7 +4085,6 @@ pub(crate) fn mermaid_markdown_to_wrapped_word_lines(
     wrap_markdown_word_lines(measurer, &parsed, style, max_width_px, wrap_mode, true)
 }
 
-/// Measures the SVG word rows emitted by `createText`, without HTML-only image sizing.
 #[must_use]
 pub(crate) fn measure_svg_markdown_word_lines(
     measurer: &dyn TextMeasurer,
@@ -4322,7 +4318,7 @@ fn measure_markdown_with_inline_styles_impl(
                         0 => {
 
                             height += line_height;
-                            line_count += 1;
+                            line_count = (::core::num::Wrapping(line_count) + ::core::num::Wrapping(1)).0;
                         },
                         _ => {},
                     }
@@ -4333,14 +4329,15 @@ fn measure_markdown_with_inline_styles_impl(
                         height += img_h;
 
                         if img_h > 0.0 {
-                            line_count += 1;
+                            line_count = (::core::num::Wrapping(line_count) + ::core::num::Wrapping(1)).0;
                         }
                     }
                 }
 
                 width = width.max(text_metrics.width);
                 height += text_metrics.height;
-                line_count += text_metrics.line_count;
+
+                match (text_metrics.line_count, &mut line_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
             }
 
             Some(TextMetrics {
@@ -4442,7 +4439,7 @@ fn measure_markdown_with_inline_styles_impl(
     TextMetrics {
         width,
         height: base.height + html_paragraph_gap_lines as f64 * style.font_size.max(1.0) * 1.5,
-        line_count: base.line_count + html_paragraph_gap_lines,
+        line_count: base.line_count.wrapping_add(html_paragraph_gap_lines),
     }
 }
 

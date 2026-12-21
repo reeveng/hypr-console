@@ -13,14 +13,14 @@ use console_core_font_reading::tables::glyf::bytecode::Opcode;
 
 enum DeltaMovement {
   Move,
-  Keep,
+  Retain,
 }
 
 impl From<PointTouch> for DeltaMovement {
   fn from(touch: PointTouch) -> Self {
     match touch {
       PointTouch::Touched => Self::Move,
-      PointTouch::Untouched => Self::Keep,
+      PointTouch::Untouched => Self::Retain,
     }
   }
 }
@@ -114,7 +114,7 @@ impl Engine<'_> {
           let movement = match (back_compat, did_iup, composite_vertical) {
             (crate::BackwardCompatibility::Disabled, _, _)
             | (crate::BackwardCompatibility::Enabled, false, true) => DeltaMovement::Move,
-            (crate::BackwardCompatibility::Enabled, true, _) => DeltaMovement::Keep,
+            (crate::BackwardCompatibility::Enabled, true, _) => DeltaMovement::Retain,
             (crate::BackwardCompatibility::Enabled, false, false) => {
               let Ok(zone) = gs.zp0();
               let touch = zone.point_touch(point_ix, CoordAxis::Y)?;
@@ -125,7 +125,7 @@ impl Engine<'_> {
 
           match movement {
             DeltaMovement::Move => gs.move_point(gs.zp0, point_ix, distance)?,
-            DeltaMovement::Keep => {}
+            DeltaMovement::Retain => {}
           }
         }
         Equality::Unequal => {}

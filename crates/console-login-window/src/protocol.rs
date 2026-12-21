@@ -124,7 +124,7 @@ impl From<crate::fingerprint::Event> for ToGreeter {
     match event {
       crate::fingerprint::Event::Available => Self::FingerprintAvailable,
       crate::fingerprint::Event::Accepted => Self::Welcome,
-      crate::fingerprint::Event::Refused => Self::FingerprintFailed,
+      crate::fingerprint::Event::Denied => Self::FingerprintFailed,
     }
   }
 }
@@ -210,6 +210,20 @@ pub fn line_to_greeter(message: &ToGreeter) -> Result<String, Never> {
     ToGreeter::Message(text) => format!("{MESSAGE} {}\n", flat(text)),
     ToGreeter::Welcome => format!("{WELCOME}\n"),
   })
+}
+
+enum Emptiness {
+  Empty,
+  Nonempty,
+}
+
+impl ::core::convert::From<bool> for Emptiness {
+  fn from(empty: bool) -> Self {
+    match empty {
+      true => Self::Empty,
+      false => Self::Nonempty,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -298,19 +312,5 @@ mod tests {
       format!("{:?}", FromGreeter::Login("tat".to_string())),
       "Login(..)"
     );
-  }
-}
-
-enum Emptiness {
-  Empty,
-  Nonempty,
-}
-
-impl ::core::convert::From<bool> for Emptiness {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
-    }
   }
 }

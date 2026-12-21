@@ -69,7 +69,7 @@ use console_core_shapes::{
   Clip, Covers, Edge, Font, Pixels, Round, Shape, Text, Weight, hover_indicator,
 };
 use console_core_state_machine::SingleEffectMachine;
-pub use console_draw_painting::text::{FontCatalog, LocalFontEnvironment};
+pub use console_draw_painting::text::LocalFontEnvironment;
 use console_draw_painting::{Frame, Run};
 pub use console_draw_surface::Drawing;
 use console_draw_surface::standing::{AnimationFrame, DmaBufSupport, DrawingStatus};
@@ -4648,6 +4648,7 @@ fn toggle_secret(state: &mut CardModel) -> Result<(), Never> {
 pub(crate) struct Prompt {
   question: String,
   typed: TextField,
+  initial: String,
   secret: Secret,
   then: PromptAnswer,
   identity: u32,
@@ -4659,10 +4660,26 @@ enum PromptAnswer {
 }
 
 impl Prompt {
+  fn edits(&self) -> Result<crate::window::Edits, Never> {
+    use crate::window::Edits;
+
+    match self.secret {
+      Secret::Shown | Secret::Hidden => Ok(Edits::Saved),
+      Secret::No => {
+        let Ok(current) = self.typed.text();
+        Ok(match current.cmp(&self.initial) {
+          std::cmp::Ordering::Equal => Edits::Saved,
+          std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Edits::Unsaved,
+        })
+      }
+    }
+  }
+
   fn hidden(question: &str, then: PromptAnswer) -> Result<Self, Never> {
     Ok(Self {
       question: question.to_string(),
       typed: TextField::default(),
+      initial: String::new(),
       secret: Secret::Hidden,
       then,
       identity: 0,
@@ -4675,7 +4692,54 @@ pub(crate) struct Sure {
   about: String,
   answers: Vec<String>,
   at: u32,
-  then: Confirmation,
+  then: Confirmed,
+}
+
+enum Confirmed {
+  Run(Confirmation),
+  Discard(Box<Prompt>),
+}
+
+fn request_close(state: &mut CardModel) -> Result<ActionOutcome, Never> {
+  use crate::window::Edits;
+
+  match &state.sure {
+    Some(Sure {
+      then: Confirmed::Discard(_),
+      ..
+    }) => return Ok(ActionOutcome::Stay),
+    Some(_) | None => {}
+  }
+
+  let prompt = match state.asking.take() {
+    Some(input) => input,
+    None => return Ok(ActionOutcome::Close),
+  };
+  let Ok(edits) = prompt.edits();
+
+  match edits {
+    Edits::Saved => Ok(ActionOutcome::Close),
+    Edits::Unsaved => {
+      state.preedit = None;
+      state.sure = Some(Sure {
+        question: "Discard unsaved changes?".to_string(),
+        about: prompt.question.clone(),
+        answers: vec!["Keep editing".to_string(), "Discard changes".to_string()],
+        at: 0,
+        then: Confirmed::Discard(Box::new(prompt)),
+      });
+      Ok(ActionOutcome::Stay)
+    }
+  }
+}
+
+fn cancel_confirmation(state: &mut CardModel) -> Result<(), Never> {
+  match state.sure.take().map(|sure| sure.then) {
+    Some(Confirmed::Discard(prompt)) => state.asking = Some(*prompt),
+    Some(Confirmed::Run(_)) | None => {}
+  }
+
+  Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4984,6 +5048,7 @@ pub(crate) fn driving(state: &State) -> Result<Driving, Never> {
   })
 }
 
+#[doc = "Escape may navigate back or dismiss a picker, even when the same Back handler would close an app at its root."]
 fn pressed_here(
   state: &mut CardModel,
   rows: &[Row],
@@ -5000,7 +5065,7 @@ fn pressed_here(
   }
 
   match (meaning, driving) {
-    (Meaning::Close, Driving::Search) => {
+    (Meaning::Abandon, Driving::Search) => {
       let Ok(()) = state.focus_search(SearchFocus::Rows);
 
       return Ok(ActionOutcome::Stay);
@@ -5011,7 +5076,7 @@ fn pressed_here(
       return Ok(ActionOutcome::Stay);
     }
     (Meaning::Abandon, Driving::Sure) => {
-      state.sure = None;
+      let Ok(()) = cancel_confirmation(state);
 
       return Ok(ActionOutcome::Stay);
     }
@@ -5020,11 +5085,7 @@ fn pressed_here(
 
       return Ok(ActionOutcome::Stay);
     }
-    (Meaning::Choose, Driving::Sure) => {
-      let Ok(()) = answered(state, rows, Activation::Focused);
-
-      return Ok(ActionOutcome::Stay);
-    }
+    (Meaning::Choose, Driving::Sure) => return answered(state, rows, Activation::Focused),
     (Meaning::More, Driving::Question) => {
       let Ok(()) = toggle_secret(state);
 
@@ -5070,8 +5131,12 @@ fn pressed_here(
   }
 
   let Ok(told) = apply_meaning(state, meaning, rows);
+  let Ok(outcome) = carried_out(state, rows, told);
 
-  carried_out(state, rows, told)
+  Ok(match (meaning, state.framing) {
+    (Meaning::Abandon, Framing::Window) => ActionOutcome::Stay,
+    _ => outcome,
+  })
 }
 
 fn search_key(state: &mut CardModel, rows: &[Row], press: KeyPress) -> Result<(), Never> {
@@ -5581,17 +5646,24 @@ fn leaned(state: &mut CardModel, step: i32) -> Result<(), Never> {
   Ok(())
 }
 
-fn took(state: &mut CardModel, rows: &[Row], at: u32) -> Result<(), Never> {
-  let sure = match state.sure.take() {
-    Some(sure) => sure,
-    None => return Ok(()),
+fn took(state: &mut CardModel, rows: &[Row], at: u32) -> Result<ActionOutcome, Never> {
+  let which = match at.checked_sub(1) {
+    Some(index) => index,
+    None => {
+      let Ok(()) = cancel_confirmation(state);
+      return Ok(ActionOutcome::Stay);
+    }
   };
 
-  match at.checked_sub(1) {
-    None => Ok(()),
-    Some(which) => effects::dispatch(state, rows, effects::Source::Focused, |showing, _| {
-      (sure.then)(showing, which);
-    }),
+  match state.sure.take().map(|sure| sure.then) {
+    None => Ok(ActionOutcome::Stay),
+    Some(Confirmed::Discard(_)) => Ok(ActionOutcome::Close),
+    Some(Confirmed::Run(then)) => {
+      let Ok(()) = effects::dispatch(state, rows, effects::Source::Focused, |showing, _| {
+        then(showing, which);
+      });
+      Ok(ActionOutcome::Stay)
+    }
   }
 }
 
@@ -5796,7 +5868,7 @@ fn asked_what_to_do(state: &mut CardModel, rows: &[Row]) -> Result<(), Never> {
     about: String::new(),
     answers,
     at: 0,
-    then,
+    then: Confirmed::Run(then),
   });
 
   Ok(())
@@ -5869,40 +5941,72 @@ fn acted(
   })
 }
 
+pub struct FontCatalog {
+  fonts: console_draw_painting::text::FontCatalog,
+  marks: MeasuredMarks,
+}
+
+impl FontCatalog {
+  pub fn for_draw_thread(&self) -> Result<Self, Never> {
+    let Ok(fonts) = self.fonts.for_draw_thread();
+    Ok(Self {
+      fonts,
+      marks: self.marks,
+    })
+  }
+}
+
 pub struct HostedDrawing {
   pub fonts: FontCatalog,
   pub while_it_is_up: OwnedFd,
-  pub first_frame: DrawingSender,
-  pub preparation: Preparing,
+  pub opening: HostedOpening,
+}
+
+pub struct HostedOpening {
+  first_frame: FirstFrame,
+  preparation: Preparing,
 }
 
 pub struct Connected(Surface);
 
+pub struct Configuring(Surface);
+
 impl Connected {
+  pub fn request(mut self, who: &str) -> Result<Configuring, console_draw_surface::SurfaceError> {
+    let Ok(wanted) = covering(who.to_owned());
+    let Ok(()) = self.0.accept_context_presses();
+    self.0.perform(Surface::request_layer(&wanted))?;
+    Ok(Configuring(self.0))
+  }
+
   pub fn run<Value, Failure>(
     effect: impl console_draw_surface::Effect<Value, Failure, console_draw_surface::LocalWayland>,
   ) -> Result<Value, Failure> {
     Surface::run(effect)
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn open<Dependency: console_draw_surface::Connections>()
   -> impl console_draw_surface::Effect<Self, console_draw_surface::SurfaceError, Dependency> {
     move |wayland: &mut Dependency| {
-      console_draw_surface::Effect::run(Surface::connect(), wayland).map(Self)
+      let mut surface = console_draw_surface::Effect::run(Surface::connect(), wayland)?;
+      surface.perform(Surface::prepare_input())?;
+      Ok(Self(surface))
     }
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn prepare_fonts<Dependency: console_draw_painting::text::FontEnvironment>()
 -> impl console_draw_painting::text::Effect<FontCatalog, Never, Dependency> {
-  FontCatalog::discover(|| {
-    let Ok(_marks) = measure_marks();
-  })
+  move |environment: &mut Dependency| {
+    let discover = console_draw_painting::text::FontCatalog::discover_with(measure_marks);
+    let Ok((fonts, Ok(marks))) = console_draw_painting::text::Effect::run(discover, environment);
+    Ok(FontCatalog { fonts, marks })
+  }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn run<'drawing, Dependency: Workers>(
   who: &'drawing str,
   (build, tasks): (crate::card::Build, Actor<Tasks>),
@@ -5924,10 +6028,9 @@ pub fn run<'drawing, Dependency: Workers>(
       let HostedDrawing {
         fonts,
         while_it_is_up,
-        first_frame,
-        preparation,
+        opening,
       } = drawing;
-      let Ok(()) = fonts.use_on_draw_thread();
+      let Ok(()) = fonts.fonts.use_on_draw_thread();
       let drawn = serve(
         &who_2,
         (build, tasks),
@@ -5935,8 +6038,9 @@ pub fn run<'drawing, Dependency: Workers>(
         Framing::Card,
         shut,
         Reported {
-          first_frame: FirstFrame::Hosted(first_frame),
-          preparation: Some(preparation),
+          first_frame: opening.first_frame,
+          preparation: Some(opening.preparation),
+          marks: Some(fonts.marks),
           backdrop: feedback::Backdrop::default(),
           tells,
           presses: 0,
@@ -5960,6 +6064,20 @@ pub fn show(
   _column: i32,
   start: Option<&str>,
 ) -> Result<(), Never> {
+  show_local(Box::new(build), start, FirstFrame::LocalPicker)
+}
+
+pub(crate) fn show_modal(
+  build: impl FnOnce() -> Vec<Page> + Send + 'static,
+) -> Result<(), Never> {
+  show_local(Box::new(build), None, FirstFrame::Modal)
+}
+
+fn show_local(
+  build: crate::card::Build,
+  start: Option<&str>,
+  first_frame: FirstFrame,
+) -> Result<(), Never> {
   let Ok(whose) = crate::whose::name();
   let Ok(()) = crate::opening::started(&whose);
   let Ok(waited) = crate::picker::waited_for_screen();
@@ -5972,13 +6090,14 @@ pub fn show(
 
     serve(
       &whose,
-      (Box::new(build), tasks),
+      (build, tasks),
       start,
       Framing::Card,
       shut,
       Reported {
-        first_frame: FirstFrame::LocalPicker,
+        first_frame,
         preparation: None,
+        marks: None,
         backdrop: feedback::Backdrop::default(),
         tells,
         presses: 0,
@@ -6012,6 +6131,7 @@ pub fn app(who: &str, card: crate::card::Card) -> Result<(), Never> {
       Reported {
         first_frame: FirstFrame::Reported,
         preparation: None,
+        marks: None,
         backdrop: feedback::Backdrop::default(),
         tells,
         presses: 0,
@@ -6138,9 +6258,7 @@ fn card_on(surface: &Size<i32>, opened: Opened, framing: Framing) -> Result<Card
   })
 }
 
-fn covering() -> Result<Wanted, Never> {
-  let Ok(whose) = crate::whose::name();
-
+fn covering(whose: String) -> Result<Wanted, Never> {
   Ok(Wanted {
     namespace: whose,
     anchor: Anchor::Whole,
@@ -6259,7 +6377,7 @@ fn pointer_feedback(
   };
   let input = match finger {
     Some(touch) => match touch.lands {
-      Some(held) => Input::Held(held),
+      Some(held) => Input::Pressed(held),
       None => return Ok(None),
     },
     None => Input::Resting,
@@ -6268,7 +6386,7 @@ fn pointer_feedback(
   let Ok(feedback) = frame.response(Some(&region.lands));
 
   Ok(match feedback {
-    Feedback::Hovered | Feedback::Held => Some(PointerFeedback { region, feedback }),
+    Feedback::Hovered | Feedback::Pressed => Some(PointerFeedback { region, feedback }),
     Feedback::Idle | Feedback::Activated => None,
   })
 }
@@ -6281,7 +6399,7 @@ fn decorate_hover(
   let cursor = match hover {
     Some(pointer) => {
       let ink = match pointer.feedback {
-        crate::frame::Feedback::Held => wearing.text,
+        crate::frame::Feedback::Pressed => wearing.text,
         crate::frame::Feedback::Idle
         | crate::frame::Feedback::Hovered
         | crate::frame::Feedback::Activated => wearing.pink,
@@ -6743,11 +6861,7 @@ fn tapped(
         None => ActionOutcome::Stay,
       }
     }
-    Some(Lands::Answer(which)) => {
-      let Ok(()) = answered(model, rows, Activation::At(which));
-
-      ActionOutcome::Stay
-    }
+    Some(Lands::Answer(which)) => return answered(model, rows, Activation::At(which)),
     Some(Lands::Nudge { row, step }) => {
       model.at = Some(row);
       model.beside = Beside::No;
@@ -6834,14 +6948,19 @@ fn tapped(
     Some(Lands::Back) => {
       model.leaving = Leaving::No;
 
-      match (model.asking.take(), model.sure.take()) {
-        (None, None) => {
+      match (model.framing, &model.asking, &model.sure) {
+        (Framing::Window, Some(_), _) => return request_close(model),
+        (_, None, None) => {
           let Ok(said) = apply_meaning(model, Meaning::Close, rows);
           let Ok(gone) = carried_out(model, rows, said);
 
           gone
         }
-        (Some(_), _) | (None, Some(_)) => ActionOutcome::Stay,
+        (Framing::Card | Framing::Compact, Some(_), _) | (_, None, Some(_)) => {
+          model.asking = None;
+          let Ok(()) = cancel_confirmation(model);
+          ActionOutcome::Stay
+        }
       }
     }
     None => {
@@ -6851,7 +6970,7 @@ fn tapped(
         (Covers::No, _, _) => ActionOutcome::Stay,
         (Covers::Yes, Some(_), _) | (Covers::Yes, None, Some(_)) => {
           model.asking = None;
-          model.sure = None;
+          let Ok(()) = cancel_confirmation(model);
 
           ActionOutcome::Stay
         }
@@ -6870,12 +6989,12 @@ fn answered(
   state: &mut CardModel,
   rows: &[Row],
   activation: Activation<u32>,
-) -> Result<(), Never> {
+) -> Result<ActionOutcome, Never> {
   let Ok(answer) = activation.resolve(|| state.sure.as_ref().map(|sure| sure.at), Some);
 
   match answer {
     Some(which) => took(state, rows, which),
-    None => Ok(()),
+    None => Ok(ActionOutcome::Stay),
   }
 }
 
@@ -6951,7 +7070,9 @@ fn first_drawn(rows: u64) -> Result<(), Never> {
 
 enum FirstFrame {
   Hosted(DrawingSender),
+  Submitted(Vec<Shape>),
   LocalPicker,
+  Modal,
   Reported,
 }
 
@@ -6971,7 +7092,7 @@ impl FirstFrame {
 
         Ok(())
       }
-      Self::Reported => draw(context, None),
+      Self::Reported | Self::Modal | Self::Submitted(_) => draw(context, None),
     }
   }
 }
@@ -6979,6 +7100,7 @@ impl FirstFrame {
 struct Reported {
   first_frame: FirstFrame,
   preparation: Option<Preparing>,
+  marks: Option<MeasuredMarks>,
   backdrop: feedback::Backdrop,
   tells: Option<String>,
   presses: u64,
@@ -7061,6 +7183,15 @@ fn serving(
 ) -> Result<(), Never> {
   let Ok(()) = crate::whose::set_owner(who);
 
+  let pending = match request_surface(framing, reported) {
+    Ok(surface) => surface,
+    Err(fault) => {
+      console_core_logging::warn!("console-panel: no surface: {fault}");
+
+      return Ok(());
+    }
+  };
+
   let Ok(pages) = built(build);
   let chosen_framing = match (framing, pages.as_slice()) {
     (Framing::Card, [page]) => match page.extent {
@@ -7080,27 +7211,27 @@ fn serving(
   };
 
   let Ok(state) = opened_on(pages, start, chosen_framing, tasks.clone());
-  let connected = reported
-    .preparation
-    .as_mut()
-    .and_then(|preparation| preparation.connected.take());
-  let mut surface = match open_surface(chosen_framing, connected) {
+  let mut surface = match pending.configured(chosen_framing) {
     Ok(surface) => surface,
     Err(fault) => {
-      console_core_logging::warn!("console-panel: no surface: {fault}");
-
+      console_core_logging::warn!("console-panel: configuring the surface: {fault}");
       return Ok(());
     }
   };
 
   let Ok(()) = crate::opening::mark("surface");
-  let Ok(logical) = surface.logical();
-  let initial_target = logical.map(|size| {
-    let Ok(target) = frame_target::Target::at(&surface, size);
-
-    target
-  });
-  let initial = match prepared_opening(&mut surface, &state, wearing, reported) {
+  let Ok(initial_target) = frame_target::Target::current(&surface);
+  let Ok(preview_rows) = match &reported.preparation {
+    Some(preparation) => preparation.read_preview(&state),
+    None => Ok(None),
+  };
+  let initial = match prepared_opening(
+    &mut surface,
+    &state,
+    wearing,
+    reported,
+    preview_rows.as_deref(),
+  ) {
     Ok(preview) => preview,
     Err(fault) => {
       console_core_logging::warn!("console-panel: presenting the prepared opening: {fault}");
@@ -7136,7 +7267,10 @@ fn serving(
   };
 
   let Ok(()) = crate::arrivals::follow();
-  let marks_measured = measure_marks()?;
+  let marks_measured = match reported.marks {
+    Some(prepared) => prepared,
+    None => measure_marks()?,
+  };
   let Ok(()) = crate::opening::mark("fonts");
   let Ok(none) = InFront::none();
   let Ok(accessibility) = accessibility::Bridge::new(who);
@@ -7150,6 +7284,7 @@ fn serving(
     frame: frame.state,
     front: none,
     rows_of: None,
+    preview_rows,
     asked: None,
     row_reader: RowReader::default(),
     stale: Stale::No,
@@ -7170,6 +7305,10 @@ fn serving(
     waking,
   };
 
+  run_surface(turning, still)
+}
+
+fn run_surface(turning: Turning<'_>, still: Still<'_>) -> Result<(), Never> {
   match console_core_iteration::iterate(turning, |turning_2| turned(turning_2, still)) {
     Ok(Some(work)) => {
       let Ok(()) = work.run();
@@ -7199,7 +7338,7 @@ fn dispatch_opening(
 
     match (stop, drawing, remaining.is_zero().then_some(())) {
       (StopRequest::Requested, _, _)
-      | (StopRequest::Open, DrawingStatus::Settled, _)
+      | (StopRequest::Open, DrawingStatus::Ready, _)
       | (StopRequest::Open, DrawingStatus::AwaitingFeedback, Some(())) => {
         Ok(console_core_iteration::Step::Halt(Ok(stop)))
       }
@@ -7222,23 +7361,62 @@ fn dispatch_opening(
   }
 }
 
+#[doc = "Only replay the tab strip and loading message for a computed page without a preview."]
+fn opening_identity(state: &State) -> Result<Option<prepared::Identity>, Never> {
+  use crate::page::{OpeningRead, Rows};
+
+  match (state.framing, state.opened) {
+    (Framing::Window, _) | (_, Opened::Expanded) => return Ok(None),
+    (Framing::Card | Framing::Compact, Opened::No) => {}
+  }
+
+  let Ok(current) = nth(&state.pages, state.here);
+  let page = match current {
+    Some(page) => page,
+    None => return Ok(None),
+  };
+
+  match (state.pages.as_slice(), page.opening) {
+    ([_], Some(identity)) => return Ok(Some(prepared::Identity::Fixed(identity))),
+    (_, _) => {}
+  }
+
+  let loading = state.framing == Framing::Card
+    && matches!(page.rows, Rows::Computed(_))
+    && page.opening_read == OpeningRead::Immediate
+    && page.meanwhile.is_none()
+    && page.entered.is_none()
+    && page.sought.is_none()
+    && state.rows.is_empty()
+    && state
+      .pages
+      .iter()
+      .all(|tab| tab.tab_updates.is_none() && tab.adjacent.is_none());
+
+  Ok(loading.then(|| prepared::Identity::Loading {
+    tabs: state.pages.iter().map(|tab| tab.title.clone()).collect(),
+    selected: state.here,
+  }))
+}
+
 fn fixed_appearance(
   state: &State,
   logical: Size<u32>,
   wearing: Wearing,
 ) -> Result<Option<prepared::Appearance>, Never> {
-  Ok(
-    match (state.pages.as_slice(), state.framing, state.opened) {
-      ([page], Framing::Card | Framing::Compact, Opened::No) => {
-        page.opening.map(|identity| prepared::Appearance {
-          identity,
-          logical,
-          wearing,
-        })
-      }
-      (_, _, _) => None,
-    },
-  )
+  let Ok(opening) = opening_identity(state);
+  let Ok(candidate) = match (opening, state.opened, state.framing) {
+    (None, Opened::No, Framing::Card | Framing::Compact) => {
+      prepared::preview_identity(state, &state.rows)
+    }
+    (identity, _, _) => Ok(identity),
+  };
+  Ok(candidate.map(|identity| prepared::Appearance {
+    identity,
+    framing: state.framing,
+    logical,
+    wearing,
+  }))
 }
 
 fn prepared_opening(
@@ -7246,13 +7424,41 @@ fn prepared_opening(
   state: &State,
   wearing: Wearing,
   reported: &mut Reported,
+  preview_rows: Option<&[Row]>,
 ) -> Result<Option<Panelled>, console_draw_surface::SurfaceError> {
+  match &mut reported.first_frame {
+    FirstFrame::Submitted(shapes) => {
+      let panel = Panelled {
+        shapes: std::mem::take(shapes),
+        touching: Vec::new(),
+        moving: None,
+        scrollbar: None,
+      };
+      reported.first_frame = FirstFrame::Reported;
+      reported.preparation = None;
+      return Ok(Some(panel));
+    }
+    FirstFrame::Hosted(_) => {}
+    FirstFrame::Reported | FirstFrame::Modal | FirstFrame::LocalPicker => return Ok(None),
+  }
+
   let Ok(logical) = surface.logical();
   let view = match (logical, reported.preparation.as_mut()) {
     (Some(size), Some(preparation)) => (size, preparation),
     (None, _) | (_, None) => return Ok(None),
   };
-  let Ok(appearance) = fixed_appearance(state, view.0, wearing);
+  let Ok(appearance) = match preview_rows {
+    Some(rows) => {
+      let Ok(preview) = prepared::preview_identity(state, rows);
+      Ok(preview.map(|identity| prepared::Appearance {
+        identity,
+        logical: view.0,
+        wearing,
+        framing: state.framing,
+      }))
+    }
+    None => fixed_appearance(state, view.0, wearing),
+  };
   let key = match appearance {
     Some(key) => key,
     None => return Ok(None),
@@ -7260,7 +7466,10 @@ fn prepared_opening(
   let previous = std::mem::replace(&mut reported.first_frame, FirstFrame::Reported);
   let mut finished = match previous {
     FirstFrame::Hosted(sender) => Some(sender),
-    other @ (FirstFrame::LocalPicker | FirstFrame::Reported) => {
+    other @ (FirstFrame::LocalPicker
+    | FirstFrame::Modal
+    | FirstFrame::Reported
+    | FirstFrame::Submitted(_)) => {
       reported.first_frame = other;
 
       return Ok(None);
@@ -7273,15 +7482,7 @@ fn prepared_opening(
     Some(opening) => {
       reported.preparation = None;
 
-      match opening.painted {
-        prepared::Painted::No => {
-          let Ok(()) = crate::opening::counted("prepared_frame", 1);
-        }
-        prepared::Painted::Yes => {}
-      }
-
-      let Ok(()) = crate::opening::counted("early_frame", 1);
-      let Ok(()) = first_drawn(opening.rows);
+      let Ok(()) = opening.record();
 
       Ok(Some(opening.panel))
     }
@@ -7289,41 +7490,71 @@ fn prepared_opening(
   }
 }
 
-fn open_surface(
-  framing: Framing,
-  connected: Option<Connected>,
-) -> Result<Surface, console_draw_surface::SurfaceError> {
-  match connected {
-    Some(Connected(surface)) => match show_surface(framing, surface) {
-      Ok(ready) => {
-        let Ok(()) = crate::opening::counted("prepared_connection", 1);
-
-        return Ok(ready);
-      }
-      Err(fault) => console_core_logging::debug!("reconnecting the panel to Wayland: {fault}"),
-    },
-    None => {}
-  }
-
-  let surface = Surface::run(Surface::connect())?;
-
-  show_surface(framing, surface)
+enum PendingSurface {
+  Spare(Configuring),
+  New(Surface),
 }
 
-fn show_surface(
+impl PendingSurface {
+  fn configured(self, framing: Framing) -> Result<Surface, console_draw_surface::SurfaceError> {
+    let mut surface = match self {
+      Self::Spare(Configuring(mut surface)) => match surface.perform(Surface::configured()) {
+        Ok(()) => {
+          let Ok(()) = crate::opening::counted("prepared_connection", 1);
+          return Ok(surface);
+        }
+        Err(fault) => {
+          console_core_logging::debug!("reconnecting the panel to Wayland: {fault}");
+          new_surface(framing, Keyboard::OnDemand)?
+        }
+      },
+      Self::New(surface) => surface,
+    };
+
+    surface.perform(Surface::configured())?;
+    Ok(surface)
+  }
+}
+
+fn request_surface(
   framing: Framing,
-  mut surface: Surface,
+  reported: &mut Reported,
+) -> Result<PendingSurface, console_draw_surface::SurfaceError> {
+  let connected = reported
+    .preparation
+    .as_mut()
+    .and_then(|preparation| preparation.connected.take());
+  let keyboard = match reported.first_frame {
+    FirstFrame::Modal => Keyboard::Takes,
+    FirstFrame::Hosted(_)
+    | FirstFrame::Submitted(_)
+    | FirstFrame::LocalPicker
+    | FirstFrame::Reported => Keyboard::OnDemand,
+  };
+
+  match connected {
+    Some(pending) => Ok(PendingSurface::Spare(pending)),
+    None => new_surface(framing, keyboard).map(PendingSurface::New),
+  }
+}
+
+fn new_surface(
+  framing: Framing,
+  keyboard: Keyboard,
 ) -> Result<Surface, console_draw_surface::SurfaceError> {
+  let mut surface = Surface::run(Surface::connect())?;
   let Ok(()) = surface.accept_context_presses();
 
   match framing {
     Framing::Card | Framing::Compact => {
-      let Ok(wanted) = covering();
-      surface.perform(Surface::show(&wanted))?;
+      let Ok(whose) = crate::whose::name();
+      let Ok(mut wanted) = covering(whose);
+      wanted.keyboard = keyboard;
+      surface.perform(Surface::request_layer(&wanted))?;
     }
     Framing::Window => {
       let Ok(window) = windowed();
-      surface.perform(Surface::show_window(&window))?;
+      surface.perform(Surface::request_window(&window))?;
     }
   }
 
@@ -7339,6 +7570,7 @@ struct Turning<'a> {
   frame: frame_target::Frame,
   front: InFront,
   rows_of: Option<u32>,
+  preview_rows: Option<Vec<Row>>,
   asked: Option<Reading>,
   row_reader: RowReader,
   stale: Stale,
@@ -7369,6 +7601,21 @@ fn turned<'a>(
 
   Ok(match outcome {
     ActionOutcome::Close => {
+      let Ok(request) = turning.surface.take_window_close_request();
+
+      let Ok(answer) = match request {
+        console_draw_surface::WindowCloseRequest::Pending => request_close(&mut turning.state),
+        console_draw_surface::WindowCloseRequest::Absent => Ok(ActionOutcome::Close),
+      };
+
+      match answer {
+        ActionOutcome::Stay => {
+          turning.dirty = Dirty::Yes;
+          return Ok(console_core_iteration::Step::Again(turning));
+        }
+        ActionOutcome::Close => {}
+      }
+
       let Ok(work) = turning
         .state
         .model
@@ -7443,6 +7690,7 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
     frame,
     front,
     rows_of,
+    preview_rows,
     asked,
     row_reader,
     stale,
@@ -7497,7 +7745,10 @@ fn turn_once(turning: &mut Turning<'_>, still: Still<'_>) -> Result<ActionOutcom
         .watching
         .select(page.and_then(|shown| shown.watch.as_ref()));
       let Ok(()) = in_front(page);
-      let Ok(first) = meanwhile(page);
+      let Ok(first) = match preview_rows.take() {
+        Some(rows) => Ok(rows),
+        None => meanwhile(page),
+      };
       let Ok(()) = state.install_rows(first);
 
       state.model.at = state.at.or_else(|| {
@@ -7753,6 +8004,20 @@ struct TurnLayout {
   growth: TabGrowth,
 }
 
+fn tab_layout(pages: &[Page], card: &Card, width: u32) -> Result<(Vec<MeasuredTab>, u32), Never> {
+  let Ok(spent) = spent();
+  let room = strip::room(strip::Card {
+    width: card.width,
+    spent,
+  })?;
+
+  let Ok(tabs) = measure_tabs(pages, width);
+  let Ok(cell) = widest_tab(&tabs);
+  let Ok(fitting_tabs) = strip::fits(room, cell);
+
+  Ok((tabs, fitting_tabs))
+}
+
 fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLayout, Never> {
   let Turning {
     surface,
@@ -7792,16 +8057,7 @@ fn measure_turn(turning: &mut Turning<'_>, logical: Size<u32>) -> Result<TurnLay
   match (*sized_for != Some(sizing) || growth == TabGrowth::Grew).then_some(sizing) {
     None => {}
     Some(measured_size) => {
-      let Ok(spent) = spent();
-      let room = strip::room(strip::Card {
-        width: card.width,
-        spent,
-      })?;
-
-      let Ok(tabs) = measure_tabs(&state.pages, card_wide_u32);
-      let Ok(cell) = widest_tab(&tabs);
-      let Ok(fitting_tabs) = strip::fits(room, cell);
-
+      let Ok((tabs, fitting_tabs)) = tab_layout(&state.pages, &card, card_wide_u32);
       *measured_tabs = tabs;
       *fits = fitting_tabs;
       measured_rows.get_mut().clear();
@@ -7828,9 +8084,14 @@ fn surface_readiness(
   turning: &mut Turning<'_>,
   still: Still<'_>,
 ) -> Result<SurfaceReadiness, Never> {
-  match still.shut.stop() {
-    Ok(StopRequest::Requested) => return Ok(SurfaceReadiness::Closed),
-    Ok(StopRequest::Open) => {}
+  let Ok(stop) = still.shut.stop();
+  let Ok(closed) = turning.surface.closed();
+
+  match (stop, closed) {
+    (StopRequest::Requested, _) | (_, console_draw_surface::Closed::Yes) => {
+      return Ok(SurfaceReadiness::Closed);
+    }
+    (StopRequest::Open, console_draw_surface::Closed::No) => {}
   }
 
   match turning.surface.logical() {
@@ -8034,6 +8295,18 @@ fn record_position(state: &State) -> Result<(), Never> {
   Ok(())
 }
 
+fn card_region(card: &Card) -> Result<Part, Never> {
+  let Ok(width) = fitted::<i32, u32>(card.width);
+  let Ok(height) = fitted::<i32, u32>(card.height);
+  Ok(Part {
+    at: Point {
+      x: card.x,
+      y: card.y,
+    },
+    size: Size { width, height },
+  })
+}
+
 fn redraw_card(
   surface: &mut Surface,
   state: &State,
@@ -8047,15 +8320,8 @@ fn redraw_card(
   let part = match (state.framing, state.opened, layer, &panelled.moving) {
     (Framing::Compact, Opened::No, console_draw_surface::LayerSupport::Available, _)
     | (Framing::Card, Opened::No, console_draw_surface::LayerSupport::Available, None) => {
-      let Ok(width) = fitted::<i32, u32>(card.width);
-      let Ok(height) = fitted::<i32, u32>(card.height);
-      Some(Part {
-        at: Point {
-          x: card.x,
-          y: card.y,
-        },
-        size: Size { width, height },
-      })
+      let Ok(region) = card_region(card);
+      Some(region)
     }
     (Framing::Compact | Framing::Card, Opened::Expanded, _, _) => {
       let Ok(()) = surface.perform(Surface::clear_layer());
@@ -8072,13 +8338,20 @@ fn redraw_card(
   };
 
   let preparation = reported.preparation.take();
-  let Ok(appearance) =
-    hover.map_or_else(|| fixed_appearance(state, points, wearing), |_| Ok(None));
+  let Ok(candidate) = match (&preparation, hover) {
+    (Some(_), None) => fixed_appearance(state, points, wearing),
+    (None, _) | (_, Some(_)) => Ok(None),
+  };
   let Ok(rows) = fitted::<_, u64>(state.rows.len());
-  let fixed = appearance.map(|appearance_2| prepared::Fixed {
-    appearance: appearance_2,
-    rows,
-  });
+  let fixed =
+    candidate.and_then(
+      |appearance| match (&appearance.identity, state.row_presentation) {
+        (prepared::Identity::Loading { .. }, RowPresentation::Rows) => None,
+        (prepared::Identity::Loading { .. }, RowPresentation::Loading)
+        | (prepared::Identity::Preview { .. }, _)
+        | (prepared::Identity::Fixed(_), _) => Some(prepared::Fixed { appearance, rows }),
+      },
+    );
   let mut context = (surface, &mut reported.backdrop);
   let drawn = reported.first_frame.draw(
     &mut context,
@@ -8280,13 +8553,6 @@ mod tests {
 
   #[test]
   #[ignore = "opt-in Criterion feedback benchmark"]
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    expect(
-      explicit047_no_captured_permission,
-      reason = "Criterion Bencher callbacks have no fixture argument; this opt-in benchmark owns the buffers and retained raster state it measures"
-    )
-  )]
   fn benchmark_panel_feedback() -> Result<(), Failure> {
     use criterion::Criterion;
     use std::hint::black_box;
@@ -8403,7 +8669,7 @@ mod tests {
     let mut pixels = vec![0; bytes.min(16_384_000)];
     let mut backdrop = super::feedback::Backdrop::default();
     let (damage, strokes) = feedback_damage(
-      &view,
+      view,
       &mut pixels,
       frame,
       origin,
@@ -8427,7 +8693,7 @@ mod tests {
       group,
       name,
       FeedbackMemory {
-        view: &view,
+        view,
         pixels: &mut pixels,
         backdrop: &mut backdrop,
         device,
@@ -9216,6 +9482,114 @@ mod tests {
     crate::strip::fits(room, crate::strip::Cell(80))
   }
 
+  #[test]
+  fn a_prepared_opening_requires_the_same_content_geometry_scale_and_palette()
+  -> Result<(), Failure> {
+    use super::prepared::{Appearance, Identity, initial_frame};
+    use console_draw_surface::Scale;
+
+    let Ok(rows) = Rows::computed(Vec::new);
+    let Ok(base) = Page::new("Menu", rows);
+    let Ok(fixed) = base.clone().fixed_opening("first");
+    let Ok(page) = fixed.meanwhile(|| {
+      let Ok(row) = Row::placeholder("Loading");
+      vec![row]
+    });
+    let logical = Size {
+      width: 800,
+      height: 480,
+    };
+    let wearing = sample_palette()?;
+    let Ok(marks) = super::measure_marks();
+    let geometry = (logical, Scale::ONE);
+    let ordinary = state_of(vec![base])?;
+    let unprepared = initial_frame(ordinary, geometry, wearing, marks)?;
+    assert!(unprepared.is_none());
+    let configured = state_of(vec![page])?;
+    let prepared = initial_frame(configured, geometry, wearing, marks)?;
+    let frame = prepared.ok_or("fixed page should have a prepared frame")?;
+    let mut key = Appearance {
+      identity: Identity::Fixed("first"),
+      logical,
+      wearing,
+      framing: super::Framing::Card,
+    };
+    assert_eq!(frame.matching_rows(&key, Scale::ONE), Ok(Some(1)));
+    let Ok(larger) = Scale::of(180);
+    assert_eq!(frame.matching_rows(&key, larger), Ok(None));
+    key.identity = Identity::Fixed("other");
+    assert_eq!(frame.matching_rows(&key, Scale::ONE), Ok(None));
+    key.identity = Identity::Fixed("first");
+    key.logical.height = 481;
+    assert_eq!(frame.matching_rows(&key, Scale::ONE), Ok(None));
+    key.logical = logical;
+    key.wearing.panel = wearing.text;
+    assert_eq!(frame.matching_rows(&key, Scale::ONE), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn a_preview_requires_the_same_day_controls_and_tabs() -> Result<(), Failure> {
+    use super::prepared::preview_identity;
+    use crate::page::{Active, Cell, Control};
+    let Ok(computed) = Rows::computed(Vec::new);
+    let Ok(base) = Page::new("Calendar", computed);
+    let Ok(page) = base.meanwhile(Vec::new);
+    let mut state = state_of(vec![page])?;
+    let Ok(cell) = Cell::new("1", Active::Yes);
+    let Ok(mut row) = Row::celled(vec![cell]);
+    let Ok(original) = preview_identity(&state, std::slice::from_ref(&row));
+    assert!(original.is_some());
+    let Ok(unchanged) = preview_identity(&state, std::slice::from_ref(&row));
+    assert!(original == unchanged);
+    let today = row.cells.first_mut().ok_or("no day")?;
+    today.now = Active::No;
+    let Ok(tomorrow) = preview_identity(&state, std::slice::from_ref(&row));
+    assert!(original != tomorrow);
+    row.control = Some(Control::Switch(super::Switch::On));
+    let Ok(enabled) = preview_identity(&state, std::slice::from_ref(&row));
+    row.control = Some(Control::Switch(super::Switch::Off));
+    let Ok(disabled) = preview_identity(&state, std::slice::from_ref(&row));
+    assert!(enabled != disabled);
+    let tab = state.pages.first_mut().ok_or("no tab")?;
+    tab.title = String::from("Renamed");
+    let Ok(renamed) = preview_identity(&state, std::slice::from_ref(&row));
+    assert!(disabled != renamed);
+    row.picture = crate::page::Picture::At(std::path::PathBuf::from("external"));
+    let Ok(external) = preview_identity(&state, &[row]);
+    assert!(external.is_none());
+    Ok(())
+  }
+
+  #[test]
+  fn a_loading_frame_is_specific_to_empty_rows_and_its_visible_tabs() -> Result<(), Failure> {
+    let Ok(rows) = Rows::computed(Vec::new);
+    let Ok(first) = Page::new("Waiting", rows.clone());
+    let Ok(second) = Page::new("History", rows);
+    let mut state = state_of(vec![first, second])?;
+    let Ok(original) = super::opening_identity(&state);
+    assert!(original.is_some());
+    state.here = 1;
+    let Ok(changed) = super::opening_identity(&state);
+    assert!(original != changed);
+    state.here = 0;
+    let Ok(row) = said_row("Private result");
+    let Ok(()) = state.install_rows(vec![row]);
+    let Ok(loaded) = super::opening_identity(&state);
+    assert!(loaded.is_none());
+    let Ok(()) = state.install_rows(Vec::new());
+    let first_tab = state.pages.first_mut().ok_or("missing first page")?;
+    first_tab.title = String::from("Renamed");
+    let Ok(renamed) = super::opening_identity(&state);
+    assert!(original != renamed);
+    let page = state.pages.first_mut().ok_or("missing first page")?;
+    let Ok(preview) = page.clone().meanwhile(Vec::new);
+    *page = preview;
+    let Ok(dynamic) = super::opening_identity(&state);
+    assert!(dynamic.is_none());
+    Ok(())
+  }
+
   fn state_of(pages: Vec<Page>) -> Result<State, Failure> {
     let Ok(rows) = first_rows(&pages);
     let booted =
@@ -9789,11 +10163,7 @@ mod tests {
       assert_eq!(observed.try_send("hidden"), Ok(()));
       Ok(())
     });
-    let Ok(()) = {
-      let checked_value_3 = work.ok_or("the panel dropped the launch request")?;
-      checked_value_3
-    }
-    .run();
+    let Ok(()) = { work.ok_or("the panel dropped the launch request")? }.run();
 
     assert_eq!(events.try_recv(), Ok("hidden"));
     assert_eq!(events.try_recv(), Ok("launch"));
@@ -9856,23 +10226,17 @@ mod tests {
     Ok(())
   }
 
-  struct Door(PathBuf);
+  struct Door {
+    path: PathBuf,
+    room: console_core_atomic_writes::filesystem::TemporaryPath,
+  }
 
-  impl Drop for Door {
-    fn drop(&mut self) {
-      match self.0.parent() {
-        Some(room) => match LocalFiles::run(
-          console_core_atomic_writes::filesystem::remove_folder_tree(room),
-        ) {
-          Ok(()) => {}
-          Err(fault) => console_core_logging::warn!(
-            "could not remove panel fixture {}: {fault}",
-            room.display()
-          ),
-        },
-        None => {}
-      }
-    }
+  fn fixture_room(
+    directory: PathBuf,
+  ) -> Result<console_core_atomic_writes::filesystem::TemporaryPath, Never> {
+    console_core_atomic_writes::filesystem::TemporaryPath::directory(directory, |room, fault| {
+      console_core_logging::warn!("could not remove panel fixture {}: {fault}", room.display())
+    })
   }
 
   fn ended_quietly(
@@ -9881,7 +10245,7 @@ mod tests {
     waking: &crate::frames::WakeReceiver,
   ) -> Result<(), Failure> {
     let Ok(mut launch) = console_core_external_programs::Program::Sh.command();
-    launch.args(["-c", ": > \"$1\"", "sh"]).arg(&door.0);
+    launch.args(["-c", ": > \"$1\"", "sh"]).arg(&door.path);
     let opening = console_operating_system_linux::Effect::run(
       console_operating_system_process_supervision_local::alongside(),
       &mut launch,
@@ -9916,6 +10280,8 @@ mod tests {
         })
       }));
 
+    let Ok(()) = LocalFiles::run(door.room.cleanup());
+
     match told {
       console_waiting::Outcome::Happened => Ok(()),
       console_waiting::Outcome::RanOut => Err(Failure::from(
@@ -9928,17 +10294,21 @@ mod tests {
     let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh(named),
     )?;
-    let door = Door(room.join("held"));
+    let Ok(owner) = fixture_room(room);
+    let door = Door {
+      path: owner.join("held"),
+      room: owner,
+    };
     let Ok(mut making) = console_core_external_programs::Program::Sh.command();
     let made = console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),
-      making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&door.0),
+      making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&door.path),
     )?;
 
     match (made).code() {
       ::core::option::Option::Some(0) => Ok(door),
       ::core::option::Option::Some(_) | ::core::option::Option::None => {
-        Err(Failure::from(format!("no fifo at {}", door.0.display())))
+        Err(Failure::from(format!("no fifo at {}", door.path.display())))
       }
     }
   }
@@ -9977,8 +10347,8 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("progress-during-row-read")?;
-    let named = waiting_at(&door.0, "row")?;
-    let pairing = waiting_at(&door.0, "process")?;
+    let named = waiting_at(&door.path, "row")?;
+    let pairing = waiting_at(&door.path, "process")?;
     let Ok(row) = pairing_row(&named, &pairing);
     let catalogue = vec![row.clone()];
     let Ok(computed) = Rows::computed(move || catalogue.clone());
@@ -10040,7 +10410,7 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("pressed-twice")?;
-    let pairing = waiting_at(&door.0, "")?;
+    let pairing = waiting_at(&door.path, "")?;
     let Ok(row) = pairing_row(&pairing, &pairing);
     let rows = vec![row];
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
@@ -10079,7 +10449,7 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("stopped-from-its-row")?;
-    let pairing = waiting_at(&door.0, "")?;
+    let pairing = waiting_at(&door.path, "")?;
     let Ok(row) = pairing_row(&pairing, &pairing);
     let rows = vec![row];
     let Ok(page) = Page::new("Bluetooth", Rows::Fixed(rows.clone()));
@@ -10106,7 +10476,7 @@ mod tests {
       "the row in progress did not ask whether to stop"
     );
 
-    let Ok(()) = super::took(&mut state.model, &state.rows, 1);
+    let Ok(_outcome) = super::took(&mut state.model, &state.rows, 1);
     let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
     let Ok(stopped) =
       console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
@@ -10135,8 +10505,8 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("asked-from-a-row")?;
-    let plain = waiting_at(&door.0, "")?;
-    let typed = waiting_at(&door.0, "1234")?;
+    let plain = waiting_at(&door.path, "")?;
+    let typed = waiting_at(&door.path, "1234")?;
     let answering = typed.clone();
     let Ok(asks) = Handler::and_stay(move |showing| {
       let answering_2 = answering.clone();
@@ -10665,7 +11035,8 @@ mod tests {
   }
 
   #[test]
-  fn escape_leaves_search_before_it_closes_the_panel() -> Result<(), Failure> {
+  fn escape_leaves_search_and_keeps_the_app_open() -> Result<(), Failure> {
+    use super::KeyPressKind::{Initial, Repeated};
     use console_input_event_devices::KeyCode;
 
     let Ok(stay) = Handler::and_stay(|_| {});
@@ -10674,6 +11045,7 @@ mod tests {
     let Ok(page) = Page::new("Menu", Rows::Fixed(vec![first, second]));
     let Ok(page_2) = page.searching("Search", |_, _| {});
     let mut state = state_of(vec![page_2])?;
+    state.framing = super::Framing::Window;
     state.at = Some(0);
     let Ok(query) = TextField::holding("second");
     state.typed = query;
@@ -10700,17 +11072,9 @@ mod tests {
         modifiers: 0,
       },
     };
-    let escape = key(
-      KeyCode::KEY_ESC,
-      Keysym::Escape,
-      super::KeyPressKind::Initial,
-    );
-    let repeated = key(
-      KeyCode::KEY_ESC,
-      Keysym::Escape,
-      super::KeyPressKind::Repeated,
-    );
-    let down = key(KeyCode::KEY_J, Keysym::j, super::KeyPressKind::Initial);
+    let escape = key(KeyCode::KEY_ESC, Keysym::Escape, Initial);
+    let repeated = key(KeyCode::KEY_ESC, Keysym::Escape, Repeated);
+    let down = key(KeyCode::KEY_J, Keysym::j, Initial);
 
     assert!(matches!(
       super::text_input_state(input.state, &card),
@@ -10735,7 +11099,32 @@ mod tests {
     assert_eq!(outcome, ActionOutcome::Stay);
     assert_eq!(driving(input.state), Ok(Driving::Search));
     assert_eq!(input.key(escape), Ok(ActionOutcome::Stay));
-    assert_eq!(input.key(escape), Ok(ActionOutcome::Close));
+    assert_eq!(input.key(escape), Ok(ActionOutcome::Stay));
+    assert_eq!(driving(input.state), Ok(Driving::Panel));
+    assert_eq!(input.state.typed.text(), Ok("second"));
+    Ok(())
+  }
+
+  #[test]
+  fn escape_can_dismiss_a_picker_but_cannot_close_a_window_through_back() -> Result<(), Failure> {
+    let Ok(page) = page("Settings", &["First"]);
+    let Ok(root) = page.on_back(|_| ActionOutcome::Close);
+    let mut state = state_of(vec![root])?;
+    state.framing = super::Framing::Window;
+    assert_eq!(
+      pressed(&mut state, &[], Keysym::Escape),
+      Ok(ActionOutcome::Stay)
+    );
+    assert_eq!(
+      pressed(&mut state, &[], Keysym::BackSpace),
+      Ok(ActionOutcome::Close)
+    );
+
+    state.framing = super::Framing::Card;
+    assert_eq!(
+      pressed(&mut state, &[], Keysym::Escape),
+      Ok(ActionOutcome::Close)
+    );
     Ok(())
   }
 
@@ -11408,7 +11797,7 @@ mod tests {
     );
 
     let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Else(0));
-    let Ok(()) = super::took(&mut state.model, &state.rows, 1);
+    let Ok(_outcome) = super::took(&mut state.model, &state.rows, 1);
 
     assert_eq!(
       acted.try_recv(),
@@ -11576,7 +11965,7 @@ mod tests {
     state.selected = vec!["dune.jpg".to_string()];
 
     let Ok(_asks) = carried_out(&mut state, &rows, Outcome::Else(1));
-    let Ok(()) = super::took(&mut state.model, &state.rows, 2);
+    let Ok(_outcome) = super::took(&mut state.model, &state.rows, 2);
 
     assert_eq!(state.selected.len(), 3, "{:?}", state.selected);
 
@@ -12051,7 +12440,7 @@ mod tests {
     let Ok(_turn) = crate::frames::serial_fixture();
     let waking = crate::frames::WakeReceiver::open()?;
     let door = a_door_held_shut("picked-task")?;
-    let command = waiting_at(&door.0, "right")?;
+    let command = waiting_at(&door.path, "right")?;
     let Ok(task) = crate::tasks::Task::of(command.clone());
     let Ok(choose) =
       crate::page::retained(
@@ -12182,25 +12571,15 @@ mod tests {
   }
 
   fn visible_words(shapes: &[Shape]) -> Result<Vec<&str>, Never> {
-    Ok(
-      shapes
-        .iter()
-        .filter_map(|shape| match shape {
-          Shape::Text(words) => Some(words.said.as_str()),
-          Shape::Panel(_)
-          | Shape::Picture(_)
-          | Shape::Cropped(_)
-          | Shape::Line(_)
-          | Shape::Clip(_) => None,
-        })
-        .collect(),
-    )
+    let Ok(runs) = console_core_shapes::text_runs(shapes);
+    Ok(runs.map(|text| text.said.as_str()).collect())
   }
 
   fn focused_report() -> Result<super::Reported, Never> {
     Ok(super::Reported {
       first_frame: super::FirstFrame::Reported,
       preparation: None,
+      marks: None,
       backdrop: super::feedback::Backdrop::default(),
       tells: None,
       presses: 0,
@@ -12267,8 +12646,7 @@ mod tests {
       &view,
     );
     let Ok(outcome) = perform(&mut state, &card, room, {
-      let checked_value = choice.ok_or("High cannot be clicked")?;
-      checked_value
+      choice.ok_or("High cannot be clicked")?
     });
     assert_eq!(outcome, ActionOutcome::Stay);
     assert_eq!(heard.try_recv(), Ok(2));
@@ -12283,8 +12661,7 @@ mod tests {
       &view,
     );
     let Ok(outcome_2) = perform(&mut state, &card, room, {
-      let checked_value_2 = value.ok_or("the slider value cannot be set")?;
-      checked_value_2
+      value.ok_or("the slider value cannot be set")?
     });
     assert_eq!(outcome_2, ActionOutcome::Stay);
     assert_eq!(adjusted.try_recv(), Ok(5));
@@ -12628,6 +13005,78 @@ mod tests {
   }
 
   #[test]
+  fn close_keeps_a_pending_name_until_discard_is_confirmed() -> Result<(), Failure> {
+    use super::effects::{Source, dispatch};
+    use super::request_close;
+
+    let Ok(page) = Page::new("Files", Rows::Fixed(Vec::new()));
+    let Ok(files) = page.searching("Search", |_, _| {});
+    let mut state = state_of(vec![files])?;
+    state.framing = super::Framing::Window;
+    let Ok(query) = TextField::holding("search only");
+    state.typed = query;
+    assert_eq!(request_close(&mut state), Ok(ActionOutcome::Close));
+    let Ok(answer) = empty_answer();
+    let Ok(()) = dispatch(&mut state, &[], Source::Page, |showing, _| {
+      showing.ask_aloud("New Folder", crate::page::Initial(""), answer);
+    });
+    let Ok(_) = pressed(&mut state, &[], Keysym::a);
+
+    for cancel in [Keysym::Escape, Keysym::Return] {
+      assert_eq!(request_close(&mut state), Ok(ActionOutcome::Stay));
+      assert_eq!(request_close(&mut state), Ok(ActionOutcome::Stay));
+      assert_eq!(driving(&state), Ok(Driving::Sure));
+      assert_eq!(pressed(&mut state, &[], cancel), Ok(ActionOutcome::Stay));
+      let restored = state.asking.as_ref().ok_or("lost pending name")?;
+      assert_eq!(restored.typed.text(), Ok("a"));
+    }
+
+    let Ok(card) = card();
+    let shut = landing(&state, &card, Lands::Back)?;
+    let Ok(result) = super::tapped(&mut state, Some(shut.lands), shut.panel.at, &card);
+    assert_eq!(result, ActionOutcome::Stay);
+    assert_eq!(driving(&state), Ok(Driving::Sure));
+    let Ok(_) = pressed(&mut state, &[], Keysym::Right);
+    assert_eq!(
+      pressed(&mut state, &[], Keysym::Return),
+      Ok(ActionOutcome::Close)
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn only_changed_plain_prompts_need_confirmation() -> Result<(), Failure> {
+    use super::effects::{Source, dispatch};
+    use crate::window::Edits;
+
+    let Ok(page) = Page::new("Files", Rows::Fixed(Vec::new()));
+    let mut state = state_of(vec![page])?;
+    let Ok(answer) = empty_answer();
+    let Ok(()) = dispatch(&mut state, &[], Source::Page, |showing, _| {
+      showing.ask_aloud("Rename", crate::page::Initial("old"), answer);
+    });
+    let prompt = state.asking.as_mut().ok_or("missing prompt")?;
+    assert_eq!(prompt.edits(), Ok(Edits::Saved));
+    let Ok(new) = TextField::holding("new");
+    prompt.typed = new;
+    assert_eq!(prompt.edits(), Ok(Edits::Unsaved));
+    let Ok(original) = TextField::holding("old");
+    prompt.typed = original;
+    assert_eq!(prompt.edits(), Ok(Edits::Saved));
+    let Ok(other) = empty_answer();
+    let Ok(()) = dispatch(&mut state, &[], Source::Page, |showing, _| {
+      showing.ask("Password", other);
+    });
+    let password = state.asking.as_mut().ok_or("missing password field")?;
+    let Ok(secret) = TextField::holding("secret");
+    password.typed = secret;
+    assert_eq!(password.edits(), Ok(Edits::Saved));
+    password.secret = super::Secret::Shown;
+    assert_eq!(password.edits(), Ok(Edits::Saved));
+    Ok(())
+  }
+
+  #[test]
   fn a_row_that_asks_a_question_is_typed_into_and_answered_by_return() -> Result<(), Failure> {
     let (said, now) = answered("", &[Keysym::h, Keysym::i])?;
 
@@ -12842,7 +13291,7 @@ mod tests {
       about: "Ferry.jpg".to_string(),
       answers: vec![crate::marks::CANCEL.to_string(), "Throw Away".to_string()],
       at: 1,
-      then: Box::new(|_showing, _which| {}),
+      then: super::Confirmed::Run(Box::new(|_showing, _which| {})),
     });
 
     let Ok(panelled) = drawn(&state, &card, &wearing);
@@ -13057,11 +13506,9 @@ mod tests {
     let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
       console_core_temporary_directories::fresh("panel-tab-watch"),
     )?;
-    let pid_file = Door(room.join("pid"));
-    let argument = pid_file
-      .0
-      .to_str()
-      .ok_or("the test directory is not UTF-8")?;
+    let Ok(owner) = fixture_room(room);
+    let pid_file = owner.join("pid");
+    let argument = pid_file.to_str().ok_or("the test directory is not UTF-8")?;
     let Ok(watch) = crate::page::Watch::command(&[
       "sh",
       "-c",
@@ -13073,7 +13520,7 @@ mod tests {
     let Ok(()) = watching.select(Some(&watch));
     let Ok(patience) = Schedule::of(Duration::from_secs(5));
     let Ok(process) = LiveClock::run(until_some(patience, || {
-      Ok(match LocalFiles::run(filesystem::read_text(&pid_file.0)) {
+      Ok(match LocalFiles::run(filesystem::read_text(&pid_file)) {
         Ok(text) => match text.trim().parse::<u32>() {
           Ok(pid) => Some(pid),
           Err(_writing_pid) => None,
@@ -13096,6 +13543,7 @@ mod tests {
       })
     }));
 
+    let Ok(()) = LocalFiles::run(owner.cleanup());
     assert_eq!(stopped, Outcome::Happened);
 
     Ok(())
@@ -13127,7 +13575,7 @@ mod tests {
         |group, say| {
           console_events::sources::LocalSources::run(console_events::sources::hold(group, say))
         },
-        console_events::ipc::Trace::Quiet,
+        console_events::ipc::Trace::Disabled,
         &clock,
         stop.waiting.as_fd(),
       )) {

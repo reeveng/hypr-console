@@ -15,7 +15,7 @@ effect-smoke = ["dep:console-core-effect"]
 native-ipc-benchmark = ["native-task-scheduling"]
 native-hibernation = ["native-task-scheduling", "virtio-block-recovery", "dep:console-operating-system-sleep"]
 native-task-scheduling = ["dep:console-concurrency", "dep:console-core-effect"]
-virtio-block-smoke = ["dep:console-core-effect", "dep:console-kernel-paravirtual-devices"]
+virtio-block-smoke = ["dep:console-core-effect", "console-kernel/paravirtual-devices"]
 virtio-block-recovery = ["virtio-block-smoke"]
 
 [dependencies]
@@ -34,8 +34,6 @@ console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
-console-kernel-handles.workspace = true
-console-kernel-paravirtual-devices = { workspace = true, optional = true }
 console-program-runtime = { path = "../console-program-runtime", default-features = false }
 
 [dev-dependencies]

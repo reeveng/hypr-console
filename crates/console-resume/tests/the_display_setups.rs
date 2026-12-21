@@ -219,7 +219,7 @@ fn reply(connection: &mut UnixStream, desktop: &Mutex<Desktop>) -> io::Result<()
   request.into_inner().write_all(response.as_bytes())
 }
 
-fn resume(at: &Path) -> Result<Command, Never> {
+fn resume_command(at: &Path) -> Result<Command, Never> {
   let Ok(mut command) =
     console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-resume"));
   command
@@ -282,7 +282,7 @@ fn lock_desktop(desktop: &Mutex<Desktop>) -> io::Result<MutexGuard<'_, Desktop>>
 
 #[cfg(test)]
 fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
-  let Ok(mut simulated) = resume(at);
+  let Ok(mut simulated) = resume_command(at);
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     simulated.args(["checkpoint", "--simulate", "ending"]),
@@ -293,7 +293,7 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
     matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(&setups)), Err(fault) if fault.kind() == io::ErrorKind::NotFound)
   );
 
-  let Ok(mut checkpoint) = resume(at);
+  let Ok(mut checkpoint) = resume_command(at);
   let saved = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     checkpoint
@@ -313,7 +313,7 @@ fn checkpoint_displays_and_windows(at: &Path, desktop: &Mutex<Desktop>) -> io::R
 
 #[cfg(test)]
 fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
-  let Ok(mut save) = resume(at);
+  let Ok(mut save) = resume_command(at);
   let saved = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     save.arg("save"),
@@ -331,7 +331,7 @@ fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io:
     current.workspace_output = "eDP-1";
   }
 
-  let Ok(mut recall) = resume(at);
+  let Ok(mut recall) = resume_command(at);
   let recalled = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     recall.arg("recall"),
@@ -359,7 +359,7 @@ fn recall_from_a_different_connector(at: &Path, desktop: &Mutex<Desktop>) -> io:
 }
 
 fn start_watcher(at: &Path) -> io::Result<Watching> {
-  let Ok(mut resume) = resume(at);
+  let Ok(mut resume) = resume_command(at);
   resume
     .args(["default", "--save-interval", "1"])
     .stdout(Stdio::null());
@@ -545,7 +545,7 @@ fn a_failed_login_restore_can_retry_and_leaves_existing_windows_open()
   let instance = socket::instance_directory(&at, SIGNATURE)?;
   let saved = at.join("sessions/default/clients.json");
   let mark = at.join("resume").join(SIGNATURE);
-  let Ok(mut failed) = resume(&at);
+  let Ok(mut failed) = resume_command(&at);
   save_fixture(&saved, b"broken")?;
   let failure = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
@@ -578,7 +578,7 @@ fn a_failed_login_restore_can_retry_and_leaves_existing_windows_open()
     "workspace":{"id":2,"name":"2"},"monitor":0,"floating":false,"pinned":false,
     "fullscreen":0,"at":[0,0],"size":[800,600],"pid":2147483647}]"#,
   });
-  let Ok(mut retry) = resume(&at);
+  let Ok(mut retry) = resume_command(&at);
   retry.args(["--load-time", "0"]);
 
   thread::scope(|scope| -> Result<(), Box<dyn Error>> {
@@ -586,15 +586,19 @@ fn a_failed_login_restore_can_retry_and_leaves_existing_windows_open()
     let socket = &listener;
     let state = &desktop;
     let server = scope.spawn(move || serve(socket, state, &stop));
-    let checked =
-      retry_login(retry, &mark, &desktop).and_then(|()| finish_logout(&at, &saved, &desktop));
+    let watcher_until_server_stops = retry_login(retry, &mark, &desktop).and_then(|watcher| {
+      finish_logout(&at, &saved, &desktop)?;
+
+      Ok(watcher)
+    });
 
     drop(send);
     eventually(|| server.is_finished())?;
     let served = console_program_lifetime::threads::join_scoped(server)
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     served?;
-    checked?;
+    let watcher = watcher_until_server_stops?;
+    drop(watcher);
 
     Ok(())
   })?;
@@ -612,9 +616,13 @@ fn save_fixture(at: &Path, contents: &[u8]) -> io::Result<()> {
   .map_err(io::Error::other)
 }
 
-fn retry_login(mut retry: Command, mark: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
+fn retry_login(
+  mut retry: Command,
+  mark: &Path,
+  desktop: &Mutex<Desktop>,
+) -> io::Result<Watching> {
   let child = let_go().run(&mut retry)?;
-  let _watcher = Watching(child);
+  let watcher = Watching(child);
   let _restored = wait_for("the completed restore was not marked", || {
     let stamp = console_core_atomic_writes::LocalFiles::run(
       console_core_atomic_writes::filesystem::read_text(mark),
@@ -632,7 +640,7 @@ fn retry_login(mut retry: Command, mark: &Path, desktop: &Mutex<Desktop>) -> io:
 
   match current.applied.as_slice() {
     [script] => match script.find("viewer") {
-      Some(_position) => Ok(()),
+      Some(_position) => Ok(watcher),
       None => Err(io::Error::other(format!(
         "unexpected startup command {script:?}"
       ))),
@@ -644,7 +652,7 @@ fn retry_login(mut retry: Command, mark: &Path, desktop: &Mutex<Desktop>) -> io:
 }
 
 fn finish_logout(at: &Path, saved: &Path, desktop: &Mutex<Desktop>) -> io::Result<()> {
-  let Ok(mut finish) = resume(at);
+  let Ok(mut finish) = resume_command(at);
   let completed = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     finish

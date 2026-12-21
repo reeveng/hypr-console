@@ -190,7 +190,7 @@ pub fn find_syllables(buffer: &mut hb_buffer_t) {
 
     %%{
         write init;
-        getkey (infos[p.index()].get().use_category() as u8);
+        getkey (infos[p.index()].get().shaper_category as u8);
         write exec;
     }%%
 }
@@ -205,7 +205,7 @@ fn found_syllable(
 ) {
     for i in start..end {
         let mut glyph = buffer[i].get();
-        glyph.set_syllable((*syllable_serial << 4) | kind as u8);
+        glyph.layout.syllable = (*syllable_serial << 4) | kind as u8;
         buffer[i].set(glyph);
     }
 
@@ -217,7 +217,7 @@ fn found_syllable(
 }
 
 fn not_ccs_default_ignorable(i: &GlyphInfo) -> bool {
-    i.use_category() != category::CGJ
+    i.shaper_category != category::CGJ
 }
 
 fn included(infos: &[Cell<GlyphInfo>], i: usize) -> bool {
@@ -225,7 +225,7 @@ fn included(infos: &[Cell<GlyphInfo>], i: usize) -> bool {
     if !not_ccs_default_ignorable(&glyph) {
         return false;
     }
-    if glyph.use_category() == category::ZWNJ {
+    if glyph.shaper_category == category::ZWNJ {
         for glyph2 in &infos[i + 1..] {
             if not_ccs_default_ignorable(&glyph2.get()) {
                 return !glyph2.get().is_unicode_mark();

@@ -328,8 +328,6 @@ fn block_stylesheet_text(svg: &str) -> String {
         .to_owned()
 }
 
-// Check only Block's generated class selectors against the actual label DOM. These fixtures
-// have one source color, so no general stylesheet parser or inferred ancestor cascade is needed.
 fn assert_block_source_class_reaches_label_terminal(
     document: &roxmltree::Document<'_>,
     terminal: roxmltree::Node<'_, '_>,
@@ -1326,8 +1324,6 @@ fn block_label_source_ownership_matches_structural_class_and_paint_domains() {
                 let config = serde_json::json!({"htmlLabels":html});
                 let render = |theme: &DiagramTheme| {
                     if class.contains('-') {
-                        // Block source classDef IDs are alphanumeric/underscore only.
-                        // These valid CSS classes belong to the independent model API.
                         let mut model = independent_block_tree(&[&[1, 3], &[2], &[], &[]]);
                         for (node, (id, label)) in model.blocks_flat.iter_mut().zip([
                             ("root", ""),
@@ -3957,7 +3953,6 @@ fn block_cluster_label_source_color_follows_the_terminal_and_config_property() {
             } else if suffix.starts_with("style ") {
                 assert_eq!(terminal.attribute("style"), Some("fill:#123456;"));
             } else {
-                // This existing baseline selector directly owns the native text and HTML p.
                 assert!(
                     block_stylesheet_text(rendered.svg()).contains(
                         "#block-theme .label text,#block-theme span,#block-theme p{fill:#123456;color:#123456;}"
@@ -4963,7 +4958,6 @@ fn block_html_source_font_longhands_measure_the_emitted_terminal() {
 
     for (size, expected_width, expected_height) in [
         ("48px", 108.0, 72.0),
-        // The same declaration reaches g.label, the XHTML div, and span.nodeLabel.
         ("150%", 120.0, 81.0),
         ("1.5em", 120.0, 81.0),
     ] {

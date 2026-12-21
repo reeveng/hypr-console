@@ -41,6 +41,51 @@ use std::path::Path;
 
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_state_machine::portable::Effect;
+
+pub struct LocalPam;
+
+impl LocalPam {
+  pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
+    effect.run(&mut Self)
+  }
+}
+
+pub struct BorrowedSecret<'a>(pub &'a str);
+
+pub trait Authentication {
+  fn verify(
+    &mut self,
+    request: Request<'_>,
+    secret: BorrowedSecret<'_>,
+  ) -> Result<Transaction, LoginError>;
+
+  fn verify_without_secret(&mut self, request: Request<'_>) -> Result<Transaction, LoginError>;
+
+  fn check_account(&mut self, request: Request<'_>) -> Result<Transaction, LoginError>;
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn authenticate<A: Authentication>(
+  request: Request<'_>,
+  secret: BorrowedSecret<'_>,
+) -> impl Effect<Transaction, LoginError, A> {
+  move |pam: &mut A| pam.verify(request, secret)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn authenticate_without_secret<A: Authentication>(
+  request: Request<'_>,
+) -> impl Effect<Transaction, LoginError, A> {
+  move |pam: &mut A| pam.verify_without_secret(request)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn trusted<A: Authentication>(
+  request: Request<'_>,
+) -> impl Effect<Transaction, LoginError, A> {
+  move |pam: &mut A| pam.check_account(request)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rules<'a> {
@@ -137,42 +182,41 @@ pub struct Session {
   credentials: Credentials,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit094_no_plain_secret",
-  expect(
-    explicit094_no_plain_secret,
-    reason = "the public entry point borrows caller-owned text and moves its only owned copy into PamSecret"
-  )
-)]
-pub fn authenticate(request: Request<'_>, secret: &str) -> Result<Transaction, LoginError> {
-  (!(secret.as_bytes().contains(&0)))
-    .then_some(())
-    .ok_or_else(|| LoginError::ContainsNul(Stage::Starting))?;
+impl Authentication for LocalPam {
+  fn verify(
+    &mut self,
+    request: Request<'_>,
+    secret: BorrowedSecret<'_>,
+  ) -> Result<Transaction, LoginError> {
+    (!(secret.0.as_bytes().contains(&0)))
+      .then_some(())
+      .ok_or(LoginError::ContainsNul(Stage::Starting))?;
 
-  let Ok(checked) = c_string(secret, Stage::Starting);
-  let checked_2 = checked?;
-  let transaction = begun(request, PamSecret(checked_2.into_bytes_with_nul()))?;
+    let Ok(checked) = c_string(secret.0, Stage::Starting);
+    let checked_2 = checked?;
+    let transaction = begun(request, PamSecret(checked_2.into_bytes_with_nul()))?;
 
-  authenticated(transaction)
-}
+    authenticated(transaction)
+  }
 
-pub fn authenticate_without_secret(request: Request<'_>) -> Result<Transaction, LoginError> {
-  let transaction = begun(request, PamSecret(Vec::new()))?;
+  fn verify_without_secret(&mut self, request: Request<'_>) -> Result<Transaction, LoginError> {
+    let transaction = begun(request, PamSecret(Vec::new()))?;
 
-  authenticated(transaction)
+    authenticated(transaction)
+  }
+
+  fn check_account(&mut self, request: Request<'_>) -> Result<Transaction, LoginError> {
+    let begun = begun(request, PamSecret(vec![0]));
+    let mut transaction = begun?;
+
+    transaction.step(Stage::CheckingAccount, pam::pam_acct_mgmt, 0)?;
+
+    Ok(transaction)
+  }
 }
 
 fn authenticated(mut transaction: Transaction) -> Result<Transaction, LoginError> {
   transaction.step(Stage::Authenticating, pam::pam_authenticate, 0)?;
-  transaction.step(Stage::CheckingAccount, pam::pam_acct_mgmt, 0)?;
-
-  Ok(transaction)
-}
-
-pub fn trusted(request: Request<'_>) -> Result<Transaction, LoginError> {
-  let begun = begun(request, PamSecret(vec![0]));
-  let mut transaction = begun?;
-
   transaction.step(Stage::CheckingAccount, pam::pam_acct_mgmt, 0)?;
 
   Ok(transaction)
@@ -246,6 +290,16 @@ fn begun(request: Request<'_>, secret: PamSecret) -> Result<Transaction, LoginEr
 type Call = unsafe extern "C" fn(*mut pam::Handle, c_int) -> c_int;
 
 impl Transaction {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn open_session(
+    self,
+    terminal: &str,
+    environment: &[(&str, &str)],
+    credentials: Credentials,
+  ) -> impl Effect<Session, LoginError, LocalPam> {
+    move |_: &mut LocalPam| self.open(terminal, environment, credentials)
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -285,7 +339,7 @@ impl Transaction {
       reason = "the live transaction owns the PAM handle; the item and environment setters copy their passed C strings during the calls"
     )
   )]
-  pub fn open_session(
+  fn open(
     mut self,
     terminal: &str,
     environment: &[(&str, &str)],
@@ -355,6 +409,11 @@ impl Drop for Transaction {
 }
 
 impl Session {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn environment(&self) -> impl Effect<Vec<OsString>, Never, LocalPam> {
+    move |_: &mut LocalPam| self.read_environment()
+  }
+
   #[cfg_attr(
     dylint_lib = "explicit055_no_unbounded_loop",
     expect(
@@ -369,7 +428,7 @@ impl Session {
       reason = "PAM transfers ownership of a null-terminated array of allocated C strings, which are read and freed before the array"
     )
   )]
-  pub fn environment(&self) -> Result<Vec<OsString>, Never> {
+  fn read_environment(&self) -> Result<Vec<OsString>, Never> {
     // SAFETY: a live handle. What comes back is a NULL-ended array of
     // strings libpam allocated for the caller, each freed here and then
     // the array, which is what `pam_getenvlist(3)` asks.

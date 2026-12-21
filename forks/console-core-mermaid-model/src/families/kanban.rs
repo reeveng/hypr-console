@@ -14,7 +14,7 @@ mod tests;
 pub use complexity::model_complexity_from_kanban;
 pub use complexity::model_complexity_from_kanban_semantic;
 
-// Numeric node types shared with source construction and typed fallback output.
+
 pub const NODE_TYPE_DEFAULT: i32 = 0;
 pub const NODE_TYPE_ROUNDED_RECT: i32 = 1;
 pub const NODE_TYPE_RECT: i32 = 2;
@@ -23,7 +23,6 @@ pub const NODE_TYPE_CLOUD: i32 = 4;
 pub const NODE_TYPE_BANG: i32 = 5;
 pub const NODE_TYPE_HEXAGON: i32 = 6;
 
-/// Authored Kanban sections, cards, and card metadata, without visual dimensions.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct KanbanDiagramModel {
@@ -46,7 +45,6 @@ pub struct KanbanNodeModel {
     pub icon: Option<String>,
     pub css_classes: Option<String>,
     pub shape: Option<String>,
-    /// Source-authored metadata, including properties unknown to the renderer.
     pub metadata: Option<crate::ManagedJson>,
 }
 
@@ -57,7 +55,6 @@ enum KanbanTerminalBacking<'a> {
     Full(&'a KanbanDiagramRenderModel),
 }
 
-/// Borrows the admitted board without constructing dimensions or copying its cards.
 #[derive(Debug, Clone, Copy)]
 pub struct KanbanTerminalView<'a>(KanbanTerminalBacking<'a>);
 
@@ -270,7 +267,6 @@ pub struct KanbanTerminalNode<'a> {
 }
 
 impl<'a> KanbanTerminalNode<'a> {
-    /// Returns all original canonical card fields, including unknown authored metadata.
     #[must_use]
     pub fn authored(self) -> Option<&'a KanbanNodeModel> {
         self.authored
@@ -309,8 +305,6 @@ pub struct KanbanRenderNode {
 
 #[cfg(feature = "presentation-data")]
 #[derive(Debug, Clone, Default)]
-/// Frozen full-output fields, including terminal fallback facts and projection dimensions.
-/// These values do not grant source provenance or perform config resolution.
 pub struct KanbanRenderNodeCompatibility {
     pub level: usize,
     pub width: i64,
@@ -325,17 +319,15 @@ pub struct KanbanRenderNodeCompatibility {
 
 #[cfg(feature = "presentation-data")]
 impl KanbanRenderNode {
-    /// Creates a render node with no parent or optional card metadata.
     #[must_use]
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
-            id: id.into(),
-            label: label.into(),
+            id: <_ as ::core::convert::Into<::std::string::String>>::into(id),
+            label: <_ as ::core::convert::Into<::std::string::String>>::into(label),
             ..Self::default()
         }
     }
 
-    /// Attaches the complete declared full-output record; typed serde keeps it out of the wire shape.
     #[must_use]
     pub fn with_compatibility(mut self, compatibility: KanbanRenderNodeCompatibility) -> Self {
         self.compatibility = compatibility;

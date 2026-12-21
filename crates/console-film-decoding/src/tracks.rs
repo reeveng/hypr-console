@@ -19,7 +19,7 @@ use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_i64};
 use console_core_subtitle_files::{Cue, Seconds, Written};
-use console_core_video_decoding::Codec;
+use console_core_video_decoding::{Codec, base_media, matroska};
 
 use crate::{FramesPerSecond, Sound};
 use console_core_byte_sources::{ByteSource, FileSource, SourceErrorKind};
@@ -35,8 +35,8 @@ const A_LINE_WITH_NO_END: f64 = 4.0;
 #[derive(Debug)]
 pub enum ContainerFault {
   Unread(std::io::Error),
-  Mpeg4(console_core_video_decoding_base_media_container::Error),
-  Matroska(console_core_video_decoding_matroska_container::Error),
+  Mpeg4(base_media::Error),
+  Matroska(matroska::Error),
 }
 
 impl std::fmt::Display for ContainerFault {
@@ -57,8 +57,8 @@ impl std::fmt::Display for ContainerFault {
 impl std::error::Error for ContainerFault {}
 
 pub(crate) enum Container {
-  Mpeg4(console_core_video_decoding_base_media_container::Mp4File),
-  Matroska(Box<console_core_video_decoding_matroska_container::MkvFile>),
+  Mpeg4(base_media::Mp4File),
+  Matroska(Box<matroska::MkvFile>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,14 +131,14 @@ pub(crate) struct Read {
 
 enum HeaderFault {
   Truncated,
-  Unreadable,
+  Invalid,
 }
 
 impl From<bool> for HeaderFault {
   fn from(truncated: bool) -> Self {
     match truncated {
       true => Self::Truncated,
-      false => Self::Unreadable,
+      false => Self::Invalid,
     }
   }
 }
@@ -155,7 +155,7 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
       return match HeaderFault::from(kind == SourceErrorKind::UnexpectedEof) {
         HeaderFault::Truncated => Ok(None),
-        HeaderFault::Unreadable => Err(ContainerFault::Unread(std::io::Error::from(fault))),
+        HeaderFault::Invalid => Err(ContainerFault::Unread(std::io::Error::from(fault))),
       };
     }
   }
@@ -164,8 +164,7 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
   match [first, second, third, fourth] {
     EBML => {
-      let file = console_core_video_decoding_matroska_container::open(opened)
-        .map_err(ContainerFault::Matroska)?;
+      let file = matroska::open(opened).map_err(ContainerFault::Matroska)?;
 
       let read = from_matroska(file)?;
 
@@ -178,8 +177,7 @@ pub(crate) fn read(opened: &FileSource) -> Result<Option<Read>, ContainerFault> 
 
   match &named {
     b"ftyp" | b"moov" | b"mdat" | b"free" | b"wide" | b"skip" => {
-      let file = console_core_video_decoding_base_media_container::open(opened)
-        .map_err(ContainerFault::Mpeg4)?;
+      let file = base_media::open(opened).map_err(ContainerFault::Mpeg4)?;
 
       let read = from_mpeg4(file)?;
 
@@ -228,56 +226,46 @@ fn rate_of(samples: &[Sample], a_tick: SecondsPerTick) -> Result<FramesPerSecond
   }))
 }
 
-fn mpeg4_codec(
-  track: &console_core_video_decoding_base_media_container::Track,
-) -> Result<Option<Codec>, Never> {
+fn mpeg4_codec(track: &base_media::Track) -> Result<Option<Codec>, Never> {
   let Ok(configured) = track.codec();
 
   Ok(match configured {
-    Some(console_core_video_decoding_base_media_container::CodecConfig::Avc(config)) => {
+    Some(base_media::CodecConfig::Avc(config)) => {
       let Ok(record) = config.to_bytes();
 
       Some(Codec::Avc(record))
     }
-    Some(console_core_video_decoding_base_media_container::CodecConfig::Hevc(config)) => {
+    Some(base_media::CodecConfig::Hevc(config)) => {
       let Ok(record) = config.to_bytes();
 
       Some(Codec::Hevc(record))
     }
-    Some(console_core_video_decoding_base_media_container::CodecConfig::Vp9(_)) => {
-      Some(Codec::Vp9)
-    }
-    Some(console_core_video_decoding_base_media_container::CodecConfig::Av1(_)) => {
-      Some(Codec::Av1)
-    }
+    Some(base_media::CodecConfig::Vp9(_)) => Some(Codec::Vp9),
+    Some(base_media::CodecConfig::Av1(_)) => Some(Codec::Av1),
     Some(
-      console_core_video_decoding_base_media_container::CodecConfig::ProRes { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Jpeg { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Dnx { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Apv(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Aac(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Mp3
-      | console_core_video_decoding_base_media_container::CodecConfig::Pcm(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Alac { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Opus(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Flac(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Ac3 { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Eac3 { .. }
-      | console_core_video_decoding_base_media_container::CodecConfig::Timecode(_)
-      | console_core_video_decoding_base_media_container::CodecConfig::Unknown { .. },
+      base_media::CodecConfig::ProRes { .. }
+      | base_media::CodecConfig::Jpeg { .. }
+      | base_media::CodecConfig::Dnx { .. }
+      | base_media::CodecConfig::Apv(_)
+      | base_media::CodecConfig::Aac(_)
+      | base_media::CodecConfig::Mp3
+      | base_media::CodecConfig::Pcm(_)
+      | base_media::CodecConfig::Alac { .. }
+      | base_media::CodecConfig::Opus(_)
+      | base_media::CodecConfig::Flac(_)
+      | base_media::CodecConfig::Ac3 { .. }
+      | base_media::CodecConfig::Eac3 { .. }
+      | base_media::CodecConfig::Timecode(_)
+      | base_media::CodecConfig::Unknown { .. },
     )
     | None => None,
   })
 }
 
-fn mpeg4_video(
-  file: &console_core_video_decoding_base_media_container::Mp4File,
-) -> Result<Option<Video>, Never> {
+fn mpeg4_video(file: &base_media::Mp4File) -> Result<Option<Video>, Never> {
   let found = file.tracks.iter().zip(0u32..).find_map(|(track, number)| {
     match (track.kind, mpeg4_codec(track)) {
-      (console_core_video_decoding_base_media_container::TrackKind::Video, Ok(Some(codec))) => {
-        Some((track, number, codec))
-      }
+      (base_media::TrackKind::Video, Ok(Some(codec))) => Some((track, number, codec)),
       (_, _) => None,
     }
   });
@@ -323,13 +311,12 @@ fn mpeg4_video(
   }))
 }
 
-fn from_mpeg4(
-  file: console_core_video_decoding_base_media_container::Mp4File,
-) -> Result<Read, ContainerFault> {
+fn from_mpeg4(file: base_media::Mp4File) -> Result<Read, ContainerFault> {
   let Ok(video) = mpeg4_video(&file);
-  let audible = file.tracks.iter().any(|track| {
-    track.kind == console_core_video_decoding_base_media_container::TrackKind::Audio
-  });
+  let audible = file
+    .tracks
+    .iter()
+    .any(|track| track.kind == base_media::TrackKind::Audio);
   let Ok(length) = file.duration.float();
   let seconds = length / f64::from(file.timescale.max(1));
 
@@ -342,42 +329,34 @@ fn from_mpeg4(
   })
 }
 
-fn matroska_codec(
-  track: &console_core_video_decoding_matroska_container::Track,
-) -> Result<Option<Codec>, Never> {
+fn matroska_codec(track: &matroska::Track) -> Result<Option<Codec>, Never> {
   Ok(match &track.codec {
-    console_core_video_decoding_matroska_container::Codec::Avc { avcc } => {
-      Some(Codec::Avc(avcc.clone()))
-    }
-    console_core_video_decoding_matroska_container::Codec::Hevc { hvcc } => {
-      Some(Codec::Hevc(hvcc.clone()))
-    }
-    console_core_video_decoding_matroska_container::Codec::Vp9 { .. } => Some(Codec::Vp9),
-    console_core_video_decoding_matroska_container::Codec::Av1 { .. } => Some(Codec::Av1),
-    console_core_video_decoding_matroska_container::Codec::Vp8
-    | console_core_video_decoding_matroska_container::Codec::Apv { .. }
-    | console_core_video_decoding_matroska_container::Codec::ProRes { .. }
-    | console_core_video_decoding_matroska_container::Codec::Mjpeg
-    | console_core_video_decoding_matroska_container::Codec::VfwFourcc { .. }
-    | console_core_video_decoding_matroska_container::Codec::Aac { .. }
-    | console_core_video_decoding_matroska_container::Codec::Opus { .. }
-    | console_core_video_decoding_matroska_container::Codec::Vorbis { .. }
-    | console_core_video_decoding_matroska_container::Codec::Flac { .. }
-    | console_core_video_decoding_matroska_container::Codec::Pcm { .. }
-    | console_core_video_decoding_matroska_container::Codec::Ac3
-    | console_core_video_decoding_matroska_container::Codec::Eac3
-    | console_core_video_decoding_matroska_container::Codec::Mp3
-    | console_core_video_decoding_matroska_container::Codec::Mp2
-    | console_core_video_decoding_matroska_container::Codec::SubRip
-    | console_core_video_decoding_matroska_container::Codec::WebVtt
-    | console_core_video_decoding_matroska_container::Codec::Ass { .. }
-    | console_core_video_decoding_matroska_container::Codec::Other(_) => None,
+    matroska::Codec::Avc { avcc } => Some(Codec::Avc(avcc.clone())),
+    matroska::Codec::Hevc { hvcc } => Some(Codec::Hevc(hvcc.clone())),
+    matroska::Codec::Vp9 { .. } => Some(Codec::Vp9),
+    matroska::Codec::Av1 { .. } => Some(Codec::Av1),
+    matroska::Codec::Vp8
+    | matroska::Codec::Apv { .. }
+    | matroska::Codec::ProRes { .. }
+    | matroska::Codec::Mjpeg
+    | matroska::Codec::VfwFourcc { .. }
+    | matroska::Codec::Aac { .. }
+    | matroska::Codec::Opus { .. }
+    | matroska::Codec::Vorbis { .. }
+    | matroska::Codec::Flac { .. }
+    | matroska::Codec::Pcm { .. }
+    | matroska::Codec::Ac3
+    | matroska::Codec::Eac3
+    | matroska::Codec::Mp3
+    | matroska::Codec::Mp2
+    | matroska::Codec::SubRip
+    | matroska::Codec::WebVtt
+    | matroska::Codec::Ass { .. }
+    | matroska::Codec::Other(_) => None,
   })
 }
 
-fn a_tick(
-  track: &console_core_video_decoding_matroska_container::Track,
-) -> Result<SecondsPerTick, Never> {
+fn a_tick(track: &matroska::Track) -> Result<SecondsPerTick, Never> {
   let (over, under) = track.timebase;
 
   Ok(SecondsPerTick(match under {
@@ -391,14 +370,10 @@ fn a_tick(
   }))
 }
 
-fn matroska_video(
-  file: &console_core_video_decoding_matroska_container::MkvFile,
-) -> Result<Option<Video>, Never> {
+fn matroska_video(file: &matroska::MkvFile) -> Result<Option<Video>, Never> {
   let found = file.tracks.iter().zip(0u32..).find_map(|(track, number)| {
     match (track.kind, matroska_codec(track)) {
-      (console_core_video_decoding_matroska_container::TrackKind::Video, Ok(Some(codec))) => {
-        Some((track, number, codec))
-      }
+      (matroska::TrackKind::Video, Ok(Some(codec))) => Some((track, number, codec)),
       (_, _) => None,
     }
   });
@@ -466,14 +441,12 @@ fn matroska_video(
   }))
 }
 
-fn from_matroska(
-  file: console_core_video_decoding_matroska_container::MkvFile,
-) -> Result<Read, ContainerFault> {
+fn from_matroska(file: matroska::MkvFile) -> Result<Read, ContainerFault> {
   let Ok(video) = matroska_video(&file);
   let audible = file
     .tracks
     .iter()
-    .any(|track| track.kind == console_core_video_decoding_matroska_container::TrackKind::Audio);
+    .any(|track| track.kind == matroska::TrackKind::Audio);
 
   let subtitles = file
     .tracks
@@ -481,18 +454,9 @@ fn from_matroska(
     .zip(0u32..)
     .filter_map(|(track, number)| {
       let written = match (track.kind, &track.codec) {
-        (
-          console_core_video_decoding_matroska_container::TrackKind::Subtitle,
-          console_core_video_decoding_matroska_container::Codec::SubRip,
-        ) => Written::SubRip,
-        (
-          console_core_video_decoding_matroska_container::TrackKind::Subtitle,
-          console_core_video_decoding_matroska_container::Codec::WebVtt,
-        ) => Written::WebVtt,
-        (
-          console_core_video_decoding_matroska_container::TrackKind::Subtitle,
-          console_core_video_decoding_matroska_container::Codec::Ass { .. },
-        ) => Written::Ass,
+        (matroska::TrackKind::Subtitle, matroska::Codec::SubRip) => Written::SubRip,
+        (matroska::TrackKind::Subtitle, matroska::Codec::WebVtt) => Written::WebVtt,
+        (matroska::TrackKind::Subtitle, matroska::Codec::Ass { .. }) => Written::Ass,
         (_, _) => return None,
       };
 

@@ -500,8 +500,6 @@ fn bench_parse_cold_engine(c: &mut Criterion) {
         if !benchmark_selected("parse_cold_engine", name) {
             continue;
         }
-        // Tracks request-style usage that constructs a fresh MermaidEngine per parse, so parse wins are
-        // not accidentally attributed only to the hot shared-engine benchmark shape.
         let output_identity = || {
             let engine = MermaidEngine::new();
             let parsed = engine
@@ -555,15 +553,11 @@ fn bench_editor_snapshot(c: &mut Criterion) {
             model.write_json(&mut model_bytes).expect("snapshot JSON");
             let mut canonical_model: serde_json::Value =
                 serde_json::from_slice(&model_bytes).expect("snapshot model JSON");
-            // Object member order is not meaning (State stores records in a HashMap).
-            // Preserve every array order and value while stabilizing this identity only.
             canonical_model.sort_all_objects();
             let merman_core::DiagramParseOutcome::Parsed { warning_facts, .. } = snapshot.outcome()
             else {
                 unreachable!("successful snapshot checked above")
             };
-            // Facts have no wire serializer. Debug captures all their typed fields for this
-            // harness-only identity; neither formatting nor JSON export enters the timed call.
             let mut projection = json!({
                 "diagram_type": snapshot.metadata().diagram_type,
                 "config": snapshot.metadata().config.as_value(),
@@ -643,7 +637,6 @@ fn bench_layout(c: &mut Criterion) {
     let engine = MermaidEngine::new();
     let parse_opts = ParseOptions::strict();
     let layout = LayoutOptions::headless_svg_defaults();
-    // Native batch fixtures include layouts beyond the interactive preview budget.
     let environment = RenderEnvironment::deterministic()
         .with_resource_policy(RenderResourcePolicy::trusted_native());
 
@@ -692,7 +685,6 @@ fn bench_render(c: &mut Criterion) {
     let engine = MermaidEngine::new();
     let parse_opts = ParseOptions::strict();
     let layout = LayoutOptions::headless_svg_defaults();
-    // Native batch fixtures include layouts beyond the interactive preview budget.
     let environment = RenderEnvironment::deterministic()
         .with_resource_policy(RenderResourcePolicy::trusted_native());
 

@@ -318,12 +318,13 @@ fn convert_url(
 
   let rect_2 = filter_definition_region(node, units, state, object_bbox)?;
 
-  let node_with_primitives = match {
+  let node_with_primitives = {
     let Ok(explicit_value) = find_filter_with_primitives(node);
-    explicit_value
-  } {
-    Some(v) => v,
-    None => return Err(FilterReferenceFault::EmptyDefinition),
+
+    match explicit_value {
+      Some(v) => v,
+      None => return Err(FilterReferenceFault::EmptyDefinition),
+    }
   };
   let Ok(primitives) = collect_children(
     &node_with_primitives,
@@ -467,13 +468,14 @@ fn collect_children(
       None => continue,
     };
 
-    let filter_subregion = match {
+    let filter_subregion = {
       let Ok(explicit_value) =
         resolve_primitive_region(child, tag_name, units, state, object_bbox, filter_region);
-      explicit_value
-    } {
-      Some(v) => v,
-      None => break,
+
+      match explicit_value {
+        Some(v) => v,
+        None => break,
+      }
     };
 
     let kind = match tag_name {
@@ -521,16 +523,17 @@ fn collect_children(
         let Ok(explicit_value) = convert_color_matrix(child, &primitives);
         explicit_value
       }
-      EId::FeConvolveMatrix => match {
+      EId::FeConvolveMatrix => {
         let Ok(explicit_value) = convert_convolve_matrix(child, &primitives);
-        explicit_value
-      } {
-        ::core::option::Option::Some(explicit_present) => explicit_present,
-        ::core::option::Option::None => {
-          let Ok(explicit_value) = create_dummy_primitive();
-          explicit_value
+
+        match explicit_value {
+          ::core::option::Option::Some(explicit_present) => explicit_present,
+          ::core::option::Option::None => {
+            let Ok(explicit_value_2) = create_dummy_primitive();
+            explicit_value_2
+          }
         }
-      },
+      }
       EId::FeMorphology => {
         let Ok(explicit_value) = convert_morphology(child, scale, &primitives);
         explicit_value
@@ -543,26 +546,28 @@ fn collect_children(
         let Ok(explicit_value) = convert_turbulence(child);
         explicit_value
       }
-      EId::FeDiffuseLighting => match {
+      EId::FeDiffuseLighting => {
         let Ok(explicit_value) = convert_diffuse_lighting(child, &primitives);
-        explicit_value
-      } {
-        ::core::option::Option::Some(explicit_present) => explicit_present,
-        ::core::option::Option::None => {
-          let Ok(explicit_value) = create_dummy_primitive();
-          explicit_value
+
+        match explicit_value {
+          ::core::option::Option::Some(explicit_present) => explicit_present,
+          ::core::option::Option::None => {
+            let Ok(explicit_value_3) = create_dummy_primitive();
+            explicit_value_3
+          }
         }
-      },
-      EId::FeSpecularLighting => match {
+      }
+      EId::FeSpecularLighting => {
         let Ok(explicit_value) = convert_specular_lighting(child, &primitives);
-        explicit_value
-      } {
-        ::core::option::Option::Some(explicit_present) => explicit_present,
-        ::core::option::Option::None => {
-          let Ok(explicit_value) = create_dummy_primitive();
-          explicit_value
+
+        match explicit_value {
+          ::core::option::Option::Some(explicit_present) => explicit_present,
+          ::core::option::Option::None => {
+            let Ok(explicit_value_4) = create_dummy_primitive();
+            explicit_value_4
+          }
         }
-      },
+      }
       unsupported => {
         console_core_logging::warn!("'{unsupported}' is not a valid filter primitive. Skipped.");
         continue;
@@ -837,10 +842,9 @@ fn convert_component_transfer(
 
     matches!(is_element, crate::NodeMatch::Matches)
   }) {
-    match {
-      let Ok(explicit_value) = convert_transfer_function(child);
-      explicit_value
-    } {
+    let Ok(explicit_value) = convert_transfer_function(child);
+
+    match explicit_value {
       Some(func) => {
         let Ok(tag_name) = child.tag_name();
 
@@ -894,12 +898,13 @@ fn convert_transfer_function(
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 1.0,
           },
-          intercept: match {
+          intercept: {
             let Ok(explicit_value) = node.attribute(AId::Intercept);
-            explicit_value
-          } {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => 0.0,
+
+            match explicit_value {
+              ::core::option::Option::Some(present) => present,
+              ::core::option::Option::None => 0.0,
+            }
           },
         })
       }
@@ -911,19 +916,21 @@ fn convert_transfer_function(
             ::core::option::Option::Some(present) => present,
             ::core::option::Option::None => 1.0,
           },
-          exponent: match {
+          exponent: {
             let Ok(explicit_value) = node.attribute(AId::Exponent);
-            explicit_value
-          } {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => 1.0,
+
+            match explicit_value {
+              ::core::option::Option::Some(present) => present,
+              ::core::option::Option::None => 1.0,
+            }
           },
-          offset: match {
+          offset: {
             let Ok(explicit_value) = node.attribute(AId::Offset);
-            explicit_value
-          } {
-            ::core::option::Option::Some(present) => present,
-            ::core::option::Option::None => 0.0,
+
+            match explicit_value {
+              ::core::option::Option::Some(present) => present,
+              ::core::option::Option::None => 0.0,
+            }
           },
         })
       }
@@ -953,26 +960,29 @@ fn convert_composite(
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0.0,
         },
-        k2: match {
+        k2: {
           let Ok(explicit_value) = fe.attribute(AId::K2);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        k3: match {
+        k3: {
           let Ok(explicit_value) = fe.attribute(AId::K3);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        k4: match {
+        k4: {
           let Ok(explicit_value) = fe.attribute(AId::K4);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
       }
     }
@@ -1308,18 +1318,17 @@ fn convert_image(
   state: &converter::State,
   cache: &mut converter::Cache,
 ) -> core::result::Result<Kind, console_core_never::Never> {
-  Ok(
-    match {
-      let Ok(explicit_value) = convert_image_inner(fe, filter_subregion, state, cache);
-      explicit_value
-    } {
+  Ok({
+    let Ok(explicit_value) = convert_image_inner(fe, filter_subregion, state, cache);
+
+    match explicit_value {
       Some(kind) => kind,
       None => {
-        let Ok(explicit_value) = create_dummy_primitive();
-        explicit_value
+        let Ok(explicit_value_2) = create_dummy_primitive();
+        explicit_value_2
       }
-    },
-  )
+    }
+  })
 }
 
 fn reuse_image_id(root: &mut Group) -> Result<(), Never> {
@@ -1440,12 +1449,13 @@ fn convert_diffuse_lighting(
   fe: SvgNode,
   primitives: &[Primitive],
 ) -> core::result::Result<Option<Kind>, console_core_never::Never> {
-  let light_source = match {
+  let light_source = {
     let Ok(explicit_value) = convert_light_source(fe);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(input) = resolve_input(fe, AId::In, primitives);
@@ -1457,12 +1467,13 @@ fn convert_diffuse_lighting(
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => 1.0,
     },
-    diffuse_constant: match {
+    diffuse_constant: {
       let Ok(explicit_value) = fe.attribute(AId::DiffuseConstant);
-      explicit_value
-    } {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 1.0,
+
+      match explicit_value {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 1.0,
+      }
     },
     lighting_color: ({
       let Ok(explicit_value) = convert_lighting_color(fe);
@@ -1476,12 +1487,13 @@ fn convert_specular_lighting(
   fe: SvgNode,
   primitives: &[Primitive],
 ) -> core::result::Result<Option<Kind>, console_core_never::Never> {
-  let light_source = match {
+  let light_source = {
     let Ok(explicit_value) = convert_light_source(fe);
-    explicit_value
-  } {
-    Some(value) => value,
-    None => return Ok(None),
+
+    match explicit_value {
+      Some(value) => value,
+      None => return Ok(None),
+    }
   };
 
   let Ok(attribute) = fe.attribute(AId::SpecularExponent);
@@ -1512,12 +1524,13 @@ fn convert_specular_lighting(
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => 1.0,
     },
-    specular_constant: match {
+    specular_constant: {
       let Ok(explicit_value) = fe.attribute(AId::SpecularConstant);
-      explicit_value
-    } {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 1.0,
+
+      match explicit_value {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 1.0,
+      }
     },
     specular_exponent: specular_exponent_2,
     lighting_color: ({
@@ -1592,12 +1605,13 @@ fn convert_light_source(
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0.0,
         },
-        elevation: match {
+        elevation: {
           let Ok(explicit_value) = child.attribute(AId::Elevation);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
       }))
     }
@@ -1609,19 +1623,21 @@ fn convert_light_source(
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0.0,
         },
-        y: match {
+        y: {
           let Ok(explicit_value) = child.attribute(AId::Y);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        z: match {
+        z: {
           let Ok(explicit_value) = child.attribute(AId::Z);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
       }))
     }
@@ -1646,40 +1662,45 @@ fn convert_light_source(
           ::core::option::Option::Some(present) => present,
           ::core::option::Option::None => 0.0,
         },
-        y: match {
+        y: {
           let Ok(explicit_value) = child.attribute(AId::Y);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        z: match {
+        z: {
           let Ok(explicit_value) = child.attribute(AId::Z);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        points_at_x: match {
+        points_at_x: {
           let Ok(explicit_value) = child.attribute(AId::PointsAtX);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        points_at_y: match {
+        points_at_y: {
           let Ok(explicit_value) = child.attribute(AId::PointsAtY);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
-        points_at_z: match {
+        points_at_z: {
           let Ok(explicit_value) = child.attribute(AId::PointsAtZ);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         },
         specular_exponent: specular_exponent_2,
         limiting_cone_angle: ({
@@ -1834,15 +1855,20 @@ fn convert_turbulence(fe: SvgNode) -> core::result::Result<Kind, console_core_ne
     None => 1.0,
   };
 
-  let kind = match match {
-    let Ok(explicit_value) = fe.attribute(AId::Type);
-    explicit_value
-  } {
-    ::core::option::Option::Some(explicit_present) => explicit_present,
-    ::core::option::Option::None => "turbulence",
-  } {
-    "fractalNoise" => TurbulenceKind::FractalNoise,
-    _ => TurbulenceKind::Turbulence,
+  let kind = {
+    let match_value = {
+      let Ok(explicit_value) = fe.attribute(AId::Type);
+
+      match explicit_value {
+        ::core::option::Option::Some(explicit_present) => explicit_present,
+        ::core::option::Option::None => "turbulence",
+      }
+    };
+
+    match match_value {
+      "fractalNoise" => TurbulenceKind::FractalNoise,
+      _ => TurbulenceKind::Turbulence,
+    }
   };
 
   Ok(Kind::Turbulence(Turbulence {
@@ -1857,12 +1883,13 @@ fn convert_turbulence(fe: SvgNode) -> core::result::Result<Kind, console_core_ne
     },
     seed: match ::console_core_number_conversion::toward_zero_i32(
       <::core::primitive::f64 as ::core::convert::From<::core::primitive::f32>>::from(
-        match {
+        {
           let Ok(explicit_value) = fe.attribute::<f32>(AId::Seed);
-          explicit_value
-        } {
-          ::core::option::Option::Some(present) => present,
-          ::core::option::Option::None => 0.0,
+
+          match explicit_value {
+            ::core::option::Option::Some(present) => present,
+            ::core::option::Option::None => 0.0,
+          }
         }
         .trunc(),
       ),

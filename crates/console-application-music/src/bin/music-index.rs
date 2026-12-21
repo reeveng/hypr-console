@@ -2,8 +2,10 @@
 
 use console_core_atomic_writes::LocalFiles;
 use console_core_places::LocalPlaces;
+use console_core_state_machine::portable;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -20,6 +22,24 @@ use console_music_service::{
 };
 use console_operating_system_wall_clock_local::SystemWallClock;
 use console_waiting::clock::LiveClock;
+
+struct IndexServices {
+  storage: (LocalPlaces, LocalFiles),
+  workers: HostWorkers,
+}
+
+impl scan::ScanServices for IndexServices {
+  type Places = LocalPlaces;
+  type Files = LocalFiles;
+
+  fn places(&mut self) -> &mut Self::Places {
+    &mut self.storage.0
+  }
+
+  fn files(&mut self) -> &mut Self::Files {
+    &mut self.storage.1
+  }
+}
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -216,84 +236,94 @@ fn publish(
   wrote(at, catalog)
 }
 
-fn index(mode: Mode) -> std::io::Result<()> {
-  let Ok(configured) = LocalPlaces::run(console_core_places::Base::Cache.user());
-  let root =
-    configured.ok_or_else(|| std::io::Error::other("Music Library cache is unavailable"))?;
-  let Ok(at) = looking::at(&root);
-  let cache = at
-    .parent()
-    .ok_or_else(|| std::io::Error::other("Music Library cache has no parent"))?;
-  let _gate = LocalFiles::run(looking::lock_catalog(cache))?;
-  let Ok(known) = LocalFiles::run(looking::load(&at));
-  let Ok(music) =
-    console_core_atomic_writes::Effect::run(library::folder(), &mut (LocalPlaces, LocalFiles));
-  let Ok(songs) = LocalFiles::run(looking::songs(&music, &known));
-  let Ok(cleanup) = Reconciliation::observe(&known, &songs);
-  let initial = (songs, mode);
-  let Ok(start) = Index::initial_transition(&initial, None);
-  let Ok(parallelism) = HostWorkers.parallelism();
-  let Ok(cores) = Cores::limited(parallelism);
-  let done = console_core_iteration::iterate(start, |Transition { state, effects }| {
-    use console_core_iteration::Step;
+#[must_use = "this effect does nothing until it is run"]
+fn index(mode: Mode) -> impl portable::Effect<(), io::Error, IndexServices> {
+  move |services: &mut IndexServices| {
+    let Ok(configured) = portable::Effect::run(
+      console_core_places::Base::Cache.user(),
+      &mut services.storage.0,
+    );
+    let root =
+      configured.ok_or_else(|| std::io::Error::other("Music Library cache is unavailable"))?;
+    let Ok(at) = looking::at(&root);
+    let cache = at
+      .parent()
+      .ok_or_else(|| std::io::Error::other("Music Library cache has no parent"))?;
+    let _gate = portable::Effect::run(looking::lock_catalog(cache), &mut services.storage.1)?;
+    let Ok(known) = portable::Effect::run(looking::load(&at), &mut services.storage.1);
+    let Ok(music) =
+      console_core_atomic_writes::Effect::run(library::folder(), &mut services.storage);
+    let Ok(songs) =
+      portable::Effect::run(looking::songs(&music, &known), &mut services.storage.1);
+    let Ok(cleanup) = Reconciliation::observe(&known, &songs);
+    let initial = (songs, mode);
+    let Ok(start) = Index::initial_transition(&initial, None);
+    let Ok(parallelism) = services.workers.parallelism();
+    let Ok(cores) = Cores::limited(parallelism);
 
-    let mut next = None;
+    console_core_iteration::iterate(start, |Transition { state, effects }| {
+      use console_core_iteration::Step;
 
-    for effect in effects {
-      match effect {
-        Effect::RemoveTracks => match cleanup.remove_tracks(cache, &initial.0) {
-          Ok(()) => {}
-          Err(fault) => return Ok(Step::Halt(Err(fault))),
-        },
-        Effect::Read(batch, how) => {
-          match console_concurrency::map(cores, &batch, |song| measured(song.clone(), cache, how))
-          {
-            Ok(read) => {
-              let measured = read.into_iter().map(|Ok(item)| item).collect();
-              next = Some(Request::Measured(measured));
-            }
-            Err(fault) => return Ok(Step::Halt(Err(std::io::Error::other(fault)))),
-          }
-        }
-        Effect::Checkpoint(visited) => {
-          let Ok(checkpoint) = cleanup.checkpoint(&visited);
+      let mut next = None;
 
-          match wrote(&at, checkpoint) {
+      for effect in effects {
+        match effect {
+          Effect::RemoveTracks => match cleanup.remove_tracks(cache, &initial.0) {
             Ok(()) => {}
             Err(fault) => return Ok(Step::Halt(Err(fault))),
+          },
+          Effect::Read(batch, how) => {
+            match console_concurrency::map(cores, &batch, |song| {
+              measured(song.clone(), cache, how)
+            }) {
+              Ok(read) => {
+                let measured = read.into_iter().map(|Ok(item)| item).collect();
+                next = Some(Request::Measured(measured));
+              }
+              Err(fault) => return Ok(Step::Halt(Err(std::io::Error::other(fault)))),
+            }
+          }
+          Effect::Checkpoint(visited) => {
+            let Ok(checkpoint) = cleanup.checkpoint(&visited);
+
+            match wrote(&at, checkpoint) {
+              Ok(()) => {}
+              Err(fault) => return Ok(Step::Halt(Err(fault))),
+            }
+          }
+          Effect::Publish(pending) => {
+            return Ok(Step::Halt(publish(&at, cache, pending, &known, &cleanup)));
           }
         }
-        Effect::Publish(pending) => {
-          return Ok(Step::Halt(publish(&at, cache, pending, &known, &cleanup)));
+      }
+
+      match next {
+        Some(request) => {
+          let Ok(transition) = Index::transition(state, request);
+
+          Ok(Step::Again(transition))
         }
+        None => Ok(Step::Halt(Ok(()))),
       }
-    }
-
-    match next {
-      Some(request) => {
-        let Ok(transition) = Index::transition(state, request);
-
-        Ok(Step::Again(transition))
-      }
-      None => Ok(Step::Halt(Ok(()))),
-    }
-  })
-  .map_err(std::io::Error::other)?;
-
-  done
+    })
+    .map_err(std::io::Error::other)?
+  }
 }
 
-fn analyze() -> std::io::Result<ExitCode> {
-  let claim = scan::LocalScan::run(scan::claim())?;
-  let _scan = match claim {
-    scan::Claim::Started(guard) => guard,
-    scan::Claim::AlreadyRunning => return Ok(ExitCode::from(scan::BUSY_EXIT_CODE)),
-  };
-  let _levels = LocalLoudness::run(loudness::BackgroundScan::start())?;
-  index(Mode::Tags)?;
-  index(Mode::Audio)?;
+#[must_use = "this effect does nothing until it is run"]
+fn analyze() -> impl portable::Effect<ExitCode, io::Error, IndexServices> {
+  move |services: &mut IndexServices| {
+    let claim = portable::Effect::run(scan::claim(), services)?;
+    let _scan = match claim {
+      scan::Claim::Started(guard) => guard,
+      scan::Claim::AlreadyRunning => return Ok(ExitCode::from(scan::BUSY_EXIT_CODE)),
+    };
+    let _levels = LocalLoudness::run(loudness::BackgroundScan::start())?;
+    portable::Effect::run(index(Mode::Tags), services)?;
+    portable::Effect::run(index(Mode::Audio), services)?;
 
-  Ok(ExitCode::SUCCESS)
+    Ok(ExitCode::SUCCESS)
+  }
 }
 
 fn decode_argument<T: serde::de::DeserializeOwned>(argument: &str) -> std::io::Result<T> {
@@ -311,63 +341,97 @@ fn decode_argument<T: serde::de::DeserializeOwned>(argument: &str) -> std::io::R
   }
 }
 
-fn run(words: &[String]) -> std::io::Result<ExitCode> {
-  match words {
-    [] => return index(Mode::Tags).map(|()| ExitCode::SUCCESS),
-    [flag] => match flag.as_str() {
-      "--analyze" => return analyze(),
-      _ => {}
-    },
-    [flag, wanted] => match flag.as_str() {
-      "--suggest" => {
-        let query = decode_argument(wanted)?;
-        let Ok(waiting) = LiveClock::started();
+#[must_use = "this effect does nothing until it is run"]
+fn run(words: &[String]) -> impl portable::Effect<ExitCode, io::Error, IndexServices> {
+  move |services: &mut IndexServices| {
+    use console_operating_system_linux::program_runtime::background_job::queue;
+    use console_program_contract::background_job::Work;
 
-        return console_core_atomic_writes::Effect::run(
-          suggestions::search(&query),
-          &mut suggestions::SearchServices {
-            places: LocalPlaces,
-            files: LocalFiles,
-            processes: album_art::LocalArtworkProcesses,
-            wall_clock: SystemWallClock,
-            waiting,
-          },
-        )
-        .map(|()| ExitCode::SUCCESS);
+    match words {
+      [] => {
+        return portable::Effect::run(index(Mode::Tags), services).map(|()| ExitCode::SUCCESS);
       }
-      "--cover" => {
-        let album = decode_argument(wanted)?;
-        let cover = console_core_atomic_writes::Effect::run(
-          album_art::fetch(&album),
-          &mut album_art::LookupServices {
-            places: LocalPlaces,
-            files: LocalFiles,
-            processes: album_art::LocalArtworkProcesses,
-            wall_clock: SystemWallClock,
-            thumbnails: album_art::LocalCoverThumbnails,
-          },
-        )?;
+      [flag] => match flag.as_str() {
+        "--analyze" => return portable::Effect::run(analyze(), services),
+        "--queue-scan" => {
+          return queue::run_and_wait(&Work::AnalyzeMusic).map(|()| ExitCode::SUCCESS);
+        }
+        _ => {}
+      },
+      [flag, wanted] => match flag.as_str() {
+        "--suggest" => {
+          let query = decode_argument(wanted)?;
+          let Ok(waiting) = LiveClock::started();
 
-        return Ok(match cover {
-          album_art::Cover::Saved => ExitCode::SUCCESS,
-          album_art::Cover::Unavailable => ExitCode::from(2),
-        });
-      }
-      _ => {}
-    },
-    [_, _, _, ..] => {}
+          return console_core_atomic_writes::Effect::run(
+            suggestions::search(&query),
+            &mut suggestions::SearchServices {
+              places: LocalPlaces,
+              files: LocalFiles,
+              processes: album_art::LocalArtworkProcesses,
+              wall_clock: SystemWallClock,
+              waiting,
+            },
+          )
+          .map(|()| ExitCode::SUCCESS);
+        }
+        "--queue-cover" => {
+          let album: album_art::Lookup = decode_argument(wanted)?;
+          return queue::run_and_wait(&Work::Artwork {
+            album: album.title,
+            lookup: wanted.clone(),
+          })
+          .map(|()| ExitCode::SUCCESS);
+        }
+        "--cover" => {
+          let album: album_art::Lookup = decode_argument(wanted)?;
+          let Ok(current) = console_core_atomic_writes::Effect::run(
+            album_art::cached(&album.album),
+            &mut services.storage,
+          );
+
+          match current {
+            Some(_cover) => return Ok(ExitCode::SUCCESS),
+            None => {}
+          }
+
+          let cover = console_core_atomic_writes::Effect::run(
+            album_art::fetch(&album),
+            &mut album_art::LookupServices {
+              places: LocalPlaces,
+              files: LocalFiles,
+              processes: album_art::LocalArtworkProcesses,
+              wall_clock: SystemWallClock,
+              thumbnails: album_art::LocalCoverThumbnails,
+            },
+          )?;
+
+          return Ok(match cover {
+            album_art::Cover::Saved => ExitCode::SUCCESS,
+            album_art::Cover::Unavailable => ExitCode::from(2),
+          });
+        }
+        _ => {}
+      },
+      [_, _, _, ..] => {}
+    }
+
+    Err(std::io::Error::new(
+      std::io::ErrorKind::InvalidInput,
+      "expected no arguments, --analyze, --cover LOOKUP, or --suggest RECORDING",
+    ))
   }
-
-  Err(std::io::Error::new(
-    std::io::ErrorKind::InvalidInput,
-    "expected no arguments, --analyze, --cover LOOKUP, or --suggest RECORDING",
-  ))
 }
 
 fn main() -> ExitCode {
   let words: Vec<_> = std::env::args().skip(1).collect();
 
-  match run(&words) {
+  let mut services = IndexServices {
+    storage: (LocalPlaces, LocalFiles),
+    workers: HostWorkers,
+  };
+
+  match portable::Effect::run(run(&words), &mut services) {
     Ok(code) => code,
     Err(fault) => {
       console_core_logging::warn!("music-index: {fault}");

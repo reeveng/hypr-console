@@ -22,11 +22,11 @@ fn pattern_prefix_table<E>(
         checkpoint_loop(index, checkpoint)?;
 
         while matched > 0 && pattern[index] != pattern[matched] {
-            matched = prefix[matched - 1];
+            matched = prefix[matched.wrapping_sub(1)];
         }
 
         if pattern[index] == pattern[matched] {
-            matched += 1;
+            matched = matched.wrapping_add(1);
             prefix[index] = matched;
         }
     }
@@ -54,34 +54,33 @@ fn find_pattern_with_checkpoints<E>(
         checkpoint_loop(index, checkpoint)?;
 
         while matched > 0 && byte != needle_2[matched] {
-            matched = prefix[matched - 1];
+            matched = prefix[matched.wrapping_sub(1)];
         }
 
         if byte != needle_2[matched] {
             continue;
         }
 
-        matched += 1;
+        matched = matched.wrapping_add(1);
 
         if matched != needle_2.len() {
             continue;
         }
 
-        let start = index + 1 - needle_2.len();
+        let start = index.wrapping_add(1).wrapping_sub(needle_2.len());
 
         if !find_last {
             return Ok(Some(start));
         }
 
         last_match = Some(start);
-        matched = prefix[matched - 1];
+        matched = prefix[matched.wrapping_sub(1)];
     }
 
     checkpoint()?;
     Ok(last_match)
 }
 
-/// Finds a UTF-8 substring in linear time while observing a cooperative checkpoint cadence.
 pub(crate) fn find_with_checkpoints<E>(
     haystack: &str,
     needle: &str,
@@ -90,7 +89,6 @@ pub(crate) fn find_with_checkpoints<E>(
     find_pattern_with_checkpoints(haystack, needle, false, checkpoint)
 }
 
-/// Finds the last UTF-8 substring in linear time while observing a cooperative checkpoint cadence.
 pub(crate) fn rfind_with_checkpoints<E>(
     haystack: &str,
     needle: &str,
@@ -125,7 +123,7 @@ pub(crate) fn trim_with_checkpoints<'a, E>(
         checkpoint_loop(iteration, checkpoint)?;
 
         if !character.is_whitespace() {
-            end = start_2 + index + character.len_utf8();
+            end = ::core::primitive::usize::wrapping_add(start_2, index).wrapping_add(character.len_utf8());
             break;
         }
     }
@@ -150,7 +148,7 @@ pub(crate) fn extract_exact_double_quoted_attr_with_checkpoints<'a, E>(
         }
     };
 
-    let value_start = start + needle.len();
+    let value_start = (::core::num::Wrapping(start) + ::core::num::Wrapping(needle.len())).0;
 
     let value_end = {
         let optional_value_end = find_with_checkpoints(&tag[value_start..], "\"", checkpoint)?;
@@ -161,7 +159,7 @@ pub(crate) fn extract_exact_double_quoted_attr_with_checkpoints<'a, E>(
         }
     };
 
-    trim_with_checkpoints(&tag[value_start..value_start + value_end], checkpoint).map(Some)
+    trim_with_checkpoints(&tag[value_start..value_start.wrapping_add(value_end)], checkpoint).map(Some)
 }
 
 pub(crate) fn find_tag_end_with_checkpoints<E>(
@@ -182,7 +180,7 @@ pub(crate) fn find_tag_end_with_checkpoints<E>(
         match character {
             '\'' | '"' if quote == Some(character) => quote = None,
             '\'' | '"' if quote.is_none() => quote = Some(character),
-            '>' if quote.is_none() => return Ok(Some(start + offset)),
+            '>' if quote.is_none() => return Ok(Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0)),
             _ => {}
         }
     }
@@ -212,7 +210,7 @@ fn find_declaration_end_with_checkpoints<E>(
             '\'' | '"' if quote.is_none() => quote = Some(character),
             '[' if quote.is_none() => subset_depth = subset_depth.saturating_add(1),
             ']' if quote.is_none() => subset_depth = subset_depth.saturating_sub(1),
-            '>' if quote.is_none() && subset_depth == 0 => return Ok(Some(start + offset)),
+            '>' if quote.is_none() && subset_depth == 0 => return Ok(Some((::core::num::Wrapping(start) + ::core::num::Wrapping(offset)).0)),
             _ => {}
         }
     }
@@ -236,7 +234,7 @@ fn find_delimited_markup_end_with_checkpoints<E>(
     };
 
     find_with_checkpoints(content, terminator, checkpoint)
-        .map(|end| end.map(|offset| start + prefix.len() + offset + terminator.len() - 1))
+        .map(|end| end.map(|offset| ::core::primitive::usize::wrapping_add((::core::num::Wrapping(start) + ::core::num::Wrapping(prefix.len())).0, offset).wrapping_add(terminator.len()).wrapping_sub(1)))
 }
 
 fn find_markup_end_with_checkpoints<E>(
@@ -349,14 +347,14 @@ impl<'a> SvgTagScanner<'a> {
             }
         };
 
-        let start = self.cursor + rel_start;
+        let start = self.cursor.wrapping_add(rel_start);
 
         let Some(end) = find_markup_end_with_checkpoints(self.source, start, checkpoint)? else {
             self.cursor = start;
             return Ok(None);
         };
 
-        self.cursor = end + 1;
+        self.cursor = ::core::primitive::usize::wrapping_add(end, 1);
         Ok(Some(SvgTag {
             source: self.source,
             start,
@@ -396,7 +394,7 @@ pub(crate) fn next_svg_quoted_attr(tag: &str, from: usize) -> Option<SvgQuotedAt
 
             cursor = name_start;
         } else {
-            cursor += ch.len_utf8();
+            match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -439,7 +437,7 @@ pub(crate) fn next_svg_quoted_attr_with_checkpoints<E>(
 
             cursor = name_start;
         } else {
-            cursor += ch.len_utf8();
+            match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
         }
     }
 
@@ -461,10 +459,11 @@ pub(crate) fn start_tag_name(tag: &str) -> Option<&str> {
     }
 
     let start = 1;
-    let end = start
-        + tag_2[start..]
-            .find(|ch: char| ch.is_whitespace() || ch == '/' || ch == '>')
-            .unwrap_or(tag_2.len() - start);
+    let end = ::core::primitive::usize::wrapping_add(start, match (tag_2[start..]
+            .find(|ch: char| ch.is_whitespace() || ch == '/' || ch == '>'), tag_2.len().wrapping_sub(start)) {
+        (::core::option::Option::Some(option_value), _) => option_value,
+        (::core::option::Option::None, alternate) => alternate,
+    });
     (start < end).then_some(&tag_2[start..end])
 }
 
@@ -494,7 +493,7 @@ fn svg_quoted_attr_at(tag: &str, full_start: usize, name_start: usize) -> Option
         return None;
     }
 
-    cursor += 1;
+    cursor = cursor.wrapping_add(1);
     cursor = skip_svg_attr_whitespace(tag, cursor);
 
     let checked_value_2 = tag.get(cursor..)?;
@@ -504,12 +503,13 @@ fn svg_quoted_attr_at(tag: &str, full_start: usize, name_start: usize) -> Option
         return None;
     }
 
-    let value_start = cursor + quote.len_utf8();
+    let value_start = cursor.wrapping_add(quote.len_utf8());
     let checked_value_3 = tag.get(value_start..)?;
-    let value_end = value_start + checked_value_3.find(quote)?;
+    let find = checked_value_3.find(quote)?;
+    let value_end = value_start.wrapping_add(find);
     Some(SvgQuotedAttr {
         full_start,
-        full_end: value_end + quote.len_utf8(),
+        full_end: value_end.wrapping_add(quote.len_utf8()),
         name_start,
         name_end,
         value_start,
@@ -543,7 +543,7 @@ fn svg_quoted_attr_at_with_checkpoints<E>(
         return Ok(None);
     }
 
-    cursor += 1;
+    cursor = ::core::primitive::usize::wrapping_add(cursor, 1);
     cursor = skip_svg_attr_whitespace_with_checkpoints(tag, cursor, checkpoint)?;
 
     let quote = {
@@ -559,7 +559,7 @@ fn svg_quoted_attr_at_with_checkpoints<E>(
         return Ok(None);
     }
 
-    let value_start = cursor + quote.len_utf8();
+    let value_start = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(quote.len_utf8())).0;
     let quote_2 = match quote {
         '"' => { "\"" },
         _ => { "'" },
@@ -577,10 +577,10 @@ fn svg_quoted_attr_at_with_checkpoints<E>(
         return Ok(None);
     };
 
-    let value_end = value_start + relative_end;
+    let value_end = value_start.wrapping_add(relative_end);
     Ok(Some(SvgQuotedAttr {
         full_start,
-        full_end: value_end + quote_2.len(),
+        full_end: value_end.wrapping_add(quote_2.len()),
         name_start,
         name_end,
         value_start,
@@ -595,7 +595,7 @@ fn skip_svg_attr_whitespace(tag: &str, mut cursor: usize) -> usize {
             break;
         }
 
-        cursor += ch.len_utf8();
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
     }
 
     cursor
@@ -616,7 +616,7 @@ fn skip_svg_attr_whitespace_with_checkpoints<E>(
             break;
         }
 
-        cursor += ch.len_utf8();
+        match (ch.len_utf8(), &mut cursor) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = (::core::num::Wrapping(*explicit_arithmetic_place) + ::core::num::Wrapping(explicit_arithmetic_amount)).0 };
     }
 
     Ok(cursor)
@@ -629,7 +629,7 @@ fn consume_svg_attr_name(tag: &str, mut cursor: usize) -> usize {
             break;
         }
 
-        cursor += 1;
+        cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
     }
 
     cursor
@@ -650,7 +650,7 @@ fn consume_svg_attr_name_with_checkpoints<E>(
             break;
         }
 
-        cursor += 1;
+        cursor = (::core::num::Wrapping(cursor) + ::core::num::Wrapping(1)).0;
     }
 
     Ok(cursor)
@@ -691,7 +691,7 @@ pub(crate) fn find_quoted_attr_value_span(tag: &str, name: &str) -> Option<(usiz
 pub(crate) fn set_or_insert_quoted_attr(tag: &str, name: &str, value: &str) -> String {
     match find_quoted_attr_value_span(tag, name) {
         Some((value_start, value_end)) => {
-            let mut out = String::with_capacity(tag.len() + value.len());
+            let mut out = String::with_capacity(tag.len().wrapping_add(value.len()));
             out.push_str(&tag[..value_start]);
             out.push_str(value);
             out.push_str(&tag[value_end..]);
@@ -705,7 +705,7 @@ pub(crate) fn set_or_insert_quoted_attr(tag: &str, name: &str, value: &str) -> S
         .strip_suffix("/>")
         .map(|prefix| prefix.trim_end().len())
         .unwrap_or_else(|| tag.rfind('>').unwrap_or(tag.len()));
-    let mut out = String::with_capacity(tag.len() + name.len() + value.len() + 4);
+    let mut out = String::with_capacity(tag.len().wrapping_add(name.len()).wrapping_add(value.len()).wrapping_add(4));
     out.push_str(&tag[..insert_at]);
     out.push(' ');
     out.push_str(name);
@@ -726,8 +726,6 @@ pub(crate) fn escape_xml_attr(value: &str) -> String {
     }
 }
 
-/// Reads logical XML stylesheet text exactly once before handing it to a CSS parser.
-/// CDATA stays literal, while XML references never enter CSS tokenization as source spelling.
 pub(crate) fn decode_xml_style_text_with_checkpoints<'a, E>(
     serialized: &'a str,
     checkpoint: &mut impl FnMut() -> Result<(), E>,

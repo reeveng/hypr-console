@@ -13,7 +13,6 @@ pub enum ArchitectureLayoutDirection {
 }
 
 impl ArchitectureLayoutDirection {
-    /// Returns the direction's canonical vocabulary value.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {

@@ -24,7 +24,6 @@ mod tests {
   };
 
   impl<'a> BitmapContent<'a> {
-    #[must_use]
     pub(crate) fn extract_data(&self) -> Result<(BitmapDataFormat, &'a [u8]), ReadError> {
       match self {
         BitmapContent::Data(format, data) => Ok((*format, *data)),
@@ -36,7 +35,6 @@ mod tests {
   }
 
   impl BitmapData<'_> {
-    #[must_use]
     pub(crate) fn extract_small_metrics(&self) -> Result<&SmallGlyphMetrics, ReadError> {
       match &self.metrics {
         BitmapMetrics::Small(metrics) => Ok(metrics),

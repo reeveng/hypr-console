@@ -197,7 +197,8 @@ mod tests {
   fn project_one_axis() {
     let mut state = GraphicsState {
       proj_vector: {
-        let Ok(math_result_1) = math::normalize14(console_core_font_reading::types::Point { x: 1, y: 0 });
+        let Ok(math_result_1) =
+          math::normalize14(console_core_font_reading::types::Point { x: 1, y: 0 });
         math_result_1
       },
       ..Default::default()

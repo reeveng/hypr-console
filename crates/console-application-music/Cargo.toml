@@ -60,6 +60,7 @@ console-core-localization.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-walking.workspace = true
 console-core-places.workspace = true
+console-core-randomness.workspace = true
 console-core-words.workspace = true
 console-waiting.workspace = true
 console-program-contract.workspace = true

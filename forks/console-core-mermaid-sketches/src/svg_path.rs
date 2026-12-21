@@ -5,7 +5,6 @@ use std::f64::consts::PI;
 use crate::work::{finite, UnlimitedWork, WorkControl, WorkError};
 use svgtypes::{ArcSize, ArcSweep, CoordinateMode, PathSegment};
 
-/// Convert relative SVG path commands to absolute commands.
 #[must_use]
 pub(crate) fn absolutize(
     path_segments: impl Iterator<Item = impl Borrow<PathSegment>>,
@@ -225,7 +224,6 @@ pub(crate) fn absolutize_with_control(
     Ok(result.into_iter())
 }
 
-/// Normalize absolute SVG path commands into `M/L/C/Z`.
 #[must_use]
 pub(crate) fn normalize(
     path_segments: impl Iterator<Item = impl Borrow<PathSegment>>,
@@ -412,7 +410,7 @@ pub(crate) fn normalize_with_control(
                 let sweep_flag = sweep;
 
                 match {
-                    let _explicit_decision = ::core::primitive::bool::then_some(r1 == 0.0 || r2 == 0.0, ());
+                    let _explicit_decision = ::core::primitive::bool::then_some(::core::matches!(::core::primitive::f64::classify(r1), ::core::num::FpCategory::Zero) || ::core::matches!(::core::primitive::f64::classify(r2), ::core::num::FpCategory::Zero), ());
                     _explicit_decision
                 } {
                     ::core::option::Option::Some(()) => {
@@ -429,7 +427,7 @@ pub(crate) fn normalize_with_control(
                         cy = y;
                     },
                     ::core::option::Option::None => match {
-                        let _explicit_decision = ::core::primitive::bool::then_some(cx != x || cy != y, ());
+                        let _explicit_decision = ::core::primitive::bool::then_some(<::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&cx, &x) != ::core::option::Option::Some(::core::cmp::Ordering::Equal) || <::core::primitive::f64 as ::core::cmp::PartialOrd>::partial_cmp(&cy, &y) != ::core::option::Option::Some(::core::cmp::Ordering::Equal), ());
                         _explicit_decision
                     } {
                         ::core::option::Option::Some(()) => {
@@ -522,7 +520,7 @@ fn rotate(x: f64, y: f64, angle_rad: f64) -> (f64, f64) {
 
 #[must_use]
 fn normalized_arc_angle(ratio: f64) -> f64 {
-    // path-data-parser normalizes each asin input with parseFloat(value.toFixed(9)).
+
     let mut buffer = ryu_js::Buffer::new();
     buffer
         .format_to_fixed(ratio, 9)
@@ -551,10 +549,10 @@ fn arc_to_cubic_curves(
 
     match recursive {
         Some(rec) => {
-            f1 = rec[0];
-            f2 = rec[1];
-            cx = rec[2];
-            cy = rec[3];
+            f1 = match rec { [_explicit_element, ..] => _explicit_element };
+            f2 = match rec { [_, _explicit_element, ..] => _explicit_element };
+            cx = match rec { [_, _, _explicit_element, ..] => _explicit_element };
+            cy = match rec { [_, _, _, _explicit_element, ..] => _explicit_element };
         },
         ::core::option::Option::None => {
             (x1, y1) = rotate(x1, y1, -angle_rad);
@@ -717,10 +715,10 @@ fn arc_to_cubic_curves(
             let mut curves = vec![];
 
             for i in (0..ret_val.len()).step_by(3) {
-                let r1 = rotate(ret_val[i][0], ret_val[i][1], angle_rad);
-                let r2 = rotate(ret_val[i + 1][0], ret_val[i + 1][1], angle_rad);
-                let r3 = rotate(ret_val[i + 2][0], ret_val[i + 2][1], angle_rad);
-                curves.push(vec![r1.0, r1.1, r2.0, r2.1, r3.0, r3.1]);
+                let r1_2 = rotate(ret_val[i][0], ret_val[i][1], angle_rad);
+                let r2_2 = rotate(ret_val[::core::primitive::usize::wrapping_add(i, 1)][0], ret_val[i.wrapping_add(1)][1], angle_rad);
+                let r3 = rotate(ret_val[::core::primitive::usize::wrapping_add(i, 2)][0], ret_val[i.wrapping_add(2)][1], angle_rad);
+                curves.push(vec![r1_2.0, r1_2.1, r2_2.0, r2_2.1, r3.0, r3.1]);
             }
 
             curves

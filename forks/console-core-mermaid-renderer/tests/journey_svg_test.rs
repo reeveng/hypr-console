@@ -282,8 +282,6 @@ fn journey_historical_title_color_has_no_visible_terminal_consumer() {
                 .unwrap()
                 .contains(&format!(".cluster text{{fill:{color};}}"))
         );
-        // Compare the complete emitted element/text tree outside the stylesheet. This checks
-        // a real legacy input path independently of the matrix and the retired bridge probe.
         document
             .descendants()
             .filter(|node| !node.ancestors().any(|parent| parent.has_tag_name("style")))
@@ -655,7 +653,6 @@ fn journey_text_paint_preserves_labels_lines_and_title_local_ownership() {
                 assert!(css.contains(&format!(
                     "#journey-text-paint .label{{color:{expected_text};}}"
                 )));
-                // Title paint belongs to its visible text terminal, not the legacy cluster rule.
                 assert!(!css.contains("#987654"));
                 assert!(!document.descendants().any(|node| {
                     node.attribute("class").is_some_and(|classes| {

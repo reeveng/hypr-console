@@ -17,7 +17,7 @@ enum FixtureError {
   TruncatedPacket,
   PacketSize,
   TimestampOverflow,
-  UnexpectedStatistics(DecodeStats),
+  UnexpectedStatistics(Box<DecodeStats>),
   Decode(Error),
 }
 
@@ -102,7 +102,7 @@ fn main() -> Result<(), FixtureError> {
 
   match (stats.shown, stats.scaled_ref_blocks) {
     (24, 1..) => {}
-    _ => return Err(FixtureError::UnexpectedStatistics(stats)),
+    _ => return Err(FixtureError::UnexpectedStatistics(Box::new(stats))),
   }
 
   let mut criterion = Criterion::default().configure_from_args();

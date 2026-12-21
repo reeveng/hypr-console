@@ -3,12 +3,6 @@ use std::collections::BTreeSet;
 
 const CSS_RESOURCE_NESTING_HARD_LIMIT: u8 = 64;
 
-/// Terminal inventory of same-document and inline resources referenced by a sealed SVG.
-///
-/// Construction is private to the terminal validator. Therefore every public value is closed:
-/// all referenced fragments exist in their raw-use or parsed SVG ID domain, and every
-/// non-fragment render resource has already passed either the resvg-safe inline-image policy
-/// or an exact renderer-owned typed-font embedding plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SvgResourceClosure {
     available_fragment_ids: Box<[String]>,
@@ -18,23 +12,16 @@ pub struct SvgResourceClosure {
 }
 
 impl SvgResourceClosure {
-    /// Returns the union of raw-use and parsed SVG fragment IDs.
     #[must_use]
     pub fn available_fragment_ids(&self) -> &[String] {
         &self.available_fragment_ids
     }
 
-    /// Returns the union of concrete references checked in each ID domain.
     #[must_use]
     pub fn referenced_fragment_ids(&self) -> &[String] {
         &self.referenced_fragment_ids
     }
 
-    /// Returns conditional fragment URLs found in stylesheets.
-    ///
-    /// These are not closure obligations because determining whether their selectors apply would
-    /// require duplicating the downstream CSS engine. Missing values fail closed to the SVG
-    /// property's initial or inherited value.
     #[must_use]
     pub fn stylesheet_fragment_ids(&self) -> &[String] {
         &self.stylesheet_fragment_ids

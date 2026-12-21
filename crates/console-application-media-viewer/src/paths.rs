@@ -34,7 +34,7 @@ pub(crate) enum Status {
   Unavailable,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn status<Dependency: FileSystem>(
   at: &Path,
 ) -> impl Effect<Status, Never, Dependency> {

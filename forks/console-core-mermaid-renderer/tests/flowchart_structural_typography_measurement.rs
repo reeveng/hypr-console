@@ -51,7 +51,6 @@ fn render_mode(
     let engine = MermaidEngine::new().with_site_config(
         merman_core::presentation::SourcePresentationConfig::from_value(json!({
             "layout": layout, "look": "classic", "htmlLabels": html,
-            // Isolate glyph measurement from Mermaid's default 120px minimum label width.
             "flowchart": {"htmlLabels": html, "minNodeWidth": 0}
         })),
     );
@@ -324,7 +323,6 @@ fn bpmn_label_wrappers_own_html_fonts_but_body_and_leaf_classes_do_not() {
             assert_eq!(evidence.not_applicable_count(), usize::from(matching));
             assert_eq!(evidence.theme_residual_count(), 0);
 
-            // Native shape selectors do not reach text/tspan font declarations.
             let native = render_mode(&source, Some(&typed), layout, false);
             assert_bpmn_start_fixture(native.svg());
             let completion = native.into_completion();

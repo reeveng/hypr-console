@@ -1,12 +1,11 @@
 use crate::hours::{self, Place};
-use crate::machine::MachineSetting;
+
 use crate::named::{self, Allowed};
 use console_application_settings_controls::rows::{
   Chosen, answer, configuration, leading, running,
 };
 use console_application_settings_controls::words::Word;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_default_applications::clock::{self, Clock};
@@ -41,11 +40,18 @@ impl Selection {
 }
 
 pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
+  search_rows_with::<console_application_settings_controls::Linux>(engine, back)
+}
+
+pub fn search_rows_with<P: crate::General>(
+  engine: &str,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(configuration) = configuration();
   let Ok(way_back) = Row::back(&configuration, move |showing| leaving(showing));
   let Ok(naming) = Row::naming("Web search engine", Aside(""));
-  let Ok(sources) = crate::search_sources::rows();
+  let Ok(sources) = P::search_sources();
   let mut rows = vec![way_back];
   rows.extend(sources);
   rows.push(naming);
@@ -54,10 +60,10 @@ pub fn search_rows(engine: &str, back: impl Chosen) -> Result<Vec<Row>, Never> {
     let Ok(mark) = Selection::from(offered.key == engine).mark();
     let key = offered.key;
     let back_2 = back.clone();
-    let Ok(telling) = set_engine_command(key);
+    let Ok(telling) = P::engine_command(key);
     let Ok(tells) = Task::of(telling);
     let Ok(chooses) = Handler::and_stay(move |showing| {
-      let Ok(()) = engines::LocalDefaults::run(engines::choose(key));
+      let Ok(()) = P::set_engine(key);
 
       showing.run(tells.clone());
       back_2(showing);
@@ -80,13 +86,15 @@ pub fn engine_says(engine: &str) -> Result<String, Never> {
 }
 
 pub fn set_engine_command(engine: &str) -> Result<Command, Never> {
-  Command::external(Program::Sudo, &["-n", "console-engine", engine])
+  <console_application_settings_controls::Linux as crate::General>::engine_command(engine)
 }
 
 pub fn game_row() -> Result<Row, Never> {
-  let Ok(session_game) = InternalProgram::SessionGame.path();
-  let Ok(game) = Handler::run(&[session_game]);
+  game_row_with::<console_application_settings_controls::Linux>()
+}
 
+pub fn game_row_with<P: crate::General>() -> Result<Row, Never> {
+  let Ok(game) = P::game();
   Row::new("Game Mode", Aside(""), game)
 }
 
@@ -126,6 +134,15 @@ pub fn zone_rows(
   standing: Option<&str>,
   back: impl Chosen,
 ) -> Result<Vec<Row>, Never> {
+  zone_rows_with::<console_application_settings_controls::Linux>(region, places, standing, back)
+}
+
+pub fn zone_rows_with<P: crate::General>(
+  region: &str,
+  places: &[Place],
+  standing: Option<&str>,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(mut rows) = leading(region, leaving);
 
@@ -136,9 +153,7 @@ pub fn zone_rows(
 
   for place in places {
     let Ok(mark) = Selection::from(place.zone == here).mark();
-    let Ok(hour) = MachineSetting::Hour.word();
-    let Ok(choosing) =
-      Command::external(Program::Sudo, &["-n", "console-machine", hour, &place.zone]);
+    let Ok(choosing) = P::set_zone(&place.zone);
     let Ok(chooses) = running(choosing, None, back.clone());
     let Ok(row) = Row::new(&place.says, Aside(mark), chooses);
 
@@ -149,6 +164,13 @@ pub fn zone_rows(
 }
 
 pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
+  clock_rows_with::<console_application_settings_controls::Linux>(now, back)
+}
+
+pub fn clock_rows_with<P: crate::General>(
+  now: Clock,
+  back: impl Chosen,
+) -> Result<Vec<Row>, Never> {
   let leaving = back.clone();
   let Ok(the_clock) = LocalLocale::run(text(&Word::TimeFormat));
   let Ok(mut rows) = leading(&the_clock, leaving);
@@ -158,7 +180,7 @@ pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
     let Ok(says) = reading.says();
     let leaving_2 = back.clone();
     let Ok(chooses) = Handler::and_stay(move |showing| {
-      let Ok(()) = clock::LocalDefaults::run(clock::choose(reading));
+      let Ok(()) = P::set_clock(reading);
 
       leaving_2(showing);
     });
@@ -171,6 +193,10 @@ pub fn clock_rows(now: Clock, back: impl Chosen) -> Result<Vec<Row>, Never> {
 }
 
 pub fn called_row(name: &str) -> Result<Row, Never> {
+  called_row_with::<console_application_settings_controls::Linux>(name)
+}
+
+pub fn called_row_with<P: crate::General>(name: &str) -> Result<Row, Never> {
   let Ok(says) = LocalLocale::run(text(&Word::Name));
   let asking = says.clone();
   let Ok(asks) = Handler::and_stay(move |showing| {
@@ -179,9 +205,7 @@ pub fn called_row(name: &str) -> Result<Row, Never> {
 
       match allowed {
         Allowed::Yes => {
-          let Ok(name_2) = MachineSetting::Name.word();
-          let Ok(naming) =
-            Command::external(Program::Sudo, &["-n", "console-machine", name_2, word]);
+          let Ok(naming) = P::rename(word);
           let Ok(names) = Task::of(naming);
 
           showing_2.run(names);

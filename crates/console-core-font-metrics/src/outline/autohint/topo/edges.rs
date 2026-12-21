@@ -6,6 +6,13 @@
 //! Here we compute edges from the segment list, assign properties (round,
 //! serif, links) and then associate them with blue zones.
 
+use crate::explicit_answers::{
+  Alternatives, Flag, HintDirection, LowerBound, Minimum, Requirements, UpperBound,
+};
+use console_core_computer_concepts::Equality;
+use console_core_font_reading::array::FontSlice;
+use console_core_never::Never;
+
 use super::{
   super::{
     metrics::{Scale, ScaledAxisMetrics, ScaledBlue, UnscaledBlue, fixed_div, fixed_mul},
@@ -15,228 +22,204 @@ use super::{
   Axis, BlueProvenance, Dimension, Edge, TopoFlags,
 };
 
-/// Links segments to edges, using feature analysis for selection.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2128>
+#[doc = " Links segments to edges, using feature analysis for selection."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2128>"]
 pub(crate) fn compute_edges(
   axis: &mut Axis,
   metrics: &ScaledAxisMetrics,
-  top_to_bottom_hinting: bool,
+  hint_direction: HintDirection,
   y_scale: i32,
   group: ScriptGroup,
-) {
+) -> Result<(), Never> {
+  let top_to_bottom_hinting = matches!(hint_direction, HintDirection::Descending);
+
   axis.edges.clear();
   let scale = metrics.scale;
 
-  let top_to_bottom_hinting =
-    match axis.dim == Dimension::Horizontal || group != ScriptGroup::Default {
-      true => false,
-      false => top_to_bottom_hinting,
-    };
-
-  let segment_length_threshold = match axis.dim == Dimension::Horizontal {
-    true => fixed_div(64, y_scale),
-    false => 0,
+  let top_to_bottom_hinting_2 = match Alternatives::from(
+    axis.dim == Dimension::Horizontal || group != ScriptGroup::Default,
+  ) {
+    Alternatives::Any => false,
+    Alternatives::None => top_to_bottom_hinting,
   };
 
-  let segment_width_threshold = fixed_div(32, scale);
+  let segment_length_threshold = match Equality::from(axis.dim == Dimension::Horizontal) {
+    Equality::Equal => {
+      let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
+        numerator: 64,
+        denominator: y_scale,
+      });
+      explicit_value
+    }
+    Equality::Unequal => 0,
+  };
+
+  let Ok(segment_width_threshold) = fixed_div(crate::arguments::FixedQuotient {
+    numerator: 32,
+    denominator: scale,
+  });
 
   let initial_threshold = metrics.width_metrics.edge_distance_threshold;
   const EDGE_DISTANCE_THRESHOLD_MAX: i32 = 64 / 4;
-  let edge_distance_threshold = match group == ScriptGroup::Default {
-    true => fixed_div(
-      fixed_mul(initial_threshold, scale).min(EDGE_DISTANCE_THRESHOLD_MAX),
-      scale,
-    ),
-    false => {
-      let threshold = fixed_mul(initial_threshold, scale);
-      match threshold > EDGE_DISTANCE_THRESHOLD_MAX {
-        true => fixed_div(EDGE_DISTANCE_THRESHOLD_MAX, scale),
-        false => initial_threshold,
+  let edge_distance_threshold = match Equality::from(group == ScriptGroup::Default) {
+    Equality::Equal => {
+      let Ok(fixed_mul_2) = fixed_mul(initial_threshold, scale);
+      let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
+        numerator: fixed_mul_2.min(EDGE_DISTANCE_THRESHOLD_MAX),
+        denominator: scale,
+      });
+      explicit_value
+    }
+    Equality::Unequal => {
+      let Ok(threshold) = fixed_mul(initial_threshold, scale);
+
+      match UpperBound::from(threshold > EDGE_DISTANCE_THRESHOLD_MAX) {
+        UpperBound::Above => {
+          let Ok(explicit_value) = fixed_div(crate::arguments::FixedQuotient {
+            numerator: EDGE_DISTANCE_THRESHOLD_MAX,
+            denominator: scale,
+          });
+          explicit_value
+        }
+        UpperBound::NotAbove => initial_threshold,
       }
     }
   };
 
-  for segment_ix in 0..axis.segments.len() {
-    let segment = &axis.segments[segment_ix];
-    match group == ScriptGroup::Default {
-      true => {
-        match ({
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, i32>(segment.height);
-          migrated_value
-        }) < segment_length_threshold
-          || (({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(segment.delta);
-            migrated_value
-          }) > segment_width_threshold)
-          || segment.dir == Direction::None
-        {
-          true => {
-            continue;
-          }
-          false => {}
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(axis.segments.len());
+
+  for segment_ix in 0..fixed_index {
+    let segment = match axis.segments.font_record(segment_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+
+    match Equality::from(group == ScriptGroup::Default) {
+      Equality::Equal => {
+        let Ok(height_i32) = console_core_number_conversion::wrapped::<_, i32>(segment.height);
+
+        match Alternatives::from(
+          height_i32 < segment_length_threshold
+            || (({
+              let Ok(migrated_value) =
+                console_core_number_conversion::wrapped::<_, i32>(segment.delta);
+              migrated_value
+            }) > segment_width_threshold)
+            || segment.dir == Direction::None,
+        ) {
+          Alternatives::Any => continue,
+          Alternatives::None => {}
         }
 
-        match segment.serif_ix.is_some()
-          && (2
-            * ({
+        match Requirements::from(
+          segment.serif_ix.is_some()
+            && i32::wrapping_mul(2, {
               let Ok(migrated_value) =
                 console_core_number_conversion::wrapped::<_, i32>(segment.height);
               migrated_value
-            }))
-            < (3 * segment_length_threshold)
-        {
-          true => {
-            continue;
-          }
-          false => {}
+            }) < i32::wrapping_mul(3, segment_length_threshold),
+        ) {
+          Requirements::Met => continue,
+          Requirements::Unmet => {}
         }
       }
-      false => {}
+      Equality::Unequal => {}
     }
 
     let mut best_dist = i32::MAX;
     let mut best_edge_ix = None;
-    for edge_ix in 0..axis.edges.len() {
-      let edge = &axis.edges[edge_ix];
-      let dist = (({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
-        migrated_value
-      }) - ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-        migrated_value
-      }))
-      .abs();
-      match dist < edge_distance_threshold && edge.dir == segment.dir && dist < best_dist {
-        true => {
-          match group == ScriptGroup::Default {
-            true => {
-              best_edge_ix = Some(edge_ix);
-              break;
-            }
-            false => {}
-          }
 
-          match segment.link(&axis.segments).copied() {
-            Some(link) => {
-              let first_ix = ({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped_index(edge.first_ix);
-                migrated_value
-              });
-              let mut seg1 = &axis.segments[first_ix];
-              let mut dist2 = 0;
-              loop {
-                match seg1.link(&axis.segments).copied() {
-                  Some(link1) => {
-                    dist2 = (({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(link.pos);
-                      migrated_value
-                    }) - ({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, i32>(link1.pos);
-                      migrated_value
-                    }))
-                    .abs();
-                    match dist2 >= edge_distance_threshold {
-                      true => {
-                        break;
-                      }
-                      false => {}
-                    }
-                  }
-                  None => {}
-                }
-                match seg1.edge_next_ix
-                  == Some(
-                    ({
-                      let Ok(migrated_value) =
-                        console_core_number_conversion::wrapped::<_, u16>(first_ix);
-                      migrated_value
-                    }),
-                  ) {
-                  true => {
-                    break;
-                  }
-                  false => {}
-                }
-                match seg1.next_in_edge(&axis.segments) {
-                  Some(next) => {
-                    seg1 = next;
-                  }
-                  None => {
-                    break;
-                  }
-                }
-              }
-              match dist2 >= edge_distance_threshold {
-                true => {
-                  continue;
-                }
-                false => {}
-              }
-            }
-            None => {}
-          }
-          best_dist = dist;
-          best_edge_ix = Some(edge_ix);
-        }
-        false => {}
+    let Ok(edge_ix_limit) = console_core_number_conversion::fixed_index(axis.edges.len());
+
+    'over_edge_ix_2: for edge_ix in 0..edge_ix_limit {
+      let edge = match axis.edges.font_record(edge_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+      let Ok(pos_i32) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
+      let Ok(fpos_i32) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+      let dist = i32::wrapping_sub(pos_i32, fpos_i32).abs();
+
+      match Requirements::from(
+        dist < edge_distance_threshold && edge.dir == segment.dir && dist < best_dist,
+      ) {
+        Requirements::Unmet => continue 'over_edge_ix_2,
+        Requirements::Met => {}
       }
+
+      match Equality::from(group == ScriptGroup::Default) {
+        Equality::Equal => {
+          best_edge_ix = Some(edge_ix);
+          break 'over_edge_ix_2;
+        }
+        Equality::Unequal => {}
+      }
+
+      let Ok(segment_link) = segment.link(&axis.segments);
+
+      let separation = match segment_link.copied() {
+        Some(link) => match link_distance(axis, edge, &link, edge_distance_threshold) {
+          Ok(distance) => Minimum::from(distance >= edge_distance_threshold),
+          Err(_out_of_bounds) => return Ok(()),
+        },
+        None => Minimum::NotReached,
+      };
+
+      match separation {
+        Minimum::Reached => continue 'over_edge_ix_2,
+        Minimum::NotReached => {}
+      }
+
+      best_dist = dist;
+      best_edge_ix = Some(edge_ix);
     }
+
     match best_edge_ix {
       Some(edge_ix) => {
-        axis.append_segment_to_edge(segment_ix, edge_ix);
+        let Ok(()) = axis.append_segment_to_edge(crate::arguments::SegmentLink {
+          segment_ix,
+          edge_ix,
+        });
       }
       None => {
-        let opos = fixed_mul(
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, i32>(segment.pos);
-            migrated_value
-          }),
-          scale,
-        );
+        let Ok(pos_i32_4) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
+        let Ok(opos) = fixed_mul(pos_i32_4, scale);
+        let Ok(segment_ix_u16) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
+        let Ok(segment_ix_u16_2) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
         let edge = Edge {
           fpos: segment.pos,
           opos,
           pos: opos,
           dir: segment.dir,
-          first_ix: ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u16>(segment_ix);
-            migrated_value
-          }),
-          last_ix: ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u16>(segment_ix);
-            migrated_value
-          }),
+          first_ix: segment_ix_u16,
+          last_ix: segment_ix_u16_2,
           ..Default::default()
         };
-        axis.insert_edge(edge, top_to_bottom_hinting);
-        axis.segments[segment_ix].edge_next_ix = Some(
-          ({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u16>(segment_ix);
-            migrated_value
-          }),
-        );
+        let Ok(()) = axis.insert_edge(edge, HintDirection::from(top_to_bottom_hinting_2));
+        let Ok(segment_ix_u16_3) = console_core_number_conversion::wrapped::<_, u16>(segment_ix);
+        match axis.segments.font_record_mut(segment_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        }
+        .edge_next_ix = Some(segment_ix_u16_3);
       }
     }
   }
-  match group == ScriptGroup::Default {
-    true => {
-      for segment_ix in 0..axis.segments.len() {
-        let segment = &axis.segments[segment_ix];
-        match segment.dir != Direction::None {
-          true => {
-            continue;
-          }
-          false => {}
+
+  match Equality::from(group == ScriptGroup::Default) {
+    Equality::Equal => {
+      let Ok(segment_ix_limit) = console_core_number_conversion::fixed_index(axis.segments.len());
+
+      for segment_ix in 0..segment_ix_limit {
+        let segment = match axis.segments.font_record(segment_ix) {
+          Ok(element) => element,
+          Err(_out_of_bounds) => return Ok(()),
+        };
+
+        match Equality::from(segment.dir == Direction::None) {
+          Equality::Unequal => continue,
+          Equality::Equal => {}
         }
 
         match axis
@@ -244,262 +227,207 @@ pub(crate) fn compute_edges(
           .iter()
           .enumerate()
           .filter_map(|(ix, edge)| {
-            ((({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(segment.pos);
-              migrated_value
-            }) - ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-              migrated_value
-            }))
-            .abs()
-              < edge_distance_threshold)
+            let Ok(pos_i32_5) = console_core_number_conversion::wrapped::<_, i32>(segment.pos);
+            let Ok(fpos_i32_2) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+            (i32::wrapping_sub(pos_i32_5, fpos_i32_2).abs() < edge_distance_threshold)
               .then_some(ix)
           })
           .next()
         {
           Some(edge_ix) => {
-            axis.append_segment_to_edge(segment_ix, edge_ix);
+            let Ok(edge_ix_count) = console_core_number_conversion::fixed_index(edge_ix);
+            let Ok(()) = axis.append_segment_to_edge(crate::arguments::SegmentLink {
+              segment_ix,
+              edge_ix: edge_ix_count,
+            });
           }
           None => {}
         }
       }
     }
-    false => {}
+    Equality::Unequal => {}
   }
-  link_segments_to_edges(axis);
-  compute_edge_properties(axis);
+
+  let Ok(()) = link_segments_to_edges(axis);
+  let Ok(()) = compute_edge_properties(axis);
+
+  Ok(())
 }
 
-/// Edges get reordered as they're built so we need to assign edge indices to
-/// segments in a second pass.
-fn link_segments_to_edges(axis: &mut Axis) {
+#[doc = " Edges get reordered as they're built so we need to assign edge indices to"]
+#[doc = " segments in a second pass."]
+fn link_segments_to_edges(axis: &mut Axis) -> Result<(), Never> {
   let segments = axis.segments.as_mut_slice();
-  for edge_ix in 0..axis.edges.len() {
-    let edge = &axis.edges[edge_ix];
-    let mut ix = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge.first_ix);
-      migrated_value
-    });
-    let last_ix = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge.last_ix);
-      migrated_value
-    });
-    loop {
-      let segment = &mut segments[ix];
-      segment.edge_ix = Some(
-        ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(edge_ix);
-          migrated_value
-        }),
-      );
-      match ix == last_ix {
-        true => {
-          break;
-        }
-        false => {}
+
+  for (edge_ix, edges_element) in <[_]>::iter(&axis.edges).enumerate() {
+    let edge = edges_element;
+    let Ok(mut ix) = console_core_number_conversion::wrapped::<_, u64>(edge.first_ix);
+    let Ok(last_ix) = console_core_number_conversion::wrapped::<_, u64>(edge.last_ix);
+
+    let Ok(link_steps) = console_core_number_conversion::fixed_index(segments.len());
+
+    'inner_loop_2: for _step in 0..link_steps {
+      let segment = match segments.font_record_mut(ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
+      segment.edge_ix = Some({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(edge_ix);
+        migrated_value
+      });
+
+      match Equality::from(ix == last_ix) {
+        Equality::Equal => break 'inner_loop_2,
+        Equality::Unequal => {}
       }
-      ix = segment
-        .edge_next_ix
-        .map(|ix| {
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-            migrated_value
-          })
-        })
-        .unwrap_or(last_ix);
+
+      ix = match segment.edge_next_ix.map(|ix_2| {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix_2);
+        migrated_value
+      }) {
+        Some(present) => present,
+        None => last_ix,
+      };
     }
   }
+
+  Ok(())
 }
 
-/// Compute the edge properties based on the series of segments that make
-/// up the edge.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2339>
-fn compute_edge_properties(axis: &mut Axis) {
+#[doc = " Compute the edge properties based on the series of segments that make"]
+#[doc = " up the edge."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2339>"]
+fn compute_edge_properties(axis: &mut Axis) -> Result<(), Never> {
   let edges = axis.edges.as_mut_slice();
   let segments = axis.segments.as_slice();
-  for edge_ix in 0..edges.len() {
+
+  let Ok(fixed_index) = console_core_number_conversion::fixed_index(edges.len());
+
+  for edge_ix in 0..fixed_index {
     let mut roundness = 0;
     let mut straightness = 0;
-    let edge = edges[edge_ix];
-    let mut segment_ix = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge.first_ix);
-      migrated_value
-    });
-    let last_segment_ix = ({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge.last_ix);
-      migrated_value
-    });
-    loop {
-      let edge = edges[edge_ix];
-      let segment = &segments[segment_ix];
+    let edge = *match edges.font_record(edge_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+    let Ok(mut segment_ix) = console_core_number_conversion::wrapped::<_, u64>(edge.first_ix);
+    let Ok(last_segment_ix) = console_core_number_conversion::wrapped::<_, u64>(edge.last_ix);
+
+    let Ok(link_steps_next) = console_core_number_conversion::fixed_index(segments.len());
+
+    'inner_loop_2: for _step in 0..link_steps_next {
+      let segment = match segments.font_record(segment_ix) {
+        Ok(element) => element,
+        Err(_out_of_bounds) => return Ok(()),
+      };
       let next_segment_ix = segment.edge_next_ix;
 
-      match segment.flags.contains(TopoFlags::ROUND) {
-        true => {
-          roundness += 1;
+      let Ok(contains) = segment.flags.contains(TopoFlags::ROUND);
+
+      match contains {
+        crate::explicit_answers::Membership::Included => {
+          roundness = i32::wrapping_add(roundness, 1);
         }
-        false => {
-          straightness += 1;
+        crate::explicit_answers::Membership::Excluded => {
+          straightness = i32::wrapping_add(straightness, 1);
         }
       }
 
       let is_serif = match segment.serif_ix {
         Some(serif_ix) => {
-          let serif = &segments[({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(serif_ix);
-            migrated_value
-          })];
+          let serif = match segments.font_record(u64::from(serif_ix)) {
+            Ok(element) => element,
+            Err(_out_of_bounds) => return Ok(()),
+          };
           serif.edge_ix.is_some()
             && serif.edge_ix
-              != Some(
-                ({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, u16>(edge_ix);
-                  migrated_value
-                }),
-              )
+              != Some({
+                let Ok(migrated_value) =
+                  console_core_number_conversion::wrapped::<_, u16>(edge_ix);
+                migrated_value
+              })
         }
         None => false,
       };
 
-      match is_serif
-        || (segment.link_ix.is_some()
-          && segments[({
-            let Ok(migrated_value) =
-              console_core_number_conversion::wrapped_index(segment.link_ix.unwrap());
-            migrated_value
-          })]
-          .edge_ix
-          .is_some())
-      {
-        true => {
-          let (edge2_ix, segment2_ix) = match is_serif {
-            true => (edge.serif_ix, segment.serif_ix),
-            false => (edge.link_ix, segment.link_ix),
-          };
-          let edge2_ix = if let (Some(edge2_ix), Some(segment2_ix)) = (edge2_ix, segment2_ix) {
-            let edge2 = &edges[({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index(edge2_ix);
-              migrated_value
-            })];
-            let edge_delta = (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-              migrated_value
-            }) - ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(edge2.fpos);
-              migrated_value
-            }))
-            .abs();
-            let segment2 = &segments[({
-              let Ok(migrated_value) = console_core_number_conversion::wrapped_index(segment2_ix);
-              migrated_value
-            })];
-            let segment_delta = (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(segment.pos);
-              migrated_value
-            }) - ({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(segment2.pos);
-              migrated_value
-            }))
-            .abs();
-            match segment_delta < edge_delta {
-              true => segment2.edge_ix,
-              false => Some(edge2_ix),
-            }
-          } else {
-            match segment2_ix {
-              Some(segment2_ix) => {
-                segments[({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped_index(segment2_ix);
-                  migrated_value
-                })]
-                .edge_ix
-              }
-              None => edge2_ix,
-            }
-          };
-          match is_serif {
-            true => {
-              edges[edge_ix].serif_ix = edge2_ix;
-              edges[({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped_index(edge2_ix.unwrap());
-                migrated_value
-              })]
-              .flags |= TopoFlags::SERIF;
-            }
-            false => {
-              edges[edge_ix].link_ix = edge2_ix;
-            }
+      let Ok(linked) = segment.link(segments);
+
+      match Alternatives::from(
+        is_serif || linked.and_then(|candidate| candidate.edge_ix).is_some(),
+      ) {
+        Alternatives::Any => {
+          match set_edge_link(edges, segments, edge_ix, segment, Flag::from(is_serif)) {
+            Ok(()) => (),
+            Err(_out_of_bounds) => return Ok(()),
           }
         }
-        false => {}
+        Alternatives::None => {}
       }
-      match segment_ix == last_segment_ix {
-        true => {
-          break;
-        }
-        false => {}
+
+      match Equality::from(segment_ix == last_segment_ix) {
+        Equality::Equal => break 'inner_loop_2,
+        Equality::Unequal => {}
       }
-      segment_ix = next_segment_ix
-        .map(|ix| {
-          ({
-            let Ok(migrated_value) = console_core_number_conversion::wrapped_index(ix);
-            migrated_value
-          })
-        })
-        .unwrap_or(last_segment_ix);
-    }
-    let edge = &mut edges[edge_ix];
-    edge.flags = TopoFlags::NORMAL;
-    match roundness > 0 && roundness >= straightness {
-      true => {
-        edge.flags |= TopoFlags::ROUND;
-      }
-      false => {}
+
+      segment_ix = match next_segment_ix.map(|ix| {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix);
+        migrated_value
+      }) {
+        Some(present) => present,
+        None => last_segment_ix,
+      };
     }
 
-    match edge.serif_ix.is_some() && edge.link_ix.is_some() {
-      true => {
-        edge.serif_ix = None;
+    let edge_3 = match edges.font_record_mut(edge_ix) {
+      Ok(element) => element,
+      Err(_out_of_bounds) => return Ok(()),
+    };
+    edge_3.flags = TopoFlags::NORMAL;
+
+    match Requirements::from(roundness > 0 && roundness >= straightness) {
+      Requirements::Met => {
+        edge_3.flags |= TopoFlags::ROUND;
       }
-      false => {}
+      Requirements::Unmet => {}
+    }
+
+    match Requirements::from(edge_3.serif_ix.is_some() && edge_3.link_ix.is_some()) {
+      Requirements::Met => {
+        edge_3.serif_ix = None;
+      }
+      Requirements::Unmet => {}
     }
   }
+
+  Ok(())
 }
 
-/// Compute all edges which lie within blue zones.
-///
-/// For Latin, this is only done for the vertical axis.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2503>
+#[doc = " Compute all edges which lie within blue zones."]
+#[doc = ""]
+#[doc = " For Latin, this is only done for the vertical axis."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.c#L2503>"]
 pub(crate) fn compute_blue_edges(
   axis: &mut Axis,
   scale: &Scale,
   unscaled_blues: &[UnscaledBlue],
   blues: &[ScaledBlue],
   group: ScriptGroup,
-) {
-  match axis.dim != Dimension::Vertical && group == ScriptGroup::Default {
-    true => {
-      return;
-    }
-    false => {}
+) -> Result<(), Never> {
+  match Requirements::from(axis.dim != Dimension::Vertical && group == ScriptGroup::Default) {
+    Requirements::Met => return Ok(()),
+    Requirements::Unmet => {}
   }
-  let axis_scale = match axis.dim == Dimension::Horizontal {
-    true => scale.x_scale,
-    false => scale.y_scale,
+
+  let axis_scale = match Equality::from(axis.dim == Dimension::Horizontal) {
+    Equality::Equal => scale.x_scale,
+    Equality::Unequal => scale.y_scale,
   };
 
-  let initial_best_dest = fixed_mul(scale.units_per_em / 40, axis_scale).min(64 / 2);
+  let Ok(fixed_mul_2) = fixed_mul(i32::wrapping_div(scale.units_per_em, 40), axis_scale);
+  let initial_best_dest = fixed_mul_2.min(i32::wrapping_div(64, 2));
+
   for edge in &mut axis.edges {
     let mut best_blue = None;
     let mut best_is_neutral = false;
@@ -507,129 +435,222 @@ pub(crate) fn compute_blue_edges(
     let mut best_blue_is_shoot = false;
 
     let mut best_dist = initial_best_dest;
-    for (blue_ix, (unscaled_blue, blue)) in unscaled_blues.iter().zip(blues).enumerate() {
-      match !blue.is_active {
-        true => {
-          continue;
-        }
-        false => {}
+
+    'inner_for_2: for (blue_ix, (unscaled_blue, blue)) in
+      unscaled_blues.iter().zip(blues).enumerate()
+    {
+      match Flag::from(blue.is_active) {
+        Flag::Clear => continue 'inner_for_2,
+        Flag::Set => {}
       }
-      let is_top = blue.zones.is_top_like();
-      let is_neutral = blue.zones.is_neutral();
+
+      let Ok(is_top_like) = blue.zones.is_top_like();
+      let is_top = matches!(is_top_like, crate::explicit_answers::TopLikeClass::TopLike);
+      let Ok(blue_is_neutral) = blue.zones.is_neutral();
+      let is_neutral = matches!(
+        blue_is_neutral,
+        crate::explicit_answers::NeutralClass::Neutral
+      );
       let is_major_dir = edge.dir == axis.major_dir;
 
-      match is_top ^ is_major_dir || is_neutral {
-        true => {
-          let (ref_pos, matching_blue) = match group == ScriptGroup::Default {
-            true => (unscaled_blue.position, blue.position),
-            false => {
-              match (({
-                let Ok(migrated_value) =
-                  console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-                migrated_value
-              }) - unscaled_blue.position)
-                .abs()
-                > (({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-                  migrated_value
-                }) - unscaled_blue.overshoot)
-                  .abs()
-              {
-                true => (unscaled_blue.overshoot, blue.overshoot),
-                false => (unscaled_blue.position, blue.position),
-              }
-            }
-          };
-          let dist = fixed_mul(
-            (({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-              migrated_value
-            }) - ref_pos)
-              .abs(),
-            axis_scale,
-          );
-          match dist < best_dist {
-            true => {
-              best_dist = dist;
-              best_blue = Some(matching_blue);
-              best_is_neutral = is_neutral;
-              best_blue_idx = Some(
-                ({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, u16>(blue_ix);
-                  migrated_value
-                }),
-              );
-              best_blue_is_shoot = false;
-            }
-            false => {}
-          }
-          match group == ScriptGroup::Default {
-            true => match edge.flags.contains(TopoFlags::ROUND) && dist != 0 && !is_neutral {
-              true => {
-                let is_under_ref = ({
-                  let Ok(migrated_value) =
-                    console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-                  migrated_value
-                }) < unscaled_blue.position;
-                match is_top ^ is_under_ref {
-                  true => {
-                    let dist = fixed_mul(
-                      (({
-                        let Ok(migrated_value) =
-                          console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
-                        migrated_value
-                      }) - unscaled_blue.overshoot)
-                        .abs(),
-                      axis_scale,
-                    );
-                    match dist < best_dist {
-                      true => {
-                        best_dist = dist;
-                        best_blue = Some(blue.overshoot);
-                        best_is_neutral = is_neutral;
-                        best_blue_idx = Some(
-                          ({
-                            let Ok(migrated_value) =
-                              console_core_number_conversion::wrapped::<_, u16>(blue_ix);
-                            migrated_value
-                          }),
-                        );
-                        best_blue_is_shoot = true;
-                      }
-                      false => {}
-                    }
-                  }
-                  false => {}
-                }
-              }
-              false => {}
-            },
-            false => {}
+      match Alternatives::from(is_top ^ is_major_dir || is_neutral) {
+        Alternatives::None => continue 'inner_for_2,
+        Alternatives::Any => {}
+      }
+
+      let (ref_pos, matching_blue) = match Equality::from(group == ScriptGroup::Default) {
+        Equality::Equal => (unscaled_blue.position, blue.position),
+        Equality::Unequal => {
+          let Ok(fpos_i32) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+
+          match UpperBound::from(
+            i32::wrapping_sub(fpos_i32, unscaled_blue.position).abs()
+              > i32::wrapping_sub(fpos_i32, unscaled_blue.overshoot).abs(),
+          ) {
+            UpperBound::Above => (unscaled_blue.overshoot, blue.overshoot),
+            UpperBound::NotAbove => (unscaled_blue.position, blue.position),
           }
         }
-        false => {}
+      };
+      let Ok(fpos_i32_2) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+      let Ok(dist) = fixed_mul(i32::wrapping_sub(fpos_i32_2, ref_pos).abs(), axis_scale);
+
+      match LowerBound::from(dist < best_dist) {
+        LowerBound::Below => {
+          best_dist = dist;
+          best_blue = Some(matching_blue);
+          best_is_neutral = is_neutral;
+          let Ok(blue_ix_u16) = console_core_number_conversion::wrapped::<_, u16>(blue_ix);
+          best_blue_idx = Some(blue_ix_u16);
+          best_blue_is_shoot = false;
+        }
+        LowerBound::NotBelow => {}
       }
+
+      match Equality::from(group == ScriptGroup::Default) {
+        Equality::Unequal => continue 'inner_for_2,
+        Equality::Equal => {}
+      }
+
+      let Ok(contains) = edge.flags.contains(TopoFlags::ROUND);
+
+      match Requirements::from(
+        matches!(contains, crate::explicit_answers::Membership::Included)
+          && dist != 0
+          && !is_neutral,
+      ) {
+        Requirements::Unmet => continue 'inner_for_2,
+        Requirements::Met => {}
+      }
+
+      let Ok(fpos_i32_3) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+      let is_under_ref = fpos_i32_3 < unscaled_blue.position;
+
+      match Flag::from(is_top ^ is_under_ref) {
+        Flag::Clear => continue 'inner_for_2,
+        Flag::Set => {}
+      }
+
+      let Ok(fpos_i32_4) = console_core_number_conversion::wrapped::<_, i32>(edge.fpos);
+      let Ok(dist_2) = fixed_mul(
+        i32::wrapping_sub(fpos_i32_4, unscaled_blue.overshoot).abs(),
+        axis_scale,
+      );
+
+      match LowerBound::from(dist_2 < best_dist) {
+        LowerBound::NotBelow => continue 'inner_for_2,
+        LowerBound::Below => {}
+      }
+
+      best_dist = dist_2;
+      best_blue = Some(blue.overshoot);
+      best_is_neutral = is_neutral;
+      let Ok(blue_ix_u16_2) = console_core_number_conversion::wrapped::<_, u16>(blue_ix);
+      best_blue_idx = Some(blue_ix_u16_2);
+      best_blue_is_shoot = true;
     }
+
     match best_blue {
-      Some(best_blue) => {
-        edge.blue_edge = Some(best_blue);
+      Some(best_blue_2) => {
+        edge.blue_edge = Some(best_blue_2);
         edge.blue_provenance = Some(BlueProvenance {
-          index: best_blue_idx.unwrap_or_default(),
+          index: match best_blue_idx {
+            Some(present) => present,
+            None => 0,
+          },
           is_shoot: best_blue_is_shoot,
         });
-        match best_is_neutral {
-          true => {
+
+        match Flag::from(best_is_neutral) {
+          Flag::Set => {
             edge.flags |= TopoFlags::NEUTRAL;
           }
-          false => {}
+          Flag::Clear => {}
         }
       }
       None => {}
     }
   }
+
+  Ok(())
+}
+
+fn link_distance(
+  axis: &Axis,
+  edge: &Edge,
+  link: &super::Segment,
+  edge_distance_threshold: i32,
+) -> Result<i32, console_core_font_reading::ReadError> {
+  let Ok(first_ix) = console_core_number_conversion::wrapped::<_, u64>(edge.first_ix);
+  let mut seg1 = axis.segments.font_record(first_ix)?;
+  let mut dist2 = 0;
+
+  let Ok(segment_steps) = console_core_number_conversion::fixed_index(axis.segments.len());
+
+  for _step in 0..segment_steps {
+    let Ok(seg1_link) = seg1.link(&axis.segments);
+
+    match seg1_link.copied() {
+      Some(link1) => {
+        let Ok(pos_i32_2) = console_core_number_conversion::wrapped::<_, i32>(link.pos);
+        let Ok(pos_i32_3) = console_core_number_conversion::wrapped::<_, i32>(link1.pos);
+        dist2 = i32::wrapping_sub(pos_i32_2, pos_i32_3).abs();
+
+        match Minimum::from(dist2 >= edge_distance_threshold) {
+          Minimum::Reached => break,
+          Minimum::NotReached => {}
+        }
+      }
+      None => {}
+    }
+
+    let Ok(first_ix_u16) = console_core_number_conversion::wrapped::<_, u16>(first_ix);
+
+    match Equality::from(seg1.edge_next_ix == Some(first_ix_u16)) {
+      Equality::Equal => break,
+      Equality::Unequal => {}
+    }
+
+    let Ok(explicit_value) = seg1.next_in_edge(&axis.segments);
+
+    match explicit_value {
+      Some(next) => {
+        seg1 = next;
+      }
+      None => break,
+    }
+  }
+
+  Ok(dist2)
+}
+
+fn set_edge_link(
+  edges: &mut [Edge],
+  segments: &[super::Segment],
+  edge_ix: u64,
+  segment: &super::Segment,
+  serif: Flag,
+) -> Result<(), console_core_font_reading::ReadError> {
+  let current = edges.font_record(edge_ix)?;
+  let (edge_link, segment_link) = match serif {
+    Flag::Set => (current.serif_ix, segment.serif_ix),
+    Flag::Clear => (current.link_ix, segment.link_ix),
+  };
+  let target = match (edge_link, segment_link) {
+    (Some(edge), Some(other)) => {
+      let linked = edges.font_record(edge)?;
+      let neighbor = segments.font_record(other)?;
+      let gap = i32::from(current.fpos)
+        .wrapping_sub(i32::from(linked.fpos))
+        .abs();
+      let distance = i32::from(segment.pos)
+        .wrapping_sub(i32::from(neighbor.pos))
+        .abs();
+
+      match LowerBound::from(distance < gap) {
+        LowerBound::Below => neighbor.edge_ix,
+        LowerBound::NotBelow => Some(edge),
+      }
+    }
+    (None, Some(other)) => {
+      let neighbor = segments.font_record(other)?;
+      neighbor.edge_ix
+    }
+    (_, None) => edge_link,
+  };
+  let edge = edges.font_record_mut(edge_ix)?;
+
+  match serif {
+    Flag::Set => {
+      edge.serif_ix = target;
+      let index = target.ok_or(console_core_font_reading::ReadError::OutOfBounds)?;
+      let linked = edges.font_record_mut(index)?;
+      linked.flags |= TopoFlags::SERIF;
+    }
+    Flag::Clear => edge.link_ix = target,
+  }
+
+  Ok(())
 }
 
 #[cfg(test)]
@@ -648,492 +669,510 @@ mod tests {
   use console_core_font_reading::{FontRef, TableProvider, types::GlyphId};
 
   #[test]
-  fn edges_default() {
-    let expected_h_edges = [
-      Edge {
-        fpos: 15,
-        opos: 15,
-        pos: 15,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(3),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 1,
-        last_ix: 1,
-      },
-      Edge {
-        fpos: 123,
-        opos: 126,
-        pos: 126,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(2),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 0,
-        last_ix: 0,
-      },
-      Edge {
-        fpos: 186,
-        opos: 190,
-        pos: 190,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(1),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 4,
-        last_ix: 4,
-      },
-      Edge {
-        fpos: 205,
-        opos: 210,
-        pos: 210,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(0),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 3,
-        last_ix: 3,
-      },
-    ];
-    let expected_v_edges = [
-      Edge {
-        fpos: -240,
-        opos: -246,
-        pos: -246,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Left,
-        blue_edge: Some(ScaledWidth {
-          scaled: -246,
-          fitted: -256,
-        }),
-        blue_provenance: Some(BlueProvenance {
-          index: 2,
-          is_shoot: false,
-        }),
-        link_ix: None,
-        serif_ix: Some(1),
-        scale: 0,
-        first_ix: 3,
-        last_ix: 3,
-      },
-      Edge {
-        fpos: 481,
-        opos: 493,
-        pos: 493,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(2),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 0,
-        last_ix: 0,
-      },
-      Edge {
-        fpos: 592,
-        opos: 606,
-        pos: 606,
-        flags: TopoFlags::ROUND | TopoFlags::SERIF,
-        dir: Direction::Right,
-        blue_edge: Some(ScaledWidth {
-          scaled: 606,
-          fitted: 576,
-        }),
-        blue_provenance: Some(BlueProvenance {
-          index: 0,
-          is_shoot: false,
-        }),
-        link_ix: Some(1),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 2,
-        last_ix: 2,
-      },
-      Edge {
-        fpos: 647,
-        opos: 663,
-        pos: 663,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Right,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: Some(2),
-        scale: 0,
-        first_ix: 1,
-        last_ix: 1,
-      },
-    ];
+  fn edges_default() -> Result<(), crate::outline::error::DrawError> {
+    let expected_h_edges = EDGES_DEFAULT_EXPECTED_H_EDGES;
+    let expected_v_edges = EDGES_DEFAULT_EXPECTED_V_EDGES;
     check_edges(
       console_core_font_fixtures::NOTOSERIFHEBREW_AUTOHINT_METRICS,
-      ({
+      {
         let Ok(value) = GlyphId::new(9);
         value
-      }),
+      },
       style::StyleClass::HEBR,
       &expected_h_edges,
       &expected_v_edges,
-    );
+    )?;
+    Ok(())
   }
 
   #[test]
-  fn edges_cjk() {
-    let expected_h_edges = [
-      Edge {
-        fpos: 138,
-        opos: 141,
-        pos: 141,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(1),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 8,
-        last_ix: 8,
-      },
-      Edge {
-        fpos: 201,
-        opos: 206,
-        pos: 206,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(0),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 7,
-        last_ix: 7,
-      },
-      Edge {
-        fpos: 458,
-        opos: 469,
-        pos: 469,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 2,
-        last_ix: 2,
-      },
-      Edge {
-        fpos: 569,
-        opos: 583,
-        pos: 583,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 6,
-        last_ix: 6,
-      },
-      Edge {
-        fpos: 670,
-        opos: 686,
-        pos: 686,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(6),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 1,
-        last_ix: 1,
-      },
-      Edge {
-        fpos: 693,
-        opos: 710,
-        pos: 710,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: Some(7),
-        scale: 0,
-        first_ix: 4,
-        last_ix: 4,
-      },
-      Edge {
-        fpos: 731,
-        opos: 749,
-        pos: 749,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(4),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 0,
-        last_ix: 0,
-      },
-      Edge {
-        fpos: 849,
-        opos: 869,
-        pos: 869,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Up,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(8),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 5,
-        last_ix: 5,
-      },
-      Edge {
-        fpos: 911,
-        opos: 933,
-        pos: 933,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Down,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(7),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 3,
-        last_ix: 3,
-      },
-    ];
-    let expected_v_edges = [
-      Edge {
-        fpos: -78,
-        opos: -80,
-        pos: -80,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Left,
-        blue_edge: Some(ScaledWidth {
-          scaled: -80,
-          fitted: -64,
-        }),
-        blue_provenance: Some(BlueProvenance {
-          index: 1,
-          is_shoot: false,
-        }),
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 8,
-        last_ix: 8,
-      },
-      Edge {
-        fpos: 3,
-        opos: 3,
-        pos: 3,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Right,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 4,
-        last_ix: 4,
-      },
-      Edge {
-        fpos: 133,
-        opos: 136,
-        pos: 136,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 2,
-        last_ix: 2,
-      },
-      Edge {
-        fpos: 547,
-        opos: 560,
-        pos: 560,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: Some(5),
-        scale: 0,
-        first_ix: 6,
-        last_ix: 6,
-      },
-      Edge {
-        fpos: 576,
-        opos: 590,
-        pos: 590,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Right,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(5),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 5,
-        last_ix: 5,
-      },
-      Edge {
-        fpos: 576,
-        opos: 590,
-        pos: 590,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(4),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 7,
-        last_ix: 7,
-      },
-      Edge {
-        fpos: 729,
-        opos: 746,
-        pos: 746,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(7),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 1,
-        last_ix: 1,
-      },
-      Edge {
-        fpos: 758,
-        opos: 776,
-        pos: 776,
-        flags: TopoFlags::NORMAL,
-        dir: Direction::Right,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: Some(6),
-        serif_ix: None,
-        scale: 0,
-        first_ix: 0,
-        last_ix: 3,
-      },
-      Edge {
-        fpos: 788,
-        opos: 807,
-        pos: 807,
-        flags: TopoFlags::ROUND,
-        dir: Direction::Left,
-        blue_edge: None,
-        blue_provenance: None,
-        link_ix: None,
-        serif_ix: None,
-        scale: 0,
-        first_ix: 9,
-        last_ix: 9,
-      },
-    ];
+  fn edges_cjk() -> Result<(), crate::outline::error::DrawError> {
+    let expected_h_edges = EDGES_CJK_EXPECTED_H_EDGES;
+    let expected_v_edges = EDGES_CJK_EXPECTED_V_EDGES;
     check_edges(
       console_core_font_fixtures::NOTOSERIFTC_AUTOHINT_METRICS,
-      ({
+      {
         let Ok(value) = GlyphId::new(9);
         value
-      }),
+      },
       style::StyleClass::HANI,
       &expected_h_edges,
       &expected_v_edges,
-    );
+    )?;
+    Ok(())
   }
 
   fn check_edges(
     font_data: &[u8],
     glyph_id: GlyphId,
-    style_class: usize,
+    style_class: &'static style::StyleClass,
     expected_h_edges: &[Edge],
     expected_v_edges: &[Edge],
-  ) {
-    let font = FontRef::new(font_data).unwrap();
-    let shaper = Shaper::new(&font, ShaperMode::Nominal);
-    let class = &style::STYLE_CLASSES[style_class];
-    let unscaled_metrics = metrics::compute_unscaled_style_metrics(
+  ) -> Result<(), crate::outline::error::DrawError> {
+    let font = FontRef::new(font_data)?;
+    let Ok(shaper) = Shaper::new(&font, ShaperMode::Nominal);
+    let class = style_class;
+    let Ok(unscaled_metrics) = metrics::compute_unscaled_style_metrics(
       &shaper,
       Default::default(),
       class,
       Default::default(),
     );
-    let scale = metrics::Scale::new(
-      16.0,
-      ({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(
-          ({
-            let Ok(value) = font.head().unwrap().units_per_em();
-            value
-          }),
-        );
-        migrated_value
-      }),
+    let head = font.head()?;
+    let Ok(units) = head.units_per_em();
+    let Ok(scale) = metrics::Scale::new(
+      crate::instance::PixelsPerEm(16.0),
+      i32::from(units),
       Style::Normal,
       Default::default(),
       class.script.group,
     );
-    let scaled_metrics =
+    let Ok(scaled_metrics) =
       metrics::scale_style_metrics(&unscaled_metrics, scale, Default::default());
     let glyphs = font.outline_glyphs();
-    let glyph = glyphs.get(glyph_id).unwrap();
+    let Ok(glyphs_value) = glyphs.get(glyph_id);
+    let glyph = glyphs_value.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing fixture glyph",
+    ))?;
     let mut outline = Outline::default();
-    outline.fill(&glyph, &[], Default::default()).unwrap();
-    let mut axes = [
-      Axis::new(Dimension::Horizontal, outline.orientation),
-      Axis::new(Dimension::Vertical, outline.orientation),
-    ];
-    for (dim, axis) in axes.iter_mut().enumerate() {
-      segments::compute_segments(&mut outline, axis, class.script.group);
-      segments::link_segments(
-        &outline,
-        axis,
-        scaled_metrics.axes[dim].scale,
-        class.script.group,
-        unscaled_metrics.axes[dim].max_width(),
+    outline.fill(&glyph, &[], Default::default())?;
+
+    let Ok(horizontal_axis) = Axis::new(Dimension::Horizontal, outline.orientation);
+    let Ok(vertical_axis) = Axis::new(Dimension::Vertical, outline.orientation);
+    let mut axes = [horizontal_axis, vertical_axis];
+
+    for ((axis, scaled), unscaled) in axes
+      .iter_mut()
+      .zip(&scaled_metrics.axes)
+      .zip(&unscaled_metrics.axes)
+    {
+      let Ok(compute_segments) =
+        segments::compute_segments(&mut outline, axis, class.script.group);
+      matches!(
+        compute_segments,
+        crate::explicit_answers::SegmentBuild::Complete
       );
-      compute_edges(
+      let Ok(()) = segments::link_segments(&outline, axis, scaled.scale, class.script.group, {
+        let Ok(explicit_value) = unscaled.max_width();
+        explicit_value
+      });
+      let Ok(()) = compute_edges(
         axis,
-        &scaled_metrics.axes[dim],
-        class.script.hint_top_to_bottom,
-        scaled_metrics.axes[1].scale,
+        scaled,
+        HintDirection::from(class.script.hint_top_to_bottom),
+        match &scaled_metrics.axes {
+          [_, element, ..] => element,
+        }
+        .scale,
         class.script.group,
       );
-      compute_blue_edges(
+      let Ok(()) = compute_blue_edges(
         axis,
         &scale,
-        &unscaled_metrics.axes[dim].blues,
-        &scaled_metrics.axes[dim].blues,
+        &unscaled.blues,
+        &scaled.blues,
         class.script.group,
       );
     }
-    assert_eq!(
-      axes[Dimension::Horizontal].edges.as_slice(),
-      expected_h_edges
-    );
-    assert_eq!(axes[Dimension::Vertical].edges.as_slice(), expected_v_edges);
+
+    let [horizontal, vertical] = &axes;
+    assert_eq!(horizontal.edges.as_slice(), expected_h_edges);
+    assert_eq!(vertical.edges.as_slice(), expected_v_edges);
+
+    Ok(())
   }
+
+  const EDGES_CJK_EXPECTED_V_EDGES: [Edge; 9] = [
+    Edge {
+      fpos: -78,
+      opos: -80,
+      pos: -80,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Left,
+      blue_edge: Some(ScaledWidth {
+        scaled: -80,
+        fitted: -64,
+      }),
+      blue_provenance: Some(BlueProvenance {
+        index: 1,
+        is_shoot: false,
+      }),
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 8,
+      last_ix: 8,
+    },
+    Edge {
+      fpos: 3,
+      opos: 3,
+      pos: 3,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Right,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 4,
+      last_ix: 4,
+    },
+    Edge {
+      fpos: 133,
+      opos: 136,
+      pos: 136,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 2,
+      last_ix: 2,
+    },
+    Edge {
+      fpos: 547,
+      opos: 560,
+      pos: 560,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: Some(5),
+      scale: 0,
+      first_ix: 6,
+      last_ix: 6,
+    },
+    Edge {
+      fpos: 576,
+      opos: 590,
+      pos: 590,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Right,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(5),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 5,
+      last_ix: 5,
+    },
+    Edge {
+      fpos: 576,
+      opos: 590,
+      pos: 590,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(4),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 7,
+      last_ix: 7,
+    },
+    Edge {
+      fpos: 729,
+      opos: 746,
+      pos: 746,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(7),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 1,
+      last_ix: 1,
+    },
+    Edge {
+      fpos: 758,
+      opos: 776,
+      pos: 776,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Right,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(6),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 0,
+      last_ix: 3,
+    },
+    Edge {
+      fpos: 788,
+      opos: 807,
+      pos: 807,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 9,
+      last_ix: 9,
+    },
+  ];
+
+  const EDGES_CJK_EXPECTED_H_EDGES: [Edge; 9] = [
+    Edge {
+      fpos: 138,
+      opos: 141,
+      pos: 141,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(1),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 8,
+      last_ix: 8,
+    },
+    Edge {
+      fpos: 201,
+      opos: 206,
+      pos: 206,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(0),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 7,
+      last_ix: 7,
+    },
+    Edge {
+      fpos: 458,
+      opos: 469,
+      pos: 469,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 2,
+      last_ix: 2,
+    },
+    Edge {
+      fpos: 569,
+      opos: 583,
+      pos: 583,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: None,
+      scale: 0,
+      first_ix: 6,
+      last_ix: 6,
+    },
+    Edge {
+      fpos: 670,
+      opos: 686,
+      pos: 686,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(6),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 1,
+      last_ix: 1,
+    },
+    Edge {
+      fpos: 693,
+      opos: 710,
+      pos: 710,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: Some(7),
+      scale: 0,
+      first_ix: 4,
+      last_ix: 4,
+    },
+    Edge {
+      fpos: 731,
+      opos: 749,
+      pos: 749,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(4),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 0,
+      last_ix: 0,
+    },
+    Edge {
+      fpos: 849,
+      opos: 869,
+      pos: 869,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(8),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 5,
+      last_ix: 5,
+    },
+    Edge {
+      fpos: 911,
+      opos: 933,
+      pos: 933,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(7),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 3,
+      last_ix: 3,
+    },
+  ];
+
+  const EDGES_DEFAULT_EXPECTED_V_EDGES: [Edge; 4] = [
+    Edge {
+      fpos: -240,
+      opos: -246,
+      pos: -246,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Left,
+      blue_edge: Some(ScaledWidth {
+        scaled: -246,
+        fitted: -256,
+      }),
+      blue_provenance: Some(BlueProvenance {
+        index: 2,
+        is_shoot: false,
+      }),
+      link_ix: None,
+      serif_ix: Some(1),
+      scale: 0,
+      first_ix: 3,
+      last_ix: 3,
+    },
+    Edge {
+      fpos: 481,
+      opos: 493,
+      pos: 493,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Left,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(2),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 0,
+      last_ix: 0,
+    },
+    Edge {
+      fpos: 592,
+      opos: 606,
+      pos: 606,
+      flags: TopoFlags(TopoFlags::ROUND.0 | TopoFlags::SERIF.0),
+      dir: Direction::Right,
+      blue_edge: Some(ScaledWidth {
+        scaled: 606,
+        fitted: 576,
+      }),
+      blue_provenance: Some(BlueProvenance {
+        index: 0,
+        is_shoot: false,
+      }),
+      link_ix: Some(1),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 2,
+      last_ix: 2,
+    },
+    Edge {
+      fpos: 647,
+      opos: 663,
+      pos: 663,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Right,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: None,
+      serif_ix: Some(2),
+      scale: 0,
+      first_ix: 1,
+      last_ix: 1,
+    },
+  ];
+
+  const EDGES_DEFAULT_EXPECTED_H_EDGES: [Edge; 4] = [
+    Edge {
+      fpos: 15,
+      opos: 15,
+      pos: 15,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(3),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 1,
+      last_ix: 1,
+    },
+    Edge {
+      fpos: 123,
+      opos: 126,
+      pos: 126,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Up,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(2),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 0,
+      last_ix: 0,
+    },
+    Edge {
+      fpos: 186,
+      opos: 190,
+      pos: 190,
+      flags: TopoFlags::NORMAL,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(1),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 4,
+      last_ix: 4,
+    },
+    Edge {
+      fpos: 205,
+      opos: 210,
+      pos: 210,
+      flags: TopoFlags::ROUND,
+      dir: Direction::Down,
+      blue_edge: None,
+      blue_provenance: None,
+      link_ix: Some(0),
+      serif_ix: None,
+      scale: 0,
+      first_ix: 3,
+      last_ix: 3,
+    },
+  ];
 }

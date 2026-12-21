@@ -64,7 +64,6 @@ fn label_instance<'a, 'input>(
     if !label.ancestors().any(|node| node.has_tag_name("defs")) {
         return label;
     }
-    // Native HTML fallback stores glyphs once and paints them through a direct use.
     let id = label
         .ancestors()
         .find_map(|node| node.attribute("id"))
@@ -168,8 +167,6 @@ fn neo_node_hard_shadow_and_clear_change_native_pixels_and_application_counts() 
             [false, false],
         ),
     ];
-    // Equal-sized bodies leave the midpoint inside the edge gap, even when the
-    // negative-x shadow changes the viewport. Pink then identifies each body's shadow.
     for (html_labels, look_filter) in [(false, "none"), (true, "url(#drop-shadow)")] {
         let source = format!(
             "---\nconfig:\n  look: neo\n  htmlLabels: {html_labels}\n  themeVariables:\n    dropShadow: '{look_filter}'\n---\nflowchart LR\nA(((Double))) --> B(((Double)))"
@@ -669,8 +666,6 @@ fn edge_glow_survives_native_export_for_line_paths_and_nested_roots() {
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
         assert_eq!(info.color_type, png::ColorType::Rgba);
-        // All source paint is achromatic. Cyan identifies the shadow without requiring
-        // an arbitrary contrast from a thin blurred path composited over white.
         assert!(
             pixels[..info.buffer_size()]
                 .as_chunks::<4>()
@@ -775,7 +770,6 @@ fn text_only_glow_survives_native_png_and_pdf() {
                 assert!(
                     !content.descendants().any(|node| {
                         match node.tag_name().name() {
-                            // The fallback viewport keeps an invisible geometric extent.
                             "rect" => {
                                 !(node.attribute("fill") == Some("none")
                                     && node.attribute("style").is_some_and(|style| {
@@ -826,7 +820,6 @@ fn text_only_glow_survives_native_png_and_pdf() {
             let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
             let info = reader.next_frame(&mut pixels).unwrap();
             assert_eq!(info.color_type, png::ColorType::Rgba);
-            // Only the text shadow has chromatic paint; definitions alone cannot satisfy this.
             assert!(
                 pixels[..info.buffer_size()]
                     .as_chunks::<4>()
@@ -928,8 +921,6 @@ fn underestimated_host_label_geometry_is_rejected_by_native_export() {
         else {
             panic!("document required")
         };
-        // Host allocation may draw the requested effect without becoming a cache identity.
-        // The actual native glyph observer must still reject underestimated paint bounds.
         assert!(document.svg().contains("theme-effect-label"));
         let png = document
             .export_png(&Default::default(), OperationControl::new())
@@ -969,10 +960,6 @@ fn typed_edge_background_preserves_alpha_in_native_pixels() {
     for swimlane in [false, true] {
         for html in [false, true] {
             for padding in [0.0, 6.0] {
-                // Redux container palettes own Swimlane fills independently of clusterBkg.
-                // Initialize Redux and its transparent palette together so source array merging
-                // cannot retain an opaque container underneath the edge background under test.
-                // Keep the underlay transparent so this test isolates the label's alpha.
                 let source = format!(
                     "---\nconfig:\n  htmlLabels: {html}\n{}---\nflowchart LR\nA[Alpha] -->|Advance| B[Beta]",
                     if swimlane { "  layout: swimlane\n" } else { "" },
@@ -1028,8 +1015,6 @@ fn typed_edge_background_preserves_alpha_in_native_pixels() {
                 let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
                 let info = reader.next_frame(&mut pixels).unwrap();
                 assert_eq!(info.color_type, png::ColorType::Rgba);
-                // Only the requested background is red. Its interior must retain the
-                // requested alpha, independent of HTML projection or a padding rectangle.
                 let max_alpha = pixels[..info.buffer_size()]
                     .as_chunks::<4>().0.iter()
                     .filter(|pixel| pixel[0] >= 250 && pixel[1] <= 2 && pixel[2] <= 2)

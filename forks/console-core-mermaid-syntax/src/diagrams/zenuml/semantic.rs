@@ -515,7 +515,9 @@ impl SemanticBuilder {
         context: &ResolveContext,
     ) -> (ZenumlStatement, Option<ResolveContext>) {
         let id = format!("zenuml-statement-{}", self.generated_statement_id);
-        self.generated_statement_id += 1;
+
+        match (1, &mut self.generated_statement_id) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         let mut body_context = None;
         let kind = match &statement.kind {
             StatementKindSyntax::Message(message) => {
@@ -845,7 +847,8 @@ impl SemanticBuilder {
     }
 
     fn record_ownable_from(&mut self, from: Option<&str>) {
-        self.ownable_statement_count += 1;
+        match (1, &mut self.ownable_statement_count) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
         self.some_statement_misses_from |= from.is_none();
     }
 

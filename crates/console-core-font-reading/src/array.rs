@@ -7,11 +7,59 @@
 use core::marker::PhantomData;
 
 use bytemuck::AnyBitPattern;
-use console_core_never::Never;
 use console_core_font_types::FixedSize;
+use console_core_never::Never;
 
 use crate::read::{ComputeSize, FontReadWithArgs, ReadArgs, VarSize};
 use crate::{Emptiness, FontData, FontRead, ReadError};
+
+#[doc = "Checked access to decoded font records by their fixed-width position."]
+pub trait FontSlice<T> {
+  fn font_record(&self, position: impl TryInto<u64>) -> Result<&T, ReadError>;
+
+  fn font_record_mut(&mut self, position: impl TryInto<u64>) -> Result<&mut T, ReadError>;
+}
+
+impl<T> FontSlice<T> for [T] {
+  #[inline]
+  fn font_record(&self, position: impl TryInto<u64>) -> Result<&T, ReadError> {
+    let offset = position
+      .try_into()
+      .map_err(|_negative_position| ReadError::OutOfBounds)?;
+    let index = console_core_number_conversion::checked_index(offset)
+      .map_err(|_outside_address_space| ReadError::OutOfBounds)?;
+
+    self.get(index).ok_or(ReadError::OutOfBounds)
+  }
+
+  #[inline]
+  fn font_record_mut(&mut self, position: impl TryInto<u64>) -> Result<&mut T, ReadError> {
+    let offset = position
+      .try_into()
+      .map_err(|_negative_position| ReadError::OutOfBounds)?;
+    let index = console_core_number_conversion::checked_index(offset)
+      .map_err(|_outside_address_space| ReadError::OutOfBounds)?;
+
+    self.get_mut(index).ok_or(ReadError::OutOfBounds)
+  }
+}
+
+#[test]
+fn font_records_reject_positions_outside_the_slice() -> Result<(), ReadError> {
+  let mut records = [5u8, 8];
+  let slot = records.font_record_mut(1)?;
+  *slot = 13;
+
+  assert_eq!(records.font_record(1), Ok(&13));
+  assert_eq!(records.font_record(-1), Err(ReadError::OutOfBounds));
+  assert_eq!(records.font_record(2), Err(ReadError::OutOfBounds));
+  assert_eq!(
+    records.font_record_mut(u64::MAX),
+    Err(ReadError::OutOfBounds)
+  );
+
+  Ok(())
+}
 
 #[derive(Clone)]
 #[cfg_attr(
@@ -45,6 +93,10 @@ impl<'a, T: ComputeSize> ComputedArray<'a, T> {
     })
   }
 
+  #[allow(
+    clippy::len_without_is_empty,
+    reason = "is_empty returns the typed Emptiness state required by the interface"
+  )]
   pub fn len(&self) -> Result<u64, Never> {
     Ok(self.len)
   }

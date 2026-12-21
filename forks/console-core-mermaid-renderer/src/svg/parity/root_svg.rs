@@ -391,10 +391,6 @@ pub(super) struct RootDocument {
     state: RootDocumentState,
 }
 
-/// A complete built-in SVG whose root was emitted and finalized by this module.
-///
-/// The field is intentionally private: sibling family modules may return this type, but only the
-/// Root Viewport protocol can construct or unwrap it.
 #[derive(Debug)]
 pub(super) struct RootedSvg {
     svg: String,
@@ -897,12 +893,13 @@ impl RootedSvg {
                 })?;
 
             if let Some(edit) = background_edit {
+                let adjusted_end = edit.adjusted_end(self.root_open_end)
+                    .ok_or_else(|| Error::InvalidModel {
+                        message: "root background edit invalidated the SVG opening boundary"
+                            .to_string(),
+                    })?;
                 self.root_open_end =
-                    edit.adjusted_end(self.root_open_end)
-                        .ok_or_else(|| Error::InvalidModel {
-                            message: "root background edit invalidated the SVG opening boundary"
-                                .to_string(),
-                        })?;
+                    adjusted_end;
                 edit.apply(&mut self.svg);
             }
 
@@ -1022,7 +1019,7 @@ struct CanvasPreludePlan<'a> {
 impl<'a> CanvasPreludePlan<'a> {
     fn new(plan: &'a RootThemePlan, diagram_id: &str, view_box: Option<ViewBox>) -> Result<Self> {
         let mut entries = Vec::new();
-        let entry_capacity = plan.canvas().layers().len() + 1;
+        let entry_capacity = plan.canvas().layers().len().wrapping_add(1);
 
         if plan.canvas().has_explicit_base()
             && supported_canvas_paint(plan.canvas().base())
@@ -1267,7 +1264,7 @@ fn svg_contains_canvas_resource_namespace(svg: &str, scope: &str) -> bool {
     let mut cursor = 0usize;
 
     while let Some(relative_start) = svg[cursor..].find('<') {
-        let start = cursor + relative_start;
+        let start = cursor.wrapping_add(relative_start);
 
         let end = {
             let optional_end = crate::svg::scanner::find_tag_end(svg, start);
@@ -1282,7 +1279,7 @@ fn svg_contains_canvas_resource_namespace(svg: &str, scope: &str) -> bool {
             return true;
         }
 
-        cursor = end + 1;
+        cursor = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     false
@@ -1295,14 +1292,14 @@ fn svg_tag_contains_canvas_resource_namespace(tag: &str, scope: &str) -> bool {
 
     while cursor < bytes.len() {
         if !bytes[cursor].is_ascii_whitespace() {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
             continue;
         }
 
-        cursor += 1;
+        cursor = cursor.wrapping_add(1);
 
         while match <[_]>::get(&*bytes, cursor) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         let name_start = cursor;
@@ -1310,35 +1307,35 @@ fn svg_tag_contains_canvas_resource_namespace(tag: &str, scope: &str) -> bool {
         while (match <[_]>::get(&*bytes, cursor) { ::core::option::Option::Some(&checked_element) => !checked_element.is_ascii_whitespace(), ::core::option::Option::None => false })
             && !matches!(bytes[cursor], b'=' | b'/' | b'>')
         {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         let name_end = cursor;
 
         while match <[_]>::get(&*bytes, cursor) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         if bytes.get(cursor) != Some(&b'=') {
             continue;
         }
 
-        cursor += 1;
+        cursor = cursor.wrapping_add(1);
 
         while match <[_]>::get(&*bytes, cursor) { ::core::option::Option::Some(&checked_element) => checked_element.is_ascii_whitespace(), ::core::option::Option::None => false } {
-            cursor += 1;
+            cursor = cursor.wrapping_add(1);
         }
 
         let Some(&quote @ (b'"' | b'\'')) = bytes.get(cursor) else {
             continue;
         };
 
-        let value_start = cursor + 1;
+        let value_start = cursor.wrapping_add(1);
 
         let Some(value_end) = bytes[value_start..]
             .iter()
             .position(|byte| *byte == quote)
-            .map(|relative| value_start + relative)
+            .map(|relative| value_start.wrapping_add(relative))
         else {
             return false;
         };
@@ -1351,7 +1348,7 @@ fn svg_tag_contains_canvas_resource_namespace(tag: &str, scope: &str) -> bool {
             return true;
         }
 
-        cursor = value_end + 1;
+        cursor = ::core::primitive::usize::wrapping_add(value_end, 1);
     }
 
     false
@@ -1924,7 +1921,7 @@ fn format_css_max_width(value: f64) -> String {
     }
 
     let exponent = value.abs().max(0.0005).log10().floor() as i32;
-    let decimals = (5 - exponent).clamp(0, 6) as usize;
+    let decimals = ::core::primitive::i32::wrapping_sub(5, exponent).clamp(0, 6) as usize;
     let scale = 10f64.powi(decimals as i32);
     let mut rounded = round_ties_to_even(value * scale) / scale;
 
@@ -1961,7 +1958,7 @@ fn round_ties_to_even(value: f64) -> f64 {
         floor
     } else if fraction > 0.5 {
         floor + 1.0
-    } else if ::core::primitive::i64::wrapping_rem((floor as i64), 2) == 0 {
+    } else if ::core::primitive::i64::wrapping_rem(floor as i64 , 2) == 0 {
         floor
     } else {
         floor + 1.0
@@ -1982,7 +1979,7 @@ fn format_precision_fixed(value: f64, significant_digits: u8) -> String {
     }
 
     let exponent = value.abs().log10().floor() as i32;
-    let decimals = (precision - exponent - 1).max(0) as usize;
+    let decimals = ::core::primitive::i32::wrapping_sub(::core::primitive::i32::wrapping_sub(precision, exponent), 1).max(0) as usize;
     format!("{value:.decimals$}")
 }
 

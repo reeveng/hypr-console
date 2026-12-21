@@ -9,7 +9,7 @@ use console_core_audio_decoding_interfaces::codecs::{CODEC_TYPE_VORBIS, CodecPar
 use console_core_audio_decoding_interfaces::errors::{Result, decode_error, unsupported_error};
 use console_core_audio_decoding_interfaces::meta::MetadataBuilder;
 use console_core_audio_decoding_interfaces::units::TimeBase;
-use console_core_audio_metadata::playback::vorbis::read_comment_no_framing;
+use console_core_audio_decoding_metadata::playback::vorbis::read_comment_no_framing;
 use console_core_byte_streams::{BitReaderRtl, BufReader, ReadBitsRtl, ReadBytes};
 use console_core_computer_concepts::Bit;
 use console_core_number_conversion::fitted;

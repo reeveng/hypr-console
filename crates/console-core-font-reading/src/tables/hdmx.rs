@@ -217,21 +217,13 @@ mod tests {
       crate::test_support::fixture_value(hdmx.record_for_size(8), "fixture value")?;
     assert_eq!(fixture_value.pixel_size, 8);
     assert_eq!(
-      {
-        let medium_device_record =
-          crate::test_support::fixture_value(hdmx.record_for_size(16), "fixture value")?;
-        medium_device_record
-      }
-      .pixel_size,
+      { crate::test_support::fixture_value(hdmx.record_for_size(16), "fixture value")? }
+        .pixel_size,
       16
     );
     assert_eq!(
-      {
-        let large_device_record =
-          crate::test_support::fixture_value(hdmx.record_for_size(32), "fixture value")?;
-        large_device_record
-      }
-      .pixel_size,
+      { crate::test_support::fixture_value(hdmx.record_for_size(32), "fixture value")? }
+        .pixel_size,
       32
     );
     assert!(hdmx.record_for_size(7).is_none());

@@ -1,14 +1,7 @@
-
-
-
-
-#![allow(unused_parens)]
-#![allow(clippy::unnecessary_cast, clippy::unreadable_literal, clippy::double_parens)]
+#![allow(clippy::unreadable_literal, reason = "the Unicode table generator emits uniform scalar expressions and the complete property set for every script")]
 
 use super::ot_shaper_use::category::*;
 
-
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
 pub(crate) static hb_use_u8: [u8; 3343]=
 [
      33,    3,    0,    0,    0,    4,    0,   80,  118,  128,    9,   10,   11,  192,  208,   14,
@@ -221,7 +214,6 @@ pub(crate) static hb_use_u8: [u8; 3343]=
     SUB,  SUB,   GB,CMAbv,   IS, VBlw,   IS,    R, MBlw,   GB, VAbv,    R,VMPst,    J,   SB,   SE,
       J,   HR,    G,    G,   HM,    G,    O, MPre, MPre, MPst,VMAbv, MBlw, VBlw,    O, VBlw,
 ];
-#[allow(dead_code, clippy::allow_attributes_without_reason, missing_docs)]
 pub(crate) static hb_use_u16: [u16; 864]=
 [
      0,   0,   0,   0,   0,   0,   0,   0,   8,   8,   8,   8,   8,   8,   8,   8,
@@ -280,18 +272,19 @@ pub(crate) static hb_use_u16: [u16; 864]=
     40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  40,  16,
 ];
 
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix)]
-#[inline(always)]
-fn hb_use_b4 (a: &[u8], i: usize) -> u8
-{
-  (a[i>>1]>>((i&1)<<2))&15
-}
-#[allow(dead_code, trivial_numeric_casts, clippy::allow_attributes_without_reason, clippy::unseparated_literal_suffix, missing_docs)]
+use crate::hb::unicode_table::{entry, nibble, MissingProperty};
+use crate::explicit_answers::LowerBound;
+
 #[inline]
-pub(crate) fn hb_use_get_category (u: usize) -> u8
-{
+pub(crate) fn hb_use_get_category(u: u32) -> Result<u8, MissingProperty> {
+  match LowerBound::from(u < 921600) {
+    LowerBound::NotBelow => return Ok(O),
+    LowerBound::Below => {}
+  }
 
-  match u<921600usize { true => { ({ let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>((hb_use_u8[2953usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((hb_use_u8[625usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((hb_use_u16[({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((hb_use_u8[113usize+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index((hb_use_b4(&hb_use_u8,({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((((u)>>1))>>3))>>3))>>5)); migrated_value })); migrated_value })))); migrated_value })<<5)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((((u)>>1))>>3))>>3))&31)); migrated_value }))); migrated_value })])); migrated_value })<<3)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((((u)>>1))>>3))&7)); migrated_value })])); migrated_value })); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((((u)>>1))&7)); migrated_value }))); migrated_value })])); migrated_value })<<1)); migrated_value })+({ let Ok(migrated_value) = console_core_number_conversion::wrapped_index(((u)&1)); migrated_value }))); migrated_value })])); migrated_value }) }, false => { O } }
+  let level_1 = nibble(&hb_use_u8, u.wrapping_shr(12))?;
+  let level_2 = entry(&hb_use_u8, 113_u32.wrapping_add(u32::from(level_1).wrapping_shl(5).wrapping_add(u.wrapping_shr(7) & 31)))?;
+  let level_3 = entry(&hb_use_u16, u32::from(level_2).wrapping_shl(3).wrapping_add(u.wrapping_shr(4) & 7))?;
+  let level_4 = entry(&hb_use_u8, 625_u32.wrapping_add(u32::from(level_3).wrapping_add(u.wrapping_shr(1) & 7)))?;
+  entry(&hb_use_u8, 2953_u32.wrapping_add(u32::from(level_4).wrapping_shl(1).wrapping_add(u & 1)))
 }
-
-

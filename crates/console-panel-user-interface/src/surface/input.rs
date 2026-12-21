@@ -8,12 +8,11 @@ use console_core_shapes::Covers;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::monotonic_time;
 use console_draw_surface::{KeyboardFocus, PhysicalKeyPress, PointerEvent, Surface};
-use console_input_text::Typed;
 use console_sound_effects::catalogue::Sound;
 use console_sound_effects::{Degree, SoundEffects};
 use console_waiting::clock::SystemMonotonicClock;
 
-use crate::field::{self, clipboard, gesture, menu};
+use crate::field::{self, gesture, menu};
 use crate::fitting;
 use crate::keys::{
   Driving, Meaning, NavigationEffect, NavigationInput, NavigationKeys, TabMotion,
@@ -34,6 +33,7 @@ use super::{
 const DRAGGED: f64 = 12.0;
 const A_NOTCH: f64 = 10.0;
 
+#[doc = "Honor a pending toplevel close before dispatching input from the same batch."]
 pub(super) fn handle_input(
   turning: &mut Turning<'_>,
   card: &Card,
@@ -61,7 +61,7 @@ pub(super) fn handle_input(
 
   let Ok(()) = surface.set_text_input(text_input);
   let Ok(focus) = surface.keyboard_focus();
-  let Ok(()) = accessibility.update(accessibility_changed, focus, state, &panelled);
+  let Ok(()) = accessibility.update(accessibility_changed, focus, state, panelled);
 
   match paint_animation(surface, panelled, logical, *dirty, pending_animation) {
     Ok(Dirty::No) => {}
@@ -92,9 +92,14 @@ pub(super) fn handle_input(
     }
   }
 
+  match surface.closed() {
+    Ok(console_draw_surface::Closed::Yes) => return Ok(ActionOutcome::Close),
+    Ok(console_draw_surface::Closed::No) => {}
+  }
+
   let Ok(focus_2) = surface.keyboard_focus();
   let accessibility_focus = asked.as_ref().map_or(focus_2, |_| KeyboardFocus::Elsewhere);
-  let Ok(accessible_action) = accessibility.action(accessibility_focus, &panelled);
+  let Ok(accessible_action) = accessibility.action(accessibility_focus, panelled);
 
   match accessible_action {
     Some(request) => {
@@ -129,7 +134,7 @@ pub(super) fn handle_input(
   let mut input = PanelInput {
     state,
     view: panelled,
-    card: card,
+    card,
     room,
     finger,
     reported,
@@ -190,10 +195,15 @@ impl PanelInput<'_> {
         match bounds.contains(point) {
           Ok(Containment::Inside) => {
             let Ok(()) = self.focus_editor();
+            let Ok(()) = self.state.clipboard.cancel();
+            let Ok(()) = self.state.selection.cancel();
             let Ok(()) = self.state.edit_menu.open(point, room);
             *self.dirty = Dirty::Yes;
           }
-          Ok(Containment::Outside) => {}
+          Ok(Containment::Outside) => {
+            let Ok(()) = self.state.edit_menu.close();
+            *self.dirty = Dirty::Yes;
+          }
         }
       }
       _ => {}
@@ -339,6 +349,25 @@ impl PanelInput<'_> {
     Ok(ActionOutcome::Stay)
   }
 
+  fn edit(&mut self, effect: menu::Effect) -> Result<ActionOutcome, Never> {
+    *self.dirty = Dirty::Yes;
+    let Ok(()) = self.focus_editor();
+    let Ok(()) = self.state.selection.cancel();
+    let Ok(changed) = self
+      .state
+      .editor(|editor, clipboard| editor.perform(effect, clipboard));
+
+    match changed {
+      Dirty::Yes => {
+        self.state.preedit = None;
+        *self.stale = Stale::Yes;
+      }
+      Dirty::No => {}
+    }
+
+    Ok(ActionOutcome::Stay)
+  }
+
   pub(super) fn key(&mut self, physical: PhysicalKeyPress) -> Result<ActionOutcome, Never> {
     *self.dirty = Dirty::Yes;
     let Ok(()) = self.state.selection.cancel();
@@ -348,17 +377,13 @@ impl PanelInput<'_> {
       .state
       .edit_menu
       .key(physical.translated, editor.map(|area| (area.origin, room)));
-    let translated = match input {
-      menu::Input::Continue(press) | menu::Input::Action(press) => press,
-      menu::Input::Consumed => {
-        let Ok(()) = self.focus_editor();
-        return Ok(ActionOutcome::Stay);
-      }
-    };
-    let press = PhysicalKeyPress {
-      translated,
-      ..physical
-    };
+
+    match input {
+      Some(effect) => return self.edit(effect),
+      None => {}
+    }
+
+    let press = physical;
     self.reported.presses = self.reported.presses.saturating_add(1);
     let Ok(wake) = stirred(self.state);
 
@@ -372,22 +397,10 @@ impl PanelInput<'_> {
     }
 
     let Ok(driving) = driving(self.state);
-    let Ok(shortcut) = clipboard::shortcut(press.translated);
+    let Ok(shortcut) = menu::Effect::shortcut(press.translated);
 
     match (driving, shortcut) {
-      (
-        Driving::Search | Driving::Question,
-        clipboard::Shortcut::Copy
-        | clipboard::Shortcut::Cut
-        | clipboard::Shortcut::Paste
-        | clipboard::Shortcut::Repeat,
-      ) => {
-        let Ok(_dirty) = self.state.editor(|focused, clipboard| {
-          let Ok(()) = focused.clipboard(shortcut, clipboard);
-          Ok(Typed::None)
-        });
-        return Ok(ActionOutcome::Stay);
-      }
+      (Driving::Search | Driving::Question, Some(effect)) => return self.edit(effect),
       _ => {
         let Ok(()) = self.state.clipboard.cancel();
       }
@@ -435,10 +448,13 @@ impl PanelInput<'_> {
     let Ok(()) = step_sound(landed);
 
     match meaning {
-      Meaning::Step(_) | Meaning::Tab(_) | Meaning::Abandon => {}
-      Meaning::None | Meaning::Choose | Meaning::Close | Meaning::More | Meaning::Nudge(_) => {
-        *self.stale = Stale::Yes
-      }
+      Meaning::Step(_) | Meaning::Tab(_) => {}
+      Meaning::None
+      | Meaning::Choose
+      | Meaning::Close
+      | Meaning::Abandon
+      | Meaning::More
+      | Meaning::Nudge(_) => *self.stale = Stale::Yes,
     }
 
     Ok(ActionOutcome::Stay)
@@ -471,17 +487,7 @@ impl PanelInput<'_> {
         let Ok(menu) = self.state.edit_menu.click(point);
 
         match menu {
-          Some(menu::Input::Action(translated)) => {
-            return self.key(PhysicalKeyPress {
-              code: 0,
-              depressed_modifiers: 0,
-              translated,
-            });
-          }
-          Some(menu::Input::Continue(_) | menu::Input::Consumed) => {
-            *self.dirty = Dirty::Yes;
-            return Ok(ActionOutcome::Stay);
-          }
+          Some(effect) => return self.edit(effect),
           None => {}
         }
 
@@ -793,7 +799,7 @@ impl PanelInput<'_> {
           crate::frame::Feedback::Activated => {}
           crate::frame::Feedback::Idle
           | crate::frame::Feedback::Hovered
-          | crate::frame::Feedback::Held => return Ok(ActionOutcome::Stay),
+          | crate::frame::Feedback::Pressed => return Ok(ActionOutcome::Stay),
         }
       }
       Some(_) | None => {}

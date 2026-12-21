@@ -23,13 +23,12 @@ fn middle_rail(points: &[LayoutPoint]) -> Option<OrthogonalSegment> {
     Some(middle.clone())
 }
 
-#[must_use]
 fn blocking_rects<'a>(
     edge: &WorkingEdge,
     rail: &OrthogonalSegment,
     real_node_rects: &'a [RectEntry],
-) -> Vec<&'a RectEntry> {
-    real_node_rects
+) -> ::core::result::Result<Vec<&'a RectEntry>, ::core::convert::Infallible> {
+    ::core::result::Result::Ok(real_node_rects
         .iter()
         .filter(|entry| entry.id != edge.from && entry.id != edge.to)
         .filter(|entry| {
@@ -45,7 +44,7 @@ fn blocking_rects<'a>(
                     && rail.a.x <= rect.right + BUFFER
             }
         })
-        .collect()
+        .collect())
 }
 
 #[must_use]
@@ -58,10 +57,10 @@ fn candidate_by_moving_rail(
 
     if rail.horizontal {
         candidate[rail.index].y = coordinate;
-        candidate[rail.index + 1].y = coordinate;
+        candidate[rail.index.wrapping_add(1)].y = coordinate;
     } else if rail.vertical {
         candidate[rail.index].x = coordinate;
-        candidate[rail.index + 1].x = coordinate;
+        candidate[rail.index.wrapping_add(1)].x = coordinate;
     } else {
         return None;
     }
@@ -148,7 +147,7 @@ pub(in crate::swimlane::direction) fn lift_obstacle_hugging_same_side_rails(
             };
 
             work_budget.charge(real_node_rects.len())?;
-            let blockers = blocking_rects(edge, &rail, &real_node_rects);
+            let ::core::result::Result::Ok(blockers) = blocking_rects(edge, &rail, &real_node_rects);
 
             if blockers.is_empty() {
                 continue 'inner_for_2;

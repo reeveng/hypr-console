@@ -167,7 +167,6 @@ fn exported_cyberpunk_corners_change_rectangle_pixels_and_preserve_diamonds() {
         ("flowchart LR\nA{Decision}", false),
     ] {
         let render = |theme| {
-            // The complete recipe includes effects whose native support is classic-only.
             let renderer = Renderer::new().with_presentation_engine(
                 merman::MermaidEngine::new().with_site_config(
                     merman::SourcePresentationConfig::from_value(

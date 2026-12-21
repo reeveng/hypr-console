@@ -296,7 +296,7 @@ pub fn current_binds() -> Result<Holding, Never> {
   console_compositor::LocalCompositor::run(current_binds_with())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn current_binds_with<Dependency: Connection>() -> impl Effect<Holding, Never, Dependency> {
   |compositor: &mut Dependency| {
     Ok(
@@ -495,7 +495,7 @@ fn dropped(wanted: &[KeyBinding], handed: &[KeyBinding]) -> Result<Vec<BindComma
   )
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn send<Dependency: Connection>(
   sent: &[BindCommand],
 ) -> impl Effect<Went, Never, Dependency> {
@@ -639,6 +639,24 @@ mod tests {
     );
     assert_eq!(settings.about, "settings on SUPER+code:31");
 
+    Ok(())
+  }
+
+  #[test]
+  fn super_w_dispatches_one_window_close_directly_to_the_compositor() -> Result<(), Failure> {
+    let Ok(every) = defaults();
+    let keys = keys_of(("super", "w"))?;
+    let close = one(&every, &keys)?;
+
+    assert_eq!(
+      close.action,
+      BindingAction::Dispatch(CompositorAction::CloseWindow)
+    );
+    assert_eq!(
+      close.pressed,
+      effect::Effect::Dispatch(CompositorAction::CloseWindow)
+    );
+    assert_eq!(close.repeats, RepeatMode::Once);
     Ok(())
   }
 

@@ -10,8 +10,7 @@ const HAND_DRAWN_ROUGHNESS: f32 = 0.7;
 const HAND_DRAWN_FILL_WEIGHT: f32 = 1.5;
 const HAND_DRAWN_HACHURE_GAP: f32 = 1.5;
 
-#[must_use]
-fn path_data(arcs: &[RelativeArc]) -> String {
+fn path_data(arcs: &[RelativeArc]) -> ::core::result::Result<String, ::core::convert::Infallible> {
     let mut path = String::from("M0 0\n");
 
     for arc in arcs {
@@ -29,7 +28,7 @@ fn path_data(arcs: &[RelativeArc]) -> String {
     }
 
     path.push_str("H0 V0 Z");
-    path
+    ::core::result::Result::Ok(path)
 }
 
 fn render_organic_shape(
@@ -38,7 +37,7 @@ fn render_organic_shape(
     geometry: &OrganicShapeGeometry,
     details: &mut crate::svg::parity::flowchart::types::FlowchartRenderDetails,
 ) {
-    let path = path_data(&geometry.arcs);
+    let ::core::result::Result::Ok(path) = path_data(&geometry.arcs);
 
     if common.look_is_hand_drawn()
         && let Some((fill_d, stroke_d)) =
@@ -152,7 +151,7 @@ pub(super) fn advance_rough_geometry(
     } else {
         crate::flowchart::bang_geometry(w, h, ctx.node_padding)
     };
-    let path = path_data(&geometry.arcs);
+    let ::core::result::Result::Ok(path) = path_data(&geometry.arcs);
     let _ = super::super::roughjs::roughjs_prepare_hachure_paths_for_svg_path(
         super::super::roughjs::RoughGeometryTarget::Query,
         &path,

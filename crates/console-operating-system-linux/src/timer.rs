@@ -72,12 +72,12 @@ pub trait Timers {
   fn read(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<Readiness>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn open<Dependency: Timers>(clock: Clock) -> impl Effect<OwnedFd, io::Error, Dependency> {
   move |timers: &mut Dependency| timers.open(clock)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn arm<Dependency: Timers>(
   descriptor: BorrowedFd<'_>,
   deadline: Deadline,
@@ -85,7 +85,7 @@ pub fn arm<Dependency: Timers>(
   move |timers: &mut Dependency| timers.arm(descriptor, deadline)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: Timers>(
   descriptor: BorrowedFd<'_>,
 ) -> impl Effect<Readiness, io::Error, Dependency> {

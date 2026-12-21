@@ -10,7 +10,6 @@ use crate::resources::{OperationWorkError, OperationWorkMeter};
 
 use super::{DirectStaticPaint, FamilyThemeOutcomes, FamilyThemeResidualReason};
 
-/// One direct paint value that a family writer must emit at a real terminal surface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirectPaintExpectation {
     rule_index: usize,
@@ -54,10 +53,6 @@ impl DirectPaintExpectation {
     }
 }
 
-/// Exact per-property accounting shared by family-owned direct paint receipts.
-///
-/// Families retain ownership of terminal identity and geometry. This ledger only proves that
-/// every effective typed paint checkpoint emitted the same rule and value exactly once.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DirectPaintTerminalLedger {
     effective_by_property: BTreeMap<(usize, ResolvedStyleProperty), usize>,
@@ -80,23 +75,26 @@ impl DirectPaintTerminalLedger {
             (None, None) => true,
             (Some(expected_2), Some((rule_index, css))) => {
                 let expected_key = (expected_2.rule_index(), property);
-                *self.effective_by_property.entry(expected_key).or_default() += 1;
+
+                match (1, &mut *self.effective_by_property.entry(expected_key).or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 let matches = expected_2.rule_index() == rule_index && expected_2.css() == css;
 
                 if matches {
-                    *self
+                    match (1, &mut *self
                         .emitted_by_property
                         .entry((rule_index, property))
-                        .or_default() += 1;
+                        .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
                 }
 
                 matches
             }
             (Some(expected_3), None) => {
-                *self
+                match (1, &mut *self
                     .effective_by_property
                     .entry((expected_3.rule_index(), property))
-                    .or_default() += 1;
+                    .or_default()) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
                 false
             }
             (None, Some(_)) => false,
@@ -131,7 +129,6 @@ impl DirectPaintTerminalLedger {
     }
 }
 
-/// Family-owned variants for the real terminal occurrences of one semantic surface.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum TerminalVariantDomain<'a> {
     Uniform {
@@ -157,7 +154,6 @@ impl<'a> TerminalVariantDomain<'a> {
         Self::Uniform { count, variant }
     }
 
-    /// Actual terminal ordinals when semantic source occurrences can be hidden by layout.
     #[must_use]
     pub(crate) const fn indexed(occurrences: &'a [(usize, ThemeVariant)]) -> Self {
         Self::Indexed { occurrences }
@@ -252,7 +248,6 @@ impl TerminalStyleResolution<'_> {
     }
 }
 
-/// One family-owned terminal domain reconciled only for mechanisms classified Unsupported.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct UnsupportedTerminalDomain<'a> {
     resolution: TerminalStyleResolution<'a>,
@@ -278,8 +273,6 @@ impl<'a> UnsupportedTerminalDomain<'a> {
         }
     }
 
-    /// Reconciles only ordinal-palette and effect-binding fallbacks for a surface whose rule
-    /// facets remain owned by a family-local plan.
     #[must_use]
     pub(crate) const fn fallbacks_only(
         target: ThemeTarget,
@@ -296,8 +289,6 @@ impl<'a> UnsupportedTerminalDomain<'a> {
         }
     }
 
-    /// Resolves whole-surface fallback winners without inventing an ordinal identity.
-    /// The family still owns ordinal-rule accounting and the final visible applicability check.
     #[must_use]
     pub(crate) const fn static_fallbacks_only(target: ThemeTarget, variant: ThemeVariant) -> Self {
         Self {
@@ -311,26 +302,18 @@ impl<'a> UnsupportedTerminalDomain<'a> {
         }
     }
 
-    /// Marks per-occurrence fill terminals that are owned by Mermaid source/config output.
-    ///
-    /// Source/config fill overrides suppress unsupported fill-rule winners and ordinal-palette
-    /// fallback for that occurrence. Other winning properties and effect bindings remain active.
     #[must_use]
     pub(crate) const fn with_source_owned_fill(mut self, owned: &'a [bool]) -> Self {
         self.source_owned_fill = Some(owned);
         self
     }
 
-    /// Suppresses only stroke paint winners owned by source/config at the actual occurrence.
-    /// Fill, stroke geometry, and effect requests keep their independent ownership.
     #[must_use]
     pub(crate) const fn with_source_owned_stroke(mut self, owned: &'a [bool]) -> Self {
         self.source_owned_stroke = Some(owned);
         self
     }
 
-    /// Suppresses only fill requests when the family has proved that higher-priority terminal
-    /// owners cover every occurrence. This requires completed writer evidence, not just rules.
     #[must_use]
     pub(crate) const fn with_fill_fully_overridden(mut self, overridden: bool) -> Self {
         self.fill_fully_overridden = overridden;
@@ -409,10 +392,6 @@ impl UnsupportedMechanismObservation {
     }
 }
 
-/// Reconciles terminal-less or unsupported family surfaces from real family occurrence facts.
-///
-/// The family owns occurrence identity. This shared algorithm owns selector matching, source-order
-/// winners, palette fallback, effect-binding selection, and final evidence accounting.
 pub(crate) fn reconcile_unsupported_terminal_domains(
     theme: &ResolvedDiagramTheme,
     evidence: &mut FamilyThemeOutcomes,

@@ -3,10 +3,6 @@ use crate::DiagramFamilyId;
 use crate::{Error, Result};
 use std::borrow::Cow;
 
-/// Removes the redundant background ID emitted by Mermaid's default Mindmap node shape.
-///
-/// Raw parity retains the upstream duplicate. Only renderer-certified Mindmap output receives
-/// this narrowly shaped repair before embedding admission; arbitrary duplicate IDs still fail.
 pub(super) fn normalize_renderer_ids<'a>(
     svg: Cow<'a, str>,
     metadata: &SvgPostprocessMetadata,

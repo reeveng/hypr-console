@@ -138,7 +138,7 @@ fn main() -> std::process::ExitCode {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn serve<Dependency: Host>() -> impl Effect<std::process::ExitCode, Unscrolled, Dependency> {
   serve_with
 }
@@ -315,7 +315,10 @@ fn turned(
   }
 
   match &desktop.bound.shortcuts {
-    Some(feed) => match feed.pressed() {
+    Some(feed) => match console_compositor::native::run_shared(
+      console_compositor::native::ShortcutFeed::pressed(),
+      feed,
+    ) {
       Ok(Some(number)) => {
         let Ok(index) = console_core_number_conversion::index(u64::from(number));
 
@@ -375,7 +378,7 @@ fn turned(
 
         Step::Again(desktop)
       }
-      Ok(Activity::Quiet) => Step::Again(desktop),
+      Ok(Activity::Idle) => Step::Again(desktop),
       Err(fault) => {
         eprintln!("controller-desktop: {fault}");
 
@@ -390,7 +393,7 @@ struct Subscription {
   plugging: Option<OwnedFd>,
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 fn wait<'turn, Dependency: Notifications>(
   wake: Wake,
   devices: &'turn BTreeMap<String, Device>,
@@ -440,7 +443,7 @@ fn wait_with(
 
   match descriptor_wait::wait(&mut watch, patience).run(host) {
     Ok(descriptor_wait::Wake::Ready | descriptor_wait::Wake::TimedOut) => {}
-    Ok(descriptor_wait::Wake::Interrupted) => return Ok(Activity::Quiet),
+    Ok(descriptor_wait::Wake::Interrupted) => return Ok(Activity::Idle),
     Err(fault) => return Err(Unscrolled::Unwaited(fault)),
   }
 
@@ -452,7 +455,7 @@ fn wait_with(
 
       activity
     }
-    None => Activity::Quiet,
+    None => Activity::Idle,
   })
 }
 
@@ -526,7 +529,7 @@ mod wait_tests {
     };
 
     let interrupted = wait(Wake::OnInput, &devices, &listening, None).run(&mut poll)?;
-    assert_eq!(interrupted, Activity::Quiet);
+    assert_eq!(interrupted, Activity::Idle);
     assert_eq!(poll.timeout, None);
     assert!(poll.drained.is_empty());
 
@@ -662,7 +665,7 @@ enum BindingWatch {
 #[derive(PartialEq, Eq)]
 enum BindingVersion {
   Unseen,
-  Missing,
+  Absent,
   Modified(std::time::SystemTime),
 }
 
@@ -680,9 +683,9 @@ impl BindingVersion {
     let version = match metadata {
       Ok(when) => Self::Modified(when),
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
-        ::core::cmp::Ordering::Equal => Self::Missing,
+        ::core::cmp::Ordering::Equal => Self::Absent,
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          *self = Self::Missing;
+          *self = Self::Absent;
           return Ok(BindingRefresh::Failed(fault));
         }
       },
@@ -791,7 +794,9 @@ impl Bound {
       Some(at) => {
         let shortcuts = wanted.iter().map(|one| one.shortcut.clone()).collect();
 
-        match console_compositor::native::ShortcutFeed::register(&at, shortcuts) {
+        match console_compositor::native::LocalDatagrams::run(
+          console_compositor::native::ShortcutFeed::register(&at, shortcuts),
+        ) {
           Ok(feed) => {
             self.shortcuts = Some(feed);
             self.handed = wanted;
@@ -906,18 +911,18 @@ impl Bound {
 
 fn subscribe(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
-  let Ok(subscription) = again::layers_with(move || {
+  let Ok(subscription) = subscription::LocalSubscriptions::run(again::layers_with(move || {
     let Ok(delivery) = ring(&say, &ringing);
 
     delivery
-  });
+  }));
 
   Ok((subscription, heard))
 }
 
 fn reloading(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
   let (say, heard) = sync_channel(1);
-  let Ok(subscription) = again::about_with(
+  let Ok(subscription) = subscription::LocalSubscriptions::run(again::about_with(
     &EventGroup::Compositor,
     |line| {
       let Ok(worth) = binds::worth_asking_after(line);
@@ -931,7 +936,7 @@ fn reloading(ringing: File) -> Result<(Subscriptions, Receiver<()>), Never> {
 
       delivery
     },
-  );
+  ));
 
   Ok((subscription, heard))
 }
@@ -1419,7 +1424,7 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
     (Equality::Equal, [_, ..]) | (Equality::Unequal, _) => {}
   }
 
-  let Ok(panel) = resident_panel(program);
+  let Ok(panel) = console_panel_user_interface::handoff::resident_panel(program, rest);
 
   match panel {
     Some(who) => match console_panel_user_interface::handoff::LocalHandoff::run(
@@ -1431,6 +1436,13 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
       }
     },
     None => {}
+  }
+
+  let Ok(focused) = console_panel_user_interface::running::focus_open_application(program, rest);
+
+  match focused {
+    console_panel_user_interface::running::ApplicationFocus::Focused => return Ok(None),
+    console_panel_user_interface::running::ApplicationFocus::LaunchNeeded => {}
   }
 
   eprintln!("controller-desktop: {}", arguments.join(" "));
@@ -1450,24 +1462,6 @@ fn run(arguments: &[String]) -> Result<Option<Detached>, Never> {
       }
     },
   )
-}
-
-fn resident_panel(program: &str) -> Result<Option<&'static str>, Never> {
-  let routes = [
-    (InternalProgram::Launcher, "launcher"),
-    (InternalProgram::SettingsPanel, "settings-panel"),
-    (InternalProgram::MappingPanel, "mapping-panel"),
-    (InternalProgram::NotificationsPanel, "notifications-panel"),
-    (InternalProgram::Clipboard, "console-clipboard"),
-    (InternalProgram::TaskManager, "console-task-manager"),
-  ];
-
-  Ok(routes.into_iter().find_map(|(internal, panel)| {
-    let Ok(name) = internal.name();
-    let Ok(path) = internal.path();
-
-    (program == name || program == path).then_some(panel)
-  }))
 }
 
 enum Membership {

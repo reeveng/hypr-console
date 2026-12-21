@@ -205,7 +205,7 @@ impl<'a> MemoryMap<'a> {
 
         (!(region.start < checked_value && later.start < end))
           .then_some(())
-          .ok_or_else(|| MemoryError::OverlappingRegions)?;
+          .ok_or(MemoryError::OverlappingRegions)?;
       }
     }
 

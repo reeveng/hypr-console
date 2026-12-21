@@ -98,7 +98,7 @@ fn a_door_that_cannot_open_is_not_asked_again_as_fast_as_the_machine_turns() -> 
   drop(spent.pop());
 
   let queued = console_operating_system_linux::unix_stream::LocalSocket::run(
-    console_operating_system_linux::unix_stream::connect((&at).as_ref()),
+    console_operating_system_linux::unix_stream::connect(at.as_ref()),
   )?;
   let before = on_the_processor(&mut stat)?;
   let Ok(patience) = Schedule::of(REFUSING);

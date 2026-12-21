@@ -827,31 +827,31 @@ pub(crate) fn fix_mv_precision(
   mv: &mut Mv,
 ) -> core::result::Result<(), console_core_never::Never> {
   match MotionVectorPrecision::from(hdr) {
-    MotionVectorPrecision::FullPel => {
+    MotionVectorPrecision::Full => {
       let Ok(()) = fix_int_mv_precision(mv);
     }
-    MotionVectorPrecision::QuarterPel => {
+    MotionVectorPrecision::Quarter => {
       mv.x = i16::wrapping_sub(mv.x, i16::wrapping_shr(mv.x, 15_u32)) & !1;
       mv.y = i16::wrapping_sub(mv.y, i16::wrapping_shr(mv.y, 15_u32)) & !1;
     }
-    MotionVectorPrecision::EighthPel => {}
+    MotionVectorPrecision::Eighth => {}
   }
 
   Ok(())
 }
 
 enum MotionVectorPrecision {
-  FullPel,
-  QuarterPel,
-  EighthPel,
+  Full,
+  Quarter,
+  Eighth,
 }
 
 impl From<&Rav1dFrameHeader> for MotionVectorPrecision {
   fn from(header: &Rav1dFrameHeader) -> Self {
     match (header.force_integer_mv, header.hp) {
-      (true, _) => Self::FullPel,
-      (false, false) => Self::QuarterPel,
-      (false, true) => Self::EighthPel,
+      (true, _) => Self::Full,
+      (false, false) => Self::Quarter,
+      (false, true) => Self::Eighth,
     }
   }
 }
@@ -915,10 +915,10 @@ pub(crate) fn get_gmv_2d(
   };
 
   match MotionVectorPrecision::from(header) {
-    MotionVectorPrecision::FullPel => {
+    MotionVectorPrecision::Full => {
       let Ok(()) = fix_int_mv_precision(&mut vector);
     }
-    MotionVectorPrecision::QuarterPel | MotionVectorPrecision::EighthPel => {}
+    MotionVectorPrecision::Quarter | MotionVectorPrecision::Eighth => {}
   }
 
   Ok(vector)

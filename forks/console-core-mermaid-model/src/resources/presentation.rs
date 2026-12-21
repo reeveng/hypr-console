@@ -3,8 +3,6 @@
 use super::*;
 use crate::presentation::{PresentationContext, PresentationDiagram, RenderSemanticModel};
 
-/// Applies absolute construction limits before family depth accounting builds graph indexes.
-/// The preliminary check uses the same item/text totals; it does not charge an operation ledger.
 #[allow(
     unused_variables,
     reason = "Construction checkpoints inside depth indexes depend on the selected families."
@@ -170,7 +168,6 @@ pub fn model_complexity_from_render_model(model: &RenderSemanticModel) -> ModelC
     }
 }
 
-/// Counts full model data and its retained family context, without changing metadata accounting.
 #[must_use]
 pub fn model_complexity_from_presentation(diagram: &PresentationDiagram) -> ModelComplexity {
     let mut complexity = model_complexity_from_render_model(diagram.model());
@@ -258,7 +255,7 @@ mod construction_tests {
                 let policy = exact.with_limit(id, actual - 1).unwrap();
                 let control = OperationControl::new();
                 if id != InputResourceLimitId::MaxModelNestingDepth {
-                    // The next depth-index checkpoint must remain unreached on cheap rejection.
+
                     control.cancel_after_checkpoints(0);
                 }
                 let rejected = check_presentation_construction(

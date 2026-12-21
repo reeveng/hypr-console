@@ -5,7 +5,6 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Source-authored style, interaction, and label facts, excluded from Mermaid compatibility JSON.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentflowAuthoredStyles {
     #[serde(default)]
@@ -24,7 +23,6 @@ pub struct AgentflowAuthoredStyles {
     pub tooltips: HashMap<String, String>,
 }
 
-/// Authored label kind, classes, CSS, and admitted interaction for a node.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentflowNodeAttributes {
     #[serde(default)]
@@ -36,7 +34,6 @@ pub struct AgentflowNodeAttributes {
     pub have_callback: bool,
 }
 
-/// Authored label kind, classes, CSS, curve, and animation for an edge.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentflowEdgeAttributes {
     #[serde(default)]
@@ -49,7 +46,6 @@ pub struct AgentflowEdgeAttributes {
 }
 
 impl AgentflowAuthoredStyles {
-    /// Borrows the canonical CSS declaration lists without building a Flowchart model.
     #[doc(hidden)]
     #[must_use]
     pub fn declaration_styles(&self) -> impl Iterator<Item = &[String]> {
@@ -120,7 +116,7 @@ impl AgentflowAuthoredStyles {
         for graph in &mut model.subgraphs {
             graph.label_type = self.subgraph_label_types.get(&graph.id).cloned();
 
-            // addNodeFromVertex overrides container CSS when the id also has a vertex record.
+
             if let Some(vertex) = self.nodes.get(&graph.id) {
                 graph.classes = vertex.classes.clone();
                 graph.styles = vertex.styles.clone();

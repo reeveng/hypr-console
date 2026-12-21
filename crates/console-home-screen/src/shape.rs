@@ -69,11 +69,7 @@ impl Shape {
     let Ok(columns) = clamped(self.columns, across);
     let Ok(rows) = clamped(self.rows, down);
 
-    Ok(Shape {
-      columns,
-      rows,
-      ..self
-    })
+    Ok(Shape { columns, rows })
   }
 
   pub fn with_columns(self, columns: u32) -> Result<Shape, Never> {

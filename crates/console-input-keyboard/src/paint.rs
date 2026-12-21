@@ -50,7 +50,7 @@ fn configured_font(description: &str) -> Result<FontDescription, Never> {
           size = parsed;
           factor = match SuffixMatch::from(last.ends_with("px")) {
             SuffixMatch::Found => 1.0,
-            SuffixMatch::Missing => factor,
+            SuffixMatch::NotFound => factor,
           };
         }
         Err(fault) => {
@@ -236,6 +236,20 @@ fn one(
   Ok(())
 }
 
+enum SuffixMatch {
+  Found,
+  NotFound,
+}
+
+impl ::core::convert::From<bool> for SuffixMatch {
+  fn from(suffix_matches: bool) -> Self {
+    match suffix_matches {
+      true => Self::Found,
+      false => Self::NotFound,
+    }
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -311,19 +325,5 @@ mod tests {
     );
     let gap = right.origin.x - (left.origin.x + left.size.width);
     assert!((gap - EDGE.0 * 2.0).abs() < 0.001, "the gap is {gap}");
-  }
-}
-
-enum SuffixMatch {
-  Found,
-  Missing,
-}
-
-impl ::core::convert::From<bool> for SuffixMatch {
-  fn from(suffix_matches: bool) -> Self {
-    match suffix_matches {
-      true => Self::Found,
-      false => Self::Missing,
-    }
   }
 }

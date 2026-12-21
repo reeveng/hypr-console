@@ -72,7 +72,7 @@ impl MappingServices for LocalMappings {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn at<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
     let Ok(home) = console_core_places::home().run(places);
@@ -86,7 +86,7 @@ pub fn at<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Depend
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn read<Dependency: MappingServices>() -> impl Effect<Tasks, Never, Dependency> {
   |services: &mut Dependency| read_with(services)
 }
@@ -108,7 +108,7 @@ fn read_with(services: &mut impl MappingServices) -> Result<Tasks, Never> {
   })
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn special_workspaces<Dependency: MappingServices>()
 -> impl Effect<Vec<String>, Never, Dependency> {
   |services: &mut Dependency| {
@@ -140,10 +140,10 @@ fn read_at(path: &Path, files: &mut impl Reader) -> Result<Tasks, Unmapped> {
 
 pub enum Change<T> {
   Save(T),
-  Keep(T),
+  Retain(T),
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn register_special_workspace<Dependency: MappingServices>(
   name: &str,
 ) -> impl Effect<(), Unmapped, Dependency> {
@@ -153,7 +153,7 @@ pub fn register_special_workspace<Dependency: MappingServices>(
 
     change(move |jobs| {
       Ok(match jobs.moved.entry(slug) {
-        Entry::Occupied(_) => Change::Keep(()),
+        Entry::Occupied(_) => Change::Retain(()),
         Entry::Vacant(entry) => {
           let _bindings = entry.insert(Vec::new());
           Change::Save(())
@@ -164,7 +164,7 @@ pub fn register_special_workspace<Dependency: MappingServices>(
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn change<Value, Dependency: MappingServices>(
   apply: impl FnOnce(&mut Tasks) -> Result<Change<Value>, Never>,
 ) -> impl Effect<Value, Unmapped, Dependency> {
@@ -197,11 +197,11 @@ fn change_at<Value>(
       saved?;
       Ok(value)
     }
-    Change::Keep(value) => Ok(value),
+    Change::Retain(value) => Ok(value),
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(crate) fn write_contents<Dependency: Writer + filesystem::FileSystem>(
   path: &Path,
   contents: &[u8],
@@ -241,6 +241,81 @@ fn store(at: &Path, contents: &[u8], files: &mut impl Writer) -> Result<(), Unma
   console_core_atomic_writes::whole(at, contents)
     .run(files)
     .map_err(Unmapped::Writing)
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn table<Dependency: MappingServices>() -> impl Effect<Table, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(jobs) = read().run(services);
+
+    Table::of(&jobs)
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn front<Dependency: MappingServices>() -> impl Effect<Front, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(asking) = capabilities_command();
+    let Ok(asked) = run_output(&asking).run(services.commands());
+    let Ok(devices) = devices(services.files());
+
+    Front::of(Read {
+      said: &asked,
+      devices: &devices,
+    })
+  }
+}
+
+fn devices(files: &mut impl filesystem::FileSystem) -> Result<String, Never> {
+  Ok(match filesystem::read_text(DEVICES).run(files) {
+    Ok(said) => said,
+
+    Err(fault) => {
+      console_core_logging::warn!("{DEVICES}: reading what this machine's inputs are: {fault}");
+      String::new()
+    }
+  })
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn run_output<Dependency: Programs>(
+  arguments: &[&str],
+) -> impl Effect<String, Never, Dependency> {
+  move |programs: &mut Dependency| output_with(arguments, programs)
+}
+
+fn output_with(arguments: &[&str], programs: &mut impl Programs) -> Result<String, Never> {
+  let (program, rest) = match arguments.split_first() {
+    Some((program, rest)) => (program, rest),
+    None => return Ok(String::new()),
+  };
+
+  Ok(
+    match programs.capture(
+      {
+        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        prepared_command
+      }
+      .args(rest),
+    ) {
+      Ok(done) => match std::str::from_utf8(&done.stdout) {
+        Ok(text) => text.trim().to_string(),
+        Err(fault) => {
+          console_core_logging::warn!(
+            "{}: command output is not UTF-8: {fault}",
+            arguments.join(" ")
+          );
+
+          String::new()
+        }
+      },
+
+      Err(fault) => {
+        console_core_logging::warn!("{}: {fault}", arguments.join(" "));
+        String::new()
+      }
+    },
+  )
 }
 
 #[cfg(test)]
@@ -285,79 +360,4 @@ mod tests {
     removed?;
     Ok(())
   }
-}
-
-#[must_use]
-pub fn table<Dependency: MappingServices>() -> impl Effect<Table, Never, Dependency> {
-  |services: &mut Dependency| {
-    let Ok(jobs) = read().run(services);
-
-    Table::of(&jobs)
-  }
-}
-
-#[must_use]
-pub fn front<Dependency: MappingServices>() -> impl Effect<Front, Never, Dependency> {
-  |services: &mut Dependency| {
-    let Ok(asking) = capabilities_command();
-    let Ok(asked) = run_output(&asking).run(services.commands());
-    let Ok(devices) = devices(services.files());
-
-    Front::of(Read {
-      said: &asked,
-      devices: &devices,
-    })
-  }
-}
-
-fn devices(files: &mut impl filesystem::FileSystem) -> Result<String, Never> {
-  Ok(match filesystem::read_text(DEVICES).run(files) {
-    Ok(said) => said,
-
-    Err(fault) => {
-      console_core_logging::warn!("{DEVICES}: reading what this machine's inputs are: {fault}");
-      String::new()
-    }
-  })
-}
-
-#[must_use]
-pub fn run_output<Dependency: Programs>(
-  arguments: &[&str],
-) -> impl Effect<String, Never, Dependency> {
-  move |programs: &mut Dependency| output_with(arguments, programs)
-}
-
-fn output_with(arguments: &[&str], programs: &mut impl Programs) -> Result<String, Never> {
-  let (program, rest) = match arguments.split_first() {
-    Some((program, rest)) => (program, rest),
-    None => return Ok(String::new()),
-  };
-
-  Ok(
-    match programs.capture(
-      {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
-        prepared_command
-      }
-      .args(rest),
-    ) {
-      Ok(done) => match std::str::from_utf8(&done.stdout) {
-        Ok(text) => text.trim().to_string(),
-        Err(fault) => {
-          console_core_logging::warn!(
-            "{}: command output is not UTF-8: {fault}",
-            arguments.join(" ")
-          );
-
-          String::new()
-        }
-      },
-
-      Err(fault) => {
-        console_core_logging::warn!("{}: {fault}", arguments.join(" "));
-        String::new()
-      }
-    },
-  )
 }

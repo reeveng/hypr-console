@@ -1,9 +1,5 @@
 //! Family-specific output declarations paired with a full model.
 
-/// Declared output facts for one family, without parser construction state.
-///
-/// The default uses the model's ordinary output shape. A checked presentation diagram validates
-/// the explicit variant against its model. These declarations do not certify source history.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub enum PresentationContext {
@@ -32,7 +28,6 @@ pub enum PresentationContext {
 }
 
 impl PresentationContext {
-    /// Returns the model kind required by explicit family facts.
     #[must_use]
     pub fn model_kind(&self) -> Option<&'static str> {
         match self {
@@ -86,7 +81,6 @@ impl PresentationContext {
         }
     }
 
-    /// Counts the same retained authored family text as the source producer's former context.
     #[must_use]
     pub fn retained_text_bytes(&self) -> usize {
         match self {

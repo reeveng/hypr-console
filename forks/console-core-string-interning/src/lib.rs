@@ -1,12 +1,3 @@
-// Copyright 2014 The Servo Project Developers. See the COPYRIGHT
-// file at the top-level directory of this distribution.
-//
-// Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
-// http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-// <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
-// option. This file may not be copied, modified, or distributed
-// except according to those terms.
-
 //!
 //! A library for interning things that are `AsRef<str>`.
 //!
@@ -95,6 +86,14 @@
 //! # }
 //! ```
 //!
+//!
+//! Copyright 2014 The Servo Project Developers. See the COPYRIGHT
+//! file at the top-level directory of this distribution.
+//! Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
+//! http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
+//! <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
+//! option. This file may not be copied, modified, or distributed
+//! except according to those terms.
 
 #![cfg_attr(test, deny(warnings))]
 
@@ -108,7 +107,6 @@ pub use atom::Atom;
 pub use dynamic_set::malloc_size_of_dynamic_set;
 pub use static_sets::{EmptyStaticAtomSet, PhfStrSet, StaticAtomSet};
 
-/// Use this if you don’t care about static atoms.
 pub type DefaultAtom = Atom<EmptyStaticAtomSet>;
 
 const _: () = assert!(std::mem::size_of::<DefaultAtom>() == 8);

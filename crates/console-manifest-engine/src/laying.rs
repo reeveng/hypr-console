@@ -343,14 +343,14 @@ mod tests {
   }
 
   enum PaperOperation {
-    Refused,
+    Denied,
     Allowed,
   }
 
   impl From<bool> for PaperOperation {
     fn from(refused: bool) -> Self {
       match refused {
-        true => Self::Refused,
+        true => Self::Denied,
         false => Self::Allowed,
       }
     }
@@ -361,7 +361,7 @@ mod tests {
       self.asked.push(format!("stage {live}"));
 
       match PaperOperation::from(self.wont_stage.iter().any(|which| which == live)) {
-        PaperOperation::Refused => {
+        PaperOperation::Denied => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not stage",
@@ -391,7 +391,7 @@ mod tests {
       self.asked.push(format!("swap {live}"));
 
       match PaperOperation::from(self.wont_swap.iter().any(|which| which == live)) {
-        PaperOperation::Refused => {
+        PaperOperation::Denied => {
           return Err(Unapplied::Staging(
             live.to_string(),
             "will not go into place",
@@ -427,7 +427,7 @@ mod tests {
       self.asked.push(format!("put back {}", laid.at));
 
       match PaperOperation::from(self.wont_put_back.iter().any(|which| which == &laid.at)) {
-        PaperOperation::Refused => {
+        PaperOperation::Denied => {
           return Err(Unapplied::NothingKept(laid.at.clone()));
         }
         PaperOperation::Allowed => {}
@@ -468,7 +468,7 @@ mod tests {
       self.asked.push(format!("note {}", laid.len()));
 
       match PaperOperation::from(self.wont_note) {
-        PaperOperation::Refused => {
+        PaperOperation::Denied => {
           return Err(Unapplied::Directory(
             PathBuf::from("the plan"),
             std::io::Error::other("the paper machine"),

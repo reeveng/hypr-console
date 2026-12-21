@@ -236,8 +236,9 @@ impl FlowchartEdgeStylePlan {
             effective_config.config_path_overrides_typed_default("themeVariables.strokeWidth");
 
         if !model.edges.is_empty() {
+            let prepare = FlowchartStructuralEdgePathStyle::prepare(&model.class_defs, work_meter)?;
             plan.structural_path_styles =
-                FlowchartStructuralEdgePathStyle::prepare(&model.class_defs, work_meter)?;
+                prepare;
         }
 
         Ok(plan)
@@ -270,7 +271,7 @@ impl FlowchartEdgeStylePlan {
         > = FixedMap::default();
 
         let empty_class_styles = FlowchartPreparedClassStyles::default();
-        let shared_swimlane_label = swimlane
+        let transpose = swimlane
             .then(|| default_edge_style.first())
             .flatten()
             .map(|style| {
@@ -282,7 +283,8 @@ impl FlowchartEdgeStylePlan {
                     Some(work_meter),
                 )
             })
-            .transpose()?
+            .transpose()?;
+        let shared_swimlane_label = transpose
             .map(FlowchartCompiledStyles::into_swimlane_edge_label_artifact)
             .map(Arc::new);
         let mut shared_swimlane_labels: FixedMap<&str, Arc<FlowchartCompiledStyles>> =
@@ -414,7 +416,9 @@ impl FlowchartEdgeStylePlan {
         &self,
         key: crate::flowchart::FlowchartEdgeKey,
     ) -> crate::Result<&FlowchartCompiledStyles> {
-        Ok(&self.occurrence(key)?.artifact.emission)
+        let occurrence = self.occurrence(key)?;
+
+        Ok(&occurrence.artifact.emission)
     }
 
     pub(in crate::svg::parity::flowchart) fn bind_path_sources_for(
@@ -569,7 +573,8 @@ impl FlowchartEdgeStylePlan {
         mermaid_stroke_width: f32,
         hand_drawn: bool,
     ) -> crate::Result<FlowchartEdgeStrokeWidthResolution> {
-        let artifact = &self.occurrence(key)?.artifact;
+        let occurrence = self.occurrence(key)?;
+        let artifact = &occurrence.artifact;
         let precedence = crate::flowchart::FlowchartFacetPrecedence::new(
             artifact.source_stroke_width_status,
             self.edge_stroke_width_config_override,
@@ -727,7 +732,8 @@ impl FlowchartEdgeStylePlan {
         base: &'a crate::text::TextStyle,
         typography: &crate::flowchart::FlowchartLabelTypography,
     ) -> crate::Result<std::borrow::Cow<'a, crate::text::TextStyle>> {
-        let source = &self.occurrence(key)?.artifact.emission;
+        let occurrence = self.occurrence(key)?;
+        let source = &occurrence.artifact.emission;
         Ok(typography.parent_style_with_source(
             crate::diagram_theme::ThemeTarget::EdgeLabel,
             base,

@@ -1,7 +1,6 @@
 use super::TreemapDiagramModel;
 use crate::resources::{ModelComplexity, json_value_complexity};
 
-/// Computes Treemap model complexity iteratively without serializing a user-controlled node tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TreemapComplexity {
     pub nodes: usize,
@@ -58,10 +57,10 @@ impl TreemapComplexity {
 
             match node.value.as_ref() {
                 Some(value) => {
-                    let value = json_value_complexity(value.as_value(), depth);
-                    label_bytes = label_bytes.saturating_add(value.text_bytes);
-                    nodes = nodes.saturating_add(value.items);
-                    nesting_depth = nesting_depth.max(value.nesting_depth);
+                    let value_2 = json_value_complexity(value.as_value(), depth);
+                    label_bytes = label_bytes.saturating_add(value_2.text_bytes);
+                    nodes = nodes.saturating_add(value_2.items);
+                    nesting_depth = nesting_depth.max(value_2.nesting_depth);
                 },
                 ::core::option::Option::None => {},
             }

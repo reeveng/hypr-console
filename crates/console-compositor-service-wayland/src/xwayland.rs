@@ -3,17 +3,24 @@
 
 mod channel;
 mod manager;
+#[doc = "Uses no services."]
+mod startup;
+use console_core_effect::Clock;
+use console_core_state_machine::SingleEffectMachine;
+use startup::{Request, Startup, State, Work};
 
 use crate::desktop::{
   Desktop,
   xwayland::{self, Close},
 };
 use console_compositor_core::{Activation, WindowMode, WindowState, window::Identity};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_core_atomic_writes::LocalFiles;
+use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use console_core_external_programs::command_for;
 use console_core_geometry::Rectangle;
 use console_core_never::Never;
+use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_time::Duration;
 use console_operating_system_process_supervision_local::{
   BoundToParent, LocalSignals, alongside,
@@ -34,19 +41,23 @@ struct PrivateClient;
 
 impl ClientData for PrivateClient {}
 
-struct Record(PathBuf);
+struct Record(TemporaryPath);
 
 impl Record {
   fn write(path: PathBuf, bytes: &[u8]) -> io::Result<Self> {
     LocalFiles::run(console_core_atomic_writes::create_private(&path, bytes))
       .map_err(io::Error::other)?;
-    Ok(Self(path))
+    let Ok(record) = TemporaryPath::file(path, |_, fault| {
+      console_core_logging::warn!("removing Xwayland session record: {fault}")
+    });
+
+    Ok(Self(record))
   }
 
   #[doc = "FamilyLocal restricts authentication to this host while -displayfd allocates a display."]
   fn authorization(socket: &Path) -> io::Result<Self> {
     let mut cookie = [0; 16];
-    console_operating_system_randomness::fill(&mut cookie)?;
+    SystemRandomness.fill(&mut cookie)?;
     let host = rustix::system::uname();
     let mut record = 256_u16.to_be_bytes().to_vec();
 
@@ -62,15 +73,6 @@ impl Record {
     }
 
     Self::write(socket.with_extension("xauthority"), &record)
-  }
-}
-
-impl Drop for Record {
-  fn drop(&mut self) {
-    match LocalFiles::run(filesystem::remove_file(&self.0)) {
-      Ok(()) => {}
-      Err(fault) => console_core_logging::warn!("removing Xwayland session record: {fault}"),
-    }
   }
 }
 
@@ -138,10 +140,20 @@ pub(crate) struct Server {
 }
 
 impl Server {
-  pub fn start(
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn start<'a, C: Clock>(
+    socket: &'a Path,
+    display: &'a mut Display<Desktop>,
+    desktop: &'a mut Desktop,
+  ) -> impl Effect<Self, io::Error, C> + 'a {
+    move |clock: &mut C| Self::start_with(socket, display, desktop, clock)
+  }
+
+  fn start_with(
     socket: &Path,
     display: &mut Display<Desktop>,
     desktop: &mut Desktop,
+    clock: &impl Clock,
   ) -> io::Result<Self> {
     let auth = Record::authorization(socket)?;
     let (server, peer) = UnixStream::pair()?;
@@ -191,7 +203,7 @@ impl Server {
       }
     }))?;
     let Ok(()) = threads::let_go(thread);
-    let number = initialize(display, desktop, &messages, &mut diagnostics)?;
+    let number = initialize(display, desktop, &messages, &mut diagnostics, clock)?;
     let published = Record::write(
       socket.with_extension("xdisplay"),
       format!(":{number}").as_bytes(),
@@ -363,24 +375,24 @@ fn initialize(
   desktop: &mut Desktop,
   messages: &channel::Channel<Instruction, Observation>,
   log: &mut UnixStream,
+  clock: &impl Clock,
 ) -> io::Result<u16> {
-  use console_operating_system_linux::unix_stream::SystemMonotonicClock;
-  let Ok(start) = SystemMonotonicClock::observe();
-  let mut number = None;
-  let mut ready = Readiness::Starting;
+  let Ok(start) = clock.elapsed();
+  let Ok(initial) = Startup::initialize(&(), None);
+  let mut state = initial.state;
   let mut line = Vec::new();
 
   for _ in 0..1024 {
-    let Ok(elapsed) = SystemMonotonicClock::elapsed_since(start);
-
-    match Equality::from(elapsed >= Duration::from_secs(3)) {
-      Equality::Equal => break,
-      Equality::Unequal => {}
-    }
-
+    let Ok(now) = clock.elapsed();
+    let Ok(turn) = Startup::handle(state, Request::Time(now.saturating_sub(start)));
+    let number_source = match turn.effect {
+      Some(Work::PollBoth) => Some(log.as_fd()),
+      Some(Work::PollManager) => None,
+      None => break,
+    };
     let mut fds: Vec<_> = [display.as_fd(), messages.wake.as_fd()]
       .into_iter()
-      .chain(number.is_none().then_some(log.as_fd()))
+      .chain(number_source)
       .map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN))
       .collect();
     let _events = poll(
@@ -390,42 +402,62 @@ fn initialize(
         tv_nsec: 100_000_000,
       }),
     )?;
+    let Ok(woke) = clock.elapsed();
+    let Ok(polled) = Startup::handle(turn.state, Request::Polled(woke.saturating_sub(start)));
+    state = polled.state;
+
+    match state {
+      State::TimedOut => break,
+      State::Both
+      | State::NeedNumber
+      | State::NeedManager(_)
+      | State::Ready(_)
+      | State::UnexpectedClient => {}
+    }
+
     let _requests = display.dispatch_clients(desktop)?;
     display.flush_clients()?;
 
-    number = match number {
-      Some(id) => Some(id),
-      None => read_display(log, &mut line)?,
+    let number = match turn.effect {
+      Some(Work::PollBoth) => read_display(log, &mut line)?,
+      Some(Work::PollManager) | None => None,
     };
+
+    match number {
+      Some(id) => {
+        let Ok(next) = Startup::handle(state, Request::Number(id));
+        state = next.state;
+      }
+      None => {}
+    }
+
     let pending = messages.drain()?;
 
     for message in pending {
-      match message {
-        Observation::Ready => ready = Readiness::Ready,
+      let reply = match message {
+        Observation::Ready => Request::ManagerReady,
         Observation::Associate { .. }
         | Observation::Identity(..)
         | Observation::Fullscreen(..)
-        | Observation::Unmap(..) => {
-          return Err(io::Error::other(
-            "unexpected X client before session startup",
-          ));
-        }
-      }
+        | Observation::Unmap(..) => Request::Client,
+      };
+      let Ok(next) = Startup::handle(state, reply);
+      state = next.state;
     }
 
-    match (number, ready) {
-      (Some(id), Readiness::Ready) => return Ok(id),
-      (None, _) | (_, Readiness::Starting) => {}
+    match state {
+      State::Ready(number_2) => return Ok(number_2),
+      State::UnexpectedClient => {
+        return Err(io::Error::other(
+          "unexpected X client before session startup",
+        ));
+      }
+      State::Both | State::NeedManager(_) | State::NeedNumber => {}
+      State::TimedOut => break,
     }
   }
 
   Err(io::Error::other("timed out waiting for Xwayland"))
-}
-
-#[derive(Clone, Copy)]
-enum Readiness {
-  Starting,
-  Ready,
 }
 
 fn read_display(log: &UnixStream, line: &mut Vec<u8>) -> io::Result<Option<u16>> {

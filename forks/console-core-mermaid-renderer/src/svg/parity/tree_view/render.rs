@@ -138,7 +138,7 @@ pub(crate) fn render_tree_view_diagram_svg_model(
                 theme,
                 tree_view_receipt.as_mut(),
             )?;
-            next_node += 1;
+            next_node = next_node.wrapping_add(1);
         }
 
         let emitted_stroke_width_token = theme.terminal_stroke_width_token(line.stroke_width);
@@ -203,7 +203,7 @@ fn push_tree_view_node(
     mut tree_view_receipt: Option<&mut TreeViewThemeReceipt>,
 ) -> Result<()> {
     out.push_str("<g>");
-    let label_classes = tree_view_label_classes(node);
+    let ::core::result::Result::Ok(label_classes) = tree_view_label_classes(node);
 
     if is_tree_view_highlight_class(node.css_class.as_deref()) {
         let rect_width =
@@ -315,8 +315,7 @@ fn push_tree_view_css(
     out.checkpoint()
 }
 
-#[must_use]
-fn tree_view_label_classes(node: &TreeViewNodeLayout) -> String {
+fn tree_view_label_classes(node: &TreeViewNodeLayout) -> ::core::result::Result<String, ::core::convert::Infallible> {
     let mut classes = vec!["treeView-node-label".to_string()];
 
     if node.node_type == TREE_VIEW_DIRECTORY_NODE_TYPE {
@@ -332,7 +331,7 @@ fn tree_view_label_classes(node: &TreeViewNodeLayout) -> String {
         );
     }
 
-    classes.join(" ")
+    ::core::result::Result::Ok(classes.join(" "))
 }
 
 struct TreeViewRenderedIcon {

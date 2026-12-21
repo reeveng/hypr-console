@@ -38,7 +38,6 @@ pub(super) struct PreparedNodeSelection {
     pub(super) typed_font_size_selected: bool,
 }
 
-/// Structural selectors can own a native terminal without joining its source transport.
 #[derive(Debug)]
 pub(super) struct FlowchartNodeTerminalSourceOwnership {
     fill: FlowchartSourceFacetStatus,
@@ -79,12 +78,13 @@ impl FlowchartClusterStructuralSources {
         work: &crate::resources::OperationWorkMeter,
     ) -> crate::Result<Self> {
         let mut sources = Self::absent();
-        sources.label_foreground = crate::flowchart::FlowchartStructuralLabelTypography::prepare(
+        let prepare = crate::flowchart::FlowchartStructuralLabelTypography::prepare(
             class_defs,
             html_labels,
             label_dom,
             |units| work.charge(units).map_err(Into::into),
-        )?
+        )?;
+        sources.label_foreground = prepare
         .foreground_status();
 
         for class in ["root", "clusters", "cluster"] {

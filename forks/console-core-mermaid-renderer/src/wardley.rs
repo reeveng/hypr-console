@@ -468,7 +468,7 @@ fn build_stages(
                 (start, end)
             } else {
                 let stage_width = 1.0 / stage_count as f64;
-                (index as f64 * stage_width, (index + 1) as f64 * stage_width)
+                (index as f64 * stage_width, ::core::primitive::usize::wrapping_add(index, 1) as f64 * stage_width)
             };
             let start_x = settings.padding + start * chart_width;
             let end_x = settings.padding + end * chart_width;
@@ -1248,7 +1248,7 @@ fn layout_wardley_diagram_with_font_family(
                     text_layout(
                         text,
                         box_x + padding,
-                        box_y + padding + (index + 1) as f64 * line_height,
+                        box_y + padding + ::core::primitive::usize::wrapping_add(index, 1) as f64 * line_height,
                         font_size,
                         WardleyFontWeight::Normal,
                         WardleyTextAnchor::Start,

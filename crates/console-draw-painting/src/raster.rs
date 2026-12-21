@@ -101,7 +101,8 @@ impl BoundsRelation {
           let Ok(end_x) = inner.right();
           let Ok(end_y) = inner.bottom();
 
-          match Containment::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y) {
+          match Containment::from(near.x >= x && near.y >= y && far.x <= end_x && far.y <= end_y)
+          {
             Containment::Inside => Self::WithinOpaque,
             Containment::Outside => Self::Partial,
           }
@@ -356,7 +357,7 @@ impl<'a> Canvas<'a> {
     }) && transform.sx > 0.0
       && transform.sy > 0.0)
       .then_some(())
-      .ok_or_else(|| Cannot::Transform)?;
+      .ok_or(Cannot::Transform)?;
 
     let Ok(available) = fitted::<_, u64>(bytes.len());
     let required = u64::from(device.width)
@@ -444,10 +445,8 @@ impl<'a> Canvas<'a> {
           ClipReuse::Different => {}
         }
 
-        Some({
-          let checked_value = ClipMask::load(key)?;
-          checked_value
-        })
+        let mask = ClipMask::load(key)?;
+        Some(mask)
       }
     };
     let previous = std::mem::replace(&mut self.clip, next);
@@ -509,14 +508,18 @@ fn clip_regions(
     far.y.fract().to_bits(),
   ) {
     (0, 0, 0, 0) => {
-      let Ok(clamped_left) =
-        console_core_number_conversion::toward_zero_u32(f64::from(near.x).clamp(0.0, f64::from(device.width)));
-      let Ok(clamped_top) =
-        console_core_number_conversion::toward_zero_u32(f64::from(near.y).clamp(0.0, f64::from(device.height)));
-      let Ok(clamped_right) =
-        console_core_number_conversion::toward_zero_u32(f64::from(far.x).clamp(0.0, f64::from(device.width)));
-      let Ok(clamped_bottom) =
-        console_core_number_conversion::toward_zero_u32(f64::from(far.y).clamp(0.0, f64::from(device.height)));
+      let Ok(clamped_left) = console_core_number_conversion::toward_zero_u32(
+        f64::from(near.x).clamp(0.0, f64::from(device.width)),
+      );
+      let Ok(clamped_top) = console_core_number_conversion::toward_zero_u32(
+        f64::from(near.y).clamp(0.0, f64::from(device.height)),
+      );
+      let Ok(clamped_right) = console_core_number_conversion::toward_zero_u32(
+        f64::from(far.x).clamp(0.0, f64::from(device.width)),
+      );
+      let Ok(clamped_bottom) = console_core_number_conversion::toward_zero_u32(
+        f64::from(far.y).clamp(0.0, f64::from(device.height)),
+      );
 
       Some(ClipBounds {
         left: clamped_left.min(device.width),
@@ -742,11 +745,7 @@ mod tests {
         ..original
       },
     ] {
-      let Ok(_saved) = {
-        let checked_value = ClipMask::rasterize(original)?;
-        checked_value
-      }
-      .save();
+      let Ok(_saved) = { ClipMask::rasterize(original)? }.save();
       let mut observed = ClipMask::load(next)?;
       let expected = ClipMask::rasterize(next)?;
       let Ok(observed_mask) = observed.ensure_mask();
@@ -778,11 +777,7 @@ mod tests {
         height: 416,
       },
     };
-    let Ok(_saved) = {
-      let checked_value = ClipMask::rasterize(key)?;
-      checked_value
-    }
-    .save();
+    let Ok(_saved) = { ClipMask::rasterize(key)? }.save();
     let mut criterion = criterion::Criterion::default()
       .without_plots()
       .sample_size(50);

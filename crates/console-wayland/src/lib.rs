@@ -61,7 +61,7 @@ impl Connections for LocalWayland {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn connect<ConnectionService: Connections>()
 -> impl Effect<client::Connection, client::ConnectError, ConnectionService> {
   ConnectionService::connect

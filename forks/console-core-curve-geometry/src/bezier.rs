@@ -10,8 +10,8 @@ use core::ops::{Add, Div, Mul, Sub};
 use crate::common::FloatFuncs as _;
 use crate::{CubicBez, Point, Rect};
 
-/// Quadratic Bézier coefficients in descending order, in the caller's coordinate type.
 #[inline]
+#[must_use]
 pub fn quadratic_coefficients<T>([start, control, end]: [T; 3]) -> [T; 3]
 where
   T: Copy + Add<Output = T> + Sub<Output = T>,
@@ -20,8 +20,8 @@ where
   [end - (control + control) + start, delta + delta, start]
 }
 
-/// Cubic Bézier coefficients in descending order, in the caller's coordinate type.
 #[inline]
+#[must_use]
 pub fn cubic_coefficients<T>([start, first, second, end]: [T; 4], three: T) -> [T; 4]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -34,8 +34,8 @@ where
   ]
 }
 
-/// Evaluates precomputed polynomial coefficients in descending order.
 #[inline]
+#[must_use]
 pub fn evaluate<T, const N: usize>(leading: T, remaining: [T; N], t: T) -> T
 where
   T: Copy + Add<Output = T> + Mul<Output = T>,
@@ -45,8 +45,8 @@ where
     .fold(leading, |value, term| value * t + term)
 }
 
-/// Splits a quadratic using the caller's interpolation precision.
 #[inline]
+#[must_use]
 pub fn split_quadratic<T: Copy>(
   [start, control, end]: [T; 3],
   lerp: impl Fn(T, T) -> T,
@@ -56,8 +56,8 @@ pub fn split_quadratic<T: Copy>(
   [start, left, lerp(left, right), right, end]
 }
 
-/// Splits a cubic using the caller's interpolation precision.
 #[inline]
+#[must_use]
 pub fn split_cubic<T: Copy>(
   [start, first, second, end]: [T; 4],
   lerp: impl Fn(T, T) -> T,
@@ -70,8 +70,8 @@ pub fn split_cubic<T: Copy>(
   [start, a, left, lerp(left, right), right, c, end]
 }
 
-/// Raises a quadratic Bézier to a cubic on one coordinate axis.
 #[inline]
+#[must_use]
 pub fn raise_quadratic<T>([start, control, end]: [T; 3], two_thirds: T) -> [T; 4]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -84,8 +84,8 @@ where
   ]
 }
 
-/// Raises a quadratic with multiplication before division at each control.
 #[inline]
+#[must_use]
 pub fn raise_quadratic_svg([start, control, end]: [f64; 3]) -> [f64; 4] {
   [
     start,
@@ -95,20 +95,20 @@ pub fn raise_quadratic_svg([start, control, end]: [f64; 3]) -> [f64; 4] {
   ]
 }
 
-/// Reflects a control through a shared endpoint for a smooth SVG segment.
 #[inline]
+#[must_use]
 pub fn reflected_control(endpoint: f64, preceding: f64) -> f64 {
   endpoint + (endpoint - preceding)
 }
 
-/// Reflects an SVG control using twice the endpoint as the intermediate.
 #[inline]
+#[must_use]
 pub fn reflected_control_doubled(endpoint: f64, preceding: f64) -> f64 {
   endpoint * 2.0 - preceding
 }
 
-/// Returns the numerator and denominator of the quadratic extremum parameter.
 #[inline]
+#[must_use]
 pub fn quadratic_extremum<T>([start, control, end]: [T; 3]) -> [T; 2]
 where
   T: Copy + Add<Output = T> + Sub<Output = T>,
@@ -116,8 +116,8 @@ where
   [start - control, start - control - control + end]
 }
 
-/// Quadratic axis coefficients relative to an intercept.
 #[inline]
+#[must_use]
 pub fn quadratic_intercept_coefficients(
   [start, control, end]: [f32; 3],
   intercept: f32,
@@ -126,8 +126,8 @@ pub fn quadratic_intercept_coefficients(
   [leading, 2.0 * (control - start), start - intercept]
 }
 
-/// Quadratic coefficients after projecting the controls onto a line normal.
 #[inline]
+#[must_use]
 pub fn projected_quadratic_coefficients([start, control, end]: [f32; 3]) -> [f32; 3] {
   [
     end + (start - 2.0 * control),
@@ -136,14 +136,14 @@ pub fn projected_quadratic_coefficients([start, control, end]: [f32; 3]) -> [f32
   ]
 }
 
-/// Displacement of a quadratic control from the chord midpoint.
 #[inline]
+#[must_use]
 pub fn quadratic_control_offset([start, control, end]: [f32; 3]) -> f32 {
   (start + end) * 0.5 - control
 }
 
-/// Displacements of a cubic's controls from the trisection points of its chord.
 #[inline]
+#[must_use]
 pub fn cubic_control_offsets<T>([p0, p1, p2, p3]: [T; 4], third: T, two_thirds: T) -> [T; 2]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -154,8 +154,8 @@ where
   ]
 }
 
-/// Returns the coefficients of the cubic derivative divided by three.
 #[inline]
+#[must_use]
 pub fn cubic_derivative_coefficients<T>([a, b, c, d]: [T; 4], two: T, three: T) -> [T; 3]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -163,8 +163,8 @@ where
   [d - a + three * (b - c), two * (a - b - b + c), b - a]
 }
 
-/// Evaluates the quadratic tangent at a parameter using the caller's rounding.
 #[inline]
+#[must_use]
 pub fn quadratic_tangent<T>([start, control, end]: [T; 3], t: T) -> T
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -174,8 +174,8 @@ where
   tangent + tangent
 }
 
-/// Evaluates the cubic tangent divided by three in the caller's coordinate type.
 #[inline]
+#[must_use]
 pub fn scaled_cubic_tangent<T>([start, first, second, end]: [T; 4], t: T, three: T) -> T
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -185,9 +185,8 @@ where
   evaluate(leading, [middle + middle, first - start], t)
 }
 
-/// Returns the curvature-related dot product of the first and second derivatives
-/// on one cubic axis, omitting a common scale factor.
 #[inline]
+#[must_use]
 pub fn cubic_speed_extrema_coefficients([start, first, second, end]: [f32; 4]) -> [f32; 4] {
   let a = first - start;
   let b = second - 2.0 * first + start;
@@ -195,8 +194,8 @@ pub fn cubic_speed_extrema_coefficients([start, first, second, end]: [f32; 4]) -
   [c * c, 3.0 * b * c, 2.0 * b * b + c * a, a * b]
 }
 
-/// Returns the coefficients of the cross product between a cubic's derivatives.
 #[inline]
+#[must_use]
 pub fn cubic_inflection_coefficients<T>(x: [T; 4], y: [T; 4], two: T, three: T) -> [T; 3]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -213,19 +212,18 @@ where
   [bx * cy - by * cx, ax * cy - ay * cx, ax * by - ay * bx]
 }
 
-/// Returns the bounds of a cubic using the power-basis arithmetic used for SVG
-/// diagram serialization. This preserves the rounding of the serialized bounds.
+#[must_use]
 pub fn cubic_bounds_for_svg(curve: CubicBez) -> Rect {
   let x = [curve.p0.x, curve.p1.x, curve.p2.x, curve.p3.x];
   let y = [curve.p0.y, curve.p1.y, curve.p2.y, curve.p3.y];
-  let x = svg_coefficients(x);
-  let y = svg_coefficients(y);
+  let x_2 = svg_coefficients(x);
+  let y_2 = svg_coefficients(y);
   let mut bounds = Rect::from_points(curve.p0, curve.p3);
 
-  for axis in [x, y] {
+  for axis in [x_2, y_2] {
     for t in svg_extrema(axis).into_iter().flatten() {
-      let [a, b, c, d] = x;
-      let [e, f, g, h] = y;
+      let [a, b, c, d] = x_2;
+      let [e, f, g, h] = y_2;
       let point = Point::new(evaluate(a, [b, c, d], t), evaluate(e, [f, g, h], t));
       bounds.x0 = bounds.x0.min(point.x);
       bounds.y0 = bounds.y0.min(point.y);
@@ -237,6 +235,7 @@ pub fn cubic_bounds_for_svg(curve: CubicBez) -> Rect {
   bounds
 }
 
+#[must_use]
 fn svg_coefficients([p0, p1, p2, p3]: [f64; 4]) -> [f64; 4] {
   [
     -p0 + 3.0 * p1 - 3.0 * p2 + p3,
@@ -246,18 +245,20 @@ fn svg_coefficients([p0, p1, p2, p3]: [f64; 4]) -> [f64; 4] {
   ]
 }
 
+#[must_use]
 fn svg_extrema([a, b, c, _]: [f64; 4]) -> [Option<f64>; 2] {
   const EPSILON: f64 = 1e-12;
-  let a = 3.0 * a;
-  let b = 2.0 * b;
-  let roots = if a.abs() <= EPSILON {
-    [(b.abs() > EPSILON).then(|| -c / b), None]
+  let a_2 = 3.0 * a;
+  let b_2 = 2.0 * b;
+  let roots = if a_2.abs() <= EPSILON {
+    [(b_2.abs() > EPSILON).then(|| -c / b_2), None]
   } else {
-    let discriminant = b * b - 4.0 * a * c;
-    let tolerance = EPSILON * (b * b + (4.0 * a * c).abs() + 1.0);
+    let discriminant = b_2 * b_2 - 4.0 * a_2 * c;
+    let tolerance = EPSILON * (b_2 * b_2 + (4.0 * a_2 * c).abs() + 1.0);
+
     if discriminant >= -tolerance {
       let root = discriminant.max(0.0).sqrt();
-      [Some((-b + root) / (2.0 * a)), Some((-b - root) / (2.0 * a))]
+      [Some((-b_2 + root) / (2.0 * a_2)), Some((-b_2 - root) / (2.0 * a_2))]
     } else {
       [None, None]
     }
@@ -265,8 +266,8 @@ fn svg_extrema([a, b, c, _]: [f64; 4]) -> [Option<f64>; 2] {
   roots.map(|root| root.filter(|&t| t > 0.0 && t < 1.0))
 }
 
-/// Splits a cubic coordinate at its midpoint using the Bernstein weights directly.
 #[inline]
+#[must_use]
 pub fn split_cubic_in_half([a, b, c, d]: [f64; 4]) -> [f64; 7] {
   [
     a,
@@ -279,8 +280,8 @@ pub fn split_cubic_in_half([a, b, c, d]: [f64; 4]) -> [f64; 7] {
   ]
 }
 
-/// Evaluates a cubic with separately rounded Bernstein weights.
 #[inline]
+#[must_use]
 pub fn evaluate_cubic_bernstein(curve: CubicBez, t: f64) -> Point {
   let opposite = 1.0 - t;
   let opposite2 = opposite * opposite;
@@ -295,8 +296,9 @@ pub fn evaluate_cubic_bernstein(curve: CubicBez, t: f64) -> Point {
   )
 }
 
-/// Evaluates a bicubic Bézier patch with the first parameter along the rows.
+#[must_use]
 pub fn evaluate_bicubic_patch(points: [[Point; 4]; 4], parameter: Point) -> Point {
+  #[must_use]
   fn weights(t: f64) -> [f64; 4] {
     [
       (1.0 - t).powi(3),
@@ -308,6 +310,7 @@ pub fn evaluate_bicubic_patch(points: [[Point; 4]; 4], parameter: Point) -> Poin
 
   let mut result = Point::ORIGIN;
   let across = weights(parameter.y);
+
   for (u, row) in weights(parameter.x).into_iter().zip(points) {
     for (v, point) in across.into_iter().zip(row) {
       let basis = u * v;
@@ -315,11 +318,12 @@ pub fn evaluate_bicubic_patch(points: [[Point; 4]; 4], parameter: Point) -> Poin
       result.y += point.y * basis;
     }
   }
+
   result
 }
 
-/// Numerator and denominator for the quadratic's minimum-speed parameter.
 #[inline]
+#[must_use]
 pub fn quadratic_speed_extremum(x: [f32; 3], y: [f32; 3]) -> [f32; 2] {
   let [start_x, control_x, _] = x;
   let [start_y, control_y, _] = y;
@@ -330,8 +334,8 @@ pub fn quadratic_speed_extremum(x: [f32; 3], y: [f32; 3]) -> [f32; 2] {
   [-(ax * bx + ay * by), bx * bx + by * by]
 }
 
-/// Returns the coefficients of a cubic coordinate minus an axis intercept.
 #[inline]
+#[must_use]
 pub fn cubic_intercept_coefficients(
   [start, first, second, end]: [f64; 4],
   intercept: f64,
@@ -345,8 +349,8 @@ pub fn cubic_intercept_coefficients(
   [a, b, c, start - intercept]
 }
 
-/// Cubic axis coefficients after subtracting the start coordinate.
 #[inline]
+#[must_use]
 pub fn cubic_offset_coefficients([start, first, second, end]: [f32; 4]) -> [f32; 3] {
     [
         end + 3.0 * (first - second) - start,
@@ -355,21 +359,22 @@ pub fn cubic_offset_coefficients([start, first, second, end]: [f32; 4]) -> [f32;
     ]
 }
 
-/// Squared deviation of a cubic axis's controls, used to choose a subdivision.
 #[inline]
+#[must_use]
 pub fn cubic_control_deviation<T>([p0, p1, p2, p3]: [T; 4], two: T, three: T) -> T
 where
   T: Copy + PartialOrd + Sub<Output = T> + Mul<Output = T>,
 {
   let first = three * p1 - two * p0 - p3;
   let last = three * p2 - two * p3 - p0;
-  let first = first * first;
-  let last = last * last;
-  if first < last { last } else { first }
+  let first_2 = first * first;
+  let last_2 = last * last;
+
+  if first_2 < last_2 { last_2 } else { first_2 }
 }
 
-/// Controls for the middle span of a cardinal spline along one coordinate.
 #[inline]
+#[must_use]
 pub fn cardinal_controls<T>([p0, p1, p2, p3]: [T; 4], scale: T, divisor: T) -> [T; 2]
 where
   T: Copy + Add<Output = T> + Sub<Output = T> + Mul<Output = T> + Div<Output = T>,
@@ -380,20 +385,20 @@ where
   ]
 }
 
-/// Controls for a uniform Catmull–Rom span along one coordinate.
 #[inline]
+#[must_use]
 pub fn catmull_rom_controls([p0, p1, p2, p3]: [f64; 4], tension: f64) -> [f64; 2] {
   [p1 + (p2 - p0) * tension, p2 - (p3 - p1) * tension]
 }
 
-/// Cardinal controls with the tension already divided by the span's scale.
 #[inline]
+#[must_use]
 pub fn scaled_cardinal_controls([p0, p1, p2, p3]: [f64; 4], scale: f64) -> [f64; 2] {
   [p1 + scale * (p2 - p0), p2 + scale * (p1 - p3)]
 }
 
-/// Controls of a bowed cubic with its chord running from start to end.
 #[inline]
+#[must_use]
 pub fn bowed_line_controls<T>(
   [start, end]: [T; 2],
   displaced_start: T,
@@ -410,8 +415,8 @@ where
   ]
 }
 
-/// Controls and midpoint of a rational quadratic split at one half.
 #[inline]
+#[must_use]
 pub fn rational_quadratic_half<T>(
   [start, control, end]: [T; 3],
   weight: T,
@@ -429,30 +434,27 @@ where
   ]
 }
 
-/// Widens the rational quadratic midpoint arithmetic for large coordinates.
 #[inline]
+#[must_use]
 pub fn rational_quadratic_midpoint([start, control, end]: [f32; 3], weight: f32) -> f64 {
-  let weight = f64::from(weight);
-  let doubled = weight * 2.0;
-  let scale = 1.0 / (1.0 + weight) * 0.5;
+  let weight_2 = f64::from(weight);
+  let doubled = weight_2 * 2.0;
+  let scale = 1.0 / (1.0 + weight_2) * 0.5;
   (f64::from(start) + doubled * f64::from(control) + f64::from(end)) * scale
 }
 
-/// Estimates the distance between a conic and its quadratic approximation.
 #[inline]
+#[must_use]
 pub fn rational_quadratic_error(x: [f32; 3], y: [f32; 3], weight: f32) -> f32 {
   let offset = weight - 1.0;
   let factor = offset / (4.0 * (2.0 + offset));
   let deviation = |[start, control, end]: [f32; 3]| factor * (start - 2.0 * control + end);
-  let x = deviation(x);
-  let y = deviation(y);
-  (x * x + y * y).sqrt()
+  let x_2 = deviation(x);
+  let y_2 = deviation(y);
+  (x_2 * x_2 + y_2 * y_2).sqrt()
 }
 
-/// Cubic controls for an axis-aligned elliptical span with known endpoints.
-///
-/// The first control is reflected through the start point, in the order used
-/// by legacy SVG arc adapters that serialize the resulting coordinates.
+#[must_use]
 pub fn elliptical_controls(
   start: Point,
   end: Point,
@@ -472,14 +474,14 @@ pub fn elliptical_controls(
   ]
 }
 
-/// Initial join point of an open uniform cubic basis spline.
 #[inline]
+#[must_use]
 pub fn basis_start([first, second]: [f64; 2]) -> f64 {
   (5.0 * first + second) / 6.0
 }
 
-/// Control points and end of one uniform cubic basis span on a coordinate axis.
 #[inline]
+#[must_use]
 pub fn basis_span([previous, current, next]: [f64; 3]) -> [f64; 3] {
   [
     (2.0 * previous + current) / 3.0,
@@ -488,8 +490,8 @@ pub fn basis_span([previous, current, next]: [f64; 3]) -> [f64; 3] {
   ]
 }
 
-/// Controls of a Hermite span defined by its endpoint slopes.
 #[inline]
+#[must_use]
 pub fn hermite_controls(start: Point, end: Point, slopes: [f64; 2]) -> [Point; 2] {
   let [first, second] = slopes;
   let dx = (end.x - start.x) / 3.0;
@@ -499,25 +501,29 @@ pub fn hermite_controls(start: Point, end: Point, slopes: [f64; 2]) -> [Point; 2
   ]
 }
 
-/// Controls of a cubic that approaches and leaves with horizontal tangents.
 #[inline]
+#[must_use]
 pub fn horizontal_controls(start: Point, end: Point) -> [Point; 2] {
   let midpoint = (start.x + end.x) / 2.0;
   [Point::new(midpoint, start.y), Point::new(midpoint, end.y)]
 }
 
-/// Controls of a cubic that approaches and leaves with vertical tangents.
 #[inline]
+#[must_use]
 pub fn vertical_controls(start: Point, end: Point) -> [Point; 2] {
   let midpoint = (start.y + end.y) / 2.0;
   [Point::new(start.x, midpoint), Point::new(end.x, midpoint)]
 }
 
-/// Controls for a natural cubic spline along one coordinate.
+#[must_use]
 pub fn natural_controls(knots: &[f64]) -> (Vec<f64>, Vec<f64>) {
   let count = knots.len().saturating_sub(1);
-  if count == 0 {
-    return (Vec::new(), Vec::new());
+
+  match count {
+      0 => {
+        return (Vec::new(), Vec::new());
+      },
+      _ => {},
   }
 
   let mut diagonal = vec![4.0; count];
@@ -527,61 +533,69 @@ pub fn natural_controls(knots: &[f64]) -> (Vec<f64>, Vec<f64>) {
     .collect();
   diagonal[0] = 2.0;
   rhs[0] = knots[0] + 2.0 * knots[1];
-  if count == 1 {
-    rhs[0] = knots[0] + knots[1];
-  } else {
-    diagonal[count - 1] = 7.0;
-    rhs[count - 1] = 8.0 * knots[count - 1] + knots[count];
+
+  match count {
+      1 => {
+        rhs[0] = knots[0] + knots[1];
+      },
+      _ => {
+        diagonal[count.wrapping_sub(1)] = 7.0;
+        rhs[count.wrapping_sub(1)] = 8.0 * knots[count.wrapping_sub(1)] + knots[count];
+      },
   }
 
-  // Eliminate the lower diagonal, then solve the upper triangular system.
+
   for i in 1..count {
-    let lower = if i == count - 1 { 2.0 } else { 1.0 };
-    let pivot = lower / diagonal[i - 1];
+    let lower = if i == count.wrapping_sub(1) { 2.0 } else { 1.0 };
+    let pivot = lower / diagonal[i.wrapping_sub(1)];
     diagonal[i] -= pivot;
-    rhs[i] -= pivot * rhs[i - 1];
+    rhs[i] -= pivot * rhs[i.wrapping_sub(1)];
   }
 
   let mut first = vec![0.0; count];
   let mut second = vec![0.0; count];
-  first[count - 1] = rhs[count - 1] / diagonal[count - 1];
-  second[count - 1] = (knots[count] + first[count - 1]) / 2.0;
-  for i in (0..count - 1).rev() {
-    first[i] = (rhs[i] - first[i + 1]) / diagonal[i];
-    second[i] = 2.0 * knots[i + 1] - first[i + 1];
+  first[count.wrapping_sub(1)] = rhs[count.wrapping_sub(1)] / diagonal[count.wrapping_sub(1)];
+  second[count.wrapping_sub(1)] = (knots[count] + first[count.wrapping_sub(1)]) / 2.0;
+
+  for i in (0..count.wrapping_sub(1)).rev() {
+    first[i] = (rhs[i] - first[::core::primitive::usize::wrapping_add(i, 1)]) / diagonal[i];
+    second[i] = 2.0 * knots[::core::primitive::usize::wrapping_add(i, 1)] - first[::core::primitive::usize::wrapping_add(i, 1)];
   }
 
   (first, second)
 }
 
-/// Controls of a nonuniform Catmull–Rom span.
-///
-/// Each length is given as `[length.powf(alpha), length.powf(2.0 * alpha)]`.
+#[must_use]
 pub fn nonuniform_catmull_rom_controls(
   [previous, start, end, next]: [Point; 4],
   [[l01, l01_sq], [l12, l12_sq], [l23, l23_sq]]: [[f64; 2]; 3],
 ) -> [Point; 2] {
   let mut first = start;
   let mut second = end;
+
   if l01 > 1e-12 {
     let scale = 2.0 * l01_sq + 3.0 * l01 * l12 + l12_sq;
     let divisor = 3.0 * l01 * (l01 + l12);
-    if divisor != 0.0 && divisor.is_finite() {
+
+    if !::core::matches!(::core::primitive::f64::classify(divisor), ::core::num::FpCategory::Zero) && divisor.is_finite() {
       first = Point::new(
         (start.x * scale - previous.x * l12_sq + end.x * l01_sq) / divisor,
         (start.y * scale - previous.y * l12_sq + end.y * l01_sq) / divisor,
       );
     }
   }
+
   if l23 > 1e-12 {
     let scale = 2.0 * l23_sq + 3.0 * l23 * l12 + l12_sq;
     let divisor = 3.0 * l23 * (l23 + l12);
-    if divisor != 0.0 && divisor.is_finite() {
+
+    if !::core::matches!(::core::primitive::f64::classify(divisor), ::core::num::FpCategory::Zero) && divisor.is_finite() {
       second = Point::new(
         (end.x * scale + start.x * l23_sq - next.x * l12_sq) / divisor,
         (end.y * scale + start.y * l23_sq - next.y * l12_sq) / divisor,
       );
     }
   }
+
   [first, second]
 }

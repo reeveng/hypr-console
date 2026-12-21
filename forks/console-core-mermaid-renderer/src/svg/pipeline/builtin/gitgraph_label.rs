@@ -47,7 +47,7 @@ fn center_gitgraph_branch_label_text(svg: &str) -> String {
     let mut changed = false;
 
     while let Some(rel_start) = svg[scan_cursor..].find("<g") {
-        let start = scan_cursor + rel_start;
+        let start = scan_cursor.wrapping_add(rel_start);
 
         let open_end = {
             let optional_open_end = find_tag_end(svg, start);
@@ -61,12 +61,12 @@ fn center_gitgraph_branch_label_text(svg: &str) -> String {
         let tag = &svg[start..=open_end];
 
         let Some(label_index) = branch_label_index_from_group_tag(tag) else {
-            scan_cursor = open_end + 1;
+            scan_cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
         let Some(center_y) = centers.get_mut(&label_index).and_then(VecDeque::pop_front) else {
-            scan_cursor = open_end + 1;
+            scan_cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
@@ -77,21 +77,21 @@ fn center_gitgraph_branch_label_text(svg: &str) -> String {
         };
         let text_y = center_y - group_y;
 
-        let Some(group_close) = svg[open_end + 1..]
+        let Some(group_close) = svg[::core::primitive::usize::wrapping_add(open_end, 1)..]
             .find("</g>")
-            .map(|rel| open_end + 1 + rel)
+            .map(|rel| ::core::primitive::usize::wrapping_add(open_end, 1).wrapping_add(rel))
         else {
-            scan_cursor = open_end + 1;
+            scan_cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
-        let Some((text_start, text_end)) = find_first_text_span(svg, open_end + 1) else {
-            scan_cursor = open_end + 1;
+        let Some((text_start, text_end)) = find_first_text_span(svg, ::core::primitive::usize::wrapping_add(open_end, 1)) else {
+            scan_cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
         if text_start > group_close {
-            scan_cursor = open_end + 1;
+            scan_cursor = ::core::primitive::usize::wrapping_add(open_end, 1);
             continue;
         };
 
@@ -124,7 +124,7 @@ fn collect_branch_label_centers(svg: &str) -> HashMap<usize, VecDeque<f64>> {
     let mut cursor = 0usize;
 
     while let Some(rel_start) = svg[cursor..].find("<rect") {
-        let start = cursor + rel_start;
+        let start = cursor.wrapping_add(rel_start);
 
         let end = {
             let optional_end = find_tag_end(svg, start);
@@ -154,7 +154,7 @@ fn collect_branch_label_centers(svg: &str) -> HashMap<usize, VecDeque<f64>> {
                 .push_back(translate_y + y + height / 2.0);
         }
 
-        cursor = end + 1;
+        cursor = ::core::primitive::usize::wrapping_add(end, 1);
     }
 
     centers
@@ -199,11 +199,11 @@ fn label_class_index(classes: &str) -> Option<usize> {
 #[must_use]
 fn find_first_text_span(svg: &str, start: usize) -> Option<(usize, usize)> {
     let rel_text = svg[start..].find("<text")?;
-    let text_start = start + rel_text;
+    let text_start = (::core::num::Wrapping(start) + ::core::num::Wrapping(rel_text)).0;
     let text_open_end = find_tag_end(svg, text_start)?;
-    let content_start = text_open_end + 1;
+    let content_start = ::core::primitive::usize::wrapping_add(text_open_end, 1);
     let rel_close = svg[content_start..].find("</text>")?;
-    let close_end = content_start + rel_close + "</text>".len();
+    let close_end = content_start.wrapping_add(rel_close).wrapping_add("</text>".len());
     Some((text_start, close_end))
 }
 
@@ -220,7 +220,7 @@ fn rewrite_text_block_for_centered_baseline(text_block: &str, text_y: f64) -> St
 
     let open_tag = &text_block[..=open_end];
     let close_start = text_block.rfind("</text>").unwrap_or(text_block.len());
-    let content = &text_block[open_end + 1..close_start];
+    let content = &text_block[::core::primitive::usize::wrapping_add(open_end, 1)..close_start];
     let close = &text_block[close_start..];
 
     let open_tag_2 = set_or_insert_quoted_attr(open_tag, "y", &fmt_number(text_y));
@@ -258,10 +258,10 @@ fn rewrite_first_tspan_dy_zero(content: &str) -> String {
         return content.to_string();
     }
 
-    let mut out = String::with_capacity(content.len() + rewritten_tag.len() - tag.len());
+    let mut out = String::with_capacity(content.len().wrapping_add(rewritten_tag.len()).wrapping_sub(tag.len()));
     out.push_str(&content[..rel_tspan]);
     out.push_str(&rewritten_tag);
-    out.push_str(&content[tspan_end + 1..]);
+    out.push_str(&content[::core::primitive::usize::wrapping_add(tspan_end, 1)..]);
     out
 }
 
@@ -273,8 +273,10 @@ fn extract_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 #[must_use]
 fn parse_translate_y(transform: &str) -> Option<f64> {
     let lower = transform.to_ascii_lowercase();
-    let start = lower.find("translate(")? + "translate(".len();
-    let end = transform[start..].find(')')? + start;
+    let find = lower.find("translate(")?;
+    let start = (::core::num::Wrapping(find) + ::core::num::Wrapping("translate(".len())).0;
+    let transform_find = transform[start..].find(')')?;
+    let end = (::core::num::Wrapping(transform_find) + ::core::num::Wrapping(start)).0;
     let args = &transform[start..end];
     let mut parts = args
         .split(|ch: char| ch == ',' || ch.is_ascii_whitespace())

@@ -47,17 +47,17 @@ fn visit_processed_generic_set<'a, E>(
 
     let preserve_leading_tilde =
         !tilde_count.is_multiple_of(2) && parts.first().is_some_and(|part| part.starts_with('~'));
-    let paired_count = tilde_count / 2;
+    let paired_count = tilde_count.wrapping_div(2);
     let mut tilde_index = 0usize;
 
     for part in parts {
         let mut retained_start = 0usize;
 
-        for (offset, ch) in part.char_indices() {
+        'inner_for_2: for (offset, ch) in part.char_indices() {
             match ch {
                 '~' => {},
                 _ => {
-                    continue;
+                    continue 'inner_for_2;
                 },
             }
 
@@ -77,7 +77,7 @@ fn visit_processed_generic_set<'a, E>(
                     "~"
                 },
                 ::core::option::Option::None => {
-                    let paired_index = tilde_index - usize::from(preserve_leading_tilde);
+                    let paired_index = tilde_index.wrapping_sub(usize::from(preserve_leading_tilde));
 
                     match {
                         ::core::primitive::bool::then_some(paired_index < paired_count, ())
@@ -101,8 +101,8 @@ fn visit_processed_generic_set<'a, E>(
                 },
             };
             visit(replacement)?;
-            retained_start = offset + ch.len_utf8();
-            tilde_index += 1;
+            retained_start = (::core::num::Wrapping(offset) + ::core::num::Wrapping(ch.len_utf8())).0;
+            tilde_index = tilde_index.wrapping_add(1);
         }
 
         match {
@@ -123,7 +123,10 @@ fn visit_generic_types<'a, E>(
     visit: &mut impl FnMut(&'a str) -> Result<(), E>,
 ) -> Result<(), E> {
     let mut sets = input.split(',');
-    let first = sets.next().unwrap_or_default();
+    let first = match sets.next() {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => "",
+    };
     let mut previous = first;
     let mut previous_tilde_count = count_occurrence(first, '~');
     let mut pending = GenericTypeSet::Single {
@@ -138,8 +141,8 @@ fn visit_generic_types<'a, E>(
             ::core::primitive::bool::then_some(should_combine_sets(previous_tilde_count, next_tilde_count), ())
         } {
             ::core::option::Option::Some(()) => {
-                // Mermaid removes the previously emitted set before combining the two raw sets around
-                // the comma. Keep the last set pending so that this replacement stays allocation-free.
+
+
                 pending = GenericTypeSet::Combined {
                     left: previous,
                     right: next,
@@ -162,7 +165,6 @@ fn visit_generic_types<'a, E>(
     pending.visit(visit)
 }
 
-/// An allocation-free plan for Mermaid's generic-type canonicalization.
 #[derive(Debug, Clone, Copy)]
 pub struct GenericTypesPlan<'a> {
     input: &'a str,
@@ -188,7 +190,8 @@ impl<'a> GenericTypesPlan<'a> {
 
         let mut output_len = 0usize;
         let counted = visit_generic_types(input, &mut |fragment| {
-            output_len += fragment.len();
+            match (fragment.len(), &mut output_len) { (explicit_arithmetic_amount, explicit_arithmetic_place) => *explicit_arithmetic_place = ::core::primitive::usize::wrapping_add(*explicit_arithmetic_place, explicit_arithmetic_amount) };
+
             Ok::<(), std::convert::Infallible>(())
         });
 
@@ -210,7 +213,6 @@ impl<'a> GenericTypesPlan<'a> {
         self.output_len
     }
 
-    /// Returns a conservative work bound for revisiting the source during materialization.
     #[must_use]
     pub fn materialization_scan_work(self) -> Option<usize> {
         match {
@@ -225,8 +227,6 @@ impl<'a> GenericTypesPlan<'a> {
         }
     }
 
-    /// Visits the canonical text without allocating an intermediate string.
-    /// Visits canonical fragments and stops at the first callback error.
     pub fn try_visit<E>(self, mut visit: impl FnMut(&'a str) -> Result<(), E>) -> Result<(), E> {
         match {
             ::core::primitive::bool::then_some(!self.has_generic_syntax, ())
@@ -240,7 +240,6 @@ impl<'a> GenericTypesPlan<'a> {
         }
     }
 
-    /// Visits canonical fragments without allocating the resulting string.
     pub fn visit(self, mut visit: impl FnMut(&'a str)) {
         let visited = self.try_visit(|fragment| {
             visit(fragment);
@@ -256,7 +255,7 @@ impl<'a> GenericTypesPlan<'a> {
 
 #[must_use]
 pub fn parse_generic_types(input: &str) -> String {
-    // Mirrors Mermaid's `parseGenericTypes` logic (packages/mermaid/src/diagrams/common/common.ts).
+
     let plan = GenericTypesPlan::new(input);
     let mut output = String::with_capacity(plan.output_len());
     plan.visit(|fragment| output.push_str(fragment));

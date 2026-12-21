@@ -18,7 +18,8 @@
 use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Machine, Queue, Service, Transition};
-use console_program_contract::{Command, Effect, Event};
+use console_program_contract::background_job::{Action, Media, Pausable, Work};
+use console_program_contract::{Effect, Event};
 
 use crate::getting::Have;
 use crate::looking::{Found, Looked};
@@ -26,8 +27,6 @@ use crate::rows::{LINE, WAYS_START};
 use crate::store::Kind;
 
 pub const FIND: InternalProgram = InternalProgram::DownloadsFind;
-
-pub const GET: InternalProgram = InternalProgram::DownloadsGet;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Destination {
@@ -137,6 +136,7 @@ pub enum DownloadsEffect {
   Search { tab: u32, kind: Kind, query: Search },
   Cancel { tab: u32, id: SearchId },
   Retain(Looked),
+  Background(Action),
 }
 
 impl EffectDependencies for DownloadsEffect {
@@ -144,8 +144,10 @@ impl EffectDependencies for DownloadsEffect {
     Ok(match self {
       Self::Notify(_) => &[Service::Notifications],
       Self::Replace(_) | Self::Refresh | Self::ForgetTyping => &[Service::Panels],
-      Self::Search { .. } | Self::Cancel { .. } => &[Service::Process],
-      Self::Retain(_) => &[],
+      Self::Search { .. } => &[Service::Process, Service::Panels],
+      Self::Cancel { .. } => &[Service::Process],
+      Self::Retain(_) => &[Service::FileSystem],
+      Self::Background(action) => return action.services(),
     })
   }
 }
@@ -380,10 +382,12 @@ fn turning(
   }
 }
 
-pub fn fetched_by(kind: Kind, found: &Found) -> Result<Command, Never> {
-  let Ok(flag) = kind.flag();
-
-  Command::internal(GET, &[flag, &found.url, &found.title])
+pub fn media(kind: Kind) -> Result<Media, Never> {
+  Ok(match kind {
+    Kind::Sound => Media::Audio,
+    Kind::Film => Media::Video,
+    Kind::Book => Media::Book,
+  })
 }
 
 fn fetching(
@@ -392,7 +396,12 @@ fn fetching(
   have: Have,
   into: &str,
 ) -> Result<Vec<Effect<DownloadsEffect>>, Never> {
-  let Ok(getting) = fetched_by(kind, found);
+  let Ok(media) = media(kind);
+  let getting = Action::Pausable(Pausable::Schedule(Work::Download {
+    media,
+    url: found.url.clone(),
+    title: found.title.clone(),
+  }));
 
   Ok(match (kind, have) {
     (Kind::Book, Have::It) => vec![
@@ -400,7 +409,7 @@ fn fetching(
         "Downloading {} again to {into}",
         found.title
       ))),
-      Effect::Run(getting),
+      Effect::Custom(DownloadsEffect::Background(getting)),
     ],
     (Kind::Sound | Kind::Film, Have::It) => {
       vec![Effect::Custom(DownloadsEffect::Notify(format!(
@@ -413,7 +422,7 @@ fn fetching(
         "Downloading {} to {into}",
         found.title
       ))),
-      Effect::Run(getting),
+      Effect::Custom(DownloadsEffect::Background(getting)),
     ],
   })
 }
@@ -584,7 +593,11 @@ mod tests {
       have: Have::It,
       into: "Books".to_string(),
     }]);
-    let Ok(get) = Command::internal(GET, &["--book", "https://example.invalid/abc", "A Song"]);
+    let get = Action::Pausable(Pausable::Schedule(Work::Download {
+      media: Media::Book,
+      url: "https://example.invalid/abc".to_string(),
+      title: "A Song".to_string(),
+    }));
 
     assert_eq!(
       after.effects(),
@@ -592,7 +605,7 @@ mod tests {
         Effect::Custom(DownloadsEffect::Notify(
           "Downloading A Song again to Books".to_string()
         )),
-        Effect::Run(get),
+        Effect::Custom(DownloadsEffect::Background(get)),
       ])
     );
   }
@@ -607,7 +620,11 @@ mod tests {
       have: Have::Not,
       into: "Music".to_string(),
     }]);
-    let Ok(get) = Command::internal(GET, &["--audio", "https://example.invalid/abc", "A Song"]);
+    let get = Action::Pausable(Pausable::Schedule(Work::Download {
+      media: Media::Audio,
+      url: "https://example.invalid/abc".to_string(),
+      title: "A Song".to_string(),
+    }));
 
     assert_eq!(
       after.effects(),
@@ -615,7 +632,7 @@ mod tests {
         Effect::Custom(DownloadsEffect::Notify(
           "Downloading A Song to Music".to_string()
         )),
-        Effect::Run(get),
+        Effect::Custom(DownloadsEffect::Background(get)),
       ])
     );
   }

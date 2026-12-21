@@ -26,64 +26,77 @@ use crate::{FontRef, MetadataProvider};
 use alloc::vec::Vec;
 use console_core_font_reading::types::{F2Dot14, GlyphId};
 
-/// Controls quirks for the different autohinters.
+#[doc = " Controls quirks for the different autohinters."]
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 enum QuirksMode {
-  /// Just in time hinter; matches FreeType.
+  #[doc = " Just in time hinter; matches FreeType."]
   #[default]
   Jit,
-  /// Ahead of time hinter; matches ttfautohint.
+  #[doc = " Ahead of time hinter; matches ttfautohint."]
   Aot,
 }
 
-/// Plan for hinting an outline.
-#[derive(Clone, Debug, Default)]
+#[doc = " Plan for hinting an outline."]
+#[derive(Clone, Debug)]
 pub struct HintPlan {
   hints: Vec<HintAction>,
   axes: [Option<Axis>; 2],
 }
 
 impl HintPlan {
-  /// Creates a new hint plan.
+  #[doc = " Creates a new hint plan."]
   pub fn new(
     font: &FontRef,
     coords: &[F2Dot14],
-    ppem: f32,
+    ppem: crate::instance::PixelsPerEm,
     target: Target,
     glyph_id: GlyphId,
     glyph_style: GlyphStyle,
   ) -> Result<Self, DrawError> {
-    let style_class = glyph_style
-      .style_class()
-      .ok_or(DrawError::GlyphNotFound(glyph_id))?;
-    let outline_glyph =
-      (font.outline_glyphs().get(glyph_id)).ok_or(DrawError::GlyphNotFound(glyph_id))?;
+    let style_class = ({
+      let Ok(explicit_value) = glyph_style.style_class();
+      explicit_value
+    })
+    .ok_or(DrawError::GlyphNotFound(glyph_id))?;
+    let outline_glyph = ({
+      let Ok(explicit_value) = font.outline_glyphs().get(glyph_id);
+      explicit_value
+    })
+    .ok_or(DrawError::GlyphNotFound(glyph_id))?;
 
-    let shaper_mode = match cfg!(feature = "autohint_shaping") {
-      true => shape::ShaperMode::BestEffort,
-      false => shape::ShaperMode::Nominal,
-    };
-    let shaper = shape::Shaper::new(font, shaper_mode);
-    let metrics =
+    let shaper_mode =
+      match crate::explicit_answers::Flag::from(cfg!(feature = "autohint_shaping")) {
+        crate::explicit_answers::Flag::Set => shape::ShaperMode::BestEffort,
+        crate::explicit_answers::Flag::Clear => shape::ShaperMode::Nominal,
+      };
+    let Ok(shaper) = shape::Shaper::new(font, shaper_mode);
+    let Ok(metrics) =
       metrics::compute_unscaled_style_metrics(&shaper, coords, style_class, QuirksMode::Aot);
 
     let mut outline = outline::Outline::default();
     outline.fill(&outline_glyph, coords, QuirksMode::Aot)?;
 
-    let scale = metrics::Scale::new(
+    let Ok(scale) = metrics::Scale::new(
       ppem,
-      ({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, i32>((outline_glyph.units_per_em()));
+      {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>({
+          let Ok(explicit_value) = outline_glyph.units_per_em();
+          explicit_value
+        });
         migrated_value
-      }),
+      },
       font.attributes().style,
       target,
-      metrics.style_class().script.group,
+      ({
+        let Ok(explicit_value) = metrics.style_class();
+        explicit_value
+      })
+      .script
+      .group,
     );
 
     let mut recorder = recorder::HintsRecorder::default();
-    let hinted_plan = hint::hint_outline_with_recorder(
+    let Ok(hinted_plan) = hint::hint_outline_with_recorder(
       &mut outline,
       &metrics,
       &scale,
@@ -97,25 +110,41 @@ impl HintPlan {
     })
   }
 
-  /// Returns the collection of hinting actions.
-  pub fn actions(&self) -> &[HintAction] {
-    &self.hints
+  #[doc = " Returns the collection of hinting actions."]
+  #[must_use]
+  pub fn actions(&self) -> core::result::Result<&[HintAction], console_core_never::Never> {
+    Ok(&self.hints)
   }
 
-  /// Returns the topological analysis of the horizontal axis.
-  pub fn horizontal_axis(&self) -> Option<&Axis> {
-    self.axes[Dimension::Horizontal].as_ref()
+  #[doc = " Returns the topological analysis of the horizontal axis."]
+  #[must_use]
+  pub fn horizontal_axis(
+    &self,
+  ) -> core::result::Result<Option<&Axis>, console_core_never::Never> {
+    let [horizontal, _] = &self.axes;
+    Ok(horizontal.as_ref())
   }
 
-  /// Returns the topological analysis of the vertical axis.
-  pub fn vertical_axis(&self) -> Option<&Axis> {
-    self.axes[Dimension::Vertical].as_ref()
+  #[doc = " Returns the topological analysis of the vertical axis."]
+  #[must_use]
+  pub fn vertical_axis(&self) -> core::result::Result<Option<&Axis>, console_core_never::Never> {
+    let [_, vertical] = &self.axes;
+    Ok(vertical.as_ref())
   }
 }
 
-/// All constants are defined based on a UPEM of 2048.
-///
-/// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L34>
-fn derived_constant(units_per_em: i32, value: i32) -> i32 {
-  value * units_per_em / 2048
+#[doc = " All constants are defined based on a UPEM of 2048."]
+#[doc = ""]
+#[doc = " See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/autofit/aflatin.h#L34>"]
+#[must_use]
+fn derived_constant(
+  crate::arguments::DesignConstant {
+    units_per_em,
+    value,
+  }: crate::arguments::DesignConstant,
+) -> core::result::Result<i32, console_core_never::Never> {
+  Ok(::core::primitive::i32::wrapping_div(
+    i32::wrapping_mul(value, units_per_em),
+    2048,
+  ))
 }

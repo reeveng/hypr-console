@@ -35,7 +35,7 @@ enum State {
   CheckingContent(Work, Option<Measurement>),
   Measuring(Option<AudioKey>),
   Saving,
-  Done(io::Result<Option<Measurement>>),
+  Finished(io::Result<Option<Measurement>>),
 }
 
 enum Operation {
@@ -65,7 +65,7 @@ enum Reply {
 
 enum RevisionHit {
   Current(Measurement),
-  Missing(Option<Measurement>),
+  Absent(Option<Measurement>),
   Uncached,
 }
 
@@ -89,12 +89,12 @@ impl SingleEffectMachine for Index {
   fn handle(state: State, reply: Reply) -> Result<Turn, Never> {
     let (next, effect) = match (state, reply) {
       (State::CheckingRevision(_), Reply::Revision(RevisionHit::Current(saved))) => {
-        (State::Done(Ok(Some(saved))), None)
+        (State::Finished(Ok(Some(saved))), None)
       }
-      (State::CheckingRevision(Work::Cached), Reply::Revision(RevisionHit::Missing(legacy))) => {
-        (State::Done(Ok(legacy)), None)
+      (State::CheckingRevision(Work::Cached), Reply::Revision(RevisionHit::Absent(legacy))) => {
+        (State::Finished(Ok(legacy)), None)
       }
-      (State::CheckingRevision(work), Reply::Revision(RevisionHit::Missing(legacy))) => {
+      (State::CheckingRevision(work), Reply::Revision(RevisionHit::Absent(legacy))) => {
         (State::Identifying(work, legacy), Some(Operation::Identify))
       }
       (State::CheckingRevision(Work::Measure), Reply::Revision(RevisionHit::Uncached)) => {
@@ -103,7 +103,7 @@ impl SingleEffectMachine for Index {
       (
         State::CheckingRevision(Work::Cached | Work::Reuse),
         Reply::Revision(RevisionHit::Uncached),
-      ) => (State::Done(Ok(None)), None),
+      ) => (State::Finished(Ok(None)), None),
       (State::Identifying(work, legacy), Reply::Identified(Ok(Some(key)))) => (
         State::CheckingContent(work, legacy),
         Some(Operation::ReadContent(key)),
@@ -111,7 +111,9 @@ impl SingleEffectMachine for Index {
       (State::Identifying(work, legacy), Reply::Identified(Ok(None))) => {
         return on_miss(work, None, legacy);
       }
-      (State::Identifying(..), Reply::Identified(Err(fault))) => (State::Done(Err(fault)), None),
+      (State::Identifying(..), Reply::Identified(Err(fault))) => {
+        (State::Finished(Err(fault)), None)
+      }
       (State::CheckingContent(_, _), Reply::Content(key, Some(saved))) => {
         (State::Saving, Some(Operation::Save(Some(key), saved)))
       }
@@ -121,8 +123,8 @@ impl SingleEffectMachine for Index {
       (State::Measuring(key), Reply::Measured(Ok(measured))) => {
         (State::Saving, Some(Operation::Save(key, measured)))
       }
-      (State::Measuring(_), Reply::Measured(Err(fault))) => (State::Done(Err(fault)), None),
-      (State::Saving, Reply::Saved(saved)) => (State::Done(saved), None),
+      (State::Measuring(_), Reply::Measured(Err(fault))) => (State::Finished(Err(fault)), None),
+      (State::Saving, Reply::Saved(saved)) => (State::Finished(saved), None),
       (unchanged, _) => (unchanged, None),
     };
 
@@ -137,7 +139,7 @@ fn on_miss(work: Work, key: Option<AudioKey>, saved: Option<Measurement>) -> Res
   let (state, effect) = match (work, saved) {
     (_, Some(measured)) => (State::Saving, Some(Operation::Save(key, measured))),
     (Work::Measure, None) => (State::Measuring(key), Some(Operation::Measure)),
-    (Work::Cached | Work::Reuse, None) => (State::Done(Ok(None)), None),
+    (Work::Cached | Work::Reuse, None) => (State::Finished(Ok(None)), None),
   };
 
   Ok(Turn { state, effect })
@@ -151,7 +153,7 @@ struct Source {
 
 enum Stability {
   Current,
-  Changed,
+  Modified,
 }
 
 impl Source {
@@ -233,7 +235,7 @@ impl<'a> Cache<'a> {
       Some(saved) => RevisionHit::Current(saved),
       None => {
         let Ok(older) = self.legacy(song, files);
-        RevisionHit::Missing(older)
+        RevisionHit::Absent(older)
       }
     })
   }
@@ -341,7 +343,7 @@ impl<Wanted: Fn() -> Request, Services: LoudnessServices> Driver<'_, Wanted, Ser
 
     match stability {
       Stability::Current => {}
-      Stability::Changed => return Ok(None),
+      Stability::Modified => return Ok(None),
     }
 
     match &self.cache {
@@ -351,7 +353,7 @@ impl<Wanted: Fn() -> Request, Services: LoudnessServices> Driver<'_, Wanted, Ser
 
         match Stability::from(current == cache.analyser) {
           Stability::Current => {}
-          Stability::Changed => return Ok(None),
+          Stability::Modified => return Ok(None),
         }
 
         match &key {
@@ -395,7 +397,7 @@ fn save(path: &Path, record: &str, files: &mut impl Writer) -> Result<(), Never>
   Ok(())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn read<Services: LoudnessServices>(
   song: &Path,
   root: Option<&Path>,
@@ -435,7 +437,7 @@ pub(super) fn read<Services: LoudnessServices>(
       let Ok(reply) = context.perform(effect);
       reply
     }) {
-      Ok(State::Done(result)) => result,
+      Ok(State::Finished(result)) => result,
       Ok(_) | Err(_) => Err(io::Error::other("audio index did not settle")),
     }
   }
@@ -445,7 +447,7 @@ impl From<bool> for Stability {
   fn from(matches: bool) -> Self {
     match matches {
       true => Self::Current,
-      false => Self::Changed,
+      false => Self::Modified,
     }
   }
 }

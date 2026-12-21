@@ -117,7 +117,7 @@ fn checked_architecture_adapter_work_plan_from_hint_lengths(
                     members_2,
                     groups.checked_add(1)?,
                     constrained_members.checked_add(hint_member_count)?,
-                    relative.checked_add(hint_member_count - 1)?,
+                    relative.checked_add(::core::primitive::usize::wrapping_sub(hint_member_count, 1))?,
                 ))
             },
         )?;
@@ -484,7 +484,7 @@ fn materialize_architecture_relative_placement_constraints(
         }
 
         debug_assert_eq!(materialized_queue_entries, spatial.queue_entry_count);
-        debug_assert_eq!(relative.len() - output_start, spatial.constraint_count);
+        debug_assert_eq!(relative.len().wrapping_sub(output_start), spatial.constraint_count);
     }
 
     debug_assert_eq!(relative.len(), plan.constraint_count);
@@ -581,19 +581,19 @@ fn shift_position_by_arch_pair(x: i32, y: i32, pair: &str) -> (i32, i32) {
     if lhs.is_x() {
         if !rhs.is_x() {
             (
-                x + if lhs == Dir::L { -1 } else { 1 },
-                y + if rhs == Dir::T { 1 } else { -1 },
+                ::core::primitive::i32::wrapping_add(x, if lhs == Dir::L { -1 } else { 1 }),
+                ::core::primitive::i32::wrapping_add(y, if rhs == Dir::T { 1 } else { -1 }),
             )
         } else {
-            (x + if lhs == Dir::L { -1 } else { 1 }, y)
+            (::core::primitive::i32::wrapping_add(x, if lhs == Dir::L { -1 } else { 1 }), y)
         }
     } else if rhs.is_x() {
         (
-            x + if rhs == Dir::L { 1 } else { -1 },
-            y + if lhs == Dir::T { 1 } else { -1 },
+            ::core::primitive::i32::wrapping_add(x, if rhs == Dir::L { 1 } else { -1 }),
+            ::core::primitive::i32::wrapping_add(y, if lhs == Dir::T { 1 } else { -1 }),
         )
     } else {
-        (x, y + if lhs == Dir::T { 1 } else { -1 })
+        (x, ::core::primitive::i32::wrapping_add(y, if lhs == Dir::T { 1 } else { -1 }))
     }
 }
 
@@ -719,7 +719,7 @@ fn checked_ceil_log2(value: usize) -> Option<usize> {
     }
 
     usize::BITS
-        .checked_sub((value - 1).leading_zeros())
+        .checked_sub((::core::num::Wrapping(value) - ::core::num::Wrapping(1)).0.leading_zeros())
         .map(|bits| bits as usize)
 }
 
@@ -737,7 +737,7 @@ fn checked_unordered_pair_count(item_count: usize) -> Option<usize> {
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {},
     }
 
-    let predecessor = item_count - 1;
+    let predecessor = (::core::num::Wrapping(item_count) - ::core::num::Wrapping(1)).0;
 
     if item_count.is_multiple_of(2) {
         item_count.wrapping_div(2).checked_mul(predecessor)
@@ -945,7 +945,7 @@ fn flatten_alignments(
         }
 
         for i in 0..group_order.len().saturating_sub(1) {
-            for j in (i + 1)..group_order.len() {
+            for j in i.wrapping_add(1)..group_order.len() {
                 let (a_group_id, a_node_ids) = alignments
                     .get_index(group_order[i])
                     .expect("group index came from this alignment bucket");
@@ -972,10 +972,10 @@ fn flatten_alignments(
                     }
                 } else {
                     let key_a = format!("{dir}-{cnt}");
-                    cnt += 1;
+                    cnt = cnt.wrapping_add(1);
                     prev.insert(key_a, a_node_ids.clone());
                     let key_b = format!("{dir}-{cnt}");
-                    cnt += 1;
+                    cnt = cnt.wrapping_add(1);
                     prev.insert(key_b, b_node_ids.clone());
                 }
             }

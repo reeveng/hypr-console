@@ -43,7 +43,7 @@ pub(crate) fn parent_dummy_chains_controlled(
             }
         };
 
-        let path_data = find_path(g, &postorder_nums, &edge_obj.v, &edge_obj.w);
+        let ::core::result::Result::Ok(path_data) = find_path(g, &postorder_nums, &edge_obj.v, &edge_obj.w);
         let path = path_data.path;
         let lca = path_data.lca;
 
@@ -63,14 +63,16 @@ pub(crate) fn parent_dummy_chains_controlled(
             match ::core::primitive::bool::then_some(ascending, ()) {
                 ::core::option::Option::Some(()) => {
                     while path_v != lca
-                        && path_v
+                        && (match (path_v
                             .as_deref()
                             .and_then(|pv| g.node(pv))
-                            .and_then(|n| n.max_rank)
-                            .unwrap_or(i32::MAX / 2)
+                            .and_then(|n| n.max_rank), ::core::primitive::i32::wrapping_div(i32::MAX, 2)) {
+                            (::core::option::Option::Some(option_value), _) => option_value,
+                            (::core::option::Option::None, fallback_value) => fallback_value,
+                        })
                             < rank
                     {
-                        path_idx += 1;
+                        path_idx = (::core::num::Wrapping(path_idx) + ::core::num::Wrapping(1)).0;
                         path_v = match (path.get(path_idx).cloned(), None) {
                             (::core::option::Option::Some(present), alternate) => { ::core::mem::drop(alternate); present },
                             (::core::option::Option::None, alternate) => alternate,
@@ -93,16 +95,18 @@ pub(crate) fn parent_dummy_chains_controlled(
                 ::core::primitive::bool::then_some(!ascending, ())
             } {
                 ::core::option::Option::Some(()) => {
-                    while path_idx + 1 < path.len()
-                        && path
-                            .get(path_idx + 1)
+                    while (::core::num::Wrapping(path_idx) + ::core::num::Wrapping(1)).0 < path.len()
+                        && (match (path
+                            .get((::core::num::Wrapping(path_idx) + ::core::num::Wrapping(1)).0)
                             .and_then(|p| p.as_ref())
                             .and_then(|pv| g.node(pv))
-                            .and_then(|n| n.min_rank)
-                            .unwrap_or(i32::MIN / 2)
+                            .and_then(|n| n.min_rank), ::core::primitive::i32::wrapping_div(i32::MIN, 2)) {
+                            (::core::option::Option::Some(option_value), _) => option_value,
+                            (::core::option::Option::None, fallback_value) => fallback_value,
+                        })
                             <= rank
                     {
-                        path_idx += 1;
+                        path_idx = (::core::num::Wrapping(path_idx) + ::core::num::Wrapping(1)).0;
                     }
 
                     path_v = match (path.get(path_idx).cloned(), None) {
@@ -202,19 +206,18 @@ struct PathData {
     lca: Option<String>,
 }
 
-#[must_use]
 fn find_path(
     g: &Graph<NodeLabel, EdgeLabel, GraphLabel>,
     postorder_nums: &HashMap<String, PostorderNum>,
     v: &str,
     w: &str,
-) -> PathData {
+) -> ::core::result::Result<PathData, ::core::convert::Infallible> {
     let v_po = &postorder_nums[v];
     let w_po = &postorder_nums[w];
     let low = v_po.low.min(w_po.low);
     let lim = v_po.lim.max(w_po.lim);
 
-    // Traverse up from v to find the LCA.
+
     let mut v_path: Vec<Option<String>> = Vec::new();
     let mut parent = Some(v.to_string());
     let lca: Option<String>;
@@ -244,7 +247,7 @@ fn find_path(
         }
     }
 
-    // Traverse from w to LCA.
+
     let mut w_path: Vec<Option<String>> = Vec::new();
     let mut cur = w.to_string();
 
@@ -270,8 +273,8 @@ fn find_path(
         w_path.push(p.clone());
 
         match p {
-            Some(p) => {
-                cur = p;
+            Some(p_2) => {
+                cur = p_2;
             },
             ::core::option::Option::None => {
                 break;
@@ -282,7 +285,7 @@ fn find_path(
     let mut path = v_path;
     w_path.reverse();
     path.extend(w_path);
-    PathData { path, lca }
+    ::core::result::Result::Ok(PathData { path, lca })
 }
 
 fn postorder(
@@ -308,8 +311,8 @@ fn postorder(
             ::core::option::Option::None => {},
         }
 
-        let low = lim;
-        stack.push((v.clone(), true, low));
+        let low_2 = lim;
+        stack.push((v.clone(), true, low_2));
 
         for child in g.children(&v).into_iter().rev() {
             stack.push((child.to_string(), false, 0));

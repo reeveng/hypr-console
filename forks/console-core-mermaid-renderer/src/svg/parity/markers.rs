@@ -335,7 +335,6 @@ pub(in crate::svg::parity) fn push_base_edge_markers(
     }
 }
 
-/// `color` carries the raw-token ID suffix and the sanitized SVG color value separately.
 pub(in crate::svg::parity) fn push_edge_marker(
     out: &mut String,
     diagram_id: SvgDiagramId<'_>,

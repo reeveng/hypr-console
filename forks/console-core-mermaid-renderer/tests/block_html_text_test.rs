@@ -116,8 +116,6 @@ fn block_html_node_and_edge_breaks_measure_the_emitted_lines() {
 
 #[test]
 fn block_html_node_and_edge_plain_text_stays_non_markdown() {
-    // A quote immediately followed by a backtick starts Mermaid's Markdown-string lexer state.
-    // Keep the backticks inside a regular string to exercise literal text in both labels.
     for source in [
         "Plain text",
         "**literal**",

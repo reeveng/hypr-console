@@ -16,12 +16,12 @@ pub trait ChargeLimits {
   fn set_limit(&mut self, battery: &str, value: u8) -> Result<(), Self::Error>;
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn available<Provider: ChargeLimits>() -> impl Effect<Vec<Limit>, Never, Provider> {
   Provider::adjustable_limits
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn set<Provider: ChargeLimits>(
   battery: &str,
   value: u8,

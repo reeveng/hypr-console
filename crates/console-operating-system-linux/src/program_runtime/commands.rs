@@ -62,35 +62,10 @@ pub fn pressed_here(command: &mut Command) -> Result<(), Never> {
 }
 
 pub fn check_output(response: Output) -> io::Result<()> {
-  match response.status.code() {
-    Some(0) => return Ok(()),
-    Some(_) | None => {}
-  }
-
-  let stderr = std::str::from_utf8(&response.stderr).map_err(|fault| {
-    io::Error::new(
-      io::ErrorKind::InvalidData,
-      format!(
-        "The command exited with {} and printed unreadable diagnostics: {fault}",
-        response.status
-      ),
-    )
-  })?;
-  let mut lines: Vec<_> = stderr.trim().lines().rev().take(10).collect();
-
-  match lines.as_slice() {
-    [] => Err(io::Error::other(format!(
-      "The command exited with {}.",
-      response.status
-    ))),
-    _diagnostic => {
-      lines.reverse();
-      Err(io::Error::other(lines.join("\n")))
-    }
-  }
+  console_core_external_programs::checked_bytes(response).map(|_| ())
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn alongside_process(
   invocation: &Invocation,
   streams: Streams,
@@ -98,7 +73,7 @@ pub fn alongside_process(
   move |platform: &mut Linux| platform.alongside(invocation, streams)
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub fn fork(invocation: &Invocation, streams: Streams) -> impl Effect<Forked, io::Error, Linux> {
   move |platform: &mut Linux| platform.fork(invocation, streams)
 }
@@ -119,14 +94,28 @@ pub enum Timing {
 
 pub struct Linux {
   pub timing: Timing,
+  query_timeout: Option<console_core_time::Duration>,
   executables: executables::Cache,
+  systemd: LocalSystemd,
 }
 
 impl Linux {
   pub fn new(timing: Timing) -> Result<Self, Never> {
     Ok(Self {
       timing,
+      query_timeout: None,
       executables: executables::Cache::default(),
+      systemd: LocalSystemd::default(),
+    })
+  }
+
+  #[doc = "Bound captured background queries and keep machine-readable answers independent of the desktop language."]
+  pub fn for_queries(time: console_core_time::Duration) -> Result<Self, Never> {
+    let Ok(background) = Self::new(Timing::Background);
+
+    Ok(Self {
+      query_timeout: Some(time),
+      ..background
     })
   }
 
@@ -207,10 +196,20 @@ impl Platform for Linux {
       Stream::Inherit | Stream::Discard => {}
     }
 
+    let budget = match self.query_timeout {
+      Some(time) => {
+        command.env("LC_ALL", "C.UTF-8");
+        CaptureBudget {
+          time,
+          ..COMMAND_BUDGET
+        }
+      }
+      None => COMMAND_BUDGET,
+    };
     let launched = command.spawn();
     let started = self.executables.launched(&invocation.program, launched)?;
     let Ok(mut reporting) = Lines::new(report);
-    let output = commands::collect_child(started, COMMAND_BUDGET, &mut reporting)?;
+    let output = commands::collect_child(started, budget, &mut reporting)?;
     reporting.finish()?;
 
     completion(output)
@@ -239,11 +238,12 @@ impl Platform for Linux {
         command
       }
       Launch::Application => {
-        let Ok((wrapped, mut command)) = LocalSystemd::run(command_in_a_scope_of_its_own(
+        let Ok((wrapped, mut command)) = command_in_a_scope_of_its_own(
           None,
           invocation.program.as_os_str(),
           &invocation.arguments,
-        ));
+        )
+        .run(&mut self.systemd);
 
         match wrapped {
           Wrapped::InAScope => {}

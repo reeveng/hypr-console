@@ -49,6 +49,7 @@ mod tests {
   use console_program_contract::Command;
 
   use super::*;
+  use console_core_effect::Pausable;
 
   struct Fixture(Mutex<Activity>);
 
@@ -61,7 +62,15 @@ mod tests {
         .try_lock()
         .map_err(|fault| io::Error::other(fault.to_string()))?;
       *observed = match request {
-        Action::Start { .. } => Activity::Running,
+        Action::Pausable(Pausable::Recover) => *observed,
+        Action::Batch(_) | Action::Start { .. } | Action::Pausable(Pausable::Schedule(_)) => {
+          Activity::Running
+        }
+        Action::Pausable(Pausable::Manage { control, .. }) => match control {
+          console_program_contract::background_job::Control::Resume => Activity::Running,
+          console_program_contract::background_job::Control::Pause
+          | console_program_contract::background_job::Control::Cancel => Activity::Idle,
+        },
         Action::Stop(_) | Action::StopRun { .. } => Activity::Idle,
       };
 

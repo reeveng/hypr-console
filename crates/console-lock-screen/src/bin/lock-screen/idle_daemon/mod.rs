@@ -130,7 +130,7 @@ impl Services for LocalServices {
   }
 }
 
-#[must_use]
+#[must_use = "this effect does nothing until it is run"]
 pub(super) fn run<Dependency: Services>() -> impl Effect<(), Failure, Dependency> {
   |services: &mut Dependency| run_with(services)
 }
@@ -171,7 +171,7 @@ struct Configuration {
 }
 
 impl Configuration {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   fn read<Dependency: Preferences>() -> impl Effect<Self, Never, Dependency> {
     |preferences: &mut Dependency| Self::read_with(preferences)
   }
@@ -222,7 +222,7 @@ struct Serving<'a, Dependency: Services> {
 }
 
 impl<Dependency: Services> Host for Serving<'_, Dependency> {
-  type Fault = Failure;
+  type Error = Failure;
 
   fn ready(&mut self) -> Result<()> {
     self.services.ready().map_err(Failure::from)
@@ -320,7 +320,7 @@ pub(super) struct PowerWatch {
 }
 
 impl PowerWatch {
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn start<
     Sockets: unix_datagram::Datagrams,
     Events: subscription::Service,
@@ -372,7 +372,7 @@ impl PowerWatch {
     })
   }
 
-  #[must_use]
+  #[must_use = "this effect does nothing until it is run"]
   pub fn next<Dependency: Battery>(&self) -> impl Effect<Option<Request>, io::Error, Dependency> {
     move |battery: &mut Dependency| match run_shared(
       unix_datagram::receive(&mut [0]),

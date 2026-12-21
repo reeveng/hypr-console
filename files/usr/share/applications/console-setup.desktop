@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Console Setup
+Comment=Choose desktop defaults, system integration, applications and login
+Type=Application
+Exec=/usr/bin/alacritty --title=Console-Setup -e /usr/local/bin/console-setup --menu
+Terminal=false
+Icon=preferences-system
+Categories=Settings;
+Keywords=Console;Setup;Login;Greeter;Power;Sleep;

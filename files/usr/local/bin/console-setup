@@ -1,0 +1,544 @@
+#!/usr/bin/python3 -I
+"""Select desktop integrations from the installed Console release."""
+import argparse
+import configparser
+import io
+import json
+import os
+import pwd
+import re
+import runpy
+from pathlib import Path
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import tomllib
+
+BIN = Path(__file__).resolve().parent
+HERE = BIN if (BIN / "defaults.ini").is_file() else BIN.parent / "share/console/setup"
+HOST = runpy.run_path(str(HERE / "host.py"))
+TOKEN = "@" + "user@"
+HOME = Path.home()
+RELEASE = Path("/etc/console/.release")
+if not (RELEASE/"desktop.conf").is_file():
+    RELEASE = RELEASE.parent
+USER_FILES = RELEASE / "files/home" / TOKEN
+STATE = HOME / ".local/state/console-setup"
+MANAGER = Path("/etc/systemd/system/display-manager.service")
+PATTERN = HOME / ".config/console/login-pattern"
+FLATPAK = "io.freetubeapp.FreeTube"
+PRESETS = HOST["PRESETS"]
+CONFIG = configparser.ConfigParser(interpolation=None)
+CONFIG.read_string((HERE/"defaults.ini").read_text())
+DEFAULTS = tuple(CONFIG["desktop"])
+def configured_answers():
+    # Overrides can change known answers only, never commands, paths or package names.
+    for path in (Path("/etc/console-setup.ini"), HOME/".config/console/setup.ini"):
+        if not path.is_file():
+            continue
+        override = configparser.ConfigParser(interpolation=None)
+        override.read_string(path.read_text())
+        for section in override.sections():
+            for key, value in override.items(section):
+                if not CONFIG.has_option(section,key):
+                    raise ValueError(f"Unknown option {section}.{key} in {path}")
+                CONFIG.set(section,key,value)
+    return {name:CONFIG.getboolean(section,name) for section in CONFIG.sections() for name in CONFIG[section]}
+
+try:
+    INITIAL = configured_answers()
+except (configparser.Error, OSError, ValueError) as error:
+    sys.exit(f"Review Console Setup preferences. {error}")
+ITEMS = [
+    ("login", "Use Console's login screen instead of SDDM", "For SDDM hosts. Single-user pattern login after reboot. Requires sudo. Keep SDDM for recovery."),
+    ("gtk", "Use Console colors and dark styling in GTK apps", "Use laptop DPI, a 24 px cursor and the installed GTK theme."),
+    ("qt", "Use Console colors, icons and widget style in Qt apps", "Keep personal file dialog settings and use laptop-sized fonts."),
+    ("terminal", "Use Console's terminal configuration", "Alacritty uses the Console palette. Preserve inline font settings and Insert/Return shortcuts. Back up the entire old file."),
+    ("handlers", "Use Console's file and web defaults", "Music, media, Files, Kate for plain text and LibreWolf for links. Other associations stay."),
+    ("services", "Connect all declared desktop services to Console", "Check user units and masks, move Syncthing startup to Console and retire old audio overrides."),
+    ("launchers", "Use the current Console application launchers", "Retire the old Habits override and add a separate LibreWolf shortcut. The Console profile allows unsigned extensions."),
+    ("delay", "Allow up to 15 seconds for the lock before sleep", "System-wide ceiling. Console releases its delay as soon as the screen locks. Keep an existing policy."),
+    ("zram", "Use Console's compressed swap preset", "Requires zram-generator. zstd, RAM-sized limit, priority 100. Leave existing swap configurations alone."),
+    ("watches", "Raise a smaller inotify watch limit to 524288", "For large projects. Keep an existing system limit or a higher live value."),
+    ("plumber", "Enable InputPlumber at boot", "Optional for external gamepads. Requires sudo."),
+    ("freetube", "Install FreeTube from Flathub", "Optional external video app. Uses Flatpak's own confirmation."),
+    ("pamac", "Install Pamac from the AUR", "Optional community package manager. Review the build and dependencies in yay. Console's store is already installed."),
+]
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+def read_ini(text):
+    ini = configparser.ConfigParser(interpolation=None, delimiters=("=",), strict=False)
+    ini.optionxform = str
+    ini.read_string(text)
+    return ini
+
+def render(ini):
+    result = io.StringIO()
+    ini.write(result, space_around_delimiters=False)
+    return result.getvalue()
+
+def manifest():
+    groups = {}
+    for line in (RELEASE/"desktop.conf").read_text().splitlines():
+        line = line.partition("#")[0].strip()
+        if line.startswith("["):
+            current = groups.setdefault(line.strip("[]"), [])
+        elif line:
+            current.append(line)
+    return groups
+
+def source(rel):
+    return (USER_FILES/rel).read_text().replace(TOKEN, HOME.name)
+
+def current(rel):
+    path = HOME/rel
+    return path.read_text() if path.is_file() else ""
+
+def user_plan(groups):
+    result = {}
+    if "gtk" in groups:
+        for version in ("3.0", "4.0"):
+            root = f".config/gtk-{version}/"
+            result[root+"gtk.css"] = source(root+"gtk.css")
+            name = root+"settings.ini"
+            ini = read_ini(current(name))
+            ini.read_string(source(name))
+            settings = ini["Settings"]
+            settings.update({"gtk-font-name":"Noto Sans, 10", "gtk-cursor-theme-name":"breeze_cursors",
+                             "gtk-cursor-theme-size":"24", "gtk-theme-name":"Adwaita"})
+            settings.pop("gtk-xft-dpi", None)
+            settings.pop("gtk-modules", None)
+            result[name] = render(ini)
+    if "qt" in groups:
+        name = ".config/kdeglobals"
+        ini = read_ini(source(name))
+        old = read_ini(current(name))
+        for section in old.sections():
+            if not ini.has_section(section):
+                ini.add_section(section)
+            for k,v in old.items(section):
+                if section == "KFileDialog Settings" or k not in ini[section]:
+                    ini[section][k] = v
+        for key in ("font","menuFont","toolBarFont","smallestReadableFont","fixed"):
+            parts = ini["General"][key].split(",")
+            parts[1] = "9" if key=="smallestReadableFont" else "10"
+            if key=="fixed":
+                parts[0] = "monospace"
+            ini["General"][key] = ",".join(parts)
+        for section in ("SmallIcons","ToolbarIcons","MainToolbarIcons"):
+            ini[section]["Size"] = "16" if section=="SmallIcons" else "22"
+        result[name] = render(ini)
+    if "terminal" in groups:
+        name = ".config/alacritty/alacritty.toml"
+        t = source(name).replace('working_directory = "None"\n','')
+        old = current(name)
+        if "[font]" in old:
+            font = old.split("[font]",1)[1].split("\n[",1)[0].strip()
+            t = t.split("[font]",1)[0]+"[font]\n"+font+"\n\n[colors]"+t.split("[colors]",1)[1]
+        else:
+            t = t.replace("size = 12.0","size = 10.0")
+        extra = [line for line in old.splitlines() if line.startswith('{ key = "Insert"') or line.startswith('{ key = "Return"')]
+        t = t.replace("[keyboard]\nbindings = [","[keyboard]\nbindings = [\n"+"\n".join(extra))
+        if tomllib.loads(old).get("terminal",{}).get("osc52") == "CopyPaste":
+            t += '\n[terminal]\nosc52 = "CopyPaste"\n'
+        tomllib.loads(t)
+        result[name] = t
+        result[".config/xdg-terminals.list"] = "# Console's default for terminal-based applications.\nAlacritty.desktop\n"
+    if "handlers" in groups:
+        name = ".config/mimeapps.list"
+        ini = read_ini(current(name))
+        ini.read_string((RELEASE/"files/etc/xdg/mimeapps.list").read_text())
+        ini["Default Applications"]["inode/directory"] = "console-files.desktop"
+        result[name] = render(ini)
+    if "launchers" in groups:
+        old = ".local/share/applications/console-habits.desktop"
+        if ".local/libexec/console-habits/launch" in current(old):
+            result[old] = None
+        require((HOME/".librewolf/console/user.js").is_file(), "Missing separate LibreWolf profile.")
+        result[".local/share/applications/console-librewolf.desktop"] = f"""[Desktop Entry]
+Name=LibreWolf (Console profile)
+Comment=Open Console's separate browser profile
+Type=Application
+Exec=/usr/bin/librewolf --no-remote --profile "{HOME}/.librewolf/console"
+Terminal=false
+Icon=librewolf
+Categories=Network;WebBrowser;
+"""
+    if "services" in groups:
+        units = ".config/systemd/user/"
+        for name in manifest()["services"]:
+            require("/" not in name, "Invalid service name.")
+            unit = Path("/etc/systemd/user")/name
+            require(unit.is_file() and "WantedBy=console.target" in unit.read_text(), "Review unit "+name)
+            result[units+"console.target.wants/"+name] = unit
+        for name in manifest()["masked"]:
+            require(name=="mako.service", "Review new notification mask.")
+            result[units+name] = Path("/dev/null")
+        if (HOME/units/"default.target.wants/syncthing.service").is_symlink():
+            result[units+"default.target.wants/syncthing.service"] = None
+        for file in ("wireplumber.service.d/zz-console-playback.conf","console-panels.service.d/zz-console-equalizer.conf"):
+            if "equalizer-v0.1.23" in current(units+file):
+                result[units+file] = None
+    return result
+
+def path_for(rel):
+    require(not Path(rel).is_absolute() and ".." not in Path(rel).parts,"Unsafe relative path.")
+    path = HOME/rel
+    require(path.parent.resolve()==path.parent and (not path.is_dir() or path.is_symlink()), "Review "+str(path))
+    return path
+
+def different(rel, data):
+    p = path_for(rel)
+    if data is None:
+        return os.path.lexists(p)
+    if isinstance(data,Path):
+        return not p.is_symlink() or p.readlink()!=data
+    return p.is_symlink() or not p.exists() or p.read_bytes()!=data
+
+def commit(changes, title):
+    changes = {rel:data.encode() if isinstance(data,str) else data for rel,data in changes.items()}
+    todo = {k:v for k,v in changes.items() if different(k,v)}
+    if not todo:
+        print("Already up to date.")
+        return
+    STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=title+"-",dir=STATE))
+    files = {}
+    for rel in todo:
+        p = path_for(rel)
+        if p.is_symlink():
+            files[rel] = {"link":os.readlink(p)}
+        elif p.is_file():
+            saved = folder/"originals"/rel
+            saved.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(p,saved)
+            files[rel] = {"saved":True}
+        else:
+            require(not os.path.lexists(p), "Unexpected file type "+str(p))
+            files[rel] = {}
+    (folder/"files.json").write_text(json.dumps(files,indent=2))
+    print("Private backup",folder)
+    done = []
+    try:
+        for rel,data in todo.items():
+            put(path_for(rel),data)
+            done.append(rel)
+    except BaseException:
+        for rel in reversed(done):
+            put(path_for(rel),previous(folder,rel,files[rel]))
+        raise
+    (folder/"done").touch()
+    print("Updated",len(todo),"paths.")
+    if any(".local/share/applications/" in r for r in todo):
+        sp.run(["/usr/bin/update-desktop-database",HOME/".local/share/applications"],check=False)
+    if any(".config/systemd/user/" in r for r in todo):
+        proc = sp.run(["/usr/bin/systemctl","--user","daemon-reload"],capture_output=True)
+        if proc.returncode:
+            print("User manager unavailable in this session. Changes take effect at next boot.")
+
+def previous(folder,rel,info):
+    if "link" in info:
+        return Path(info["link"])
+    if info.get("saved"):
+        return (folder/"originals"/rel).read_bytes()
+    return None
+
+def put(p,data):
+    if data is None:
+        p.unlink(missing_ok=True)
+        return
+    p.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=p.parent,prefix=".setup-") as work:
+        new=Path(work)/"item"
+        if isinstance(data,Path):
+            new.symlink_to(data)
+        else:
+            new.write_bytes(data)
+            new.chmod(stat.S_IMODE(p.stat().st_mode) if p.is_file() and not p.is_symlink() else 0o600)
+        new.replace(p)
+
+def undo():
+    candidates = sorted((p for p in STATE.glob("desktop-*") if (p/"done").exists() and not (p/"undone").exists()),
+                        key=lambda p:p.stat().st_mtime_ns)
+    require(candidates,"No desktop changes left to undo.")
+    folder = candidates[-1]
+    files = json.loads((folder/"files.json").read_text())
+    print(folder,*files,sep="\n  ")
+    if ask("Restore these paths and save their current versions first?", False):
+        commit({r:previous(folder,r,info) for r,info in files.items()},"before-undo")
+        (folder/"undone").touch()
+
+def ask(question, default):
+    while True:
+        reply=input(question+(" [Y/n] " if default else " [y/N] ")).strip().lower()
+        if not reply:
+            return default
+        if reply in ("y","yes","n","no"):
+            return reply in ("y","yes")
+        print("Please enter y or n.")
+
+def preference_file():
+    return STATE/"choices.json"
+
+def preferred():
+    return json.loads(preference_file().read_text()) if preference_file().exists() else {}
+
+def remember(values):
+    STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
+    put(preference_file(),json.dumps({**preferred(),**values},indent=2).encode()+b"\n")
+
+def active_manager():
+    if MANAGER.is_symlink():
+        return MANAGER.resolve().stem
+    if MANAGER.exists() and "/usr/local/bin/login-window " in MANAGER.read_text():
+        return "Console"
+    return "unknown"
+
+def optional(path, default=""):
+    try:
+        return path.read_text().strip() or default
+    except OSError:
+        return default
+
+def facts():
+    dmi=Path("/sys/class/dmi/id")
+    name=optional(dmi/"product_family") or optional(dmi/"product_name","unknown device")
+    screens=[]
+    for panel in sorted(Path("/sys/class/drm").glob("card*-*")):
+        if optional(panel/"status")=="connected":
+            modes=optional(panel/"modes","unknown").splitlines()
+            screens.append(panel.name.split("-",1)[1]+" "+modes[0])
+    memory=re.search(r"^MemTotal:\s+(\d+)",optional(Path("/proc/meminfo")),re.MULTILINE)
+    ram=int(memory[1])//1024 if memory else 0
+    return {"model":name, "ram":ram, "screens":screens, "lid":any(Path("/proc/acpi/button/lid").glob("*/state")),
+            "battery":any(optional(p)=="Battery" for p in Path("/sys/class/power_supply").glob("*/type")),
+            "handheld":any("legion go" in optional(dmi/key).lower() for key in ("product_name","product_family")),
+            "manager":active_manager(), "gamepad":any(Path("/sys/class/input").glob("js*"))}
+
+def recommendations(device):
+    answers=INITIAL.copy()
+    reasons={}
+    if device["handheld"]:
+        for name in ("gtk","qt","terminal","handlers","login"):
+            answers[name]=False
+            reasons[name]="Keep the handheld's machine-specific configuration."
+    for name,file in (("gtk",".config/gtk-3.0/gtk.css"),("gtk",".config/gtk-4.0/gtk.css"),
+                      ("qt",".config/kdeglobals"),("terminal",".config/alacritty/alacritty.toml"),
+                      ("handlers",".config/mimeapps.list")):
+        if (HOME/file).is_file():
+            answers[name]=False
+            reasons[name]="Existing preferences detected. Skip to keep them."
+    if device["manager"]!="sddm":
+        answers["login"]=False
+        reasons["login"]="Current login manager is "+device["manager"]+". Only migration from SDDM is supported."
+    if (HOME/".config/xdg-terminals.list").is_file() and "Alacritty.desktop" not in current(".config/xdg-terminals.list"):
+        answers["terminal"]=False
+        reasons["terminal"]="Existing terminal preference detected. Skip to keep it."
+    if device["gamepad"]:
+        reasons["plumber"]="Joystick detected. Consider InputPlumber if you want to remap the controller."
+    else:
+        reasons["plumber"]="No joystick detected. Keep controller integration optional."
+    for key in PRESETS:
+        _,state=HOST["preset"](key)
+        if state!="available":
+            answers[key]=False
+            reasons[key]=state
+        elif key=="delay":
+            answers[key]=answers[key] and (device["lid"] or device["battery"])
+            if answers[key]:
+                reasons[key]="Laptop detected. Dock and lid changes can delay the lock screen."
+        elif key=="zram" and 0<device["ram"]<8192:
+            reasons[key]="Under 8 GiB of RAM. Compressed swap may help under memory pressure."
+        elif key=="watches":
+            reasons[key]="The current limit is below the preset. Raise it only for large working trees."
+    return answers,reasons
+
+def status():
+    version=optional(RELEASE/".git/console-release","installed release").splitlines()[0]
+    device=facts()
+    print(f"Console Setup   ·   {version}   ·   {device['model']}")
+    if device["ram"]:
+        print("Memory",round(device["ram"]/1024,1),"GiB")
+    print("Displays",", ".join(device["screens"]) or "no connected DRM panel reported")
+    print("Lid", "detected" if device["lid"] else "not detected", " ·  Battery", "detected" if device["battery"] else "not detected")
+    print("Configured login",device["manager"]," ·  pattern", "present" if PATTERN.is_file() else "absent")
+    groups=manifest()
+    check=sp.run(["/usr/bin/pacman","-T",*groups["packages"]],text=True,stdout=sp.PIPE)
+    require(check.returncode in (0,127), "Could not read the pacman package list.")
+    missing=check.stdout.splitlines()
+    binaries=[Path("/usr/local/bin")/n for n in groups["build"]]
+    apps=[Path(s) for s in groups["files"] if s.startswith("/usr/share/applications/")]
+    for title,items,missing_items in [
+        ("packages",groups["packages"],missing),
+        ("programs",binaries,[str(p) for p in binaries if not os.access(p,os.X_OK)]),
+        ("launchers",apps,[str(p) for p in apps if not p.is_file()]),
+        ("service links",groups["services"],[s for s in groups["services"] if
+             different(".config/systemd/user/console.target.wants/"+s,Path("/etc/systemd/user")/s)
+             or not (Path("/etc/systemd/user")/s).is_file()])]:
+        print(f"  {len(items)-len(missing_items):>3}/{len(items):<3} {title}", *missing_items)
+    for name in DEFAULTS:
+        try:
+            plan=user_plan([name])
+        except (OSError,ValueError,RuntimeError,configparser.Error,KeyError,IndexError) as error:
+            print(f"  {name:<12}", "needs review",error)
+            continue
+        diff=[r for r,data in plan.items() if different(r,data.encode() if isinstance(data,str) else data)]
+        print(f"  {name:<12}",f"{len(diff)} pending" if diff else "in place")
+    for label,installed in [
+        ("InputPlumber", bool(list(Path("/etc/systemd/system").glob("*.wants/inputplumber.service")))),
+        ("FreeTube",shutil.which("freetube") or any((root/"app"/FLATPAK/"current").exists()
+            for root in (Path("/var/lib/flatpak"),HOME/".local/share/flatpak"))),
+        ("Pamac",shutil.which("pamac-manager"))]:
+        state=("enabled at boot" if installed else "no boot link") if label=="InputPlumber" else (
+            "installed" if installed else "not installed")
+        print(f"  {label:<12}",state)
+    HOST["report"]()
+    print("Undo with console-setup --undo, --restore-login or --restore-host NAME.")
+    return device
+
+def login():
+    if active_manager()=="Console":
+        print("Console is already configured for login.")
+        return
+    require(not facts()["handheld"],"Use the existing handheld login profile.")
+    sp.run(["/usr/bin/python3","-I",HERE/"login.py"],check=True)
+    if not PATTERN.is_file():
+        print("Choose a login pattern in Console's own window. Use arrows and Enter. Esc goes back.",flush=True)
+        sp.run(["/usr/local/bin/settings-login-pattern"],check=True)
+    require(PATTERN.is_file() and PATTERN.stat().st_size>0, "No login pattern saved. SDDM stays in place.")
+    sp.run(["/usr/bin/sudo","/usr/bin/python3","-I",HERE/"login.py","--apply"],check=True)
+
+def host_action(mode, names):
+    sp.run(["/usr/bin/sudo","/usr/bin/python3","-I",HERE/"host.py",mode,*names],check=True)
+
+def apply(answers):
+    selected=[key for key,yes in answers.items() if yes]
+    if facts()["handheld"]:
+        selected=[name for name in selected if name not in ("gtk","qt","terminal","handlers","login")]
+    if set(selected).intersection(DEFAULTS):
+        commit(user_plan(selected),"desktop")
+    remember(answers)
+    actions={
+        "login":login,
+        "plumber":lambda: sp.run(["/usr/bin/sudo","/usr/bin/systemctl","enable","inputplumber.service"],check=True),
+        "freetube":lambda: sp.run(["/usr/bin/flatpak","install","--system","flathub",FLATPAK],check=True),
+        "pamac":lambda: sp.run(["/usr/bin/yay","-S","--needed","pamac-aur"],check=True),
+    }
+    presets=[name for name in PRESETS if name in selected and HOST["preset"](name)[1]=="available"]
+    if presets:
+        actions["system presets"]=lambda:host_action("--apply",presets)
+        selected.append("system presets")
+    failed=[]
+    for key,action in actions.items():
+        if key in selected:
+            try:
+                action()
+            except (OSError,RuntimeError,sp.CalledProcessError) as error:
+                print("Could not complete",key,error,file=sys.stderr)
+                failed.append(key)
+    print("Desktop settings apply to newly opened apps. Login and services take effect after restart.")
+    require(not failed,"Unfinished selections — "+", ".join(failed))
+
+def first_stamp():
+    machine=Path("/etc/machine-id").read_text().strip()
+    require(re.fullmatch("[0-9a-f]{32}",machine),"Missing machine ID.")
+    return STATE/("first-run-"+machine)
+
+def checklist(first=False):
+    if first and first_stamp().exists():
+        return
+    device=status()
+    suggested,reasons=recommendations(device)
+    if first:
+        STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
+        try:
+            first_stamp().touch(mode=0o600,exist_ok=False)
+        except FileExistsError:
+            return
+        print("\nWelcome to Console. The check is complete. No setting has been changed.")
+        print("Open Console Setup at any time to review these options again.")
+        for key in ("delay","zram","watches","plumber"):
+            if key in reasons:
+                print(" ", key, "·", reasons[key])
+        if not ask("Review the recommended settings now?",True):
+            return
+    saved=preferred()
+    print("\nYes applies that group. No leaves it alone. Ctrl+C cancels before confirmation.")
+    answers={}
+    for i,(name,title,help_text) in enumerate(ITEMS,1):
+        print(f"\n{i}/{len(ITEMS)}  {title}\n  {help_text}")
+        default=saved.get(name,suggested[name]) if name in DEFAULTS else suggested[name]
+        if name in reasons:
+            print("  "+reasons[name])
+        if name in saved and name in DEFAULTS and default != suggested[name]:
+            print("  Using your previously saved choice.")
+        if name in PRESETS and HOST["preset"](name)[1]!="available":
+            print("  Preserving the current host setting.")
+            answers[name]=False
+            continue
+        if name=="login" and device["manager"]!="sddm":
+            answers[name]=False
+            continue
+        if device["handheld"] and name in ("gtk","qt","terminal","handlers","login"):
+            print("  Managed by the Legion Go profile.")
+            answers[name]=False
+            continue
+        answers[name]=ask("  Apply?",default)
+    print("\nSelected changes")
+    for name,title,_ in ITEMS:
+        if answers[name]:
+            print("  +",title)
+    if ask("Save these choices and apply the selected changes?",False):
+        apply(answers)
+    else:
+        print("Cancelled. Nothing changed.")
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument("--restore-host",choices=list(PRESETS),nargs="+",help="restore system presets changed by Setup")
+    for flag,help_text in [
+        ("first-run","inspect this device once, then offer to review settings"),
+        ("status","show installed applications, links and pending settings"),
+        ("desktop","apply user-level settings without changing login or installing packages"),
+        ("login","open the pattern chooser if needed and switch login for the next boot"),
+        ("restore-login","put the saved SDDM link back for the next boot"),
+        ("undo","restore the last group of desktop settings"),
+        ("menu","show the checklist and wait for Enter before closing")]:
+        group.add_argument("--"+flag,action="store_true",help=help_text)
+    args=parser.parse_args()
+    account=pwd.getpwuid(os.getuid())
+    require(os.getuid()!=0 and HOME==Path(account.pw_dir) and HOME==Path("/home")/account.pw_name,
+            "Run as your Console desktop user. The system steps request sudo themselves.")
+    if args.status:
+        status()
+    elif args.undo:
+        undo()
+    elif args.restore_host:
+        host_action("--restore",args.restore_host)
+    elif args.restore_login:
+        sp.run(["/usr/bin/sudo","/usr/bin/python3","-I",HERE/"login.py","--restore"],check=True)
+    elif args.desktop:
+        apply(dict.fromkeys(DEFAULTS,True))
+    elif args.login:
+        login()
+    else:
+        checklist(args.first_run)
+
+if __name__=="__main__":
+    try:
+        main()
+    except (OSError,ValueError,RuntimeError,configparser.Error,sp.CalledProcessError,KeyboardInterrupt,EOFError,KeyError,IndexError) as e:
+        print("\nStopped.",e,file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if ("--menu" in sys.argv or "--first-run" in sys.argv) and sys.stdin.isatty():
+            try:
+                input("\nPress Enter to close.")
+            except (EOFError,KeyboardInterrupt):
+                pass

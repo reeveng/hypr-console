@@ -11,6 +11,7 @@ use console_bus::connection::Bus;
 pub use console_bus::connection::LocalBus;
 use console_bus::connection::{Connector, Effect};
 use console_bus::messages::{Kind, Message, Value, Whom};
+use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_login_session::{Request, Rules, authenticate_without_secret};
@@ -273,6 +274,12 @@ pub fn work<B: Connector, A: console_login_session::Authentication>(
         }
       }
       "verify" => {
+        // The lid may have closed since enrollment was checked.
+        let Ok(reader) = reader_access();
+        match reader {
+          Availability::Unavailable => return Ok(ExitCode::FAILURE),
+          Availability::Available => {}
+        }
         let Ok(service_name) = SERVICE.name();
         let result = authenticate_without_secret(Request {
           service: service_name,
@@ -326,11 +333,51 @@ enum Enrollment {
   Interrupted,
 }
 
+// A closed ACPI lid can make the built-in reader unreachable on a dock.
+// Unknown state leaves the existing fingerprint and fallback paths intact.
+fn reader_for_lid(state: &str) -> Result<Availability, Never> {
+  Ok(match state.split_once(':') {
+    Some((name, value)) if name.trim() == "state" && value.trim() == "closed" => {
+      Availability::Unavailable
+    }
+    _ => Availability::Available,
+  })
+}
+
+fn reader_access() -> Result<Availability, Never> {
+  // A host with an external reader can opt out independently of the session.
+  match LocalFiles::run(filesystem::metadata("/etc/console-auth/external-reader")) {
+    Ok(_) => return Ok(Availability::Available),
+    Err(_) => {}
+  }
+  let lids = match LocalFiles::run(filesystem::read_directory("/proc/acpi/button/lid")) {
+    Ok(entries) => entries,
+    Err(_) => return Ok(Availability::Available),
+  };
+  for lid in lids.flatten() {
+    let state = match LocalFiles::run(filesystem::read_text(lid.path().join("state"))) {
+      Ok(state) => state,
+      Err(_) => continue,
+    };
+    let Ok(reader) = reader_for_lid(&state);
+    match reader {
+      Availability::Unavailable => return Ok(reader),
+      Availability::Available => {}
+    }
+  }
+  Ok(Availability::Available)
+}
+
 fn enrolled(
   person: &str,
   now: Instant,
   connections: &mut impl Connector,
 ) -> Result<Enrollment, Never> {
+  let Ok(reader) = reader_access();
+  match reader {
+    Availability::Unavailable => return Ok(Enrollment::Absent),
+    Availability::Available => {}
+  }
   retry_enrollment(now, connections, |bus, deadline| {
     enrollment_attempt(person, deadline, bus)
   })
@@ -482,6 +529,16 @@ fn enrollment_reply(reply: &Message) -> Result<Enrollment, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_closed_lid_skips_the_reader_but_unknown_state_keeps_it_available() {
+    let Ok(closed) = reader_for_lid("state:      closed\n");
+    assert_eq!(closed, Availability::Unavailable);
+    for state in ["state: open", "", "unexpected: closed", "state: unknown"] {
+      let Ok(reader) = reader_for_lid(state);
+      assert_eq!(reader, Availability::Available);
+    }
+  }
 
   #[test]
   fn an_interrupted_lookup_can_find_an_enrollment_after_the_daemon_restarts() {

@@ -1,0 +1,89 @@
+# Console Setup
+
+On the first graphical Console session on each machine, an unprivileged user
+service opens Console Setup. It reports the display modes advertised by DRM,
+memory, battery, ACPI lid, controllers, display manager, desktop integration
+and host presets. The check is local. It records that the prompt was shown
+and asks whether to review the settings. Declining the review changes no
+settings. Opening the application again works at any time.
+
+A new machine may share a home directory with an old one. The first-run marker
+uses the systemd machine ID under `~/.local/state/console-setup/`. Desktop
+answers in `choices.json` follow the home directory. System actions require
+confirmation on each run. Review the final list before applying it. No skips
+that group, leaving its current configuration alone.
+
+Open **Console Setup** or run `console-setup --status` for a fresh report.
+Use `console-setup --menu` to change the selections. The checker uses the
+installed manifest. Both the release directory and a checkout in /etc/console
+are supported. The desktop already installs Python via python-mutagen.
+Setup uses the Python standard library.
+
+## Choosing defaults
+
+The shipped settings are in `/usr/local/share/console/setup/defaults.ini`.
+An administrator can override specific keys in `/etc/console-setup.ini`.
+Users can do the same in `~/.config/console/setup.ini`. For example, to keep
+existing terminal preferences and offer FreeTube by default, use
+
+```ini
+[desktop]
+terminal = no
+
+[host]
+freetube = yes
+```
+
+Setup protects existing preferences in its initial suggestions and reuses
+previously confirmed desktop answers. It leaves unsupported actions and
+existing system presets alone. Detection helps decide which options to
+offer. It does not benchmark workloads or determine optimal performance.
+
+## Defaults and ownership
+
+| Area | Console policy | How to adjust it |
+| --- | --- | --- |
+| Power key | Only the Console session requests the logind power-key inhibitor. | Create `~/.config/console/system-power-key` to let logind handle it next session. Check any host-wide HandlePowerKey override too. |
+| Sleep | Allow the locker up to 15 seconds to finish. The sleep delay ends when the inhibitor is released. | Edit the administrator-owned `/etc/systemd/logind.conf.d/50-console-delay.conf` installed once. Keep lid and battery policy in the existing Console settings. |
+| Fingerprints | A closed ACPI lid suppresses Console reader checks. Unknown or absent lid state keeps existing behavior. | Create `/etc/console-auth/external-reader` for an accessible external reader. System sudo and polkit rules remain with the administrator. |
+| Login | Keep the current display manager unless explicitly switched. | The supported migration is from an SDDM link to the current Console account. Other managers are reported. Legion Go retains its existing machine profile. |
+| Apps and terminal | Seed Alacritty as the XDG terminal where no list exists. Offer app colors, file defaults, desktop links and a separate LibreWolf launcher. | The separate profile allows Console's unsigned extension. Existing browser profiles are untouched. GTK, Qt and terminal changes can affect other sessions for this account. |
+| Memory | Preserve the swap layout. An optional zram-generator preset uses zstd, a RAM-sized limit and priority 100. | Review compressed swap on low-memory machines. Console needs disk swap for hibernation. Boot and resume configuration stay with the host. |
+| File watches | Preserve a configured or larger limit. Offer 524288 watches on smaller setups. | Set the limit in the sysctl drop-in if needed for large projects. |
+| Controllers and packages | Offer InputPlumber, FreeTube via Flathub and Pamac via yay. | The package managers keep their prompts. These tools need the respective provider. |
+| Boot and storage | Preserve encryption, initramfs, UKI names, EFI entries, splash, rollback, Thunderbolt and the current I/O scheduler. | Use the host installer and storage tools. The Legion Go keeps its existing dedicated configuration. |
+| Power and networking | Keep the host's Wi-Fi and USB power saving, zswap, BBR, ARP, DNS and Docker settings. | Use the host's device drivers and network configuration. No blanket overrides. |
+| Other services | Preserve print sandboxing, mise tools and PATH, sudo policy, oomd, file limits, stop timeouts, indexing and GVFS sleep hooks. | Manage them with their own packages. Console does not reset local settings when replacing a desktop. |
+
+## Applying and restoring
+
+Run as the desktop user. Login and system changes ask for sudo separately.
+`console-setup --desktop` explicitly applies every user group without a menu.
+It can replace GTK stylesheets and terminal configuration. Review the menu
+first for a machine with existing preferences. Use `console-setup --undo`
+to restore the latest desktop batch and save a copy of the current files.
+Desktop backups include file contents and symlink targets.
+
+`console-setup --login` opens the private pattern chooser if necessary,
+validates the installed release and stages the login files. Save a pattern
+and keep it set. Console can log in automatically when a pattern is absent.
+The switch asks again after logout, retains the text recovery menu, and
+leaves bootloader hooks alone. It never stops the current session. Reboot
+after success. For recovery, use Ctrl+Alt+F3, sign in with the normal account,
+run `console-setup --restore-login` and reboot. The original SDDM package and
+configuration stay in place. Its previous autologin policy will return.
+
+`console-setup --restore-host zram watches` restores presets previously
+activated by the checklist. The delay preset can also be named. Modified
+files are left for review. System backups live under `/var/lib/console-setup`
+and `/var/lib/console-host-presets`. A reboot applies system changes.
+To remove optional packages or disable InputPlumber use the corresponding
+package manager or systemctl.
+
+## Tests
+
+From the checkout run `python3 -IB tools/test-console-setup.py`,
+`cargo test --locked -p console-login-window --lib` and
+`cargo test --locked -p console-manifest-engine`. The setup tests simulate
+home and system writes, including interrupted login replacement. A graphical
+session and real login still need an on-device check.

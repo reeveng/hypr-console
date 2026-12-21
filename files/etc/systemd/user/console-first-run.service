@@ -1,0 +1,14 @@
+[Unit]
+Description=Review Console's recommendations once on this device
+PartOf=console.target console-rust.target
+After=console-home.service console-bar.service
+ConditionPathExists=!%h/.local/state/console-setup/first-run-%m
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/alacritty --title=Console-Setup -e /usr/local/bin/console-setup --first-run
+RemainAfterExit=yes
+
+[Install]
+WantedBy=console.target

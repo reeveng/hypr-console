@@ -14,3 +14,5 @@ Wants=console-warm.service console-session.service
 PropagatesStopTo=console-warm.service console-session.service
 Wants=console-health.timer console-resource-usage.timer console-upload-errors.timer console-upload-errors-network.service syncthing.service
 PropagatesStopTo=console-health.timer console-resource-usage.timer console-upload-errors.timer console-upload-errors-network.service syncthing.service
+Wants=console-power-key.service console-first-run.service
+PropagatesStopTo=console-power-key.service console-first-run.service

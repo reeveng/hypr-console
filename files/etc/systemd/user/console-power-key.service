@@ -1,0 +1,13 @@
+[Unit]
+Description=Let the Console compositor handle the power key during this session
+PartOf=console.target console-rust.target
+ConditionPathExists=!%h/.config/console/system-power-key
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --mode=block --who=Console --why=Compositor-key-binding /usr/bin/sleep infinity
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=console.target

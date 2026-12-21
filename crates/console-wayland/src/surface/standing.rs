@@ -56,6 +56,8 @@
 //! a surface that reads it as one gets the order right for nothing. Touch
 //! release produces an up. The compositor cancelling the touch or a second
 //! finger joining it produces a [`PointerEvent::Cancelled`].
+//! Dismissing a surface clears its contacts because its remaining releases
+//! may never arrive. A queued press belongs only to the surface it names.
 //!
 //! [`Surface::pointer_position`] reports the actual pointer position in surface
 //! coordinates from enter until leave. Hover feedback reads it independently
@@ -2105,6 +2107,7 @@ impl Surface {
     let Ok(()) = self.bound.keys.repeat.stop();
     self.bound.animation = None;
     self.bound.pointer_events.clear();
+    self.bound.fingers = Fingers::default();
     let Ok(()) = self.bound.pointer_left();
 
     match self.bound.text_input.as_mut() {
@@ -5441,7 +5444,16 @@ impl Dispatch<wl_touch::WlTouch, ()> for Bound {
     }
 
     let gesture = match event {
-      wl_touch::Event::Down { id, x, y, .. } => Touch::Down { id, at: (x, y) },
+      wl_touch::Event::Down {
+        surface, id, x, y, ..
+      } => {
+        let Ok(membership) = seat_event_membership(bound.up.as_ref(), Some(&surface));
+
+        match membership {
+          Membership::Included => Touch::Down { id, at: (x, y) },
+          Membership::Excluded => return,
+        }
+      }
       wl_touch::Event::Motion { id, x, y, .. } => Touch::Moved { id, at: (x, y) },
       wl_touch::Event::Up { id, .. } => Touch::Up { id },
       wl_touch::Event::Cancel => Touch::Cancelled,

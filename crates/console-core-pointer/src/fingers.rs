@@ -2,6 +2,7 @@
 //!
 //! A second finger cancels the single-pointer press immediately. The remaining
 //! contacts stay in the pinch until the last one lifts, even if they never move.
+//! A new down with a still-held ID means the old sequence lost a release.
 
 use core::cmp::Ordering;
 use std::vec;
@@ -86,12 +87,16 @@ impl Fingers {
         ),
       },
       (Contact::Multiple(mut pressed), Touch::Down { id, at }) => {
-        match pressed.iter_mut().find(|(which, _)| *which == id) {
-          Some(finger) => finger.1 = at,
-          None => pressed.push((id, at)),
+        match pressed.iter().find(|(which, _)| *which == id) {
+          Some(&(reused, _)) => (
+            Contact::Single { id: reused, at },
+            Some(PointerEvent::Down { at }),
+          ),
+          None => {
+            pressed.push((id, at));
+            (Contact::Multiple(pressed), None)
+          }
         }
-
-        (Contact::Multiple(pressed), None)
       }
       (
         Contact::Single {

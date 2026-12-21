@@ -1,6 +1,6 @@
 # Settings intermittently inaccessible from the top bar
 
-Missed taps fixed in source · Pending device verification
+Open · Touch coverage and contact recovery changes pending device verification
 
 On the Legion Go with Console 0.1.39 (`6907eb24`) and Hyprland, the user
 reported no response when tapping the Wi-Fi, battery or sound controls.
@@ -40,6 +40,20 @@ accepts input across its full slot while keeping the same painted bounds.
 The regression test covers every reachable point in the Sound, Bluetooth,
 Wi-Fi and Battery slots at all three bar sizes.
 
+## Follow-up at 14:17 CET
+
+The recording shows repeated taps on the right side of the bar without
+a visible panel. The user also reported that Home ignored taps and swipes
+failed, while LibreWolf and taps on workspace numbers still worked.
+The installed build and the input events for this interval are unconfirmed.
+
+The [touch handler](../../crates/console-core-pointer/src/fingers.rs)
+could keep treating new presses as part of a pinch after a missed release.
+The [regression test](../../crates/console-wayland/src/surface/fingers.rs)
+reproduces this with a reused contact ID. A reused ID now starts a fresh
+press. Hiding Home also clears contacts before the next surface appears.
+This failure alone would affect workspace taps on the same bar too.
+
 ## Reproduction and verification
 
 Use the top placement with no hidden items, optional Settings shortcuts
@@ -47,6 +61,13 @@ or applets. This matches the saved preferences carried over from 0.1.18.
 Try a single tap on each of Sound, Bluetooth, Wi-Fi and Battery, then
 switch between them with Launcher open and after dismissing Control Center.
 Compare with Legion Right. Repeat after suspend and resume.
+
+Within the same attempt, tap a workspace number, tap the clock, then tap
+Wi-Fi. The number switches workspaces through the compositor. The clock
+and Wi-Fi request Calendar and Settings through the panel service. Check
+the panel timing log for both requests. On an empty workspace, try a Home
+tile and a horizontal swipe between populated pages. Repeat after switching
+away from Home with a finger down and lifting it on another workspace.
 
 Trace [pointer down and panel dispatch](../../crates/console-status-bar/src/bin/console-bar.rs)
 through [hit testing](../../crates/console-status-bar/src/showing.rs) and

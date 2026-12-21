@@ -146,6 +146,38 @@ mod tests {
   }
 
   #[test]
+  fn reusing_a_contact_after_an_interrupted_pinch_starts_a_new_press() {
+    let mut fingers = Fingers::default();
+    let icon = (950.0, 20.0);
+    let tile = (220.0, 320.0);
+
+    assert_eq!(
+      handle_touches(
+        &mut fingers,
+        &[
+          Touch::Down { id: 0, at: tile },
+          Touch::Down { id: 1, at: icon },
+          Touch::Down { id: 0, at: icon },
+          Touch::Up { id: 0 },
+          Touch::Down { id: 0, at: tile },
+          Touch::Up { id: 1 },
+          Touch::Moved { id: 0, at: icon },
+          Touch::Up { id: 0 },
+        ],
+      ),
+      Ok(vec![
+        PointerEvent::Down { at: tile },
+        PointerEvent::Cancelled,
+        PointerEvent::Down { at: icon },
+        PointerEvent::Up,
+        PointerEvent::Down { at: tile },
+        PointerEvent::Moved { at: icon },
+        PointerEvent::Up,
+      ]),
+    );
+  }
+
+  #[test]
   fn a_finger_whose_lift_never_came_does_not_turn_the_next_tap_into_a_pinch() {
     let mut fingers = Fingers::default();
 
